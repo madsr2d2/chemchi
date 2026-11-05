@@ -2488,40 +2488,6 @@ def _benchmark_plan(args, listing, procedure) -> int:
             tree = SCRATCH / "benchmark" / "runs" / f"{folder}-{run['number']}"
             print("\n".join(procedure.exploration_lines(
                 run, cores, str(tree), given=args.given)))
-            if exploring:
-                continue
-            # The procedure line's chain, from the run's set alone: the one
-            # unbiased docking and the Candidate's `c<rank>/ec-G` steps.
-            built, failures = {}, []
-            for entry_id in run["serves"]:
-                entry = by_id[entry_id]
-                try:
-                    found = {name: drafts.get(entry["smiles"][0 if name == "A" else 1],
-                                              name, entry.get("multiplicity"))
-                             for name in ("A", "B")}
-                except procedure.ArmError as exc:
-                    built[entry_id] = None
-                    failures.append((entry_id, f"built failed: {exc}"))
-                    continue
-                built[entry_id] = found
-                failure = _benchmark_built_failure(entry, found)
-                if failure:
-                    failures.append((entry_id, failure))
-            for entry_id, failure in failures:
-                print(f"#   {entry_id}: {failure}")
-            if built.get(run["entry"]) is None:
-                continue
-            entry = by_id[run["entry"]]
-            plan = procedure.Plan({
-                "pair_key": run["pair_key"], "cgr": run["cgr"],
-                "smiles": run["smiles"], "solvent": run.get("solvent"),
-                "given": run.get("given"), "product": run.get("product"),
-                "mapped": run.get("mapped"),
-                "starts": 1 if args.given == "explore" else 3,
-                "rank": 1,
-            }, entry, built[run["entry"]], None, cores,
-                dock="dock", set_path="c1/set.json")
-            print("\n".join(procedure.render_plan_full(plan)))
         return 0
     finally:
         arm.remove()
@@ -2530,10 +2496,8 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:
-    """One Reaction folder Candidate's next lines, decided from its tree."""
-    from benchmark import arm as procedure
+    """A route Reaction folder's plan as `--dry --tree` prints it."""
     from orcamon.core import candidates as candidates_module
-    from orcamon.core import chain as chain_module
     from orcamon.core import explore as exploration
 
     if not wanted:
@@ -2550,18 +2514,16 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
         raise SystemExit(f"--benchmark: --tree needs a Reaction folder ({exc})")
     if not reaction["candidates"]:
         raise SystemExit("--benchmark: --tree's Reaction folder has no Candidate")
-    candidate = reaction["candidates"][0]
-    print(f"# reaction {candidate['rank']}: {' + '.join(entry['smiles'])}")
+    print(f"# reaction {reaction['candidates'][0]['rank']}: "
+          f"{' + '.join(entry['smiles'])}")
     print(f"#   serves {entry['id']}")
-    try:
-        plan = exploration.plan_for(arm, tree, reaction, candidate, cores,
-                                    stage="full")
-    except procedure.ArmError as exc:
-        print(f"#   {entry['id']}: built failed: {exc}")
+    plan = exploration.read_plan(tree)
+    if plan is None:
+        print("# no plan.json: run orcamon explore --plan first")
         return 0
-    lines = chain_module.render_plan(plan)
-    print("\n".join(lines))
-    _benchmark_write_draft(arm, tree, lines, plan)
+    for scan in plan.get("scans") or []:
+        print(f"scan {exploration.scan_folder_name(scan)}: {scan['kind']} "
+              f"pose {scan['pose']} bonds {scan['bonds']}")
     return 0
 
 
@@ -2690,35 +2652,6 @@ def _benchmark_built_failure(entry: dict, drafts: dict):
             return (f"built failed: {draft.smiles}: multiplicity {draft.mult} "
                     f"(orcamon) vs {entry['multiplicity']} (set)")
     return None
-
-
-def _benchmark_write_draft(arm, tree, lines, plan) -> None:
-    """Write the first derive the plan would run, so its draft can be checked:
-    a draft is a file, not a job, and nothing starts."""
-    import shlex
-
-    from benchmark import arm as procedure
-    for line in lines:
-        if not line.startswith("orcamon derive ") and not line.startswith("orcamon displace "):
-            continue
-        argv = shlex.split(line)[1:]
-        env = arm.check_env(tree)
-        import subprocess
-        if "--draft" in argv:
-            (tree / argv[argv.index("--draft") + 1]).parent.mkdir(parents=True,
-                                                                  exist_ok=True)
-        subprocess.run([str(arm.bin / "orcamon"), *argv], cwd=tree, env=env,
-                       capture_output=True, text=True, timeout=180)
-        if "--draft" not in argv:
-            return
-        draft = argv[argv.index("--draft") + 1]
-        if draft.endswith("/opt"):
-            procedure.opt_geom(tree / draft / "job.inp")
-        if not draft.endswith("/push/ts"):
-            return
-        ec = draft.rsplit("/push/ts", 1)[0]
-        procedure.ts_geom(tree / draft / "job.inp", plan.set_atoms(ec))
-        return
 
 
 def cmd_benchmark(args) -> int:

@@ -1,5 +1,7 @@
 # The Start pool and the push-chosen start
 
+_Amended by ADR 0024._
+
 ## Status
 
 Accepted. Supersedes ADR 0016's Reacting-pair proposal and the docking half

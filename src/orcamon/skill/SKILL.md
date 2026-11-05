@@ -45,7 +45,7 @@ pair from that list, never by counting atoms. A weak nucleophile (a neutral
 alcohol or ether O) needs deprotonation or activation the workflow never does:
 prefer a strong one, or run `sites` on the deprotonated protomer.
 
-`orcamon explore FOLDER --screen`, `--push` and `--ts` run one tier of a two-partner exploration each; `--status` says where it stands.
+`orcamon explore FOLDER --screen`, `--plan` and `--ts` run one tier of a two-partner exploration each; `--status` says where it stands. `orcamon changes JOB --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final
@@ -205,7 +205,7 @@ Read the whole file named for the task before acting on it:
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the screen, the push and the TS search | [explore.md](explore.md) |
+| two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the screen, the plan and the TS search | [explore.md](explore.md) |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |

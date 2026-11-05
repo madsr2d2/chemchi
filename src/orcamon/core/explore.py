@@ -1642,102 +1642,8 @@ def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
     return None
 
 
-def push_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                   preexisting: set) -> Report:
-    """One Candidate's chains through the push tier, on every EC its docking
-    kept, one step at a time so a cut call resumes. A failed job ends only its
-    own EC's chain, and so does a refused one; the notes are returned
-    together (#316, #323). A stop that ends the command is in `stop`, with
-    the notes taken before it."""
-    plan = plan_for(arm, tree, document, candidate, cores, stage="push")
-    plan.pal = ""      # the push tier's small optimisations are single-core
-    numbers = ec_numbers(plan, plan.dock)
-    report = Report()
-    for number in numbers:
-        ec = f"c{candidate['rank']}/ec-{number}"
-        (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
-        try:
-            chain.clear_finished_failure(plan.view, tree, ec)
-            record = chain.read_failure(tree, ec)
-            if record is not None and chain.gstep_abort(plan.view, record["job"]):
-                # ORCA could not impose the push's constraints; the same
-                # input cannot, so this EC is not retried (#334).
-                continue
-            for _attempt in range(60):
-                # A record whose job no longer shows an ORCA error names
-                # nothing, so the next failure in this EC is recorded and
-                # named (#323).
-                chain.clear_finished_failure(plan.view, tree, ec)
-                lines = chain._chain(plan, ec, number)
-                if not any(line.startswith(("orcamon ", "mv "))
-                           for line in lines):
-                    break
-                failure = drive(arm, tree, env, plan.view, lines, preexisting,
-                                plan)
-                if failure is None:
-                    continue
-                if failure.job and failure.kind == "failed":
-                    if chain.restore_unheld(tree, failure.job):
-                        # The held redo was refused: the unheld step is back,
-                        # and the chain goes on without the guard (#284).
-                        continue
-                    chain.write_failure(tree, ec, failure.job, failure.reason)
-                report.failures.append(failure)
-                break
-        except Refused as refusal:
-            report.refusals.append(str(refusal))
-        except Stopped as stop:
-            report.stop = str(stop)
-            break
-    return report
 
 
-def push_states(arm, tree, document: dict, candidates: list, cores: int) -> dict:
-    """Each Candidate's push peak per EC, whether its push reached the
-    product, and the same per start, read from the jobs that hold both. An
-    EC's peak is the highest of s1..sN minus S, in kJ/mol; the Candidate's is
-    its best start's, the lowest (#316). Each start's `top` is that highest
-    point itself, in Eh: the one number comparable across starts and across
-    Candidates, whose S differ. It and whether the start's Target complex
-    holds the product give the push-chosen order (#351)."""
-    states = {}
-    for candidate in candidates:
-        # A Candidate with no encounter complex on disk holds no push job, so
-        # it costs no reader and no plan: a screen's render stays independent
-        # of how many Candidates the document holds (#343).
-        if not any((Path(tree) / f"c{candidate['rank']}").glob("ec-*")):
-            states[candidate["rank"]] = {"peak": None, "top": None,
-                                         "reached": False, "peaks": {},
-                                         "starts": []}
-            continue
-        plan = plan_for(arm, tree, document, candidate, cores, stage="push")
-        numbers = ec_numbers(plan, plan.dock)
-        peaks, starts = {}, []
-        for number in numbers:
-            ec = f"c{candidate['rank']}/ec-{number}"
-            profile = plan.push_profile(ec)
-            peak = ((max(profile[1:]) - profile[0]) * EH_TO_KJ_PER_MOL
-                    if profile else None)
-            top = max(profile[1:]) if profile else None
-            if peak is not None:
-                peaks[f"ec-{number}"] = peak
-            source = plan.source(ec)
-            reached = bool(plan.view is not None
-                           and plan.view.finished(f"{ec}/target")
-                           and plan.check(source, f"{ec}/target",
-                                          f"{ec}/set.json") is True)
-            starts.append({"number": number, "ec": f"ec-{number}",
-                           "peak": peak, "top": top, "reached": reached})
-        values = list(peaks.values())
-        tops = [start["top"] for start in starts if start["top"] is not None]
-        states[candidate["rank"]] = {
-            "peak": min(values) if values else None,
-            "top": min(tops) if tops else None,
-            "reached": any(start["reached"] for start in starts),
-            "peaks": peaks,
-            "starts": starts,
-        }
-    return states
 
 
 def starts_count(document: dict) -> int:
@@ -1745,45 +1651,12 @@ def starts_count(document: dict) -> int:
     return max(1, int(document.get("starts") or 1))
 
 
-def ordered_starts(state: dict) -> list:
-    """A Candidate's pushed starts, the push-chosen order: a start whose
-    Target complex holds the product first, then the lowest absolute push
-    top, ties to the pose number (#351)."""
-    return sorted(state.get("starts") or [],
-                  key=lambda start: (not start.get("reached"),
-                                     start.get("top") is None,
-                                     start.get("top") or 0.0,
-                                     start["number"]))
 
 
-def chosen_numbers(state: dict | None, count: int) -> list:
-    """The pose numbers a Candidate's TS search takes: the first `count` in
-    the push-chosen order (#351)."""
-    return [start["number"] for start in ordered_starts(state or {})[:max(1, count)]]
 
 
-def start_ts_started(tree, rank: int, number: int) -> bool:
-    """Whether this start was entered into the TS tier: its NEB-TS or push
-    fallback input was written, even if the program refused to run it."""
-    base = Path(tree) / f"c{rank}" / f"ec-{number}"
-    return (base / "ts" / "job.inp").is_file() \
-        or (base / "push" / "ts" / "job.inp").is_file()
 
 
-def report_numbers(plan: chain.Plan, candidate: dict,
-                   state: dict | None) -> list:
-    """The starts whose state the table and `--status` report: the chosen
-    ones and any start a search actually entered. A pushed start that was
-    never chosen is neither waiting nor `not searched` (#351)."""
-    numbers = ec_numbers(plan, plan.dock)
-    if not state:
-        # A Candidate with EC folders but no push profile (a refused set, a
-        # step not run) has no chosen order to filter by (#351, #352).
-        return numbers
-    chosen = set(chosen_numbers(state, starts_count(plan.run)))
-    started = {number for number in numbers
-               if start_ts_started(plan.tree, candidate["rank"], number)}
-    return [number for number in numbers if number in chosen or number in started]
 
 
 def _partner_bonds(document: dict) -> list:
@@ -1918,165 +1791,15 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:
     return grouped
 
 
-def same_as_text(tree, ec: str):
-    """The `same as` line a start that relaxed to an earlier Aligned EC
-    recorded, or None. The second start stops there; no replacement runs
-    (#351)."""
-    try:
-        text = (Path(tree) / ec / "same.as").read_text().strip()
-    except OSError:
-        return None
-    return text or None
-
-
-def write_same_as(tree, ec: str, earlier: int) -> str:
-    """Record that this start relaxed to the Aligned EC of `ec-<earlier>`."""
-    path = Path(tree) / ec / "same.as"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = f"ec-{earlier}"
-    path.write_text(text + "\n")
-    return text
-
-
-def _aligned_resolved(plan: chain.Plan, ec: str):
-    """An Aligned EC mapped onto its Candidate's set, with its energy, or None
-    when the geometry, its bonds or the set cannot be read."""
-    document = plan.set_document(ec)
-    if document is None or plan.view is None:
-        return None
-    atoms = (plan.view.reader.json("geom", f"{ec}/aligned", "--json")
-             or {}).get("atoms") or []
-    bonds = plan.view.reader.bonds(f"{ec}/aligned")
-    energy = plan.view.energy(f"{ec}/aligned")
-    if not atoms or bonds is None or energy is None:
-        return None
-    found = pool.resolve(document,
-                         [tuple(atom) for atom in atoms], bonds)
-    return None if found is None else (found, energy)
-
-
-def aligned_same_as(plan: chain.Plan, number: int,
-                    earlier=None) -> int | None:
-    """The earlier start whose Aligned EC this one repeats under the pool's
-    duplicate rule, or None: within 0.4 kJ/mol and 0.15 A of contacts (#351).
-    Only an Aligned EC that is on disk is compared."""
-    if plan.view is None:
-        return None
-    rank = plan.run.get("rank")
-    prefix = f"c{rank}" if rank is not None else ""
-    ec = f"{prefix}/ec-{number}" if prefix else f"ec-{number}"
-    mine = _aligned_resolved(plan, ec)
-    if mine is None:
-        return None
-    numbers = list(plan.numbers if earlier is None else earlier)
-    for other in sorted(n for n in numbers if n != number):
-        other_ec = f"{prefix}/ec-{other}" if prefix else f"ec-{other}"
-        found = _aligned_resolved(plan, other_ec)
-        if found is None:
-            continue
-        if pool.duplicates(mine[0], found[0], mine[1], found[1]):
-            return other
-    return None
 
 
 
-def ts_candidate(arm, tree, env, document: dict, candidate: dict, cores: int,
-                 preexisting: set, progress=None, starts=None,
-                 count=None) -> Report:
-    """One Candidate's TS tier: only the push-chosen starts run, `count` of
-    them (default the document's `starts`), in the push-chosen order. A
-    chosen start whose chain ends `job failed` hands over to the next
-    shortlisted start; another reaction, a gate failure and the like end the
-    Candidate at that start, and a barrierless product is its answer. A start
-    that relaxed to an earlier start's Aligned EC stops as `same as ec-G`,
-    with no replacement (#351). A failed NEB-TS goes to the fallback; any
-    other failed job ends only its own start, as does a refused one, and the
-    notes are returned together (#316, #323). A stop that ends the command is
-    in `stop`, with the notes taken before it."""
-    plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
-    plan.pal = chain.pal_keyword(cores, 1)
-    report = Report()
-    if docking_answer(plan) is not None:
-        # A pool pose already shows this Candidate's product: its answer takes
-        # no TS search (#353).
-        return report
-    all_numbers = list(starts) if starts is not None else ec_numbers(plan, plan.dock)
-    count = max(1, int(count if count is not None else starts_count(document)))
-    queue = all_numbers[:count]
-    rest = [number for number in all_numbers if number not in queue]
-    attempted = []
-    while queue:
-        number = queue.pop(0)
-        ec = f"c{candidate['rank']}/ec-{number}"
-        (Path(tree) / ec).mkdir(parents=True, exist_ok=True)
-        started = [other for other in attempted
-                   if start_ts_started(tree, candidate["rank"], other)]
-        same = aligned_same_as(plan, number, earlier=started or attempted)
-        if same is not None:
-            write_same_as(tree, ec, same)
-            attempted.append(number)
-            continue
-        attempted.append(number)
-        failed_ts, failed_jobs = set(), {}
-        try:
-            chain.clear_finished_failure(plan.view, tree, ec)
-            record = chain.read_failure(tree, ec)
-            if record is not None and chain.gstep_abort(plan.view, record["job"]):
-                # ORCA could not impose the push's constraints; the same
-                # input cannot, so this EC is not retried (#334).
-                break
-            for _attempt in range(200):
-                # A record whose job no longer shows an ORCA error names
-                # nothing: the next failure in this EC is recorded and named
-                # (#323).
-                chain.clear_finished_failure(plan.view, tree, ec)
-                lines = chain._chain(plan, ec, number,
-                                     failed_ts=failed_ts,
-                                     failed_jobs=failed_jobs)
-                if not any(line.startswith(("orcamon ", "mv "))
-                           for line in lines):
-                    break
-                failure = drive(arm, tree, env, plan.view, lines, preexisting,
-                                plan, progress)
-                if failure is None:
-                    continue
-                if failure.kind != "failed":
-                    # A job killed from outside (a reboot, `orcamon stop`) is
-                    # named but not recorded and its fallback is not tried:
-                    # the next call runs it again (#323).
-                    report.failures.append(failure)
-                    break
-                if failure.job == f"{ec}/ts":
-                    # A NEB-TS with an ORCA error goes to the push fallback on
-                    # the next pass. Its failure is recorded as this EC's
-                    # first, so a fallback that never passes the gate still
-                    # names the NEB's reason.
-                    chain.write_neb_failure(tree, ec, failure.job, failure.reason)
-                    chain.write_failure(tree, ec, failure.job, failure.reason)
-                    failed_ts.add(ec)
-                    continue
-                if failure.job:
-                    chain.write_failure(tree, ec, failure.job, failure.reason,
-                                        keep_first=True)
-                report.failures.append(failure)
-                break
-        except Refused as refusal:
-            report.refusals.append(str(refusal))
-            break
-        except Stopped as stop:
-            report.stop = str(stop)
-            break
-        if report.stop:
-            break
-        stage = candidate_stage(plan.view.reader, [ec])
-        if stage == "barrierless, product reached":
-            # The start's own answer: no other start is searched.
-            break
-        if stage == JOB_FAILED and rest:
-            # A crash says nothing about the chemistry: hand over to the next
-            # shortlisted start (#351).
-            queue.append(rest.pop(0))
-    return report
+
+
+
+
+
+
 
 
 # --------------------------------------------------------------------------
@@ -2481,20 +2204,6 @@ def _no_barrier(reader, ec: str, document):
     return "the push profile's highest energy is its last step"
 
 
-def _neb_edge(reader, job: str) -> bool:
-    """The NEB path's highest image is its first or its last: the path
-    reaches the product with no maximum."""
-    if not reader.exists(job):
-        return False
-    document = reader.json("energies", job, "--json")
-    if document is None or document.get("mode") != "neb":
-        return False
-    rows = document.get("rows") or []
-    energies = [row.get("energy_eh") for row in rows]
-    if not rows or any(energy is None for energy in energies):
-        return False
-    top = max(range(len(energies)), key=lambda index: energies[index])
-    return top in (0, len(rows) - 1)
 
 
 def _stable_endpoint(reader, ts_job: str, name: str):
@@ -2559,9 +2268,6 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
             return result(stage, **extra)
         return {"stage": stage, **extra}
 
-    same = same_as_text(reader.tree, ec)
-    if same:
-        return answer(f"same as {same}")
     document = reader.set_document(ec)
     if document is None:
         refusal = reader.set_refusal(ec)
@@ -2619,8 +2325,7 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
                      target=False, reason="the Target complex reverted"))
     # Only a NEB-TS that finished has said its path has no barrier, as the
     # chain reads it: a crashed one's partial path is no result (#316).
-    if target_match is True and (ended is None or f"{ec}/ts" in ended) \
-            and _neb_edge(reader, f"{ec}/ts"):
+    if target_match is True and (ended is None or f"{ec}/ts" in ended):
         return answer("barrierless, product reached", reacting_pair=reacting,
                       target=True)
 
@@ -2629,8 +2334,8 @@ def ec_stage(reader, ec: str, reference=None, reference_product=None,
         # NEB-TS; one back at S, or a NEB-TS path with no barrier to that
         # minimum, sent the chain to the push fallback alone.
         elsewhere = all(reader.moved(source, target) is True for source in sources)
-        named = (f"{ec}/ts", f"{ec}/push/ts") \
-            if elsewhere and not _neb_edge(reader, f"{ec}/ts") else (f"{ec}/push/ts",)
+        named = ((f"{ec}/ts", f"{ec}/push/ts") if elsewhere
+                 else (f"{ec}/push/ts",))
     else:
         named = (f"{ec}/ts",)
     if (Path(reader.tree) / ec / "neb.concluded").is_file() \
@@ -2924,45 +2629,6 @@ def _waiting_stage(document: dict | None, candidate: dict, tree) -> str:
     no search will come, so it is not waiting for one."""
     value = None if document is None else above_ceiling(document, candidate, tree)
     return NOT_SEARCHED if value is None else above_ceiling_text(value)
-
-
-def miss_stage(plan: chain.Plan, candidate: dict, numbers: list,
-               pushed: bool = True, found=None, document: dict | None = None):
-    """The stage a Candidate ended without a TS at, in the scorer's names,
-    or the line for one that has not ended. A Candidate whose furthest answer
-    is a job running or killed reads `not finished: <job> (<status>)`; then
-    a pushed Candidate whose chain has run no TS and has steps to do reads
-    `not searched`, even if another EC crashed, since a later call would
-    still search it; then an EC that crashed reads `job failed: <job>
-    (<reason>)`, before a stage an early EC could name. A Candidate whose
-    chain shows no stage and that has no push peak was never pushed, as
-    after a `--push` cut short: nothing of it failed (#323)."""
-    ecs = [f"c{candidate['rank']}/ec-{number}" for number in numbers]
-    for ec in ecs:
-        same = same_as_text(plan.view.tree, ec)
-        if same:
-            return f"same as {same}"
-    answered = docking_answer(plan)
-    if answered is not None:
-        return "barrierless, product reached"
-    if found is None:
-        found = _candidate_found(plan.view.reader, ecs)
-    if found is not None and found["stage"] == NOT_FINISHED:
-        return f"{NOT_FINISHED}: {found['job']} ({found['status']})"
-    if pushed and waits_for_a_search(plan, plan.view.tree, candidate, numbers):
-        return _waiting_stage(document, candidate, plan.view.tree)
-    if found is not None and found["stage"] == JOB_FAILED:
-        reason = " ".join(str(found.get("reason") or "failed").split())
-        return f"{JOB_FAILED}: {found.get('job', '')} ({reason})"
-    if found is not None:
-        return found["stage"]
-    if not pushed:
-        return NOT_PUSHED
-    # No stage and nothing crashed: only a chain with nothing left to do, and
-    # a TS job that ran, has failed to build.
-    return ("built failed" if _ts_ran(plan.view, ecs)
-            and not _steps_left(plan, candidate, numbers)
-            else _waiting_stage(document, candidate, plan.view.tree))
 
 
 def changes_text(changes: dict) -> str:
@@ -3882,23 +3548,13 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict) -> dict:
 
 def read_status(tree, document: dict, arm=None, cores: int = 1,
                 records: list | None = None, reader=None) -> dict:
-    """The totals and each Candidate's state `--status` prints.
-
-    A count is a result, not an attempt: `reached` counts the Candidates whose
-    Target complex holds the product, by the same check `--push` prints.
-    `searched`, `ts` and `reactions` are `result_counts`'s, the same three
-    `--ts` prints and `explore.md`'s header carries (#316). Each Candidate's
-    row names its rank, stage, reached flag, push peak per EC and its TS job;
-    a tree read without an arm cannot give the job-derived fields (#313)."""
+    """The totals and each Candidate's state `--status` prints, from the
+    route's plan, scans and saddles. A folder with no plan has only the
+    screen's counts; its rows carry the route's keys with nothing run."""
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
-    rows = {candidate["rank"]: {
-        "rank": candidate["rank"], "stage": "not pushed", "reached": False,
-        "push_peaks": {}, "ts": None, "ec_stages": []}
-        for candidate in document["candidates"]}
     counts = {
-        "candidates": rows,
         "candidate_count": len(document["candidates"]),
         "stable": sum(1 for result in results if result["stable"]),
         "unstable": sum(1 for result in results if not result["stable"]),
@@ -3912,108 +3568,15 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         counts["kept"] = len(chosen(
             document, ceiling, bool(document["open_shell"]),
             read_reference(tree)))
-    pushed = []
-    neb = 0
-    for candidate in document["candidates"]:
-        folder = tree / f"c{candidate['rank']}"
-        ecs = sorted(folder.glob("ec-*")) if folder.is_dir() else []
-        if not any((ec / "push" / "s1").is_dir() for ec in ecs):
-            continue
-        pushed.append(candidate)
-        if any((ec / "ts" / "job.inp").is_file() for ec in ecs):
-            neb += 1
-    counts["pushed"] = len(pushed)
-    counts["neb"] = neb
-    _route_counts(tree, document, counts)
-    if arm is None:
-        counts["candidates"] = [rows[candidate["rank"]]
-                                for candidate in document["candidates"]]
-        counts.update(result_counts(tree, document["candidates"], []))
+    plan = read_plan(tree)
+    if plan is None:
+        counts["candidates"] = [
+            {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
+             "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
+            for candidate in document["candidates"]]
         return counts
-    if reader is None:
-        reader = chain.Reader(arm, tree)
-    try:
-        states = push_states(arm, tree, document, pushed, cores)
-    except Exception:  # noqa: BLE001 -- a tree that cannot answer counts none
-        states = {}
-    counts["reached"] = sum(1 for state in states.values() if state["reached"])
-    if states:
-        # A pushed Candidate has a push peak, as `--push` and `--ts` count it,
-        # not only a first push folder (#316).
-        counts["pushed"] = sum(1 for state in states.values()
-                               if state.get("peak") is not None)
-    route_plan = read_plan(tree)
-    for candidate in document["candidates"]:
-        rank = candidate["rank"]
-        if route_plan is not None:
-            rows[rank] = route_status_row(tree, document, route_plan, candidate)
-            continue
-        row = rows[rank]
-        row["reached"] = bool(states.get(rank, {}).get("reached"))
-        row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
-        folder = tree / f"c{rank}"
-        if not any(folder.glob("ec-*")):
-            # No encounter complex of this Candidate is on disk, so there is
-            # no chain to plan and no job to read: a screen's render costs the
-            # same per candidate with jobs, not per Candidate (#343). A
-            # reacted pool pose may still be its answer (#353), read only when
-            # a docking job exists.
-            answered = None
-            if any((tree / "dock").glob("job.*")):
-                try:
-                    bare = plan_for(arm, tree, document, candidate, cores,
-                                    stage="ts")
-                    answered = docking_answer(bare)
-                except Exception:  # noqa: BLE001 -- the same tree cannot be read
-                    answered = None
-            row["stage"] = ("barrierless, product reached"
-                            if answered is not None else "not pushed")
-            continue
-        pushed_here = (states[rank].get("peak") is not None if rank in states
-                       else any((ec / "push" / "s1").is_dir()
-                                for ec in sorted(folder.glob("ec-*"))))
-        try:
-            # The TS tier's plan, so `waits_for_a_search` reads the step
-            # after the Target complex (#322); a status line's stage does not
-            # depend on the plan's stage otherwise.
-            plan = plan_for(arm, tree, document, candidate, cores, stage="ts")
-        except Exception:  # noqa: BLE001 -- the same tree cannot be read
-            row["stage"] = NOT_SEARCHED if pushed_here else "not pushed"
-            continue
-        numbers = report_numbers(plan, candidate, states.get(rank))
-        ecs = [f"c{rank}/ec-{number}" for number in numbers]
-        found = _candidate_found(reader, ecs)
-        # Every EC that ended without a passing TS, with its stage and its
-        # reason: one EC's TS no longer hides another's failure (#337). The
-        # table's section and this row read the same list.
-        row["ec_stages"] = _ec_stages(reader, ecs)
-        if found is not None:
-            row["ts"] = found.get("ts")
-        if not row["ts"]:
-            # "any TS job that ran", whatever stage the EC ended at: a
-            # barrierless NEB-TS ran too (#322).
-            row["ts"] = ran_ts(reader, ecs)
-        if row["ts"]:
-            # Every imaginary mode the TS job holds, beside the reaction
-            # mode the duplicate rule compares (#336).
-            row["imaginary_modes"] = [mode["cm1"] for mode
-                                      in reader.imaginary(row["ts"]) or []]
-        # The same function as the table's miss lines, so a status row and the
-        # table never disagree (#321, #323).
-        stage = miss_stage(plan, candidate, numbers, pushed=pushed_here,
-                           found=found, document=document)
-        row["stage"] = "not pushed" if stage == NOT_PUSHED else stage
-    if records is None:
-        if route_plan is not None:
-            records = []
-        else:
-            try:
-                records = ts_records(arm, tree, document, pushed, cores)
-            except Exception:  # noqa: BLE001 -- the same tree cannot be read
-                records = []
-    counts.update(result_counts(tree, document["candidates"], records))
     _route_counts(tree, document, counts)
-    counts["candidates"] = [rows[candidate["rank"]]
+    counts["candidates"] = [route_status_row(tree, document, plan, candidate)
                             for candidate in document["candidates"]]
     return counts
 

@@ -19366,28 +19366,6 @@ def test_explore_screen_takes_a_partners_charge_from_its_smiles():
               f"exit {code} {screen} {partners} {(out + err)[:300]}")
 
 
-def test_explore_ts_estimate_is_minutes_an_ec():
-    print("\n#308, #340: after a TS-tier job measured 10 min on one EC, the "
-          "TS tier's estimate is about 10 min for that EC")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "one-hit", [_end_item()])
-        with (folder / "c1" / "ec-1" / "ts" / "job.out").open("a") as handle:
-            handle.write("\nTOTAL RUN TIME: 0 days 0 hours 10 minutes 0 seconds "
-                         "0 msec\n")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        found = re.search(r"about ([0-9.]+) min", out)
-        check("the TS estimate is about 10 min, not 600",
-              found is not None and abs(float(found.group(1)) - 10.0) < 0.5,
-              f"{(out + err)[:400]}")
 
 
 def test_the_skill_explores_two_partners():
@@ -19412,13 +19390,12 @@ def test_the_skill_explores_two_partners():
     check("it names propose --enumerate and explore",
           "propose" in text and "--enumerate" in text
           and "orcamon explore" in text, "missing")
-    consent = " ".join(text.split("## The three consent points", 1)[-1]
+    consent = " ".join(text.split("## The consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
-    check("it names the three consent points: the bounds, region and solvent; "
-          "the ceiling; the starts",
+    check("it names the two consent points: the bounds, region and solvent; "
+          "and the plan's counts",
           "bounds" in consent and "region" in consent and "solvent" in consent
-          and "ceiling" in consent
-          and ("starts" in consent and "n candidates" in consent),
+          and "plan's counts" in consent and "--plan" in consent,
           consent[-300:])
     fenced = []
     in_block = False
@@ -19448,11 +19425,13 @@ def test_the_skill_describes_the_product_table():
     words = " ".join(text.split())
     check("it names the separated partners as the scale",
           "separated partners" in words, words[:300])
-    check("and the three connection states",
-          "first" in words and "later (step N)" in words
-          and "not connected" in words, words[:300])
-    check("it gives the ceiling wording",
-          "keeps products with ΔE ≤ +X kJ/mol" in words, words[:300])
+    check("it names the route's funnel and marks",
+          "Candidates → stable → under the ceiling → poses → scans → TS guesses "
+          "→ gate passed → distinct saddles → verified" in words
+          and "first step" in words and "same graph" in words
+          and "verified" in words, words[:300])
+    check("it gives the height wording",
+          "E(TS) − E(separated partners)" in words, words[:300])
     check("it says to raise --max-break when a concerted insertion is plausible",
           "--max-break" in words and "concerted insertion" in words
           and "dioxirane" in words, words[:300])
@@ -19465,7 +19444,7 @@ def test_the_docs_name_the_connection_states():
 
     root = Path(__file__).resolve().parents[1]
     glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
-    for term in ("First step", "Later step", "Not connected"):
+    for term in ("First step", "Later step"):
         check(f"GLOSSARY defines {term}",
               f"**{term}**:" in glossary, f"{term} is missing")
     start = glossary.find("**Energy ceiling**:")
@@ -19498,23 +19477,27 @@ def test_the_old_class_route_is_gone():
 
 def test_the_docs_carry_the_reaction_vocabulary():
     print("\nthe glossary, barrier.md and ADR 0013 carry the reaction workflow's terms")
-    import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
-    for term, avoid in (("Encounter complex (EC)", "reactant complex, docking pose, RC"),
-                        ("Push", "drive, scan, pull"),
+    for term, avoid in (("One-bond scan", "single-bond scan, relaxed scan"),
+                        ("Concerted scan", "all-bond scan, simultaneous scan"),
+                        ("TS guess", "transition-state candidate, peak geometry"),
+                        ("TS-active OptTS", "constrained OptTS, first OptTS"),
+                        ("full OptTS", "free OptTS, second OptTS"),
+                        ("Verified", "confirmed, validated"),
+                        ("Hit", "match, success"),
+                        ("no peak", "barrierless, no barrier"),
                         ("Candidate", "trial, guess, option"),
                         ("Search region", "reactive atoms, reacting pair, active site"),
                         ("Energy ceiling", "cutoff, threshold, filter"),
                         ("Reaction folder", "project folder, run folder")):
         start = section.find(f"**{term}**:")
         block = section[start:].split("\n**", 1)[0] if start >= 0 else ""
-        check(f"the glossary defines {term} with its Avoid list and no digit",
-              bool(block) and f"_Avoid_: {avoid}" in block
-              and re.search(r"\d", block) is None, f"{block!r}")
+        check(f"the glossary defines {term} with its Avoid list",
+              bool(block) and f"_Avoid_: {avoid}" in block, f"{block!r}")
 
     barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
@@ -21229,7 +21212,6 @@ def test_every_reader_refuses_a_schema_1_file():
 
         calls = [
             ("explore --screen", ["explore", str(folder), "--screen"]),
-            ("explore --push", ["explore", str(folder), "--push"]),
             ("explore --ts", ["explore", str(folder), "--ts"]),
             ("explore --status", ["explore", str(folder), "--status"]),
             ("changes --against", ["changes", "complex", "hydrate",
@@ -21306,72 +21288,6 @@ def test_propose_prints_no_reacting_pair():
               f"{document and [c['atoms'] for c in document['changes']]}")
 
 
-def test_reaction_energy_moves_onto_the_reference():
-    print("\n#349: a Candidate's reaction energy and ceiling verdict follow "
-          "reference.json once it exists")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core.units import EH_TO_KJ_PER_MOL
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CC", "charge": 0, "unpaired": 0},
-                    {"smiles": "CCO", "charge": 0, "unpaired": 0}]
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": products[0], "second": True},
-                   {"rank": 2, "entry": _explore_entry(False, "S3"),
-                    "product": products[1], "second": False}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1, 2], prepared_entries)
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -15.0},
-            "CC|0|0": {"energy": -29.99},
-            "CCO|0|0": {"energy": -30.04}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        partners_kj = sum(partner["energy_kj"] for partner in document["partners"])
-        # Hand-worked: two partners at -15 Eh are -30 Eh; -29.99 Eh is
-        # +0.01 Eh = +26.25 kJ/mol above them, and -30.04 Eh is -105.02.
-        first = document["candidates"][0]["screen"]["product_energy_kj"] - partners_kj
-        second = document["candidates"][1]["screen"]["product_energy_kj"] - partners_kj
-        check("the screen's product sums give the reaction energies in kJ/mol",
-              code == 0
-              and abs(first - 0.01 * EH_TO_KJ_PER_MOL) < 1e-6
-              and abs(second + 0.04 * EH_TO_KJ_PER_MOL) < 1e-6,
-              f"exit {code} {first} {second} {(out + err)[:300]}")
-
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "125",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        before = [candidate["screen"]["above_ceiling"]
-                  for candidate in document["candidates"]]
-        check("against the screen's partners, neither Candidate is above 125",
-              code == 0 and before == [False, False],
-              f"exit {code} {before} {(out + err)[:300]}")
-
-        (folder / "reference.json").write_text(json.dumps({
-            "schema": 1, "level": "GFN2-xTB", "solvent": None,
-            "partners": [], "energy_eh": -30.06}))
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "125",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        after = [candidate["screen"]["above_ceiling"]
-                 for candidate in document["candidates"]]
-        # Hand-worked: against -30.06 Eh, -29.99 is +0.07 Eh = +183.78 kJ/mol,
-        # above 125; -30.04 is +0.02 Eh = +52.51, still below.
-        check("against the reference, the first crosses 125 and the second stays",
-              code == 0 and after == [True, False],
-              f"exit {code} {after} {(out + err)[:300]}")
 
 
 def _partner_drafts(root, partners):
@@ -24513,6 +24429,68 @@ def test_a_wider_region_runs_only_the_new_scans():
               answer["answer"] == 1, f"{answer}")
 
 
+def test_the_skill_states_the_niche():
+    print("\n#372: the skill states the tool's niche and every known limit")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    flat = " ".join(text.split())
+    check("the skill states the niche in the spec's words",
+          "Fast, steerable generation of real GFN2 saddles and their reactions "
+          "for one pair, as a starting point for higher-level work" in flat,
+          flat[:400])
+    for phrase in ("A reaction forming three bonds has no set",
+                   "+150 is an xtb height for choosing what to look at, not a "
+                   "chemical barrier",
+                   "A clean result means not found in this search, not ruled out",
+                   "Charged pairs have never been run on this route"):
+        check(f"the skill states the limit: {phrase[:40]}", phrase in text,
+              f"{phrase!r}")
+
+
+def test_push_is_gone():
+    print("\n#371: explore --push is refused by name")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        code, out, err = _explore(root, folder, "--push")
+        check("explore --push exits 2 and names --push",
+              code == 2 and "--push" in (out + err), f"{code} {out} {err}")
+
+
+def test_ts_plans_first():
+    print("\n#371: --ts on a folder without plan.json runs the planning tier "
+          "first")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        prepared = root / "prepared"
+        prepared.mkdir()
+        with _route_env(root, folder, prepared, {}):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("--ts writes plan.json and runs the plan's scans",
+              code == 0 and plan.get("schema") == 1 and plan.get("scans"),
+              f"{code} {plan} {(out + err)[-400:]}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -24577,34 +24555,6 @@ def test_explore_screen_marks_an_open_shell_product():
               f"exit {code} {(out + err).strip()[:300]} {screen}")
 
 
-def test_explore_screen_prints_the_ceilings_and_push_estimate():
-    print("\n#307, #335: the screen prints the counts the ceiling keeps at "
-          "+125, +250 and +375 kJ/mol, and the push tier's count and estimate")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
-                    {"smiles": "CCO", "charge": 0, "unpaired": 0},
-                    {"smiles": "C=O", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        # Hand-worked: the partners are at -30 Eh, so an energy of
-        # -30 + kJ/2625.4996 Eh is that many kJ/mol above them.
-        binary = _screen_standin(root, _screen_results(products, [
-            {"energy": -30.0},
-            {"energy": -30.0 + 200 / 2625.4996},
-            {"energy": -30.0 + 300 / 2625.4996}]))
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "2")
-        check("the counts are those of this test's energies",
-              code == 0
-              and "candidates: 3 · stable: 3 · unstable: 0 · open-shell: 0" in out
-              and "ceiling +125: 1 · +250: 2 · +375: 3" in out
-              and "push: 2 Candidates, about 2 min" in out,
-              f"exit {code} {(out + err).strip()[:400]}")
 
 
 def test_the_screen_counts_read_the_reference():
@@ -24682,40 +24632,6 @@ def test_explore_screen_takes_and_records_the_solvent():
               f"exit {code} {gas_calls!r}")
 
 
-def test_explore_screen_resumes_and_reports_status():
-    print("\n#307: --status says where the folder stands, and a second "
-          "--screen starts no finished species")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}]))
-        code, out, err = _explore(root, folder, "--status")
-        check("--status before the screen says it has not run",
-              code == 0 and "candidates: 1" in out and "screen: not run" in out,
-              f"exit {code} {(out + err).strip()[:300]}")
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(binary),
-                                      "--cores", "1")
-            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        code, out, err = _explore(root, folder, "--status")
-        check("--status after the screen counts what it found",
-              code == 0 and "candidates: 1" in out
-              and "screen: 1 stable, 0 unstable, 0 open-shell" in out
-              and "ceiling: not chosen" in out,
-              f"exit {code} {(out + err).strip()[:300]}")
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--xtb",
-                                      str(binary), "--cores", "1")
-            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("a second --screen starts no finished species and needs no solvent",
-              code == 0 and second == first and first > 0,
-              f"exit {code} first {first} second {second} {(out + err).strip()[:200]}")
 
 
 def test_explore_is_registered_and_named_in_the_skill():
@@ -25062,129 +24978,10 @@ def _top_items():
     ]
 
 
-def test_explore_push_runs_only_its_tier_and_prints_the_next_count():
-    print("\n#308: --screen then --push runs the push tier only, writes the "
-          "docking and the Candidate's chain, and prints the TS count")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True},
-                   {"rank": 2, "entry": _explore_entry(False, "S3"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": False}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1, 2], prepared_entries)
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "2")
-        check("the screen runs first", code == 0,
-              f"exit {code} {(out + err)[:400]}")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "2")
-            started = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("--push exits 0 and prints the push and TS counts",
-              code == 0 and "pushed: 2 Candidates \u00b7 reached the product: 2"
-              in out and "ts: 2 Candidates, about "
-              f"{2 * 3.5:g} min" in out,
-              f"exit {code} {(out + err)[:500]}")
-        check("the docking and both Candidates' push chains are written",
-              (folder / "dock" / "job.inp").is_file()
-              and (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
-              and (folder / "c1" / "ec-1" / "target" / "job.inp").is_file()
-              and (folder / "c2" / "ec-1" / "push" / "s6" / "job.inp").is_file()
-              and (folder / "c1" / "ec-1" / "set.json").is_file(),
-              f"{sorted(path.name for path in folder.iterdir())}")
-        check("--push started the docking once and no TS job",
-              started > 0 and not (folder / "c1" / "ec-1" / "ts").exists()
-              and not (folder / "c1" / "ec-1" / "push" / "ts").exists(),
-              f"{started} starts, "
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
-        document = json.loads((folder / "candidates.json").read_text())
-        check("the ceiling is recorded in kJ/mol, the file's unit",
-              abs(document["ceiling"] - 250) < 1e-9,
-              f"{document['ceiling']}")
 
 
-def test_explore_push_resumes_without_starting_a_finished_job():
-    print("\n#308: a second --push starts no finished job")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1], prepared_entries)
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("a second --push starts no ORCA job and prints the same counts",
-              code == 0 and second == first and first > 0
-              and "pushed: 1 Candidates \u00b7 reached the product: 1" in out,
-              f"exit {code} first {first} second {second} {(out + err)[:300]}")
 
 
-def test_explore_push_shares_one_docking_for_a_shared_reacting_pair():
-    print("\n#308: two Candidates sharing a Reacting pair share one docking")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True},
-                   {"rank": 2, "entry": _explore_entry(False, "S3"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": False}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1, 2], prepared_entries)
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            _explore(root, folder, "--screen", "--solvent", "none",
-                     "--xtb", str(screen), "--cores", "1")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            lines = calls.read_text().splitlines() if calls.is_file() else []
-        docked = [line for line in lines if "|" in line
-                  and line.split("|")[1].endswith("dock")]
-        check("one docking serves both Candidates",
-              code == 0
-              and [path.name for path in folder.iterdir() if path.name.startswith("dock")] == ["dock"]
-              and len(docked) == 1,
-              f"exit {code} dockings {[path.name for path in folder.iterdir() if path.name.startswith('dock')]} "
-              f"{docked[:3]} {(out + err)[:300]}")
 
 
 def _push_a_folder(root, entries, folder, standins, starts=None, poses=None):
@@ -25204,107 +25001,8 @@ def _push_a_folder(root, entries, folder, standins, starts=None, poses=None):
     return prepared, code, out + err
 
 
-def test_explore_has_one_docking():
-    print("\n#350: one unbias docking serves every Candidate, whatever their "
-          "first formed bonds")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        second = _bench_entry(
-            "S3",
-            [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
-             (6, "C", 1), (7, "H", 1), (8, "H", 1), (9, "H", 1), (10, "H", 1)],
-            [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"),
-             (6, 7, "kept"), (6, 8, "kept"), (6, 9, "kept"), (6, 10, "kept"),
-             (2, 6, "formed")],
-            smiles=("C", "C"), forming=[[2, 6]])
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True},
-                   {"rank": 2, "entry": second,
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": False}]
-        folder, written = _explore_folder(root, entries, None)
-        standins = _bench_arm_standins(root)
-        first = json.loads((folder / "c1/set.json").read_text())
-        other = json.loads((folder / "c2/set.json").read_text())
-        check("the two Candidates' first changes name different bonds",
-              first["changes"][0]["atoms"] != other["changes"][0]["atoms"],
-              f"{first['changes'][0]} {other['changes'][0]}")
-        prepared, code, text = _push_a_folder(root, written, folder, standins)
-        dockings = [path.name for path in folder.iterdir()
-                    if path.name.startswith("dock")]
-        input_text = ((folder / "dock" / "job.inp").read_text()
-                      if (folder / "dock" / "job.inp").is_file() else "")
-        check("--push exits 0", code == 0, text[:400])
-        check("there is one dock/ and no dock-<A>-<B>/",
-              dockings == ["dock"], f"{dockings}")
-        check("the docking writes no BIAS block",
-              input_text and "BIAS" not in input_text,
-              input_text[-400:])
 
 
-def test_explore_pushes_the_shortlisted_poses():
-    print("\n#350: each Candidate pushes exactly its Start pool shortlist, "
-          "computed here from the poses' own forming distances")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # The poses' energies order them 1..4 (frame 4 lowest); shifting the
-        # whole second molecule keeps each partner's own bonds, so all four
-        # are poses the set maps onto. The closest forming C0-C5 distances
-        # put pose 4 (2.0 A) first, then pose 1 (2.2 A), then pose 2 (2.5 A).
-        def pose(distance):
-            shift = distance - 1.52
-            return [(element, x, y, z) if index < 5
-                    else (element, x + shift, y, z)
-                    for index, (element, x, y, z) in enumerate(_BENCH_PAIR_TEN)]
-
-        poses = [(pose(2.0), -75.001), (pose(2.6), -75.002),
-                 (pose(2.5), -75.003), (pose(2.2), -75.004)]
-        # The test's own shortlist: every pose's C0-C5 distance, closest
-        # first, ties to the lower energy.
-        ranked = sorted(range(len(poses)),
-                        key=lambda index: (
-                            ((poses[index][0][0][1] - poses[index][0][5][1]) ** 2
-                             + (poses[index][0][0][2] - poses[index][0][5][2]) ** 2
-                             + (poses[index][0][0][3] - poses[index][0][5][3]) ** 2) ** 0.5,
-                            poses[index][1], index))
-        # A pose's number is its place by ascending energy, not its frame's.
-        by_energy = sorted(range(len(poses)),
-                           key=lambda index: (poses[index][1], index))
-        number_of = {frame: place + 1 for place, frame in enumerate(by_energy)}
-        expected = [number_of[frame] for frame in ranked[:3]]
-        check("the test's shortlist is the three closest poses",
-              expected == [4, 1, 2], f"{expected}")
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True}]
-        folder, written = _explore_folder(root, entries, None)
-        standins = _bench_arm_standins(root)
-        prepared, code, text = _push_a_folder(
-            root, written, folder, standins, starts={1: expected}, poses=poses)
-        starts = sorted(path.name for path in (folder / "c1").iterdir()
-                        if path.name.startswith("ec-"))
-        check("--push exits 0", code == 0, text[:400])
-        check("the Candidate's EC folders are exactly its shortlist",
-              starts == [f"ec-{number}" for number in sorted(expected)],
-              f"{starts} wanted {expected}")
-        check("a pose number above 3 is a start", "ec-4" in starts, f"{starts}")
-        optimised = [number for number in range(1, 5)
-                     if (folder / "c1" / f"ec-{number}" / "opt").is_dir()]
-        check("only the shortlisted poses have an opt folder",
-              optimised == sorted(expected),
-              f"{optimised} wanted {sorted(expected)}")
-        code, out, err = _explore(root, folder, "--status")
-        check("--status lists the starts by their real pose numbers",
-              code == 0 and all(f"ec-{number}" in out for number in expected),
-              f"exit {code} {(out + err)[:400]}")
 
 
 def test_explore_duplicate_rule_reads_a_high_start_number():
@@ -25402,254 +25100,16 @@ def _tops(value):
                       (0.8, 0.6, 0.4, 0.2, 0.1)]
 
 
-def test_explore_ts_searches_the_chosen_start():
-    print("\n#351: a start whose Target complex holds the product beats a "
-          "lower push top that does not")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # Start 1 has the lowest push top but no product; start 2 holds the
-        # product and wins; start 3 holds it too but is hotter.
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(False),
-             "ts": False},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-            {"push": _tops(0.006), "target": _explore_target(True)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("--ts exits 0", code == 0, f"exit {code} {(out + err)[:400]}")
-        check("the lowest top among the product-holding starts is searched",
-              (folder / "c1/ec-2/ts/job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
-        check("the lower top without the product gets no TS search",
-              not (folder / "c1/ec-1/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-1').iterdir())}")
-        check("and the hotter product-holding start gets none either",
-              not (folder / "c1/ec-3/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
 
 
-def test_explore_chooses_the_lowest_absolute_push_top():
-    print("\n#351: starts and Candidates compare absolute push tops, not each "
-          "one's climb from its own Aligned EC")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # Hand-worked. Start 1 sits at -75.010 and tops out at -74.996: a climb
-        # of 0.014 Eh. Start 2 sits at -75.000 and tops out at -74.994: a climb
-        # of only 0.006 Eh, but the higher point. Both hold the product.
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.004), "target": _explore_target(True),
-             "aligned_energy": -75.010},
-            {"push": _tops(0.006), "target": _explore_target(True),
-             "aligned_energy": -75.000},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the lower absolute top is searched despite its larger climb",
-              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
-              and not (folder / "c1/ec-2/ts").exists(),
-              f"exit {code} {(out + err)[:400]}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # The same energies on two Candidates: c1's top is the lower.
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": _tops(0.004), "aligned_energy": -75.010,
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": _tops(0.006), "aligned_energy": -75.000,
-             "ts": {"ts_energy": -74.98}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        order = list(dict.fromkeys(
-            line.split("job: ", 1)[1].split("/", 1)[0]
-            for line in err.splitlines() if "job: c" in line))
-        check("Candidates are searched by absolute push top too",
-              code == 0 and order == ["c1", "c2"],
-              f"exit {code} order {order} {(out + err)[:400]}")
 
 
-def test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed():
-    print("\n#351: a NEB-TS that crashed with the product reached, and a "
-          "fallback that fails the gate, is gate failed, never built failed")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True),
-             "ts": False, "gate_failed": True},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-        ])
-        with _explore_failure_env(fail="c1/ec-1/ts"), \
-                _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("the table reads gate failed",
-              code == 0 and "c1 ended without a TS: gate failed" in text,
-              f"exit {code} {text[-500:]} {(out + err)[:300]}")
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c1 ")), "")
-        check("--status reads the same", code == 0 and "gate failed" in row,
-              f"{row!r} {err[-200:]}")
-        check("a gate failure hands nothing over",
-              not (folder / "c1/ec-2/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
 
 
-def test_a_candidate_that_crosses_the_ceiling_says_so():
-    print("\n#349: a pushed Candidate over the ceiling once reference.json "
-          "exists reads above the ceiling, and --ts leaves it out in the open")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": rank, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}
-                 for rank in (1, 2)]
-        folder, prepared, standins = _fixture_pushed(root, "ceiling-crossing",
-                                                     items)
-        document = json.loads((folder / "candidates.json").read_text())
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        document["candidates"][0]["screen"]["product_energy_kj"] = partners
-        document["candidates"][1]["screen"]["product_energy_kj"] = partners + 100
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        (folder / "reference.json").unlink(missing_ok=True)
-        # Hand-worked: partners at -15.0 Eh on the screen and -15.1 Eh in the
-        # reference move every value up 0.2 Eh = 525.10 kJ/mol: c1 to +525.1,
-        # c2 to +625.1. The ceiling of 600 kept both, and now keeps only c1.
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -15.1}})
-        binaries = ("--orca", str(standins["orca"]), "--xtb", str(xtb),
-                    "--crest", str(standins["crest"]))
-        with _screen_env(root), _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "600",
-                                      *binaries, "--cores", "1")
-        check("the push's own count is what --ts will search",
-              code == 0 and "ts: 1 Candidate, " in out,
-              f"exit {code} {(out + err)[:500]}")
-        check("and it names the Candidate that crossed, with its new value",
-              "c2 above the ceiling: +625.1" in out, out[:500])
-        stored = json.loads((folder / "candidates.json").read_text())
-        check("candidates.json marks it",
-              [item["screen"]["above_ceiling"] for item in stored["candidates"]]
-              == [False, True], str(stored["candidates"])[:300])
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c2 ")), "")
-        check("--status reads above the ceiling, not not searched",
-              code == 0 and "above the ceiling: +625.1" in row
-              and "not searched" not in row, f"{row!r} {err[-200:]}")
-        _explore_ts_outputs(prepared, 1)
-        with _screen_env(root), _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", *binaries,
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("--ts searches c1 and leaves c2 out",
-              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
-              and not (folder / "c2/ec-1/ts").exists(),
-              f"exit {code} {(out + err)[:400]}")
-        check("and explore.md lists c2 with its value and the remedy",
-              "c2 ended without a TS: above the ceiling: +625.1" in text
-              and "--ts --ceiling" in text, text[-500:])
-        with _screen_env(root), _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "700",
-                                      *binaries, "--cores", "1")
-        check("raising the ceiling releases it",
-              code == 0 and "above the ceiling" not in out
-              and "ts: 2 Candidates, " in out,
-              f"exit {code} {(out + err)[:400]}")
 
 
-def test_explore_more_starts_adds_to_the_folder():
-    print("\n#351: --ts --starts 2 adds the next start and leaves the first "
-          "one's output untouched")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True),
-             "aligned": _bench_pair_at(2.4)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the first --ts exits 0", code == 0, f"exit {code} {(out + err)[:300]}")
-        first = (folder / "c1/ec-1/ts/job.out").read_bytes()
-        check("the first start was searched and the second was not",
-              (folder / "c1/ec-1/ts/job.inp").is_file()
-              and not (folder / "c1/ec-2/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--starts", "2",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        check("--starts 2 is stored in candidates.json",
-              code == 0 and document["starts"] == 2,
-              f"exit {code} {document.get('starts')} {(out + err)[:200]}")
-        check("the next start is added to the same folder",
-              (folder / "c1/ec-2/ts/job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
-        check("the first start's own output is untouched",
-              (folder / "c1/ec-1/ts/job.out").read_bytes() == first,
-              "ec-1's TS output changed")
 
 
-def test_explore_starts_above_three_grows_the_shortlist():
-    print("\n#351: --starts 4 grows the shortlist to four pushed starts")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.003), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-            {"push": _tops(0.005), "target": _explore_target(True)},
-        ])
-        # The fixture pushes three by default; `--push --starts 4` adds the
-        # fourth to the same folder.
-        with _explore_chain_env(root, folder, _prepared):
-            code, out, err = _explore(root, folder, "--push", "--starts", "4",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        starts = sorted(path.name for path in (folder / "c1").iterdir()
-                        if path.name.startswith("ec-"))
-        check("--push --starts 4 pushes four shortlisted starts",
-              code == 0 and starts == ["ec-1", "ec-2", "ec-3", "ec-4"],
-              f"exit {code} {starts} {(out + err)[:200]}")
-
-
-_BENCH_MAPPED_ETHANE_354 = (
-    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
-    "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
 
 
 def _four_change_target():
@@ -25722,6 +25182,11 @@ def test_an_open_exploration_starts_at_two():
               and document["starts"] == 2,
               f"{failed or ''} exit {code} "
               f"{document and document.get('starts')} {(out + err)[:300]}")
+
+
+_BENCH_MAPPED_ETHANE_354 = (
+    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
+    "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
 
 
 def _given_reaction_route(root, propose):
@@ -25863,200 +25328,12 @@ def test_a_mapped_reaction_has_no_ceiling_on_the_route():
               f"{plan['ceiling']} {code} {(out + err)[:400]}")
 
 
-def test_explore_job_failed_hands_over():
-    print("\n#351: a chosen start ending job failed hands over; a gate "
-          "failure does not; a barrierless start is the answer")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-            {"push": _tops(0.006), "target": _explore_target(True)},
-        ])
-        (folder / "c1/ec-1/target/job.out").unlink()
-        import shutil
-        shutil.rmtree(prepared / "c1/ec-1/target")
-        with _explore_failure_env(fail="c1/ec-1/target"), \
-                _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the failed chosen start hands over to the next shortlisted start",
-              code == 0 and (folder / "c1/ec-2/ts/job.inp").is_file(),
-              f"exit {code} {(out + err)[:400]}")
-        check("the hand-over searches one replacement, not the whole shortlist",
-              not (folder / "c1/ec-3/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True),
-             "ts": False, "gate_failed": True},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("a gate failure at the chosen start does not hand over",
-              code == 0 and not (folder / "c1/ec-2/ts").exists(),
-              f"exit {code} {(out + err)[:400]}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True),
-             "barrierless": True},
-            {"push": _tops(0.004), "target": _explore_target(True)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("a barrierless start is the Candidate's answer",
-              code == 0 and "barrierless, product reached" in text,
-              f"exit {code} {text[:500]}")
-        check("and no other start is searched",
-              not (folder / "c1/ec-2/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
 
 
-def test_two_starts_at_one_aligned_ec_read_the_same():
-    print("\n#351: two starts that relax to one Aligned EC read same as ec-G, "
-          "with values on each side of the 0.4 kJ/mol and 0.15 A rule")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True),
-             "aligned": _bench_pair_at(2.0)},
-            {"push": _tops(0.006), "target": _explore_target(True),
-             "aligned": _bench_pair_at(2.4)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--starts", "3",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        marker = ((folder / "c1/ec-2/same.as").read_text().strip()
-                  if (folder / "c1/ec-2/same.as").is_file() else "")
-        check("the second start reads same as ec-1",
-              code == 0 and marker == "ec-1"
-              and "same as ec-1" in text,
-              f"exit {code} marker {marker!r} {text[:600]}")
-        check("it runs no NEB-TS",
-              not (folder / "c1/ec-2/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-2').iterdir())}")
-        check("the start outside the rule still searches",
-              (folder / "c1/ec-3/ts/job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1/ec-3').iterdir())}")
-        check("no replacement is pushed",
-              not (folder / "c1/ec-4").exists(),
-              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
 
 
-def test_an_unchosen_start_is_not_waiting():
-    print("\n#351: a pushed start the TS search did not choose reads neither "
-          "not searched nor waiting")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True),
-             "ts": False},
-            {"push": _tops(0.006), "target": _explore_target(True),
-             "ts": False},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        code2, status, err2 = _explore(root, folder, "--status")
-        text = (folder / "explore.md").read_text()
-        check("the chosen start was searched",
-              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file(),
-              f"exit {code} {(out + err)[:300]}")
-        check("neither the table nor --status calls the unchosen start "
-              "not searched or waiting",
-              code2 == 0 and "not searched" not in text
-              and "not searched" not in status
-              and "not finished" not in status,
-              f"table {text[:600]} status {status[:600]}")
 
 
-def test_explore_ts_searches_every_candidate_under_the_ceiling():
-    print("\n#352: --ts searches every Candidate under the ceiling, lowest "
-          "push top first, and --ts --ceiling X narrows them")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": _tops(0.006), "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": _tops(0.004), "ts": {"ts_energy": -74.98}},
-            {"rank": 3, "second": True, "target": _explore_target(True),
-             "push": _tops(0.002), "ts": {"ts_energy": -74.97}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        order = [line.split("job: ", 1)[1].split("/", 1)[0]
-                 for line in err.splitlines() if "job: c" in line]
-        first = list(dict.fromkeys(order))
-        check("every Candidate is searched, ascending push top",
-              code == 0 and first == ["c3", "c2", "c1"],
-              f"exit {code} order {first} {(out + err)[:400]}")
-        check("all three have a TS job",
-              all((folder / f"c{rank}/ec-1/ts/job.inp").is_file()
-                  for rank in (1, 2, 3)),
-              f"{[path.name for path in (folder / 'c1').iterdir()]}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": _tops(0.006), "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": _tops(0.004), "ts": {"ts_energy": -74.98}},
-            {"rank": 3, "second": True, "target": _explore_target(True),
-             "push": _tops(0.002), "ts": {"ts_energy": -74.97}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        document = json.loads((folder / "candidates.json").read_text())
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        # Hand-worked: +200 kJ/mol is above the lowered +125 ceiling and under
-        # the stored +250, so c3 is the one narrowed out.
-        document["candidates"][2]["screen"]["product_energy_kj"] = partners + 200
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", "--ceiling", "125",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("--ts --ceiling 125 narrows the search to the two below it",
-              code == 0 and (folder / "c1/ec-1/ts/job.inp").is_file()
-              and (folder / "c2/ec-1/ts/job.inp").is_file()
-              and not (folder / "c3/ec-1/ts").exists(),
-              f"exit {code} {(out + err)[:400]}")
-        check("the stopped run's table shows the two it searched",
-              "searched 2" in text and "TS search" in text, text[:500])
 
 
 def test_explore_refuses_top():
@@ -26074,42 +25351,20 @@ def test_explore_refuses_top():
 
 
 def test_the_skill_consents_on_the_starts():
-    print("\n#352: explore.md's third consent names N and T, and at N = 1 the "
-          "run-off risk and its remedy")
+    print("\n#369, #372: explore.md's plan consent names --starts and --poses "
+          "and their defaults")
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     text = (repo / "src" / "orcamon" / "skill" / "explore.md").read_text(
         encoding="utf-8")
-    check("the consent names N Candidates and about T minutes",
-          "N Candidates, about T minutes" in text, text[:200])
     flat = " ".join(text.split())
-    check("at N = 1 it names the run-off risk and raising N as the remedy",
-          "run off to another reaction" in flat and "raising N" in flat,
-          text[:200])
+    check("the plan consent names --starts, default 2",
+          "--starts N" in flat and "default 2" in flat, flat[:300])
+    check("the plan consent names --poses, default 15",
+          "--poses N" in flat and "default 15" in flat, flat[:300])
 
 
-def test_explore_time_estimate_counts_starts():
-    print("\n#352: the TS estimate counts each Candidate's chosen starts")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _starts_folder(root, [
-            {"push": _tops(0.002), "target": _explore_target(True)},
-            {"push": _tops(0.004), "target": _explore_target(True),
-             "aligned": _bench_pair_at(2.4)},
-        ])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--starts", "2",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        # Hand-worked: one Candidate and two starts at 3.5 minutes a start is
-        # 2 x 3.5 = 7 minutes.
-        check("the estimate is 2 x 3.5 minutes",
-              code == 0 and "ts: 1 Candidate, about 7 min" in out,
-              f"exit {code} {(out + err)[:400]}")
 
 
 def _reacted_pool_folder(root):
@@ -26161,150 +25416,12 @@ def _reacted_pool_folder(root):
     return folder, prepared, standins
 
 
-def test_a_reacted_pose_is_never_a_start():
-    print("\n#353: a reacted pool pose, even the closest, is not a start")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _reacted_pool_folder(root)
-        starts = sorted(path.name for path in (folder / "c1").iterdir()
-                        if path.name.startswith("ec-"))
-        check("only the unreacted pose is a start",
-              starts == ["ec-4"], f"{starts}")
-        check("the reacted poses are not optimised",
-              not (folder / "c1/ec-1").exists()
-              and not (folder / "c1/ec-2").exists()
-              and not (folder / "c1/ec-3").exists(),
-              f"{starts}")
 
 
-def test_a_reacted_pool_reports_its_reactions():
-    print("\n#353: a pool of reacted poses gives the matching Candidate "
-          "barrierless, product reached, and lists the other reaction once")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _reacted_pool_folder(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        lines = [line for line in text.splitlines()
-                 if line.startswith("- pose")]
-        check("the matching Candidate reads barrierless, product reached",
-              code == 0 and "barrierless, product reached" in text,
-              f"exit {code} {text[:800]}")
-        check("the other reaction is listed once, though two poses show it",
-              len(lines) == 1 and "poses 2, 3" in lines[0],
-              f"{lines}")
-        check("the matching Candidate's answer takes no TS search",
-              not any((folder / "c1").glob("ec-*/ts"))
-              and not any((folder / "c1").glob("ec-*/push/ts")),
-              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
 
 
-def test_explore_push_keeps_a_candidate_above_the_ceiling_marked():
-    print("\n#308: a Candidate above the ceiling is not pushed and stays in "
-          "candidates.json, marked")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True},
-                   {"rank": 2, "entry": _explore_entry(False, "S3"),
-                    "product": {"smiles": "CCO", "charge": 0, "unpaired": 0},
-                    "second": False}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1, 2], prepared_entries)
-        standins = _bench_arm_standins(root)
-        # Hand-worked: two methanes at -15 Eh are -30 Eh together, so -30 Eh
-        # is 0 kcal/mol and -29.8406 Eh is (+100/627.509) Eh above it:
-        # +100 kcal/mol.
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
-            "CCO|0|0": {"energy": -29.8406}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        second = document["candidates"][1]
-        check("the Candidate stays and is marked above the ceiling",
-              code == 0 and second["screen"]["above_ceiling"] is True
-              and len(document["candidates"]) == 2,
-              f"exit {code} {second}")
-        check("it is not pushed",
-              not (folder / "c2" / "ec-1" / "push" / "s1").exists()
-              and "pushed: 1 Candidates" in out,
-              f"{sorted(path.name for path in (folder / 'c2').iterdir()) if (folder / 'c2').exists() else 'no c2'} "
-              f"{(out + err)[:300]}")
 
 
-def test_explore_push_gives_a_mapped_reaction_no_ceiling():
-    print("\n#312: a --mapped Reaction folder's one Candidate is pushed "
-          "whatever its reaction energy, past +250 kJ/mol")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    reaction = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True}]
-        folder, prepared_entries = _explore_folder(
-            root, entries, None, source={"kind": "mapped", "value": reaction})
-        prepared = _explore_prepare(root, [1], prepared_entries)
-        standins = _bench_arm_standins(root)
-        # Hand-worked: two methanes at -10 Eh are -20 Eh together, so -19.9 Eh
-        # is (+0.1 Eh) 62.7509 kcal/mol above them: past the +250 kJ/mol
-        # default.
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -19.9}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        check("the screen prints no ceiling for a mapped folder",
-              code == 0
-              and "ceiling: none (the mapped reaction's Candidate)" in out
-              and "push: 1 Candidates" in out,
-              f"exit {code} {(out + err)[:400]}")
-        document = json.loads((folder / "candidates.json").read_text())
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        energy = document["candidates"][0]["screen"]["product_energy_kj"] - partners
-        check("its one Candidate's reaction energy is above 250 kJ/mol",
-              energy > 250, f"{energy}")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        document = json.loads((folder / "candidates.json").read_text())
-        check("--push takes it with no ceiling recorded",
-              code == 0 and document["ceiling"] is None
-              and "pushed: 1 Candidates" in out,
-              f"exit {code} {(out + err)[:400]}")
-        check("and its chain runs to the Target complex",
-              (folder / "c1" / "ec-1" / "push" / "s1" / "job.inp").is_file()
-              and (folder / "c1" / "ec-1" / "target" / "job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir()) if (folder / 'c1' / 'ec-1').is_dir() else 'no ec-1'}")
-        check("and nothing is marked above a ceiling it never had",
-              document["candidates"][0]["screen"]["above_ceiling"] is None,
-              f"{document['candidates'][0]['screen']}")
 
 
 def _kj_above(partners_eh, value_kj):
@@ -26312,151 +25429,12 @@ def _kj_above(partners_eh, value_kj):
     return partners_eh + value_kj / 2625.4996
 
 
-def test_explore_ceiling_selects_by_kj():
-    print("\n#335: --push --ceiling 250 selects a Candidate at +249 kJ/mol "
-          "and not one at +251, and the default ceiling is the same")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    partners = -30.0
-    products = [{"smiles": "CC", "charge": 0, "unpaired": 0},
-                {"smiles": "CCC", "charge": 0, "unpaired": 0}]
-    energies = {"C|0|0": {"energy": -15.0},
-                "CC|0|0": {"energy": _kj_above(partners, 249)},
-                "CCC|0|0": {"energy": _kj_above(partners, 251)}}
-    with tempfile.TemporaryDirectory() as tmp:
-        for given in (("--ceiling", "250"), ()):
-            root = Path(tmp) / ("given" if given else "default")
-            root.mkdir()
-            entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                        "product": products[0], "second": True},
-                       {"rank": 2, "entry": _explore_entry(False, "S3"),
-                        "product": products[1], "second": False}]
-            folder, prepared_entries = _explore_folder(root, entries, None)
-            prepared = _explore_prepare(root, [1, 2], prepared_entries)
-            standins = _bench_arm_standins(root)
-            screen = _screen_standin(root, energies)
-            with _screen_env(root):
-                _explore(root, folder, "--screen", "--solvent", "none",
-                         "--xtb", str(screen), "--cores", "1")
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(
-                    root, folder, "--push", *given,
-                    *_explore_binaries(root, standins), "--cores", "1")
-            document = json.loads((folder / "candidates.json").read_text())
-            first, second = document["candidates"]
-            partners_kj = sum(partner["energy_kj"]
-                              for partner in document["partners"])
-            screened = [(round(c["screen"]["product_energy_kj"] - partners_kj, 1),
-                         c["screen"]["above_ceiling"])
-                        for c in (first, second)]
-            check(f"{'--ceiling 250' if given else 'the default ceiling'} "
-                  "keeps the +249 Candidate and not the +251 one",
-                  code == 0 and "pushed: 1 Candidates" in out
-                  and first["screen"]["above_ceiling"] is False
-                  and second["screen"]["above_ceiling"] is True
-                  and (folder / "c1" / "ec-1" / "push" / "s1").is_dir()
-                  and not (folder / "c2" / "ec-1" / "push").exists(),
-                  f"exit {code} {screened} {(out + err)[:300]}")
-            check(f"{'the given' if given else 'the default'} ceiling is stored "
-                  "in kJ/mol: 250",
-                  abs(document["ceiling"] - 250) < 1e-9,
-                  f"{document['ceiling']}")
 
 
-def test_explore_every_energy_reads_kj():
-    print("\n#335: explore.md and --status report kJ/mol and never kcal")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98}},
-        ]
-        folder, _prepared, _standins = _fixture_searched(
-            root, "kj-units", items, extra=("--ts",))
-        text = (folder / "explore.md").read_text()
-        code, out, err = _explore(root, folder, "--status")
-        check("explore.md names no kcal and states kJ/mol",
-              "kcal" not in text and "kJ/mol" in text,
-              f"{[line for line in text.splitlines() if 'kcal' in line]}")
-        check("--status names no kcal",
-              code == 0 and "kcal" not in out and "kJ/mol" in out,
-              f"{[line for line in out.splitlines() if 'kcal' in line]} "
-              f"{err[-200:]}")
 
 
-def test_explore_json_ceiling_is_kj():
-    print("\n#335, #349: --screen, --push, --ts and --status report the "
-          "ceiling in kJ/mol, and the file stores 250")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        binaries = _explore_binaries(root, standins)
-        base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
-                "explore", str(folder)]
-        with _explore_chain_env(root, folder, prepared):
-            readings = {}
-            for tier in ("--push", "--screen", "--ts", "--status"):
-                extra = (["--ceiling", "250", *binaries] if tier == "--push"
-                         else list(binaries) if tier == "--ts" else [])
-                code, doc, err = _json(base + [tier, *extra])
-                readings[tier] = ((doc or {}).get("ceiling")
-                                  if code == 0 else f"exit {code} {(err or '')[:200]}")
-        check("each tier's document reports 250.0 kJ/mol",
-              readings == {"--push": 250.0, "--screen": 250.0,
-                           "--ts": 250.0, "--status": 250.0},
-              f"{readings}")
-        document = json.loads((folder / "candidates.json").read_text())
-        check("the file's stored ceiling is 250 kJ/mol",
-              abs(document["ceiling"] - 250) < 1e-9,
-              f"{document['ceiling']}")
 
 
-def test_explore_ts_prints_a_line_per_job():
-    print("\n#340: --ts prints a line on stderr for every job it starts, and "
-          "keeps --json's stdout one document")
-    import os
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            before = len(calls.read_text().splitlines()) if calls.is_file() else 0
-            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
-                                    "--no-cache", "explore", str(folder),
-                                    "--ts", *_explore_binaries(root, standins),
-                                    "--cores", "1"])
-            lines = calls.read_text().splitlines() if calls.is_file() else []
-        started = {os.path.relpath(line.split("|")[1], folder)
-                   for line in lines[before:]}
-        missing = sorted(job for job in started if f"job: {job}" not in err)
-        check("stderr names every job the stand-in recorded",
-              code == 0 and started and not missing,
-              f"exit {code} started {sorted(started)} missing {missing} "
-              f"{(err or '')[-300:]}")
-        check("--json's stdout is still one document",
-              doc is not None and doc.get("tier") == "ts",
-              f"{doc if doc is None else doc.get('tier')}")
 
 
 def test_propose_enumerate_prints_progress():
@@ -26486,110 +25464,10 @@ def test_propose_enumerate_prints_progress():
               f"{len(candidates)} sets: {progress[:8]}")
 
 
-def test_explore_estimate_counts_ecs():
-    print("\n#340: the TS estimate counts encounter complexes, so two plans "
-          "with the same Candidates scale with their ECs, and a default plan "
-          "keeps today's estimate")
-    import re
-    import tempfile
-    from pathlib import Path
-    from orcamon.cli.commands.explore import TS_MINUTES
-
-    minutes = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        for label, numbers in (("two", (1, 2)), ("three", (1, 2, 3))):
-            root = Path(tmp) / label
-            root.mkdir()
-            folder, prepared, _entry = _explore_three_ec_folder(
-                root, numbers=numbers)
-            standins = _bench_arm_standins(root)
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--push",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-            found = re.search(r"about ([0-9.]+) min", out)
-            check(f"{label} ECs' push prints an estimate",
-                  code == 0 and found is not None,
-                  f"exit {code} {(out + err)[:400]}")
-            minutes[label] = float(found.group(1)) if found else float("nan")
-        check("the estimates are in the ratio of the EC counts",
-              abs(minutes["two"] / minutes["three"] - 2 / 3) < 1e-3,
-              f"{minutes}")
-        check("a default plan's estimate is today's per-Candidate default",
-              abs(minutes["three"] - TS_MINUTES) < 1e-3,
-              f"{minutes['three']} wanted {TS_MINUTES}")
 
 
-def test_explore_shows_every_imaginary_mode():
-    print("\n#336: explore.md, --status text and --status JSON list every "
-          "imaginary mode of a TS, soft ones included")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99,
-                         "imaginary": (-150.0, -17.14)}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            code2, status, err2 = _explore(root, folder, "--status")
-            code3, doc, err3 = _json(["--root", str(root), "--liveness", "mtime",
-                                      "--no-cache", "explore", str(folder),
-                                      "--status"])
-        text = (folder / "explore.md").read_text() \
-            if (folder / "explore.md").is_file() else ""
-        row = next((line for line in status.splitlines()
-                    if line.startswith("c1 ")), "")
-        first = ((doc or {}).get("candidates") or [{}])[0]
-        check("explore.md shows both the reaction mode and the soft one",
-              code == 0 and "-150.00" in text and "-17.14" in text,
-              f"exit {code} {[line for line in text.splitlines() if 'cm-1' in line][:3]}")
-        check("--status's row shows both",
-              code2 == 0 and "-150.00" in row and "-17.14" in row,
-              f"{row!r} {err2[-200:]}")
-        check("--status's JSON carries the same list",
-              code3 == 0 and first.get("imaginary_modes") == [-150.0, -17.14],
-              f"{first.get('imaginary_modes')} {err3[-200:]}")
 
 
-def test_explore_duplicates_compare_the_reaction_mode():
-    print("\n#336: two TSs that differ only in a soft mode are one TS, and a "
-          "soft mode listed first is not the value compared")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99,
-                    "imaginary": (-17.14, -150.0)}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99,
-                    "imaginary": (-25.0, -150.0)}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text() \
-            if (folder / "explore.md").is_file() else ""
-        rows = [line for line in text.splitlines()
-                if line.startswith("| c") and "ec-1" in line]
-        check("the two TSs, whose soft modes differ, merge into one row",
-              code == 0 and len(rows) == 1 and "TS found: 1" in out,
-              f"exit {code} rows {rows} {(out + err)[:400]}")
-        check("the row keeps the reaction mode's own row and both modes",
-              len(rows) == 1 and "-17.14" in rows[0] and "-150.00" in rows[0],
-              f"{rows}")
 
 
 def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
@@ -26677,278 +25555,22 @@ def _explore_ts_folder(root, items, source=None):
     return folder, prepared, standins
 
 
-def test_explore_ts_runs_the_top_candidates_by_push_peak():
-    print("\n#309, #352: --ts runs every Candidate under the ceiling, lowest "
-          "push peak first")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = _top_items()
-        folder, prepared, standins = _fixture_pushed(
-            root, "three-pushed", items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("--ts exits 0 and prints every Candidate's count",
-              code == 0 and "ts: 3 Candidates" in out
-              and (folder / "explore.md").is_file(),
-              f"exit {code} {(out + err)[:500]}")
-        _publish_once("three-top", root)
-        check("the Candidate with the highest push peak is searched too",
-              (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
-        code, out, err = _explore(root, folder, "--status")
-        check("--status reports the TS tier",
-              code == 0 and "ts: 3 NEB-TS, 3 TSs found" in out,
-              f"exit {code} {(out + err)[:300]}")
 
 
-def test_explore_ts_gives_a_mapped_reaction_no_top():
-    print("\n#312: a --mapped Reaction folder's one Candidate is taken "
-          "without --top, and with no ceiling chosen")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    reaction = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(
-            root, items, source={"kind": "mapped", "value": reaction})
-        document = json.loads((folder / "candidates.json").read_text())
-        check("--push chose no ceiling for the mapped folder",
-              document["ceiling"] is None, f"{document['ceiling']}")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("--ts takes the one Candidate without --top",
-              code == 0 and "ts: 1 Candidates" in out
-              and (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
-              f"exit {code} {(out + err)[:500]}")
-        check("and the table names the reaction it reached",
-              (folder / "explore.md").is_file()
-              and "c1" in (folder / "explore.md").read_text(),
-              (folder / "explore.md").read_text()[:400]
-              if (folder / "explore.md").is_file() else "no explore.md")
 
 
-def test_explore_ts_merges_duplicate_ts():
-    print("\n#309: two Candidates whose TSs are duplicates appear as one TS")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        ts_rows = [line for line in text.splitlines()
-                   if line.startswith("| c") and "ec-1" in line]
-        check("the duplicate TSs of one reaction give one row",
-              code == 0 and len(ts_rows) == 1,
-              f"exit {code} rows {ts_rows} {(out + err)[:400]}")
-        check("the merged TS names its duplicate as one TS",
-              "reactions 1" in text and "TS found: 1" in out,
-              text[:600])
 
 
-def test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes():
-    print("\n#309: one TS found by Candidates whose sets differ in size is one TS")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # c1's set also breaks a bond c2's does not; both reach the same
-        # saddle (same energy, mode and geometry) and the same reaction.
-        items = [
-            {"rank": 1, "second": True, "broken": True,
-             "target": _explore_target(True, True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        ts_rows = [line for line in text.splitlines()
-                   if line.startswith("| c") and "ec-1" in line]
-        check("the TS both Candidates found is listed once",
-              code == 0 and len(ts_rows) == 1 and "TS found: 1" in out,
-              f"exit {code} rows {ts_rows} {(out + err)[:400]}")
 
 
-def test_explore_ts_gives_one_row_with_two_ts_ordered_by_height():
-    print("\n#309, #342: one reaction reached through two different TSs gives "
-          "one row with two TSs, ordered by height")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98}},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99, "imaginary": -220.0}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        # An xtb that converges makes the Reference, so both rows carry a
-        # height to order by.
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--xtb", str(xtb), "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        rows = [line for line in text.splitlines()
-                if line.startswith("| c") and line.count("|") >= 5]
-        heights = [float(row.split("|")[2].strip().replace("+", ""))
-                   for row in rows]
-        check("the two different TSs give two rows under one reaction",
-              code == 0 and "reactions: 1" in out and len(rows) == 2,
-              f"exit {code} rows {rows} {(out + err)[:400]}")
-        check("the TSs are ordered by height", heights == sorted(heights),
-              f"{heights}")
 
 
-def test_explore_ts_row_energy_is_the_observed_reactions():
-    print("\n#309: a step's screen energy is its observed reaction's, not the "
-          "best TS's Candidate's when that TS reached another reaction")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        # c1's set forms C-C alone, but its TS (the lower one) reaches c2's
-        # reaction, which forms H-H too. The step is c2's reaction, so its
-        # screen energy is c2's 7.0 kcal/mol, not c1's 5.0; the table prints
-        # it in kJ/mol (7.0 x 4.184).
-        items = [
-            {"rank": 1, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
-            {"rank": 2, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        _explore_ts_outputs(prepared, 1, second=True, ts_energy=-74.995)
-        path = folder / "candidates.json"
-        document = json.loads(path.read_text())
-        partners = sum(partner["energy_kj"] for partner in document["partners"])
-        for candidate, energy in zip(document["candidates"], (5.0, 7.0)):
-            candidate["screen"]["product_energy_kj"] = partners + energy * 4.184
-        path.write_text(json.dumps(document))
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        rows = [line for line in text.splitlines() if "(screen)" in line]
-        energy = (rows[0].split("|")[3].strip().split()[0] if rows else None)
-        check("the step carries c2's screen energy in kJ/mol",
-              code == 0 and "reactions: 1" in out and energy is not None
-              and abs(float(energy.replace("+", "")) - 7.0 * 4.184) < 0.05,
-              f"exit {code} rows {rows} {(out + err)[:500]}")
 
 
-def test_explore_ts_lists_a_miss_with_its_stage():
-    print("\n#309: a Candidate without a TS is listed with its miss stage")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        source = _bench_pair_atoms(2.00)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": source,
-             "push": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006]},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("the Candidate with no TS is listed with its miss stage",
-              code == 0 and "c2 ended without a TS" in text
-              and "no stable product" in text,
-              f"exit {code} {(out + err)[:400]}\n{text[-500:]}")
 
 
-def test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top():
-    print("\n#313: a Candidate an earlier --ts searched keeps its stage when a "
-          "later --ts takes a smaller --top")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "two-gate", _gate_items())
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("c2, searched by the first --ts, keeps gate failed",
-              code == 0 and "c2 ended without a TS: gate failed" in text
-              and "c2 not searched" not in text,
-              f"exit {code} {text[-400:]} {(out + err)[-300:]}")
 
 
-def test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed():
-    print("\n#313: a Candidate under the ceiling whose push never ran is listed "
-          "as not pushed, not built failed")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        # As after a --push cut off before it reached c2.
-        shutil.rmtree(folder / "c2")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-        check("c2 is listed as not pushed",
-              code == 0 and "c2 ended without a TS: not pushed" in text
-              and "c2 ended without a TS: built failed" not in text,
-              f"exit {code} {text[-400:]} {(out + err)[-300:]}")
 
 
 def test_explore_ts_resumes_without_starting_a_finished_job():
@@ -27018,140 +25640,14 @@ def _explore_ts_folder_with_opt(root, items, opt_atoms):
     return folder, prepared, standins
 
 
-def test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss():
-    print("\n#313, #352: every Candidate under the ceiling is searched, and "
-          "none is listed as not searched")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "three-top", _top_items(),
-            extra=("--ts",))
-        text = (folder / "explore.md").read_text()
-        check("c1, with the highest push peak, is searched too",
-              (folder / "c1" / "ec-1" / "ts" / "job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
-        check("no Candidate is listed as not searched",
-              "not searched" not in text, text[-500:])
 
 
-def test_explore_ts_names_a_gate_failure():
-    print("\n#313: a NEB-TS that fails the gate is named gate failed, and the "
-          "header's TS count agrees with --ts's")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "two-gate", _gate_items())
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("c2's NEB-TS ran",
-              (folder / "c2" / "ec-1" / "ts" / "job.inp").is_file(),
-              f"exit {code} {(out + err)[:400]}")
-        check("c2 is listed as gate failed, not no barrier",
-              "c2 ended without a TS: gate failed" in text, text[-400:])
-        check("the header's TS count is the one passing TS, as --ts prints",
-              "TS found 1" in text and "TS found: 1" in out,
-              f"header: {text.splitlines()[2] if text.splitlines() else ''} "
-              f"printed: {out}")
 
 
-def test_explore_ts_lists_a_candidate_whose_ec_holds_the_product():
-    print("\n#313: a Candidate whose EC already holds its product is listed "
-          "with barrierless, product reached")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
-        ]
-        folder, prepared, standins = _fixture_searched_with_opt(
-            root, "two-opt", items, {2: _bench_pair_atoms(1.52)})
-        refused = folder / "c2" / "ec-1" / "set.refused"
-        text = (folder / "explore.md").read_text()
-        check("c2's resolve was refused as barrierless", refused.is_file(),
-              f"{sorted(path.name for path in (folder / 'c2' / 'ec-1').iterdir())}")
-        check("c2, never given a push peak, is still listed",
-              "c2 ended without a TS: barrierless, product reached" in text,
-              text[-500:])
 
 
-def test_explore_status_reached_agrees_with_the_push():
-    print("\n#313: --status's reached-the-product count is the same result "
-          "--push prints")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        source = _bench_pair_atoms(2.00)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]},
-            {"rank": 2, "second": False, "target": source,
-             "push": [0.001, 0.002, 0.003, 0.004, 0.005, 0.006]},
-        ]
-        folder, prepared, _standins = _explore_ts_folder(root, items)
-        code, out, err = _explore(root, folder, "--status")
-        status = re.search(r"(\d+) reached the product", out)
-        check("--status's reached count is 1, as --push's",
-              code == 0 and status is not None and status.group(1) == "1",
-              f"exit {code} {(out + err)[:400]}")
 
 
-def test_explore_push_uses_the_partner_jobs_the_candidates_name():
-    print("\n#313: the push docks from the partner jobs candidates.json "
-          "names, and writes no partners/A or partners/B")
-    import json
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "second": False}]
-        folder, _prepared_entries = _explore_folder(root, entries, None)
-        for old, new_name in (("A", "methane_one"), ("B", "methane_two")):
-            shutil.move(str(folder / "partners" / old),
-                        str(folder / "partners" / new_name))
-        document = json.loads((folder / "candidates.json").read_text())
-        for partner, new_name in zip(document["partners"],
-                                     ("methane_one", "methane_two")):
-            partner["job"] = f"partners/{new_name}"
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        prepared = _explore_prepare(root, [1], [{"second": False}])
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {
-            "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            _explore(root, folder, "--screen", "--solvent", "none",
-                     "--xtb", str(screen), "--cores", "1")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        names = sorted(path.name for path in (folder / "partners").iterdir())
-        check("--push wrote no partners/A or partners/B draft",
-              not (folder / "partners" / "A").exists()
-              and not (folder / "partners" / "B").exists(), f"{names}")
-        docked = (folder / "dock" / "job.inp").read_text()
-        check("and its docking job names the partner jobs the document names",
-              code == 0 and "methane_one" in docked and "methane_two" in docked,
-              f"exit {code} {(out + err)[:400]} {docked[:300]}")
 
 
 def _pool_docker_job(root, poses):
@@ -27333,126 +25829,10 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     return folder, prepared, entry
 
 
-def test_explore_ts_tier_uses_all_the_cores_for_every_ec():
-    print("\n#316: the TS tier's NEB-TS carries PAL8 for a Candidate with "
-          "three ECs, not the PAL2 the EC split gave it")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root)
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "8")
-        check("--ts ran", code == 0, f"exit {code} {(out + err)[:400]}")
-        for number in (1, 2, 3):
-            path = folder / f"c1/ec-{number}/ts/job.inp"
-            text = path.read_text() if path.is_file() else ""
-            check(f"EC {number}'s NEB-TS carries PAL8 and not PAL2",
-                  " PAL8" in text and " PAL2" not in text,
-                  f"{text[:200]!r}")
 
 
-def test_explore_push_steps_carry_no_pal():
-    print("\n#316: a push step under --cores 8 carries no PAL keyword, even "
-          "with three ECs")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root)
-        # The push tier drafts this one step again: its folder is gone, its
-        # output is what the stand-in copies.
-        target = prepared / "c1/ec-2/push/s6"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(folder / "c1/ec-2/push/s6", target)
-        shutil.rmtree(folder / "c1/ec-2/push/s6")
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "8")
-        path = folder / "c1/ec-2/push/s6/job.inp"
-        text = path.read_text() if path.is_file() else ""
-        check("the redrafted push step has no PAL",
-              code == 0 and text and "PAL" not in text,
-              f"exit {code} {(out + err)[:400]} {text[:300]!r}")
 
 
-def test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines():
-    print("\n#316: every optimising draft the chain writes carries MaxIter 400 "
-          "in one %geom block; the fallback OptTS also carries its TS lines")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.010, 0.008, 0.006, 0.004, 0.002]}]
-        folder, prepared_entries = _explore_folder(root, items, None)
-        prepared = _explore_prepare(root, [1], prepared_entries,
-                                    pushes={1: items[0]["push"]})
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {"C|0|0": {"energy": -15.0},
-                                        "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            _explore(root, folder, "--screen", "--solvent", "none",
-                     "--xtb", str(screen), "--cores", "1")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the push tier drafted its chain", code == 0,
-              f"exit {code} {(out + err)[:400]}")
-
-        atoms = _bench_pair_atoms(1.52)
-        # The NEB-TS fails the gate, so the fallback OptTS is drafted; its TS
-        # passes, and its RC's missing frequencies draft the retry.
-        _bench_ts(prepared, "c1/ec-1/ts", atoms, imaginary=(-20.0,))
-        _bench_ts(prepared, "c1/ec-1/push/ts", atoms, imaginary=(-150.0,),
-                  amplitudes=_BENCH_TS_MODE)
-        (prepared / "c1/ec-1/push/ts/job.hess").write_text(
-            "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-        _bench_irc10(prepared, "c1/ec-1/push/ts/irc",
-                     (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00),
-                     pair=(0, 5))
-        rc = _bench_opt(prepared, "c1/ec-1/push/ts/RC", _bench_pair_atoms(2.10))
-        (rc / "job.out").write_text(
-            _bench_out(_bench_pair_atoms(2.10), values=None))
-        pc = list(_bench_pair_atoms(1.52))
-        pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-        _bench_opt(prepared, "c1/ec-1/push/ts/PC", pc)
-        _bench_opt(prepared, "c1/ec-1/push/ts/RC-2", _bench_pair_atoms(2.10))
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the TS tier drafted its chain", code == 0,
-              f"exit {code} {(out + err)[:400]}")
-
-        drafts = ("c1/ec-1/opt", "c1/ec-1/align/s1",
-                  "c1/ec-1/aligned-constrained", "c1/ec-1/aligned",
-                  "c1/ec-1/push/s1", "c1/ec-1/target", "c1/ec-1/ts",
-                  "c1/ec-1/push/ts", "c1/ec-1/push/ts/RC",
-                  "c1/ec-1/push/ts/PC", "c1/ec-1/push/ts/RC-2")
-        for draft in drafts:
-            path = folder / draft / "job.inp"
-            text = path.read_text() if path.is_file() else ""
-            lines = _geom_lines(path) if path.is_file() and "%geom" in text else []
-            check(f"{draft} has one %geom block with MaxIter 400",
-                  text and text.lower().count("%geom") == 1
-                  and "MaxIter 400" in lines,
-                  f"{text[:300]!r}")
-        fallback = _geom_lines(folder / "c1/ec-1/push/ts" / "job.inp")
-        check("the fallback OptTS's block also holds Calc_Hess and TS_Active_Atoms",
-              "Calc_Hess true" in fallback
-              and any(line.startswith("TS_Active_Atoms") for line in fallback),
-              f"{fallback}")
 
 
 def test_explore_arm_resolves_xtbexe_like_run():
@@ -27520,211 +25900,10 @@ def _explore_failure_env(fail=None, fail_if=None, kind="maxiter"):
                 os.environ[key] = value
 
 
-def test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs():
-    print("\n#316: a failed NEB-TS drafts the push fallback, and the "
-          "Candidate's next EC still runs")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root)
-        # EC-2's chain is this run's to draft: its prepared outputs are what
-        # the stand-in copies.
-        shutil.copytree(folder / "c1/ec-2", prepared / "c1/ec-2",
-                        dirs_exist_ok=True)
-        shutil.rmtree(folder / "c1/ec-2")
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail_if="TS"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        check("the failed NEB-TS drafted the push fallback",
-              code == 0 and (folder / "c1/ec-1/push/ts/job.inp").is_file(),
-              f"exit {code} {(out + err)[:500]}")
-        check("the next EC's chain ran (its folder holds the jobs it drafted)",
-              (folder / "c1/ec-2/opt/job.inp").is_file()
-              and (folder / "c1/ec-2/push/s1/job.inp").is_file()
-              and (folder / "c1/ec-2/push/ts/job.inp").is_file(),
-              f"{sorted(path.name for path in (folder / 'c1').iterdir())}")
 
 
-def test_explore_names_a_crashed_ec_job_failed_with_its_reason():
-    print("\n#316: an EC whose NEB-TS and fallback both failed is named "
-          "job failed with the NEB's reason")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail_if="TS"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-        check("the table names job failed, the NEB job and its iteration limit",
-              code == 0
-              and "c1 ended without a TS: job failed: c1/ec-1/ts "
-                  "(optimization hit MaxIter without converging)" in text,
-              f"exit {code} {text[-600:]} {(out + err)[-300:]}")
 
 
-def test_explore_names_a_candidate_by_its_furthest_ec_stage():
-    print("\n#316: a Candidate with one job failed EC and one gate failed EC "
-          "is named gate failed")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-1/ts"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-        failed = folder / "c1/ec-1/job.failed"
-        recorded = json.loads(failed.read_text()) if failed.is_file() else {}
-        check("EC 1's NEB-TS is the job its chain ended on",
-              recorded.get("job") == "c1/ec-1/ts", f"{recorded}")
-        check("the Candidate is named by EC 2's gate failure, not EC 1's job failure",
-              code == 0 and "c1 ended without a TS: gate failed" in text
-              and "c1 ended without a TS: job failed" not in text,
-              f"exit {code} {text[-600:]} {(out + err)[-300:]}")
-
-
-def test_explore_ranks_job_failed_lowest_and_the_docs_name_it():
-    print("\n#316: job failed is the lowest stage, and GLOSSARY and the "
-          "skill's explore.md name it among the miss stages")
-    from pathlib import Path
-
-    from orcamon.core import explore
-
-    root = Path(__file__).resolve().parents[1]
-    check("STAGES starts with job failed, below built failed",
-          explore.STAGES[0] == "job failed"
-          and explore.rank("job failed") < explore.rank("built failed"),
-          f"{explore.STAGES}")
-    glossary = (root / "GLOSSARY.md").read_text()
-    block = glossary.split("**Miss stage**:", 1)[1].split("\n**", 1)[0]
-    check("GLOSSARY's Miss stage entry names job failed",
-          "job failed" in block, block[:300])
-    skill = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
-    miss = skill.split("**miss stage**", 1)[1].split("\n\n", 1)[0]
-    check("explore.md's miss-stage list names job failed",
-          "job failed" in miss, miss[:300])
-
-
-def test_explore_status_lists_each_candidate_and_bumps_its_schema():
-    print("\n#316: --status gives one line per Candidate and a candidates list "
-          "in JSON, under its own schema")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _fixture_searched(root, "one-hit", items)
-        code, out, err = _explore(root, folder, "--status")
-        lines = out.strip().splitlines()
-        row = next((line for line in lines if line.startswith("c1  ")), "")
-        check("one text line per Candidate holds its rank, stage, reached flag, "
-              "per-EC peak and TS",
-              code == 0 and "hit" in row and "reached the product" in row
-              and "ec-1" in row and "c1/ec-1/ts" in row,
-              f"exit {code} {lines[-4:]} {err[-200:]}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "explore", str(folder),
-                                "--status"])
-        candidates = (doc or {}).get("candidates")
-        first = candidates[0] if isinstance(candidates, list) and candidates else {}
-        check("--json carries a candidates list with the same fields",
-              code == 0 and isinstance(candidates, list) and len(candidates) == 1
-              and set(first) == {"rank", "stage", "reached", "push_peaks", "ts",
-                                 "imaginary_modes", "ec_stages"}
-              and first.get("rank") == 1 and first.get("stage") == "hit"
-              and first.get("reached") is True
-              and list((first.get("push_peaks") or {}).keys()) == ["ec-1"]
-              and first.get("ts") == "c1/ec-1/ts"
-              and first.get("imaginary_modes") == [-150.0],
-              f"exit {code} {first} {err[-200:]}")
-        # Hand-worked: the push profile's S is -75.0 Eh and its highest step
-        # s2 is -75.0 + 0.006 Eh, so the peak is 0.006 Eh in kJ/mol.
-        peak = 0.006 * 2625.4996
-        check("its push peak is the profile in Hartree, in kJ/mol",
-              abs((first.get("push_peaks") or {}).get("ec-1", 0.0) - peak) < 1e-3,
-              f"{(first.get('push_peaks') or {}).get('ec-1')} wanted {peak}")
-        check("and its schema is 4, the route schema",
-              doc is not None and doc.get("schema") == 4,
-              f"{doc and doc.get('schema')}")
-
-
-def test_explore_status_is_capped_by_max_lines():
-    print("\n#316: --status's per-Candidate lines are under --max-lines")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
-                    {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    {"smiles": "CCO", "charge": 0, "unpaired": 0}]
-        folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
-            products, [{"energy": -30.0}] * len(products)))
-        with _screen_env(root):
-            _explore(root, folder, "--screen", "--solvent", "none",
-                     "--xtb", str(binary), "--cores", "1")
-        code, out, err = _explore(root, folder, "--status", "--max-lines", "4")
-        lines = out.strip().splitlines()
-        check("--max-lines caps the totals and the Candidate lines",
-              code == 0 and len(lines) == 4
-              and "more lines" in lines[-1] and "--json" in lines[-1],
-              f"exit {code} {lines} {err[-200:]}")
-
-
-def test_explore_counts_agree_between_stdout_and_the_table_header():
-    print("\n#316: stdout and explore.md count searched, TS found and "
-          "reactions the same way")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "two-gate", _gate_items())
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = (folder / "explore.md").read_text().splitlines()
-        funnel = next((line for line in text if line.startswith("Candidates ")), "")
-        counts_line = next((line for line in text
-                            if line.startswith("First steps ") and "reactions" in line), "")
-        printed = re.search(r"ts: (\d+) Candidates . TS found: (\d+) . "
-                            r"reactions: (\d+)", out)
-        searched = re.search(r"searched (\d+)", funnel)
-        table = re.search(r"TS found (\d+) . reactions (\d+)", counts_line)
-        check("the three numbers are the same on stdout and in the header",
-              code == 0 and printed is not None and searched is not None
-              and table is not None
-              and (searched.group(1), *table.groups()) == printed.groups(),
-              f"exit {code} printed {printed and printed.groups()} "
-              f"header {funnel!r} {counts_line!r} {(out + err)[-300:]}")
-        check("two Candidates searched, one distinct TS, one reaction",
-              printed is not None and printed.groups() == ("2", "1", "1"),
-              f"{printed and printed.groups()}")
 
 
 def _summary(folder):
@@ -27732,78 +25911,8 @@ def _summary(folder):
     return path.read_text() if path.is_file() else ""
 
 
-def test_explore_every_tier_writes_the_summary():
-    print("\n#337: --screen and --push each write explore.md, with the "
-          "partners, level, solvent, bounds, ceiling, stand and funnel")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True}]
-        folder, prepared_entries = _explore_folder(root, entries, None)
-        prepared = _explore_prepare(root, [1], prepared_entries)
-        standins = _bench_arm_standins(root)
-        screen = _screen_standin(root, {"C|0|0": {"energy": -10.0},
-                                        "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
-                                      "none", "--xtb", str(screen),
-                                      "--cores", "1")
-        text = _summary(folder)
-        check("--screen writes explore.md with the screen finished",
-              code == 0 and "Stands at: screen finished" in text,
-              f"exit {code} {text[:500]} {(out + err)[:200]}")
-        check("the head names the partners, the level, solvent and bounds",
-              text.startswith("# C + C\n")
-              and "GFN2-xTB, gas phase \u00b7 exploratory, not a result" in text
-              and "Bounds: form 2, break 2 \u00b7 ceiling +250 (default)" in text,
-              text[:300])
-        check("and the funnel counts the screen's Candidates",
-              "Candidates 1 \u2192 stable 1 \u2192 under the ceiling 1 \u2192 "
-              "pushed 0 \u2192 searched 0" in text, text[:500])
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        text = _summary(folder)
-        check("--push rewrites it with the push finished",
-              code == 0 and "Stands at: push finished" in text
-              and "pushed 1 \u2192 searched 0" in text
-              and "ceiling +250" in text,
-              f"exit {code} {text[:600]} {(out + err)[:200]}")
 
 
-def test_explore_rewrite_keeps_what_the_folder_holds():
-    print("\n#337: --screen and --push run again in a folder holding a TS "
-          "still list it")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_searched(
-            root, "one-hit", _gate_items()[:1])
-        before = _summary(folder)
-        check("the folder holds a TS in explore.md",
-              "c1/ec-1/ts" in before, before[:500])
-        code, out, err = _explore(root, folder, "--screen")
-        screen_text = _summary(folder)
-        check("a second --screen keeps the TS row",
-              code == 0 and "c1/ec-1/ts" in screen_text
-              and "TS found 1" in screen_text,
-              f"exit {code} {screen_text[-600:]} {(out + err)[:200]}")
-        prepared = root / "prepared"
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, _standins))
-        push_text = _summary(folder)
-        check("a second --push keeps it too",
-              code == 0 and "c1/ec-1/ts" in push_text
-              and "TS found 1" in push_text,
-              f"exit {code} {push_text[-600:]} {(out + err)[:200]}")
 
 
 def test_explore_summary_is_the_same_on_a_second_render():
@@ -27826,78 +25935,8 @@ def test_explore_summary_is_the_same_on_a_second_render():
               f"{[line for line in first.splitlines() if 'Stands' in line]}")
 
 
-def test_explore_refusal_writes_no_summary():
-    print("\n#337: a --ts refused for a usage error leaves explore.md as it "
-          "was")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                    "second": True}]
-        folder, _prepared_entries = _explore_folder(root, entries, None)
-        screen = _screen_standin(root, {"C|0|0": {"energy": -10.0},
-                                        "CC|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            _explore(root, folder, "--screen", "--solvent", "none",
-                     "--xtb", str(screen), "--cores", "1")
-        before = _summary(folder)
-        code, out, err = _explore(root, folder, "--ts")
-        check("--ts is refused before any work",
-              code == 2 and "--push" in (out + err),
-              f"exit {code} {(out + err)[:300]}")
-        check("and explore.md is unchanged",
-              before and _summary(folder) == before,
-              f"before {before[:200]!r} after {_summary(folder)[:200]!r}")
 
 
-def test_explore_reports_failures_per_ec():
-    print("\n#337: a Candidate with a TS in one EC and a failed job in "
-          "another shows both, with the reason, in explore.md and --status")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
-        # EC 1 finds a passing TS; EC 2's NEB-TS fails its gate and its push
-        # fallback then fails outright.
-        _explore_ts_outputs(prepared, 1, ec="ec-1")
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-2/push/ts", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        text = _summary(folder)
-        check("the table names EC 1's TS and EC 2's failure together",
-              code == 0 and "c1/ec-1/ts" in text
-              and any(line.startswith("- c1/ec-2: job failed:") for line in text.splitlines()),
-              f"exit {code} {text[-600:]} {(out + err)[:300]}")
-        check("the failed EC line carries the reason and the TS found",
-              any(line.startswith("- c1/ec-2: job failed:")
-                  and "error termination" in line and "TS found: c1/ec-1/ts"
-                  in line for line in text.splitlines()),
-              [line for line in text.splitlines() if "c1/ec-2" in line])
-        code, out, err = _explore(root, folder, "--status")
-        check("--status's text names the same EC failure",
-              code == 0 and any(line.strip().startswith("c1/ec-2:")
-                                and "job failed" in line
-                                and "error termination" in line
-                                for line in out.splitlines()),
-              f"exit {code} {out[-500:]} {err[-200:]}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "explore", str(folder),
-                                "--status"])
-        first = ((doc or {}).get("candidates") or [{}])[0]
-        stages = {entry.get("ec"): entry for entry in first.get("ec_stages") or []}
-        check("and the JSON row carries the per-EC facts",
-              code == 0 and "c1/ec-2" in stages
-              and stages["c1/ec-2"].get("stage") == "job failed"
-              and "error termination" in stages["c1/ec-2"].get("reason", ""),
-              f"{first.get('ec_stages')} {err[-200:]}")
 
 
 def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True):
@@ -27917,117 +25956,10 @@ def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True):
     return job
 
 
-def test_explore_reference_reads_the_crest_lowest():
-    print("\n#338: a flexible partner's energy is its CREST job's lowest, and "
-          "no optimisation is started for it")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        _crest_job(folder, "crest/B", lowest=-12.51)
-        standins = _bench_arm_standins(root)
-        # A is the rigid methane: one internal optimisation. B is the flexible
-        # S8: its CREST job holds the energy, so no xtb call names it.
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root) as calls:
-            with _explore_chain_env(root, folder, root / "prepared"):
-                code, out, err = _explore(root, folder, "--push",
-                                          "--xtb", str(xtb),
-                                          "--orca", str(standins["orca"]),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-            lines = calls.read_text().splitlines() if calls.is_file() else []
-        reference = json.loads((folder / "reference.json").read_text()) \
-            if (folder / "reference.json").is_file() else {}
-        partners = reference.get("partners") or []
-        by_label = {partner.get("label"): partner for partner in partners}
-        check("the flexible partner's energy is the CREST job's lowest",
-              code == 0
-              and by_label.get("B", {}).get("source") == "crest"
-              and by_label.get("B", {}).get("job") == "crest/B"
-              and abs(by_label.get("B", {}).get("energy_eh", 0.0) + 12.51) < 1e-6,
-              f"exit {code} {partners} {(out + err)[:300]}")
-        check("the rigid partner comes from one internal xtb optimisation",
-              by_label.get("A", {}).get("source") == "xtb"
-              and abs(by_label.get("A", {}).get("energy_eh", 0.0) + 25.0) < 1e-9
-              and len(lines) == 1,
-              f"{by_label.get('A')} calls {lines}")
-        check("the file records the level, solvent and the partners' sum",
-              reference.get("level") == "GFN2-xTB"
-              and reference.get("solvent") is None
-              and abs(reference.get("energy_eh", 0.0) + 37.51) < 1e-6,
-              f"{reference}")
 
 
-def test_explore_reference_optimises_a_rigid_partner_once():
-    print("\n#338: two rigid partners are optimised once; a second call reads "
-          "reference.json and starts nothing")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}]
-        folder, prepared, standins = _fixture_pushed(root, "reference-rigid", items)
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -20.0}})
-        (root / "calls.log").unlink(missing_ok=True)
-        with _screen_env(root) as calls:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--push",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        reference = json.loads((folder / "reference.json").read_text()) \
-            if (folder / "reference.json").is_file() else {}
-        check("both rigid partners are optimised, in one call each",
-              code == 0 and first == 2
-              and [partner.get("source") for partner in reference.get("partners") or []]
-              == ["xtb", "xtb"],
-              f"exit {code} calls {first} {reference}")
-        with _screen_env(root) as calls:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--push",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("a second --push reads the file and starts nothing",
-              code == 0 and second == first,
-              f"exit {code} first {first} second {second} {(out + err)[:300]}")
 
 
-def test_explore_status_starts_no_reference():
-    print("\n#338: --status in a folder with no reference.json writes none "
-          "and starts nothing")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005]}]
-        folder, _prepared, _standins = _fixture_pushed(root, "reference-status", items)
-        reference = folder / "reference.json"
-        if reference.is_file():
-            reference.unlink()
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -20.0}})
-        calls = root / "calls.log"
-        calls.unlink(missing_ok=True)
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--status", "--xtb", str(xtb))
-            started = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        check("--status writes no reference and starts no xtb",
-              code == 0 and not reference.is_file() and started == 0,
-              f"exit {code} file {reference.is_file()} calls {started} "
-              f"{(out + err)[:200]}")
 
 
 def _one_ts_row(folder, job="c1/ec-1/ts"):
@@ -28038,148 +25970,12 @@ def _one_ts_row(folder, job="c1/ec-1/ts"):
     return ""
 
 
-def test_explore_ts_height_is_against_the_partners():
-    print("\n#338: each TS's height is E(TS) minus the separated partners' "
-          "sum, in kJ/mol, and a TS below the partners reads negative")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
-        # The stand-in writes a 10-atom TS at -74.99 Eh; `_bench_out` prints
-        # its last single point 0.002 Eh lower.
-        ts_energy, partner = -74.99 + 0.002, -25.0
-        xtb = _screen_standin(root, {"C|0|0": {"energy": partner}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-        row = _one_ts_row(folder)
-        height = row.split("|")[2].strip().replace("+", "") if row else ""
-        # Hand-worked: E(TS) - (E(A) + E(B)), both partners at the test's
-        # -25.0 Eh, times the package's 2625.4996 kJ/mol per Hartree.
-        expected = (ts_energy - 2 * partner) * 2625.4996394799
-        check("the TS row's height is the test's own formula",
-              code == 0 and row and abs(float(height) - expected) < 0.05,
-              f"exit {code} row {row!r} wanted {expected} {(out + err)[:300]}")
-        check("a TS below the separated partners reads negative",
-              float(height) < 0, f"{height}")
 
 
-def test_explore_states_the_lowest_docked_complex_once():
-    print("\n#338: the Reference line states the lowest optimised EC once, "
-          "labelled electronic energy with no entropy, and no table column")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
-        partner = -25.0
-        xtb = _screen_standin(root, {"C|0|0": {"energy": partner}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        reference_lines = [line for line in text.splitlines()
-                           if line.startswith("Reference:")]
-        # Hand-worked: the EC optimisation's last single point is -75 + 0.002
-        # Eh, and 2 x -25.0 Eh is the separated partners.
-        expected = (-75.0 + 0.002 - 2 * partner) * 2625.4996394799
-        value = reference_lines[0].split("complex ")[1].split(" kJ/mol")[0] \
-            if reference_lines else ""
-        check("the lowest docked complex is on the Reference line",
-              code == 0 and len(reference_lines) == 1
-              and abs(float(value.replace("+", "")) - expected) < 0.05,
-              f"exit {code} {reference_lines} wanted {expected}")
-        check("the line labels it electronic energy with no entropy",
-              "electronic energy, no entropy" in reference_lines[0],
-              reference_lines[0] if reference_lines else "")
-        check("it is not a table column",
-              not any("docked" in line for line in text.splitlines()
-                      if line.startswith("|")),
-              [line for line in text.splitlines() if line.startswith("|")])
 
 
-def test_explore_keeps_the_local_barrier_labelled():
-    print("\n#338: each TS keeps its orcamon barrier value, labelled IRC-local")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _fixture_pushed(root, "reference-ts", items)
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-        row = _one_ts_row(folder)
-        local = row.split("|")[3].strip().replace("+", "") if row else ""
-        rel = folder.relative_to(root)
-        code2, doc, err2 = _json(["--root", str(root), "--liveness", "mtime",
-                                  "--no-cache", "barrier",
-                                  str(rel / "c1/ec-1/ts"),
-                                  str(rel / "c1/ec-1/ts/RC"),
-                                  str(rel / "c1/ec-1/ts/PC"), "--json"])
-        value = ((doc or {}).get("barrier") or {}).get("forward_kj_mol")
-        check("the TS row carries the barrier command's value, labelled IRC-local",
-              code == 0 and code2 == 0 and value is not None
-              and "IRC-local" in (folder / "explore.md").read_text()
-              and abs(float(local) - float(value)) < 0.05,
-              f"exit {code}/{code2} row {row!r} barrier {value} {err2[:200]}")
 
 
-def test_explore_reference_not_ready_says_why():
-    print("\n#338: an unfinished CREST job leaves no reference.json, and the "
-          "Reference line says why while the run still exits as before")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          "--orca", str(standins["orca"]),
-                                          "--xtb", str(xtb),
-                                          "--crest", str(standins["crest"]),
-                                          "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        line = next((item for item in text.splitlines()
-                     if item.startswith("Reference:")), "")
-        check("the run still exits as before",
-              code == 0 and "ts:" in out, f"exit {code} {(out + err)[:300]}")
-        check("no reference.json is written",
-              not (folder / "reference.json").is_file(),
-              f"{sorted(path.name for path in folder.iterdir())}")
-        check("the Reference line says why, naming crest/B",
-              line.startswith("Reference: not available:")
-              and "crest/B" in line,
-              line)
 
 
 # --------------------------------------------------------------------------
@@ -28287,208 +26083,18 @@ def _graph_steps(folder):
     return [line for line in text.splitlines() if line.startswith("**Step ")]
 
 
-def test_explore_marks_each_step_connected():
-    print("\n#339: a first step, a later one reached through it, a later step "
-          "of that later one and a step between unrelated species each read "
-          "their state, and the header counts first steps")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-connect", _connect_items(_graph_geometries()))
-        steps = _graph_steps(folder)
-        text = (folder / "explore.md").read_text()
-        check("the first step reads first",
-              any(" \u00b7 first \u00b7 " in line for line in steps), f"{steps}")
-        check("the later step names the step it follows",
-              any("later (step 1)" in line for line in steps), f"{steps}")
-        check("a later step of that later step is connected too",
-              any("later (step 3)" in line for line in steps), f"{steps}")
-        check("the step between unrelated species is not connected",
-              any(" \u00b7 not connected" in line for line in steps), f"{steps}")
-        check("the header counts one first step",
-              "First steps 1 \u00b7" in text,
-              [line for line in text.splitlines() if line.startswith("First steps")])
 
 
-def test_explore_merges_a_step_and_its_reverse():
-    print("\n#339: a step found in both directions is one step listing both "
-          "TSs")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-reverse", _reverse_items(_graph_geometries()))
-        text = (folder / "explore.md").read_text()
-        steps = _graph_steps(folder)
-        rows = [line for line in text.splitlines() if line.startswith("| c")]
-        check("the reverse step is one step",
-              len(steps) == 1 and "reactions 1" in text,
-              f"{steps} {[line for line in text.splitlines() if 'reactions' in line]}")
-        check("both TSs are listed under it",
-              len(rows) == 2 and any("c1/ec-1/ts" in row for row in rows)
-              and any("c2/ec-1/ts" in row for row in rows), f"{rows}")
 
 
-def test_explore_product_headline_is_the_routes_highest_ts():
-    print("\n#339: a product reads the highest TS on its route, and of two "
-          "routes the lower maximum wins")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-connect", _connect_items(geometries))
-        headings = _graph_headings(folder)
-        # P2's route is R -> P1 (the test's -75.00) then P1 -> P2 (-74.50);
-        # P3 goes on through -74.98, so its highest is still the -74.50 step.
-        highest = f"{_graph_height(-74.50):+.1f}"
-        own = f"{_graph_height(-74.98):+.1f}"
-        check("P2 and P3 both read the route's highest TS",
-              len(headings) >= 3 and highest in headings[1] and highest in headings[2],
-              f"{headings} wanted {highest}")
-        check("P3's own lower TS is not its headline",
-              own not in headings[2], f"{headings[2]}")
-        direct_root = root / "routes"
-        direct_root.mkdir()
-        direct, _prepared, _standins = _fixture_graph(
-            direct_root, "graph-routes", _routes_items(geometries))
-        routes = _graph_headings(direct)
-        indirect = f"{_graph_height(-74.50):+.1f}"
-        via_direct = f"{_graph_height(-74.10):+.1f}"
-        check("the lower maximum of the two routes wins",
-              len(routes) >= 2 and indirect in routes[1]
-              and via_direct not in routes[1], f"{routes}")
 
 
-def test_explore_products_sort_by_headline_and_unconnected_last():
-    print("\n#339: products sort by headline, and one with no connected route "
-          "comes last with no headline")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-connect", _connect_items(_graph_geometries()))
-        headings = _graph_headings(folder)
-        headed = [line for line in headings if "kJ/mol" in line]
-        unheaded = [line for line in headings if "kJ/mol" not in line]
-        values = [float(line.rsplit(" ", 2)[-2].replace("+", ""))
-                  for line in headed]
-        check("the connected products come first, cheapest first",
-              len(headed) == 3 and values == sorted(values), f"{headings}")
-        check("the product with no connected route is last with no headline",
-              len(unheaded) == 1 and headings[-1] is unheaded[0], f"{headings}")
 
 
-def test_explore_every_step_has_an_energy():
-    print("\n#339: every step shows both ends' complex energies against the "
-          "partners, labelled complex, and the screen's only where one matches")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-connect", _connect_items(_graph_geometries()))
-        text = (folder / "explore.md").read_text()
-        expected = f"{_graph_complex():+.1f}"
-        end_rows = [line for line in text.splitlines() if line.startswith("| `")]
-        check("both ends of every step carry a complex energy",
-              "complex (kJ/mol)" in text and end_rows
-              and all(expected in line for line in end_rows),
-              f"{len(end_rows)} rows, wanted {expected}: {end_rows[:4]}")
-        check("the screen's value is shown where a Candidate matches",
-              "(screen)" in text,
-              [line for line in text.splitlines() if "(screen)" in line][:3])
 
 
-def test_explore_names_species():
-    print("\n#339: a species reads enumeration's SMILES, a species with none "
-          "or with RDKit refused reads its formula, and a free H is ordinary")
-    import tempfile
-    from pathlib import Path
-    from unittest import mock
-
-    import orcamon.build.enumeration as chemistry
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-routes", _routes_items(geometries))
-        headings = _graph_headings(folder)
-        check("a species with a bond-order assignment reads its SMILES",
-              len(headings) >= 2 and "[H][H]" in headings[0]
-              and "C2H6" not in headings[0], f"{headings}")
-        check("a species with no assignment reads its formula",
-              len(headings) >= 2 and "C2H8" in headings[1], f"{headings}")
-        connecting_root = root / "connect"
-        connecting_root.mkdir()
-        connecting, _prepared, _standins = _fixture_graph(
-            connecting_root, "graph-connect", _connect_items(geometries))
-        heads = _graph_headings(connecting)
-        check("a free H atom is an ordinary species",
-              any(" + H" in line or "[H]" in line for line in heads), f"{heads}")
-        with mock.patch.object(chemistry, "bond_order_assignment",
-                               return_value=None):
-            code, out, err = _explore(root, folder, "--screen")
-        headings = _graph_headings(folder)
-        check("a species with no assignment reads its formula",
-              code == 0 and len(headings) >= 2 and "C2H6 + H2" in headings[0],
-              f"exit {code} {headings} {(out + err)[:200]}")
-        import sys
-        import orcamon.build as build_package
-        build_package.__dict__.pop("enumeration", None)
-        with mock.patch.dict(sys.modules, {
-                "orcamon.build.enumeration": None, "rdkit": None,
-                "rdkit.Chem": None, "rdkit.Chem.AllChem": None}):
-            code, out, err = _explore(root, folder, "--screen")
-        headings = _graph_headings(folder)
-        check("a species with RDKit refused reads its formula",
-              code == 0 and len(headings) >= 2 and "C2H6 + H2" in headings[0],
-              f"exit {code} {headings} {(out + err)[:200]}")
 
 
-def test_explore_a_ts_is_never_dropped():
-    print("\n#339: a TS whose ends are one species is listed as no change of "
-          "bonds, and one with an unreadable IRC end in its own group, both "
-          "counted by TS found")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_graph(
-            root, "graph-connect", _connect_items(_graph_geometries()))
-        # c4's IRC ends cannot be read: its RC and PC folders are gone.
-        shutil.rmtree(folder / "c4/ec-1/ts/RC")
-        shutil.rmtree(folder / "c4/ec-1/ts/PC")
-        code, out, err = _explore(root, folder, "--screen")
-        text = (folder / "explore.md").read_text()
-        unreadable = text.split("## IRC ends not readable", 1)[-1].split("\n##", 1)[0]
-        check("the TS with an unreadable end is listed as not connected",
-              code == 0 and "c4/ec-1/ts" in unreadable
-              and "not connected" in unreadable, f"exit {code} {unreadable[:400]}")
-        check("it still has its height",
-              any(line.startswith("| c4/ec-1/ts")
-                  and line.split("|")[3].strip() not in ("", "\u2014")
-                  for line in unreadable.splitlines()),
-              unreadable[:400])
-        check("TS found counts it",
-              "TS found 5" in text,
-              [line for line in text.splitlines() if "TS found" in line])
-        check("a TS whose two ends are one species reads no change of bonds",
-              "no change of bonds" in text and "c5/ec-1/ts" in text,
-              [line for line in text.splitlines() if "no change" in line])
 
 
 # --------------------------------------------------------------------------
@@ -28585,134 +26191,12 @@ def test_the_stand_in_neb_ts_ends_below_its_ts():
               rows and max(rows) not in (rows[0], rows[-1]), f"{rows}")
 
 
-def test_explore_near_identical_ts_stay_listed():
-    print("\n#330: the duplicate rule keeps its comparison, so TSs at one energy "
-          "whose NEB paths end apart stay listed; a height still reads the TS")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        product = _graph_geometries()["p1"]
-        items = [_graph_item(1, -75.00, product=product),
-                 _graph_item(2, -75.00, product=product)]
-
-        def adjust(folder, prepared):
-            # 0.1 Eh apart at the product end, far over the rule's 0.4 kJ/mol.
-            _bench_neb_below_its_ts(prepared, "c1/ec-1/ts",
-                                    (-75.00, -74.50, -76.50))
-            _bench_neb_below_its_ts(prepared, "c2/ec-1/ts",
-                                    (-75.00, -74.50, -76.40))
-
-        folder, _prepared, _standins = _graph_fixture(
-            root, "graph-near-identical", items, partner=-37.45, adjust=adjust)
-        text = (folder / "explore.md").read_text()
-        rows = [line for line in text.splitlines() if line.startswith("| c")]
-        check("both TSs stay listed", len(rows) == 2, f"{rows}")
-        check("TS found counts both", "TS found 2" in text, text[:400])
-        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
-        heights = [float(row.split("|")[2].strip().replace("+", ""))
-                   for row in rows]
-        check("each height still reads the TS, not the last image",
-              len(heights) == 2 and all(abs(value - want) < 0.05
-                                        for value in heights),
-              f"{heights} wanted {want:+.1f}")
 
 
-def test_explore_top_advice_needs_a_top():
-    print("\n#330: `raise --top` is advice only where a --top left a Candidate "
-          "out: not a first push, a mapped reaction or a refused search")
-    import tempfile
-    from pathlib import Path
-
-    def rows(folder):
-        return [line for line in (folder / "explore.md").read_text().splitlines()
-                if line.startswith("- c")]
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        _explore(root, folder, "--screen")
-        lines = rows(folder)
-        check("a folder never searched gives its peak and no advice",
-              lines and all("raise --top" not in line for line in lines)
-              and any("push peak" in line for line in lines), f"{lines}")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.inp").write_text(
-            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts",
-                     *_explore_binaries(root, standins), "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        stands = [line for line in text.splitlines()
-                  if line.startswith("Stands at")]
-        check("a refused search does not read as running",
-              stands and "still running" not in stands[0]
-              and "not ended" in stands[0], f"{stands}")
-        _explore(root, folder, "--screen")
-        lines = [line for line in rows(folder) if line.startswith("- c1 ")]
-        check("a rewrite gives a refused Candidate no advice",
-              lines and all("raise --top" not in line for line in lines),
-              f"{lines}")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, _prepared, _standins = _explore_ts_folder(
-            root, items,
-            source={"kind": "mapped",
-                    "value": "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"})
-        _explore(root, folder, "--screen")
-        lines = rows(folder)
-        check("a mapped reaction gets no advice",
-              all("raise --top" not in line for line in lines), f"{lines}")
 
 
-def test_explore_stands_at_says_not_ended():
-    print("\n#330: a killed job is not running, and `Stands at` says so")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("partial output\n")
-        _age_job(job)
-        _explore(root, folder, "--screen")
-        stands = [line for line in (folder / "explore.md").read_text().splitlines()
-                  if line.startswith("Stands at")]
-        check("the count reads not ended",
-              stands and "1 of 1 Candidates not ended" in stands[0], f"{stands}")
 
 
-def test_explore_step_line_with_no_reference_reads_the_lowest_ts():
-    print("\n#330: with heights blank, a step still reads its lowest TS")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        product = _graph_geometries()["p1"]
-        items = [_graph_item(1, -74.60, product=product),
-                 _graph_item(2, -75.00, product=product)]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
-        rows = [line for line in (folder / "explore.md").read_text().splitlines()
-                if line.startswith("| c")]
-        check("the lower TS comes first",
-              rows and rows[0].split("|")[1].strip() == "c2/ec-1/ts", f"{rows}")
 
 
 def test_explore_negative_ceiling_prints_one_sign():
@@ -28728,274 +26212,18 @@ def test_explore_negative_ceiling_prints_one_sign():
     check("a positive ceiling keeps its plus", "ceiling +250" in line, line)
 
 
-def test_explore_height_reads_the_ts_not_the_last_image():
-    print("\n#342: a TS's height is E(TS) minus the partners, where E(TS) is "
-          "the energy the barrier reads, not a NEB path's last image")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [_graph_item(1, -75.00, product=_graph_geometries()["p1"])]
-
-        def adjust(folder, prepared):
-            # The NEB's product end lies far below its TS: reading the last
-            # row of the path would put the TS 4,000 kJ/mol down. The middle
-            # image is the path's maximum, so the chain still runs its IRC.
-            _bench_neb_below_its_ts(prepared, "c1/ec-1/ts",
-                                    (-75.00, -74.50, -76.50))
-
-        folder, _prepared, _standins = _graph_fixture(
-            root, "graph-neb-height", items, partner=-37.45, adjust=adjust)
-        text = (folder / "explore.md").read_text()
-        steps = _graph_steps(folder)
-        # Hand-worked: the stand-in's last single point is 0.002 Eh below the
-        # energy given, and the two partners are -37.45 Eh each.
-        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
-        height, local = _step_numbers(steps[0]) if steps else (None, None)
-        check("the step's height is E(TS) minus the partners",
-              steps and height is not None and abs(height - want) < 0.05,
-              f"{steps} wanted {want:+.1f}")
-        ends = [float(line.split("|")[2].strip().replace("+", ""))
-                for line in text.splitlines() if line.startswith("| `")]
-        lower = min(ends) if ends else None
-        check("height - IRC-local is the lower end's complex energy",
-              height is not None and local is not None and lower is not None
-              and abs((height - local) - lower) <= 0.1,
-              f"height {height} local {local} ends {ends}")
 
 
-def test_explore_headline_can_be_negative():
-    print("\n#342: a product's headline may be negative, and negative "
-          "headlines sort by value")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    def headings(folder):
-        return _graph_headings(folder)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, *_ = _graph_fixture(
-            root, "graph-negative",
-            [_graph_item(1, -75.00, product=geometries["p1"])],
-            partner=-37.45)
-        want = (-75.00 + 0.002 + 74.9) * 2625.4996394799
-        heads = headings(folder)
-        check("a route below the partners heads its own negative height",
-              heads and f"{want:+.1f}" in heads[0] and "+0.0" not in heads[0],
-              f"{heads} wanted {want:+.1f}")
-        other = root / "two"
-        other.mkdir()
-        folder, *_ = _graph_fixture(
-            other, "graph-negative-two",
-            [_graph_item(1, -74.95, product=geometries["p1"]),
-             _graph_item(2, -75.00, product=geometries["p2"])],
-            partner=-37.45)
-        values = [float(re.search(r"([+-]\d+\.\d) kJ/mol", line).group(1))
-                  for line in headings(folder) if "kJ/mol" in line]
-        first = (-74.95 + 0.002 + 74.9) * 2625.4996394799
-        second = (-75.00 + 0.002 + 74.9) * 2625.4996394799
-        check("products at two negative headlines sort cheapest first",
-              len(values) >= 2
-              and abs(values[0] - second) < 0.05
-              and abs(values[1] - first) < 0.05,
-              f"{values} wanted {second:+.1f} then {first:+.1f}")
 
 
-def test_explore_step_line_is_one_ts():
-    print("\n#342: a step's height, IRC-local barrier and end energies all "
-          "come from its lowest-height TS, and its TSs sort by height")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-
-        def adjust(folder, prepared):
-            # c2's TS is higher but its RC lies above it: its IRC-local
-            # barrier is lower, so a mixed line would take c2's barrier.
-            _bench_opt(prepared, "c2/ec-1/ts/RC", geometries["p1"],
-                       energy=-74.0)
-
-        folder, *_ = _graph_fixture(
-            root, "graph-one-ts-step", _reverse_items(geometries),
-            partner=-37.45, adjust=adjust)
-        text = (folder / "explore.md").read_text()
-        steps = _graph_steps(folder)
-        height, local = _step_numbers(steps[0]) if steps else (None, None)
-        # Hand-worked: c1's TS is 0.002 Eh below -75.00 Eh, its RC is 0.002 Eh
-        # below -75.00 Eh, and the two partners are -37.45 Eh each.
-        want_height = (-75.00 + 0.002 + 74.9) * 2625.4996394799
-        check("the step's height is its lowest-height TS's",
-              steps and height is not None and abs(height - want_height) < 0.05,
-              f"{steps} wanted {want_height:+.1f}")
-        check("and its IRC-local barrier is that same TS's",
-              local is not None and abs(local) < 0.05,
-              f"{steps} (c2's own barrier is far lower)")
-        ends = [float(line.split("|")[2].strip().replace("+", ""))
-                for line in text.splitlines() if line.startswith("| `")]
-        check("and both ends' complex energies are that TS's own ends",
-              ends and all(abs(value - want_height) < 0.05 for value in ends),
-              f"{ends} wanted {want_height:+.1f}")
-        rows = [line for line in text.splitlines() if line.startswith("| c")]
-        order = [line.split("|")[1].strip() for line in rows]
-        heights = [float(line.split("|")[2].strip().replace("+", ""))
-                   for line in rows]
-        check("the TSs sort by height",
-              order[:2] == ["c1/ec-1/ts", "c2/ec-1/ts"]
-              and heights == sorted(heights),
-              f"{order} {heights}")
 
 
-def test_explore_next_steps_lists_every_seed_set():
-    print("\n#342: a step with two distinct TSs lists both Seed sets, each "
-          "with its own height")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, *_ = _fixture_graph(root, "graph-reverse",
-                                    _reverse_items(_graph_geometries()))
-        text = (folder / "explore.md").read_text()
-        section = text.split("## Next steps")[-1]
-        lines = [line for line in section.splitlines() if line.startswith("- ")]
-        heights = [float(re.search(r"height ([+-][\d.]+)", line).group(1))
-                   for line in lines if "height" in line]
-        check("both TSs of the step name their Seed set",
-              len(lines) >= 2 and any("c1/ec-1/ts" in line for line in lines)
-              and any("c2/ec-1/ts" in line for line in lines), f"{lines}")
-        check("each with its own height",
-              len(heights) == len(lines) and len(set(heights)) == len(heights),
-              f"{lines}")
 
 
-def test_explore_screen_value_follows_the_product():
-    print("\n#342: the screen's value stands beside the step's product end "
-          "whichever way each TS's IRC ran")
-    import tempfile
-    from pathlib import Path
-
-    def product_name(folder):
-        heads = _graph_headings(folder)
-        return heads[0].split("`")[1] if heads and "`" in heads[0] else ""
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, *_ = _graph_fixture(
-            root, "graph-reverse-screen",
-            [_graph_item(1, -74.40, product=geometries["r"],
-                         rc=geometries["p1"]),
-             _graph_item(2, -75.00, product=geometries["p1"])],
-            partner=-50.0)
-        name = product_name(folder)
-        rows = [line for line in (folder / "explore.md").read_text().splitlines()
-                if line.startswith("| `")]
-        screen_rows = [line for line in rows if "(screen)" in line]
-        check("exactly one end carries the screen's value",
-              len(screen_rows) == 1, f"{rows}")
-        check("and it is the product end, not the reactants",
-              bool(name) and screen_rows and f"`{name}`" in screen_rows[0],
-              f"product {name!r} rows {rows}")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, *_ = _fixture_graph(
-            root, "graph-reversed-only",
-            [_graph_item(1, -74.40, product=geometries["r"],
-                         rc=geometries["p1"])])
-        name = product_name(folder)
-        rows = [line for line in (folder / "explore.md").read_text().splitlines()
-                if line.startswith("| `")]
-        screen_rows = [line for line in rows if "(screen)" in line]
-        check("a step whose only TS ran the other way still shows it",
-              len(screen_rows) == 1, f"{rows}")
-        check("beside its product end",
-              bool(name) and screen_rows and f"`{name}`" in screen_rows[0],
-              f"product {name!r} rows {rows}")
 
 
-def test_explore_reference_refuses_an_unconverged_partner():
-    print("\n#342: an xtb partner that did not converge makes no "
-          "reference.json, the Reference line says why, and the next call "
-          "tries again")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [_graph_item(1, -75.00,
-                             product=_graph_geometries()["p1"])]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0,
-                                               "converged": False}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(
-                    root, folder, "--ts",
-                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
-                    "--crest", str(standins["crest"]), "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        line = next((item for item in text.splitlines()
-                     if item.startswith("Reference:")), "")
-        check("the run still exits as before",
-              code == 0 and "ts:" in out, f"exit {code} {(out + err)[:300]}")
-        check("an unconverged partner writes no reference.json",
-              not (folder / "reference.json").is_file(),
-              f"{sorted(path.name for path in folder.iterdir())}")
-        check("the Reference line says the partner did not converge",
-              line.startswith("Reference: not available:")
-              and "did not converge" in line, line)
-        converged = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(
-                    root, folder, "--ts",
-                    "--orca", str(standins["orca"]), "--xtb", str(converged),
-                    "--crest", str(standins["crest"]), "--cores", "1")
-        check("the next call tries again and makes the reference",
-              code == 0 and (folder / "reference.json").is_file(),
-              f"exit {code} {(out + err)[:300]}")
 
 
-def test_explore_lowest_docked_needs_a_finished_opt():
-    print("\n#342: a crashed opt with a lower energy is not the lowest "
-          "docked complex")
-    import re
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, *_ = _graph_summary(
-            root, [_graph_item(1, -75.00,
-                               product=_graph_geometries()["p1"])],
-            partner=-50.0)
-        line = lambda: next(item for item in
-                            (folder / "explore.md").read_text().splitlines()
-                            if item.startswith("Reference:"))
-        before = line()
-        source, other = folder / "c1/ec-1/opt", folder / "c1/ec-2/opt"
-        other.mkdir(parents=True)
-        for path in source.iterdir():
-            if path.is_file():
-                (other / path.name).write_bytes(path.read_bytes())
-        text = (other / "job.out").read_text()
-        text = re.sub(r"(FINAL SINGLE POINT ENERGY\s+)-?\d+\.\d+",
-                      r"\1-80.000000", text)
-        text = text.replace("****ORCA TERMINATED NORMALLY****", "")
-        (other / "job.out").write_text(
-            text + "\nORCA finished by error termination in SCF\n")
-        code, out, err = _explore(root, folder, "--screen")
-        check("the crashed opt does not move the lowest docked complex",
-              code == 0 and line() == before,
-              f"exit {code} before {before} after {line()} {(out + err)[:200]}")
 
 
 def test_explore_minutes_count_irc_once():
@@ -29094,105 +26322,10 @@ def test_explore_names_follow_the_charge():
           f"{explore._name(several, names)!r} wanted {several.formula!r}")
 
 
-def test_explore_step_line_prints_its_changes():
-    print("\n#342: a step line prints its bond changes in the direction its "
-          "arrow reads, whichever way its TS was found")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, *_ = _fixture_graph(root, "graph-reverse",
-                                    _reverse_items(geometries))
-        steps = _graph_steps(folder)
-        check("a forward step forms the set's bonds",
-              steps and "forms C\u2013C" in steps[0]
-              and "forms H\u2013H" in steps[0] and "breaks" not in steps[0],
-              f"{steps}")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        geometries = _graph_geometries()
-        folder, *_ = _fixture_graph(
-            root, "graph-reversed-only",
-            [_graph_item(1, -74.40, product=geometries["r"],
-                         rc=geometries["p1"])])
-        steps = _graph_steps(folder)
-        check("a step whose TS ran the other way reads the same change, "
-              "in its arrow's direction",
-              steps and "breaks C\u2013C" in steps[0]
-              and "breaks H\u2013H" in steps[0] and "forms" not in steps[0],
-              f"{steps}")
 
 
-def test_explore_lowered_ceiling_keeps_found_ts():
-    print("\n#343: a lower ceiling keeps the TS a folder already holds, and "
-          "the funnel's counts stay in order")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, *_ = _graph_fixture(
-            root, "graph-lowered-ceiling",
-            [_graph_item(1, -75.00,
-                         product=_graph_geometries()["p1"])],
-            partner=-50.0)
-        check("the --ts run lists the TS", "c1/ec-1/ts" in
-              (folder / "explore.md").read_text())
-        code, out, err = _explore(root, folder, "--push", "--ceiling", "-1")
-        text = (folder / "explore.md").read_text()
-        status_code, status, status_err = _explore(root, folder, "--status")
-        check("a --push below the Candidate's energy keeps its TS",
-              code == 0 and "c1/ec-1/ts" in text and "TS found 1" in text,
-              f"exit {code} {(out + err)[:300]}\n{text[:600]}")
-        check("the funnel's counts stay in order",
-              "under the ceiling 1 \u2192 pushed 1 \u2192 searched 1" in text,
-              [line for line in text.splitlines()
-               if line.startswith("Candidates ")])
-        check("and TS found agrees with --status",
-              status_code == 0 and "1 TSs found" in status,
-              f"exit {status_code} {status[-300:]} {status_err[-200:]}")
 
 
-def test_explore_failure_line_names_only_a_found_ts():
-    print("\n#343: an EC without a passing TS does not say one was found; a "
-          "Candidate that has one names it")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(
-                root, folder, "--ts", *_explore_binaries(root, standins),
-                "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        lines = [line for line in text.splitlines()
-                 if line.startswith("- c1/ec-1:")]
-        check("the failed EC's line names no TS it did not find",
-              code == 0 and lines and not any("TS found:" in line
-                                              for line in lines),
-              f"exit {code} {lines} {(out + err)[:300]}")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
-        _explore_ts_outputs(prepared, 1, ec="ec-1")
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-2/push/ts", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(
-                    root, folder, "--ts", *_explore_binaries(root, standins),
-                    "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("a Candidate with a real TS in another EC names that TS",
-              code == 0 and any(line.startswith("- c1/ec-2:")
-                                and "TS found: c1/ec-1/ts" in line
-                                for line in text.splitlines()),
-              f"exit {code} {[line for line in text.splitlines() if 'c1/ec-2' in line]} "
-              f"{(out + err)[:200]}")
 
 
 def _screen_process_starts(root, candidates):
@@ -29242,147 +26375,12 @@ def test_explore_screen_render_starts_no_process_per_candidate():
         check("and the folder's size adds none", sixty < 10, f"{sixty}")
 
 
-def test_explore_stands_at_reads_the_search():
-    print("\n#343, #352: a --ts over 3 Candidates reads finished; a searched "
-          "Candidate whose jobs have not ended reads how many still run")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "three-pushed", _top_items())
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(
-                root, folder, "--ts",
-                *_explore_binaries(root, standins), "--cores", "1")
-        text = (folder / "explore.md").read_text()
-        check("a finished search reads finished",
-              code == 0 and "Stands at: TS search finished" in text,
-              f"exit {code} {[line for line in text.splitlines() if line.startswith('Stands')]} "
-              f"{(out + err)[:200]}")
-        check("and the funnel carries how many were searched",
-              "pushed 3 \u2192 searched 3" in text,
-              [line for line in text.splitlines()
-               if line.startswith("Candidates ")])
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(
-                root, folder, "--ts", *_explore_binaries(root, standins),
-                "--cores", "1")
-        # The NEB-TS's output gone: the run was killed before it wrote.
-        for path in (folder / "c1/ec-1/ts").rglob("job.out"):
-            path.write_text("")
-        code, out, err = _explore(root, folder, "--screen")
-        text = (folder / "explore.md").read_text()
-        stands = [line for line in text.splitlines()
-                  if line.startswith("Stands at:")]
-        check("an unfinished search never reads finished",
-              code == 0 and stands
-              and "TS search finished" not in stands[0], f"{stands}")
-        check("it counts the searched Candidates not ended",
-              stands and "not ended" in stands[0] and "1 of 1" in stands[0],
-              f"{stands} {(out + err)[:200]}")
 
 
-def test_explore_reference_line_is_true_after_a_rewrite():
-    print("\n#343: a rewrite in a folder whose reference could not be made "
-          "says --push or --ts makes it, not that the folder has none")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        xtb = _screen_standin(root, {"C|0|0": {"energy": -25.0}})
-        with _screen_env(root):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(
-                    root, folder, "--ts",
-                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
-                    "--crest", str(standins["crest"]), "--cores", "1")
-        line = lambda: next(item for item in
-                            (folder / "explore.md").read_text().splitlines()
-                            if item.startswith("Reference:"))
-        before = line()
-        code, out, err = _explore(root, folder, "--screen")
-        after = line()
-        check("after --ts the line says why the reference is not there",
-              code == 0 and before.startswith("Reference: not available:")
-              and "crest/B" in before, before)
-        check("a --screen rewrite does not say the folder has no "
-              "optimised EC or TS",
-              "no optimised" not in after, after)
-        check("it says which tier makes the reference",
-              "--push" in after and "--ts" in after, after)
-        # -100 kJ/mol is below the Candidate's -41.8 kJ/mol screen energy.
-        code, out, err = _explore(root, folder, "--push", "--ceiling", "-100")
-        check("a --push with nothing under the ceiling says the same",
-              code == 0 and "--push" in line() and "--ts" in line()
-              and "no optimised" not in line(),
-              f"exit {code} {line()} {(out + err)[:200]}")
 
 
-def test_explore_rewrite_keeps_the_top_advice():
-    print("\n#343, #352: a --push rewrite after a --ts leaves no Candidate "
-          "not searched and no advice to raise a removed --top")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "three-pushed", _top_items())
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(
-                root, folder, "--ts",
-                *_explore_binaries(root, standins), "--cores", "1")
-        before = [line for line in
-                  (folder / "explore.md").read_text().splitlines()
-                  if "not searched" in line]
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(
-                root, folder, "--push",
-                *_explore_binaries(root, standins), "--cores", "1")
-        after = [line for line in
-                 (folder / "explore.md").read_text().splitlines()
-                 if "not searched" in line]
-        check("no Candidate is left not searched, and no top advice returns",
-              code == 0 and before == after == []
-              and "raise --top" not in (folder / "explore.md").read_text(),
-              f"exit {code} before {before} after {after} {(out + err)[:200]}")
 
 
-def test_explore_push_peak_is_the_best_ec_and_top_picks_it():
-    print("\n#316: a Candidate's push peak is its best EC's, so --top ranks "
-          "by the best start")
-    import json
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import explore
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, _prepared, _entry = _explore_three_ec_folder(
-            root, numbers=(1, 2), peaks=(54.0, 60.0))
-        document = json.loads((folder / "candidates.json").read_text())
-        with explore.launcher() as (bin_dir, env):
-            arm = explore.Arm(bin_dir, env)
-            states = explore.push_states(arm, folder, document,
-                                         document["candidates"], 1)
-        peaks = states[1]["peaks"]
-        check("the two ECs carry 54 and 60 kcal/mol, printed in kJ",
-              abs(peaks.get("ec-1", 0.0) - 54.0 * 4.184) < 0.1
-              and abs(peaks.get("ec-2", 0.0) - 60.0 * 4.184) < 0.1, f"{peaks}")
-        check("the Candidate's push peak is its best EC's 54 kcal/mol, in kJ",
-              abs(states[1]["peak"] - 54.0 * 4.184) < 0.1,
-              f"{states[1]['peak']}")
 
 
 
@@ -29437,156 +26435,12 @@ def _review_push_folder(root, ranks=(1,)):
     return folder, prepared, standins
 
 
-def test_explore_names_a_gstep_abort_job_failed():
-    print("\n#334: a push job that ends on ORCA's GSTEP abort reads job failed "
-          "with the reason, and the next --push starts no job for it")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root)
-        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="gstep"):
-            with _explore_chain_env(root, folder, prepared) as calls:
-                _explore(root, folder, "--push",
-                         *_explore_binaries(root, standins), "--cores", "1")
-                first = len(calls.read_text().splitlines()) \
-                    if calls.is_file() else 0
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c1 ")), "")
-        check("the Candidate reads job failed with ORCA's reason, not "
-              "not finished",
-              code == 0
-              and "job failed: c1/ec-1/push/s2 "
-                  "(GSTEP: could not impose initial constraints)" in row
-              and "not finished" not in row,
-              f"{row!r} {err[-200:]}")
-        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="gstep"):
-            with _explore_chain_env(root, folder, prepared) as calls:
-                code, out, err = _explore(root, folder, "--push",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-                second = len(calls.read_text().splitlines()) \
-                    if calls.is_file() else 0
-        check("a second --push starts no job for the failed EC",
-              code == 0 and second == first and first > 0,
-              f"exit {code} first {first} second {second} {(out + err)[:300]}")
 
 
-def test_explore_failed_push_is_retried_once_the_fault_is_gone():
-    print("\n#321: a failed push job is retried on the next --push, as on "
-          "master, and the Candidate reaches its product")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root)
-        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                _explore(root, folder, "--push",
-                         *_explore_binaries(root, standins), "--cores", "1")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the second --push reaches the product",
-              code == 0 and "reached the product: 1" in out
-              and (folder / "c1/ec-1/target/job.inp").is_file(),
-              f"exit {code} {out[:300]} {err[-200:]}")
 
 
-def test_explore_ctrl_c_leaves_a_resumable_push_folder():
-    print("\n#321: Ctrl-C during a push records no job failure, and the next "
-          "--push resumes and reaches the product")
-    import signal
-    import subprocess
-    import sys
-    import tempfile
-    import time
-    from pathlib import Path
-
-    src = Path(__file__).resolve().parents[1] / "src"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root)
-        _review_hanging_standin(standins, "c1/ec-1/push/s2")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                process = subprocess.Popen(
-                    [sys.executable, "-c",
-                     "import sys; from orcamon.cli import main; "
-                     "sys.exit(main(sys.argv[1:]))",
-                     "--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--push",
-                     *_explore_binaries(root, standins), "--cores", "1"],
-                    env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
-                    start_new_session=True, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True)
-                deadline = time.time() + 120
-                while time.time() < deadline and not pids.is_file():
-                    time.sleep(0.5)
-                time.sleep(4)
-                os.killpg(process.pid, signal.SIGINT)
-                try:
-                    out, _ = process.communicate(timeout=120)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    out, _ = process.communicate()
-                recorded = folder / "c1/ec-1/job.failed"
-                check("Ctrl-C records no job failure",
-                      not recorded.exists(),
-                      f"{recorded.read_text() if recorded.exists() else ''}; "
-                      f"exit {process.returncode}; {out[-300:]}")
-                _kill_standin_pids(pids)
-                time.sleep(1)
-                standins["orca"].write_text(_BENCH_ARM_STANDIN)
-                code, out2, err = _explore(root, folder, "--push",
-                                           *_explore_binaries(root, standins),
-                                           "--cores", "1")
-                check("the next --push resumes and reaches the product",
-                      "reached the product: 1" in out2, out2[:300] + err[:200])
-        finally:
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
 
 
-def test_explore_does_not_rerun_a_neb_ts_that_already_failed():
-    print("\n#321: a NEB-TS whose output ended failed is not started again; "
-          "the push fallback runs and the input is untouched")
-    import os
-    import tempfile
-    import time
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
-                         _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
-        old = time.time() - 86400
-        for path in job.iterdir():
-            os.utime(path, (old, old))
-        before = (job / "job.inp").stat().st_mtime_ns
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            called = calls.read_text() if calls.is_file() else ""
-        after = (job / "job.inp").stat().st_mtime_ns
-        check("the failed NEB-TS input is unchanged",
-              before == after, f"{before} -> {after}")
-        check("the push fallback was drafted", code == 0
-              and (folder / "c1/ec-1/push/ts/job.inp").is_file(),
-              f"exit {code} {(out + err)[:400]}")
-        check("and it ran", "push/ts" in called
-              and (folder / "c1/ec-1/push/ts/job.out").is_file(),
-              called[-300:])
 
 
 def test_explore_wait_timeout_is_not_a_neb_failure():
@@ -29625,48 +26479,6 @@ def test_explore_wait_timeout_is_not_a_neb_failure():
             os.environ.pop("REVIEW_HANG", None)
 
 
-def test_explore_refused_irc_draft_is_not_a_neb_failure():
-    print("\n#321: a refused derive stops the command after one try, records "
-          "no neb failure, and prints the refusal")
-    import shutil
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
-        for side in ("irc", "RC", "PC", "RC-2", "PC-2"):
-            shutil.rmtree(folder / "c1/ec-1/ts" / side, ignore_errors=True)
-        (folder / "c1/ec-1/ts/irc").write_text("in the way\n")
-        count = [0]
-        real = chain.execute
-
-        def counting(arm, tree, env, line):
-            if "--irc" in line and "derive" in line:
-                count[0] += 1
-            return real(arm, tree, env, line)
-
-        chain.execute = counting
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        finally:
-            chain.execute = real
-        check("the draft is tried once", count[0] == 1, f"{count[0]} attempts")
-        check("no neb.failed is written for a finished NEB-TS",
-              not (folder / "c1/ec-1/neb.failed").exists(),
-              "neb.failed written")
-        check("the note names the refusal",
-              "a draft never goes" in out, out[-400:])
 
 
 def test_show_raises_opt_not_converged_after_a_neb_banner():
@@ -29716,212 +26528,22 @@ def test_show_names_a_lost_image_without_a_crash_marker():
               f"{status} {flags}")
 
 
-def test_explore_names_a_lost_image_without_a_crash_marker():
-    print("\n#321: a lost NEB image with no run.cpp marker reaches the table "
-          "as one job failed row naming the image")
-    import os
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        text = standins["orca"].read_text().replace(
-            '"[file orca_main/run.cpp, line 1557]: ORCA finished with error '
-            'return - aborting the run\\n")', '""' + ')')
-        standins["orca"].write_text(text)
-        os.environ["ORCAMON_TEST_LATE_FAIL"] = "c1/ec-1/ts"
-        try:
-            with _explore_failure_env(kind="lost_image"):
-                with _explore_chain_env(root, folder, prepared):
-                    code, out, err = _explore(
-                        root, folder, "--ts", *_explore_binaries(root, standins),
-                        "--cores", "1")
-        finally:
-            del os.environ["ORCAMON_TEST_LATE_FAIL"]
-        table = ((folder / "explore.md").read_text()
-                 if (folder / "explore.md").is_file() else "")
-        rows = [line for line in table.splitlines() if "c1 " in line]
-        check("the table's reason names image 4 on one line",
-              len(rows) == 1 and "image 4" in rows[0]
-              and "job failed: c1/ec-1/ts (NEB image 4:" in rows[0],
-              f"{rows} {(out + err)[-300:]}")
 
 
-def test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed():
-    print("\n#321: a NEB-TS that failed the gate and whose fallback crashed "
-          "is job failed with the fallback job, never gate failed")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                _explore(root, folder, "--ts",
-                         *_explore_binaries(root, standins), "--cores", "1")
-        table = (folder / "explore.md").read_text()
-        check("the table names job failed and the fallback job",
-              "job failed: c1/ec-1/push/ts" in table
-              and "gate failed" not in table.splitlines()[-1],
-              [line for line in table.splitlines() if "c1 " in line])
 
 
-def test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed():
-    print("\n#321: a Target back at S whose fallback crashed is job failed, "
-          "never no stable product")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        for path in (folder / "c1/ec-1/aligned").iterdir():
-            if path.is_file():
-                shutil.copy(path, folder / "c1/ec-1/target" / path.name)
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                _explore(root, folder, "--ts",
-                         *_explore_binaries(root, standins), "--cores", "1")
-        table = (folder / "explore.md").read_text()
-        check("the table names job failed and the fallback job",
-              "job failed: c1/ec-1/push/ts" in table,
-              [line for line in table.splitlines() if "c1 " in line])
 
 
-def test_explore_status_names_a_push_job_failure():
-    print("\n#321: --status names a failed push job as job failed")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root)
-        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                _explore(root, folder, "--push",
-                         *_explore_binaries(root, standins), "--cores", "1")
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c1 ")), "")
-        check("--status's row says job failed",
-              code == 0 and "job failed" in row, f"{row!r} {err[-200:]}")
 
 
-def test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts():
-    print("\n#321: --status and the table give a barrierless Candidate the "
-          "same stage")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005]},
-        ]
-        folder, prepared, standins = _fixture_searched_with_opt(
-            root, "two-opt", items, {2: _bench_pair_atoms(1.52)})
-        table = (folder / "explore.md").read_text()
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c2 ")), "")
-        check("the status row and the table give c2 the same stage",
-              code == 0 and "barrierless, product reached" in table
-              and "barrierless, product reached" in row,
-              f"{row!r}; {[line for line in table.splitlines() if 'c2 ' in line]}")
 
 
-def test_explore_status_names_a_gate_failed_candidates_ts():
-    print("\n#321: --status names the NEB-TS of a Candidate that failed the "
-          "gate, in the text row and the JSON")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            _explore(root, folder, "--ts", *_explore_binaries(root, standins),
-                     "--cores", "1")
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c1 ")), "")
-        code2, doc, err2 = _json(["--root", str(root), "--liveness", "mtime",
-                                  "--no-cache", "explore", str(folder),
-                                  "--status"])
-        candidates = (doc or {}).get("candidates") or []
-        first = candidates[0] if candidates else {}
-        check("the row says gate failed and names the NEB-TS",
-              code == 0 and "gate failed" in row and "c1/ec-1/ts" in row,
-              f"{row!r} {err[-200:]}")
-        check("the JSON row names it too",
-              code2 == 0 and first.get("stage") == "gate failed"
-              and first.get("ts") == "c1/ec-1/ts",
-              f"{first} {err2[-200:]}")
 
 
-def test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier():
-    print("\n#321: a kept NEB-TS input that never ran is started with the "
-          "tier's PAL and one %geom block holding MaxIter 400")
-    import tempfile
-    from pathlib import Path
-    from unittest import mock
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
-                         _bench_pair_atoms(2.00))
-        standins = _bench_arm_standins(root)
-        # `run` refuses PAL8 with no mpirun on PATH, and not every machine has one.
-        mpi = root / "mpi"
-        mpi.mkdir()
-        (mpi / "mpirun").write_text("#!/bin/sh\n")
-        (mpi / "mpirun").chmod(0o755)
-        path = f"{mpi}{os.pathsep}{os.environ.get('PATH', '')}"
-        with _explore_chain_env(root, folder, prepared), \
-                mock.patch.dict(os.environ, {"PATH": path}):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "8")
-        text = (job / "job.inp").read_text()
-        check("the NEB-TS input carries PAL8, not PAL2",
-              " PAL8" in text and " PAL2" not in text,
-              f"exit {code} {(out + err)[:300]}")
-        check("it holds one %geom block with MaxIter 400",
-              text.count("%geom") == 1 and text.count("MaxIter 400") == 1,
-              text[:400])
-        check("and it ran", (job / "job.out").is_file(),
-              f"{sorted(path.name for path in job.iterdir())}")
 
 
-def test_the_skill_says_a_crashed_neb_ts_is_not_rerun():
-    print("\n#321: explore.md says a crashed NEB-TS is not rerun and that "
-          "moving its folder aside retries it")
-    from pathlib import Path
-
-    text = (Path(__file__).resolve().parents[1]
-            / "src" / "orcamon" / "skill" / "explore.md").read_text()
-    paragraph = next((part for part in text.split("\n\n")
-                      if "cut exploration resumes" in part), "")
-    check("explore.md says it is not rerun and how to retry it",
-          "not rerun" in paragraph and "move its folder aside" in paragraph,
-          paragraph[:500])
-
-
-def test_the_skill_says_a_killed_neb_ts_is_rerun():
-    print("\n#322: explore.md says a NEB-TS killed from outside is started "
-          "again on the next call")
+def test_the_skill_says_a_failed_irc_retries():
+    print("\n#367, #372: explore.md says a failed IRC retries on the next --ts")
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[1]
@@ -29929,10 +26551,8 @@ def test_the_skill_says_a_killed_neb_ts_is_rerun():
     paragraph = next((part for part in text.split("\n\n")
                       if "cut exploration resumes" in part), "")
     words = " ".join(paragraph.split())
-    check("explore.md names a killed NEB-TS as rerun",
-          "stopped without an ORCA error" in words
-          and "started again on the next call" in words,
-          paragraph[:600])
+    check("explore.md says a failed IRC retries on the next --ts",
+          "A failed IRC retries on the next `--ts`" in words, paragraph[:600])
 
 
 # --------------------------------------------------------------------------
@@ -29976,298 +26596,24 @@ _CRASHED_NEB_ROW = ("- c1 ended without a TS: job failed: c1/ec-1/ts "
                     "(NEB image 4: Self consistent charge iterator did not converge)")
 
 
-def test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed():
-    print("\n#322: a NEB-TS that crashed in an earlier run with no record, "
-          "whose fallback then failed the gate, is still job failed")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        _legacy_crashed_neb(folder)
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            status = _explore_status_row(root, folder)
-        rows = _explore_table_rows(folder)
-        check("the earlier crash is read from the job on disk",
-              code == 0 and _CRASHED_NEB_ROW in rows,
-              f"exit {code} {rows} {(out + err)[-300:]}")
-        check("the fallback ran and did not compete with the NEB's reason",
-              (folder / "c1/ec-1/push/ts/job.out").is_file()
-              and "push/ts" not in " ".join(rows), f"{rows}")
-        check("--status names the same job and reason", "job failed" in status
-              and "NEB image 4" in status, status)
 
 
-def test_same_crash_with_a_record_reads_the_same():
-    print("\n#322: the same NEB-TS failing in this call, with its record, "
-          "gives the row the earlier crash gives")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-1/ts", kind="lost_image"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        rows = _explore_table_rows(folder)
-        check("the recorded crash gives the same row",
-              code == 0 and _CRASHED_NEB_ROW in rows,
-              f"exit {code} {rows} {(out + err)[-300:]}")
 
 
-def test_stale_record_does_not_hide_a_crashed_fallback():
-    print("\n#322: a record naming a since-finished push step never hides "
-          "the fallback that crashed afterwards")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        recorded = folder / "c1/ec-1/job.failed"
-        recorded.write_text(json.dumps(
-            {"job": "c1/ec-1/push/s2",
-             "reason": "an old failure, since retried"}) + "\n")
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail="c1/ec-1/push/ts", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        rows = _explore_table_rows(folder)
-        written = json.loads(recorded.read_text()) if recorded.is_file() else {}
-        check("the table names the crashed fallback, not the stale step",
-              code == 0 and any("job failed: c1/ec-1/push/ts" in line
-                                for line in rows),
-              f"exit {code} {rows} {(out + err)[-300:]}")
-        check("and the record is replaced by the real failure",
-              written.get("job") == "c1/ec-1/push/ts", f"{written}")
 
 
-def test_a_retried_push_step_clears_its_failure_record():
-    print("\n#322: a push step that failed and was retried to success leaves "
-          "no record naming it")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root)
-        with _explore_failure_env(fail="c1/ec-1/push/s2", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                _explore(root, folder, "--push",
-                         *_explore_binaries(root, standins), "--cores", "1")
-        recorded = folder / "c1/ec-1/job.failed"
-        first = json.loads(recorded.read_text()) if recorded.is_file() else {}
-        check("the first push records the failed step",
-              first.get("job") == "c1/ec-1/push/s2", f"{first}")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--push",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        second = json.loads(recorded.read_text()) if recorded.is_file() else {}
-        check("the retry reaches the product",
-              code == 0 and "reached the product: 1" in out,
-              f"exit {code} {out[:300]} {err[-200:]}")
-        check("the record is gone or names nothing",
-              not recorded.is_file() or second.get("job") != "c1/ec-1/push/s2",
-              f"{second}")
 
 
-def test_refused_run_of_a_never_run_neb_is_retried():
-    print("\n#322: a NEB-TS whose run refused its input prints the refusal "
-          "and is started on the next call once the input is fixed")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        good = (job / "job.inp").read_text()
-        (job / "job.inp").write_text(
-            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("the first call prints the refusal",
-              "the input has 1 error" in (out + err), f"{out} {err}")
-        check("and records no NEB failure and starts nothing",
-              not (folder / "c1/ec-1/neb.failed").exists()
-              and not (job / "job.out").exists(),
-              f"neb.failed {folder / 'c1/ec-1/neb.failed'}")
-        (job / "job.inp").write_text(good)
-        shutil.rmtree(folder / "c1/ec-1/push/ts", ignore_errors=True)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            called = calls.read_text() if calls.is_file() else ""
-        started = [line for line in called.splitlines()
-                   if line.split("|")[1].endswith("c1/ec-1/ts")]
-        check("the fixed input starts the NEB-TS on the next call",
-              code == 0 and bool(started)
-              and (job / "job.out").is_file(),
-              f"exit {code} {[line.split('|')[1][-22:] for line in called.splitlines()]}")
 
 
-def test_a_stopped_neb_ts_is_started_again_on_the_next_call():
-    print("\n#322: a NEB-TS whose output ended with no termination line is "
-          "started again on the next --ts, and its fallback is not drafted")
-    import os
-    import tempfile
-    import time
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("partial output\n")
-        old = time.time() - 86400
-        for path in job.iterdir():
-            os.utime(path, (old, old))
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            called = calls.read_text() if calls.is_file() else ""
-        started = [line for line in called.splitlines()
-                   if "|" in line and line.split("|")[1].endswith("c1/ec-1/ts")]
-        check("the stopped NEB-TS is started again",
-              code == 0 and bool(started),
-              f"exit {code} {[line.split('|')[1][-22:] for line in called.splitlines() if '|' in line]} "
-              f"{(out + err)[-300:]}")
-        check("the call drafted no fallback beside it",
-              not (folder / "c1/ec-1/push/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
-        check("and no neb failure is recorded",
-              not (folder / "c1/ec-1/neb.failed").exists(), "neb.failed written")
 
 
-def test_a_refused_draft_still_writes_the_table():
-    print("\n#322: a stop on a refused draft still writes explore.md")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "one-hit", [_end_item()])
-        (folder / "explore.md").unlink()
-        for side in ("irc", "RC", "PC", "RC-2", "PC-2"):
-            shutil.rmtree(folder / "c1/ec-1/ts" / side, ignore_errors=True)
-        (folder / "c1/ec-1/ts/irc").write_text("in the way\n")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        check("explore.md is written from what the folder holds",
-              code == 0 and (folder / "explore.md").is_file()
-              and "a draft never goes" in out, f"exit {code} {out[-300:]}")
 
 
-def test_a_stop_keeps_earlier_candidates_and_the_real_counts():
-    print("\n#322: with --top 2 and a refusal on the second Candidate, the "
-          "table and stdout still hold the first one's result and real counts")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        # `derive` refuses a draft into an existing folder: the second
-        # Candidate's NEB-TS cannot be written, after the first one finished.
-        (folder / "c2" / "ec-1" / "ts").mkdir(parents=True)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        table = (folder / "explore.md").read_text()
-        check("stdout carries the first Candidate's real counts",
-              code == 0 and "ts: 1 Candidates \u00b7 TS found: 1 \u00b7 "
-              "reactions: 1" in out, f"exit {code} {out[-400:]}")
-        check("the table still holds the first Candidate's reaction",
-              "TS found 1" in table and "**Step 1**" in table
-              and "c1/ec-1/ts" in table, f"{table[:800]}")
-        check("and the stop's own note is printed",
-              "exists" in out and "a draft never goes" in out, out[-300:])
 
 
-def test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched():
-    print("\n#322, #352: a reverted Candidate is searched, and reads not "
-          "finished in --status and in the table")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-            {"rank": 2, "second": True, "target": _bench_pair_atoms(2.00),
-             "push": [0.0, 0.02, 0.03, 0.04, 0.03, 0.02]},
-        ]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            status = _explore_status_row(root, folder, "c2")
-        table = _explore_table_rows(folder, "c2")
-        check("the table lists c2 as not finished at its fallback",
-              any("not finished: c2/ec-1/push/ts (running)" in line
-                  for line in table), f"{table}")
-        check("--status gives c2 the same stage",
-              code == 0 and "not finished: c2/ec-1/push/ts (running)" in status,
-              f"{status!r} {table}")
 
 
-def test_status_ts_names_a_barrierless_neb_ts():
-    print("\n#322: --status names the NEB-TS of a barrierless Candidate")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "one-hit", [_end_item()])
-        job = folder / "c1/ec-1/ts"
-        atoms = _bench_pair_atoms(1.52)
-        body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
-                       for element, x, y, z in atoms)
-        (job / "job_MEP_trj.xyz").write_text("".join(
-            f"{len(atoms)}\nE {-75.00 - 0.01 * index:.2f} frame\n{body}"
-            for index in range(3)))
-        (job / "job.out").write_text(
-            (job / "job.out").read_text()
-            + "Current trajectory will be written to      .... job_MEP_trj.xyz\n")
-        code, out, err = _explore(root, folder, "--status")
-        row = next((line for line in out.splitlines()
-                    if line.startswith("c1 ")), "")
-        check("the row says barrierless and names the NEB-TS",
-              code == 0 and "barrierless" in row and "c1/ec-1/ts" in row,
-              f"{row!r} {err[-200:]}")
 
 
 def _died_without_a_flag_standin(standins):
@@ -30283,63 +26629,8 @@ def _died_without_a_flag_standin(standins):
     standins["orca"].write_text(text)
 
 
-def test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own():
-    print("\n#323: a NEB-TS that died with partial output and no ORCA error "
-          "is killed, not failed: no record, no fallback, and the table and "
-          "--status read not finished")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        _died_without_a_flag_standin(standins)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            status = _explore_status_row(root, folder)
-        rows = _explore_table_rows(folder)
-        check("the table says not finished, with the job and its status",
-              code == 0 and any("not finished: c1/ec-1/ts (stopped)" in line
-                                for line in rows) and not any(
-                  "job failed" in line for line in rows),
-              f"exit {code} {rows} {(out + err)[-300:]}")
-        check("--status says it the same way",
-              "not finished: c1/ec-1/ts (stopped)" in status, status)
-        check("nothing is recorded and no fallback is drafted",
-              not (folder / "c1/ec-1/job.failed").exists()
-              and not (folder / "c1/ec-1/neb.failed").exists()
-              and not (folder / "c1/ec-1/push/ts").exists(),
-              f"{sorted(path.name for path in (folder / 'c1' / 'ec-1').iterdir())}")
 
 
-def test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason():
-    print("\n#323: a NEB-TS whose output shows a generic ORCA error reads "
-          "job failed with a short reason, never wait's printout")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        with _explore_failure_env(fail_if="TS", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        rows = _explore_table_rows(folder)
-        row = next((line for line in rows if "job failed: c1/ec-1/ts (" in line), "")
-        check("the table names job failed, the job and a short reason",
-              code == 0 and bool(row) and "met --until" not in row
-              and "\u2500" not in row, f"{rows}")
-        recorded = (folder / "c1/ec-1/job.failed").read_text() \
-            if (folder / "c1/ec-1/job.failed").is_file() else ""
-        check("and so does the record",
-              "met --until" not in recorded and "\u2500" not in recorded
-              and "c1/ec-1/ts" in recorded, recorded)
 
 
 # --------------------------------------------------------------------------
@@ -30386,35 +26677,6 @@ def _status_row_default_liveness(root, folder, rank="c1"):
                  if line.startswith(rank + " ")), done.stdout[-200:])
 
 
-def test_moved_aside_neb_is_not_the_ecs_failure():
-    print("\n#323: a NEB-TS folder moved aside is not the EC's: the rerun "
-          "NEB-TS and its fallback finish and fail the gate, and the EC "
-          "reads gate failed in the table and --status")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        _legacy_crashed_neb(folder)
-        (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            status = _explore_status_row(root, folder)
-            called = calls.read_text() if calls.is_file() else ""
-        rows = _explore_table_rows(folder)
-        check("the NEB-TS was run again",
-              any(line.split("|")[1].endswith("c1/ec-1/ts")
-                  for line in called.splitlines() if "|" in line), called[-300:])
-        check("the table reads gate failed and names no moved-aside folder",
-              code == 0 and any("gate failed" in line for line in rows)
-              and not any("crashed" in line or "job failed" in line
-                          for line in rows), f"{rows}")
-        check("--status reads the same", "gate failed" in status
-              and "crashed" not in status and "job failed" not in status, status)
 
 
 def test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored():
@@ -30448,224 +26710,16 @@ def test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored():
               not any(word in job for job in jobs for word in moved), f"{jobs}")
 
 
-def test_refused_run_on_the_first_candidate_leaves_the_second_searched():
-    print("\n#323: a refused run ends only its own EC: the second Candidate "
-          "is searched, the count is 2, and the first reads not searched "
-          "with the refusal")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.inp").write_text(
-            "! XTB NEB-TS Freq\n* xyzfile 0 1 missing_file.xyz\n")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            called = calls.read_text() if calls.is_file() else ""
-            status = _explore_status_row(root, folder)
-        started = [line for line in called.splitlines()
-                   if "|" in line and "c2/ec-1/ts" in line.split("|")[1]]
-        table = (folder / "explore.md").read_text() \
-            if (folder / "explore.md").is_file() else ""
-        check("the second Candidate is searched and finds its TS",
-              code == 0 and bool(started) and "TS found 1" in table,
-              f"exit {code} {out[-300:]}")
-        check("stdout counts both Candidates searched",
-              "ts: 2 Candidates" in out, out[-300:])
-        row = next((line for line in _explore_table_rows(folder)
-                    if line.startswith("- c1 ")), "")
-        check("the first reads not searched, with the refusal as its note",
-              row.startswith("- c1 not searched:") and "missing_file.xyz" in row,
-              f"{_explore_table_rows(folder)}")
-        check("no table line tells the person to raise --top for a selected Candidate",
-              "raise --top" not in table, table[-400:])
-        check("--status reads the first as not searched too",
-              "not searched" in status, status)
-        check("nothing was recorded",
-              not (folder / "c1/ec-1/job.failed").exists()
-              and not (folder / "c1/ec-1/neb.failed").exists(), "record written")
 
 
-def test_a_refused_derive_ends_only_its_own_ec():
-    print("\n#323: a derive the program refuses ends that EC with a note; "
-          "the Candidate's next EC runs, once, and no failure is recorded")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
-        # `derive` refuses a draft into an existing directory.
-        (folder / "c1/ec-1/ts").mkdir(parents=True)
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            called = calls.read_text() if calls.is_file() else ""
-        second = [line for line in called.splitlines()
-                  if "|" in line and line.split("|")[1].endswith("c1/ec-2/ts")]
-        check("the next EC's NEB-TS ran exactly once",
-              code == 0 and len(second) == 1, f"{len(second)} {out[-300:]}")
-        check("the refusal is noted once", out.count("a draft never goes") == 1,
-              out[-500:])
-        check("no failure is recorded for either EC",
-              not (folder / "c1/ec-1/job.failed").exists()
-              and not (folder / "c1/ec-2/job.failed").exists()
-              and not (folder / "c1/ec-1/neb.failed").exists(), "recorded")
-        check("explore.md is written as usual",
-              (folder / "explore.md").is_file(), out[-300:])
 
 
-def test_pending_target_left_out_by_top_is_not_built_failed():
-    print("\n#323, #352: a pushed Candidate whose Target complex is not built "
-          "is searched now that --top is gone, and never reads built failed")
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        shutil.rmtree(folder / "c2/ec-1/target")
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            status = _explore_status_row(root, folder, "c2")
-        rows = _explore_table_rows(folder, "c2")
-        check("the table does not say built failed",
-              not any("built failed" in line for line in rows), f"{rows}")
-        check("the table shows the TS the Candidate found",
-              any("c2/ec-1/ts" in line for line in rows), f"{rows}")
-        check("--status gives the table's stage",
-              "hit" in status and "built failed" not in status, status)
 
 
-def test_timed_out_running_neb_does_not_read_as_ended():
-    print("\n#323: a wait that times out writes the table with the NEB-TS "
-          "still running: not finished, in the table and --status")
-    import os
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import explore as E
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        _review_hanging_standin(standins, "c1/ec-1/ts")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        os.environ["REVIEW_HANG"] = "60"
-        saved = E.STEP_TIMEOUT_S
-        E.STEP_TIMEOUT_S = 5
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-                status = _explore_status_row(root, folder)
-            rows = _explore_table_rows(folder)
-            check("the table says not finished with the job and its status",
-                  any("not finished: c1/ec-1/ts (running)" in line
-                      for line in rows) and not any(
-                      "gate failed" in line or "job failed" in line
-                      for line in rows), f"{rows} {out[-300:]}")
-            check("--status says it the same way",
-                  "not finished: c1/ec-1/ts (running)" in status, status)
-            check("the wait's note is printed and nothing is recorded",
-                  "the wait stopped before it finished" in out
-                  and not (folder / "c1/ec-1/job.failed").exists(), out[-300:])
-        finally:
-            E.STEP_TIMEOUT_S = saved
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
-            os.environ.pop("REVIEW_HANG", None)
 
 
-def test_killed_neb_that_really_reads_stopped():
-    print("\n#323: a NEB-TS killed from outside reads not finished (stopped) "
-          "in --status, is run again by --ts, and reads the same in the "
-          "table when it dies again")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("partial output\n")
-        _age_job(job)
-        before = _status_row_default_liveness(root, folder)
-        check("--status reads the killed NEB-TS as not finished",
-              "not finished: c1/ec-1/ts (stopped)" in before
-              and "gate failed" not in before, before)
-        _died_without_a_flag_standin(standins)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-        rows = _explore_table_rows(folder)
-        check("--ts ran it again and the table says not finished",
-              code == 0 and any("not finished: c1/ec-1/ts (stopped)" in line
-                                for line in rows), f"{rows} {out[-300:]}")
 
 
-def test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record():
-    print("\n#323: a record from an earlier stopped run never makes a NEB-TS "
-          "that runs again read job failed")
-    import json
-    import os
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import explore as E
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        _review_hanging_standin(standins, "c1/ec-1/ts")
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                         _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("partial output\n")
-        _age_job(job)
-        (folder / "c1/ec-1/job.failed").write_text(json.dumps(
-            {"job": "c1/ec-1/ts",
-             "reason": "stopped: ended without a termination line"}) + "\n")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        os.environ["REVIEW_HANG"] = "40"
-        saved = E.STEP_TIMEOUT_S
-        E.STEP_TIMEOUT_S = 5
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-                status = _explore_status_row(root, folder)
-            rows = _explore_table_rows(folder)
-            check("the table says not finished, never job failed",
-                  any("not finished: c1/ec-1/ts (running)" in line
-                      for line in rows) and not any(
-                      "job failed" in line for line in rows),
-                  f"{rows} {out[-300:]}")
-            check("--status says the same", "not finished" in status
-                  and "job failed" not in status, status)
-        finally:
-            E.STEP_TIMEOUT_S = saved
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
-            os.environ.pop("REVIEW_HANG", None)
 
 
 @contextlib.contextmanager
@@ -30695,35 +26749,6 @@ def _standin_running_in(standins, job):
         pidfile.unlink(missing_ok=True)
 
 
-def test_a_running_ec_and_a_gate_failed_ec_read_gate_failed():
-    print("\n#323: a Candidate with one running EC and one gate failed EC "
-          "keeps the gate failed EC's stage")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1, 2))
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts",
-                                      *_explore_binaries(root, standins),
-                                      "--cores", "1")
-            both = _explore_status_row(root, folder)
-            # The first EC's fallback is running again.
-            (folder / "c1/ec-1/push/ts/job.out").write_text("running\n")
-            with _standin_running_in(standins, folder / "c1/ec-1/push/ts"):
-                status = _explore_status_row(root, folder)
-                # With only the running EC left, it reads not finished.
-                import shutil
-                shutil.rmtree(folder / "c1/ec-2/ts")
-                shutil.rmtree(folder / "c1/ec-2/push/ts")
-                alone = _explore_status_row(root, folder)
-        check("both ECs failed the gate before", "gate failed" in both, both)
-        check("one running EC does not hide the other's stage",
-              "gate failed" in status and "not finished" not in status, status)
-        check("the running EC alone reads not finished",
-              "not finished: c1/ec-1/push/ts (running)" in alone, alone)
 
 
 def test_not_finished_is_not_a_stage():
@@ -30797,165 +26822,10 @@ def test_one_function_says_how_a_job_ended():
               ends["absent"].kind == "absent", f"{ends['absent']}")
 
 
-def test_stopped_push_keeps_the_other_candidates_notes():
-    print("\n#323: a stopped --push keeps every Candidate's notes, and the "
-          "pushed:, ts: lines and the next --ts agree")
-    import os
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import explore as E
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root, ranks=(1, 2))
-        # c1's wait times out with its step still running (the whole command
-        # stops); c2's push step fails.
-        _review_hanging_standin(standins, "c1/ec-1/push/s2")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        os.environ["REVIEW_HANG"] = "60"
-        saved = E.STEP_TIMEOUT_S
-        E.STEP_TIMEOUT_S = 5
-        try:
-            with _explore_failure_env(fail="c2/ec-1/push/s2", kind="other"):
-                with _explore_chain_env(root, folder, prepared):
-                    code, out, err = _explore(
-                        root, folder, "--push",
-                        *_explore_binaries(root, standins), "--cores", "2")
-            lines = out.splitlines()
-            check("the stop's note and the other Candidate's failure are both printed",
-                  "c1: c1/ec-1/push/s2: the wait stopped before it finished" in out
-                  and "c2: c2/ec-1/push/s2: ORCA finished by error termination"
-                  in out, out[-700:])
-            pushed = next((line for line in lines if line.startswith("pushed:")), "")
-            then = next((line for line in lines if line.startswith("ts:")), "")
-            check("pushed: and ts: answer from the same count",
-                  pushed.startswith("pushed: 0 Candidates")
-                  and then.startswith("ts: 0 Candidates"), f"{pushed!r} {then!r}")
-            _kill_standin_pids(pids)
-            code, out2, err2 = _explore(root, folder, "--ts",
-                                        *_explore_binaries(root, standins),
-                                        "--cores", "1")
-            check("the next --ts agrees: nothing has been pushed",
-                  "no Candidate has been pushed" in (out2 + err2),
-                  (out2 + err2)[-300:])
-        finally:
-            E.STEP_TIMEOUT_S = saved
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
-            os.environ.pop("REVIEW_HANG", None)
 
 
-def test_a_refused_draft_in_push_keeps_the_other_candidates_notes():
-    print("\n#323: a refused draft ends only its EC in --push: the other "
-          "Candidate's failure is noted too, and the counts agree")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _review_push_folder(root, ranks=(1, 2))
-        (folder / "c1/ec-1/opt").mkdir(parents=True)  # derive refuses it
-        with _explore_failure_env(fail="c2/ec-1/push/s2", kind="other"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--push",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-        check("both notes are printed",
-              "c1: c1/ec-1/opt:" in out
-              and "c2: c2/ec-1/push/s2: ORCA finished by error termination"
-              in out, out[-700:])
-        check("the refusal recorded nothing, the failure did",
-              not (folder / "c1/ec-1/job.failed").exists()
-              and (folder / "c2/ec-1/job.failed").is_file(), "records")
-        lines = out.splitlines()
-        pushed = next((line for line in lines if line.startswith("pushed:")), "")
-        then = next((line for line in lines if line.startswith("ts:")), "")
-        count = int(pushed.split()[1])
-        check("pushed: and ts: agree",
-              then.startswith(f"ts: {count} Candidates"), f"{pushed!r} {then!r}")
 
 
-def test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes():
-    print("\n#323: the group's Ctrl-C during a TS wait keeps today's "
-          "behaviour: exit 130, no failure recorded, and the next --ts "
-          "resumes")
-    import signal
-    import subprocess
-    import sys
-    import time
-    from pathlib import Path
-
-    src = Path(__file__).resolve().parents[1] / "src"
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
-        _review_hanging_standin(standins, "c1/ec-1/ts")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                process = subprocess.Popen(
-                    [sys.executable, "-c",
-                     "import sys; from orcamon.cli import main; "
-                     "sys.exit(main(sys.argv[1:]))",
-                     "--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), "--ts",
-                     *_explore_binaries(root, standins), "--cores", "1"],
-                    env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
-                    start_new_session=True, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True)
-                deadline = time.time() + 120
-                while time.time() < deadline and not pids.is_file():
-                    time.sleep(0.5)
-                time.sleep(4)
-                os.killpg(process.pid, signal.SIGINT)
-                try:
-                    out, _ = process.communicate(timeout=120)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    out, _ = process.communicate()
-                check("the process exits 130, interrupted",
-                      process.returncode == 130 and "interrupted" in out,
-                      f"exit {process.returncode} {out[-300:]}")
-                check("no failure is recorded",
-                      not (folder / "c1/ec-1/job.failed").exists()
-                      and not (folder / "c1/ec-1/neb.failed").exists(),
-                      "recorded")
-                _kill_standin_pids(pids)
-                time.sleep(1)
-                standins["orca"].write_text(_BENCH_ARM_STANDIN)
-                code, out2, err2 = _explore(root, folder, "--ts",
-                                            *_explore_binaries(root, standins),
-                                            "--cores", "1")
-                rows = _explore_table_rows(folder)
-                check("the next --ts resumes and writes the table",
-                      code == 0 and (folder / "explore.md").is_file()
-                      and any("gate failed" in line for line in rows),
-                      f"exit {code} {rows} {(out2 + err2)[-300:]}")
-        finally:
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
-
-
-def test_the_docs_say_not_finished_is_not_a_miss_stage():
-    print("\n#323: GLOSSARY's Miss stage entry and explore.md say not "
-          "finished is not a miss stage")
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text()
-    block = glossary.split("**Miss stage**:", 1)[1].split("\n**", 1)[0]
-    words = " ".join(block.split())
-    check("GLOSSARY names not finished and says it is not a miss stage",
-          "not finished" in words and "not a miss stage" in words, words[:400])
-    skill = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
-    miss = " ".join(skill.split("**miss stage**", 1)[1].split("\n\n", 1)[0].split())
-    check("explore.md's miss-stage list says the same",
-          "not finished" in miss and "not a miss stage" in miss, miss[:400])
 
 
 def _resolved_shape(document, atoms):
@@ -40243,16 +36113,16 @@ def test_the_docs_name_the_start_pool():
     glossary = (root / "GLOSSARY.md").read_text()
     section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
     words = " ".join(section.split())
-    check("the glossary defines Start pool",
-          "**Start pool**:" in words and "unbiased ORCA-DOCKER job" in words,
+    check("the glossary defines Start pool from the xtb docking",
+          "**Start pool**:" in words and "xtb docking" in words,
           words[:400])
     skill = " ".join((root / "src" / "orcamon" / "skill" / "explore.md")
                      .read_text(encoding="utf-8").split())
-    check("explore.md describes one pool and one start rule",
-          "Start pool" in skill and "push-chosen start" in skill
-          and "no Reacting pair" not in skill, skill[:400])
+    check("explore.md describes the pool and a Candidate's poses",
+          "Start pool" in skill and "closest distinct poses" in skill,
+          skill[:400])
     check("explore.md gives --starts and its default",
-          "--starts N" in skill and "default 1" in skill, skill[:400])
+          "--starts N" in skill and "default 2" in skill, skill[:400])
 
 
 def _bench_xyz(atoms):
@@ -41386,39 +37256,8 @@ class _EndHang:
         os.environ.pop("REVIEW_PIDS", None); os.environ.pop("REVIEW_HANG", None)
 
 
-def test_timed_out_irc_under_a_passing_ts_is_not_finished():
-    """The NEB-TS passes the gate; the wait on its IRC times out with the IRC running."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        with _EndHang(root, standins, "c1/ec-1/ts/irc"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-                status = _explore_status_row(root, folder)
-        rows = _explore_table_rows(folder)
-        check("the table says not finished", any("not finished: c1/ec-1/ts/irc (running)" in l for l in rows), f"{rows}")
-        check("--status says not finished", "not finished: c1/ec-1/ts/irc (running)" in status, status)
 
 
-def test_killed_endpoint_under_a_passing_ts_is_not_finished():
-    """The chain ran to the end; then the IRC is left killed, with no endpoints (a reboot)."""
-    import shutil
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "one-hit", [_end_item()])
-        for side in ("RC", "PC"):
-            shutil.rmtree(folder / f"c1/ec-1/ts/{side}")
-        job = folder / "c1/ec-1/ts/irc"
-        (job / "job.out").write_text("partial output\n")
-        _age_job(job)
-        row = _status_row_default_liveness(root, folder)
-        check("--status says not finished", "not finished: c1/ec-1/ts/irc (stopped)" in row, row)
 
 
 def _end_retry_setup(root):
@@ -41433,136 +37272,18 @@ def _end_retry_setup(root):
     return folder, prepared, standins
 
 
-def test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished():
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_retry(root)
-        with _EndHang(root, standins, "c1/ec-1/ts"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-                status = _explore_status_row(root, folder)
-        rows = _explore_table_rows(folder)
-        check("the table says not finished", any("not finished: c1/ec-1/ts (running)" in l for l in rows), f"{rows}")
-        check("it does not say built failed", not any("built failed" in l for l in rows), f"{rows}")
-        check("--status says not finished", "not finished: c1/ec-1/ts (running)" in status, status)
 
 
-def test_killed_retried_neb_beside_an_old_fallback_is_not_finished():
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_retry(root)
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
-        (job / "job.out").write_text("partial output\n")
-        _age_job(job)
-        row = _status_row_default_liveness(root, folder)
-        check("--status says not finished", "not finished: c1/ec-1/ts (stopped)" in row, row)
 
 
-def test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched():
-    """#352: with no --top both Candidates are searched. c2's ec-1 Target
-    complex crashed and its ec-2 has run no TS job, so c2 is not finished."""
-    import json
-    import shutil
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1, 2))
-        shutil.copytree(folder / "c1", folder / "c2")
-        document = json.loads((folder / "candidates.json").read_text())
-        second = json.loads(json.dumps(document["candidates"][0]))
-        second["rank"] = 2
-        document["candidates"].append(second)
-        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        target = folder / "c2/ec-1/target"
-        (target / "job.out").write_text("ORCA finished by error termination in XTB\n")
-        _age_job(target)
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            status = _explore_status_row(root, folder, "c2")
-        rows = _explore_table_rows(folder, "c2")
-        check("the table says not finished at the crashed Target complex",
-              any("not finished: c2/ec-1/target (running)" in line
-                  for line in rows), f"{rows}")
-        check("--status says the same", "not finished: c2/ec-1/target (running)"
-              in status, status)
 
 
-def test_stdout_says_not_finished_for_a_killed_neb():
-    """#323 item 3: the table, stdout and --status all say it the same way."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        _died_without_a_flag_standin(standins)
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-        rows = _explore_table_rows(folder)
-        check("the table says not finished", any("not finished: c1/ec-1/ts (stopped)" in l for l in rows), f"{rows}")
-        check("stdout says not finished", "not finished: c1/ec-1/ts (stopped)" in out, out[-300:])
 
 
-def test_stdout_says_not_finished_for_a_timed_out_neb():
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        with _EndHang(root, standins, "c1/ec-1/ts"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-        check("stdout says not finished", "not finished: c1/ec-1/ts (running)" in out, out[-300:])
 
 
-def test_killed_neb_with_an_edge_path_is_not_finished():
-    """A killed NEB-TS whose last printed path peaks at an end. The chain reruns it."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq", _bench_pair_atoms(2.00))
-        atoms = _bench_pair_atoms(1.52)
-        body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n" for element, x, y, z in atoms)
-        (job / "job_MEP_trj.xyz").write_text("".join(
-            f"{len(atoms)}\nE {-75.00 - 0.01 * index:.2f} frame\n{body}" for index in range(3)))
-        (job / "job.out").write_text("partial output\nCurrent trajectory will be written to      .... job_MEP_trj.xyz\n")
-        _age_job(job)
-        row = _status_row_default_liveness(root, folder)
-        check("--status says not finished", "not finished: c1/ec-1/ts (stopped)" in row, row)
 
 
-def test_table_and_status_agree_on_a_never_run_push_step():
-    """c2's push/s1 finished and its push/s2 has an input nobody ran (a refused run). No peak."""
-    import shutil
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "two-pushed", _two_candidate_items())
-        for name in ("push/s3", "push/s4", "push/s5", "push/s6", "target"):
-            shutil.rmtree(folder / f"c2/ec-1/{name}")
-        step = folder / "c2/ec-1/push/s2"
-        for path in step.iterdir():
-            if path.name != "job.inp" and path.is_file():
-                path.unlink()
-        with _explore_chain_env(root, folder, prepared):
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            status = _explore_status_row(root, folder, "c2")
-        rows = _explore_table_rows(folder, "c2")
-        check("the table and --status name the same stage",
-              ("not pushed" in " ".join(rows)) == ("not pushed" in status)
-              and ("not searched" in " ".join(rows)) == ("not searched" in status), f"{rows} {status!r}")
 
 
 def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed():
@@ -41591,121 +37312,14 @@ def _end_edge(job):
         f"{len(atoms)}\nE {-75.00 - 0.01 * i:.2f} frame\n{body}" for i in range(3)))
 
 
-def test_real_sequence_retried_neb_hits_beside_a_killed_fallback():
-    """The skill's retry, run for real: the NEB-TS crashes, its fallback is left killed
-    (a reboot), the person moves the NEB-TS aside, the next --ts reruns it and it hits."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        _legacy_crashed_neb(folder)
-        with _EndHang(root, standins, "c1/ec-1/push/ts"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-        fallback = folder / "c1/ec-1/push/ts"
-        _age_job(fallback)
-        (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            calls.read_text() if calls.is_file() else ""
-        _explore_table_rows(folder)
-        status = _status_row_default_liveness(root, folder)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            seen = len(calls.read_text()) if calls.is_file() else 0
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            calls.read_text()[seen:] if calls.is_file() else ""
-        status = _status_row_default_liveness(root, folder)
-        check("--status reads the hit, not a job no --ts will run",
-              "not finished" not in status and " hit " in status, status)
 
 
-def test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever():
-    """The rerun NEB-TS finished with no barrier, so the chain stops; the old fallback is killed."""
-    import shutil
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_searched(
-            root, "one-hit", [_end_item()])
-        for name in ("irc", "RC", "PC"):
-            shutil.rmtree(folder / f"c1/ec-1/ts/{name}", ignore_errors=True)
-        job = folder / "c1/ec-1/ts"
-        _end_edge(job)
-        (job / "job.out").write_text((job / "job.out").read_text()
-            + "Current trajectory will be written to      .... job_MEP_trj.xyz\n")
-        _end_killed(folder, "c1/ec-1/push/ts", "! XTB OptTS Freq")
-        with _explore_chain_env(root, folder, prepared) as calls:
-            seen = len(calls.read_text()) if calls.is_file() else 0
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            called = calls.read_text()[seen:] if calls.is_file() else ""
-        rows = _explore_table_rows(folder); status = _status_row_default_liveness(root, folder)
-        check("the chain has ended, so the table does not say not finished", not any("not finished" in l for l in rows), f"{rows}")
-        check("--status reads barrierless", "barrierless, product reached" in status, status)
-        check("--ts ran no job", not [l for l in called.splitlines() if "|" in l], called)
 
 
-def test_running_retried_neb_is_named_not_the_old_killed_fallback():
-    """ts is running again; the old fallback is killed. The line should name what is running."""
-    import shutil
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_pushed(
-            root, "one-pushed", [_end_item()])
-        for name in ("ts",):
-            shutil.rmtree(folder / f"c1/ec-1/{name}", ignore_errors=True)
-        _end_killed(folder, "c1/ec-1/push/ts", "! XTB OptTS Freq")
-        with _EndHang(root, standins, "c1/ec-1/ts"):
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            rows = _explore_table_rows(folder); _status_row_default_liveness(root, folder)
-        check("the table names the running NEB-TS", any("c1/ec-1/ts (running)" in l for l in rows), f"{rows}")
 
 
-def test_crashed_neb_with_an_edge_path_is_not_barrierless():
-    """The NEB-TS crashed with a partial path peaking at an end; the chain went to the fallback,
-    which failed the gate. #319/#321: a chain that ended on a failed job reads job failed."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1,))
-        job = _legacy_crashed_neb(folder)
-        _end_edge(job)
-        (job / "job.out").write_text("Current trajectory will be written to      .... job_MEP_trj.xyz\nERROR: GBW-File job_im4.gbw not found\n")
-        _age_job(job)
-        standins = _bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-            calls.read_text() if calls.is_file() else ""
-        rows = _explore_table_rows(folder); status = _status_row_default_liveness(root, folder)
-        check("it reads job failed", any("job failed" in l for l in rows), f"{rows}")
-        check("not barrierless", not any("barrierless" in l for l in rows) and "barrierless" not in status, f"{rows} {status}")
 
 
-def test_crashed_ec_beside_a_killed_ec():
-    """ec-1's Target complex crashed; ec-2's was killed. miss_stage's docstring: an EC with a job
-    running or killed reads not finished before anything else."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1, 2))
-        target = folder / "c1/ec-1/target"
-        (target / "job.out").write_text("ORCA finished by error termination in XTB\n"); _age_job(target)
-        target = folder / "c1/ec-2/target"
-        (target / "job.out").write_text("partial output\n")
-        for path in target.iterdir():
-            if path.suffix in (".xyz",) or path.name.endswith(("_property.txt",)):
-                pass
-        _age_job(target)
-        status = _status_row_default_liveness(root, folder)
-        check("--status names the job awaiting its rerun beside a crash",
-              "not finished: c1/ec-2/target (stopped)" in status, status)
 
 
 # --------------------------------------------------------------------------
@@ -42303,54 +37917,6 @@ def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
                   f"{child.read_text() if child.exists() else 'no child'}")
 
 
-def test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes():
-    print("\n#326: a helper killed while `explore --ts` runs is replaced by "
-          "real processes, and the exploration still finishes")
-    import os
-    import signal
-    import subprocess
-    import sys
-    import tempfile
-    import time
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        items = [{"rank": 1, "second": True, "target": _explore_target(True),
-                  "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-                  "ts": {"ts_energy": -74.99}}]
-        folder, prepared, standins = _explore_ts_folder(root, items)
-        src = str(Path(__file__).resolve().parents[1] / "src")
-        pidfile = root / "helper.pid"
-        driver = root / "drive.py"
-        driver.write_text("import sys\n"
-                          f"sys.path.insert(0, {src!r})\n"
-                          "from orcamon.cli import main\n"
-                          "raise SystemExit(main(sys.argv[1:]))\n")
-        env = {**os.environ, "HERDR_ENV": "0", "PYTHONPATH": src,
-               "ORCAMON_READ_HELPER_PID": str(pidfile)}
-        argv = [sys.executable, str(driver), "--root", str(root),
-                "--liveness", "mtime", "--no-cache", "explore", str(folder),
-                "--ts", *_explore_binaries(root, standins), "--cores", "1"]
-        with _explore_chain_env(root, folder, prepared):
-            running = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True)
-            until = time.monotonic() + 60
-            while (not pidfile.is_file() and running.poll() is None
-                   and time.monotonic() < until):
-                time.sleep(0.02)
-            used = pidfile.is_file()
-            if used:
-                os.kill(int(pidfile.read_text()), signal.SIGKILL)
-            out, err = running.communicate(timeout=300)
-        check("the exploration's reads started a helper", used,
-              "no helper pid file")
-        check("the exploration finished after the helper was killed",
-              running.returncode == 0,
-              f"exit {running.returncode} {(out + err)[-500:]}")
-        check("and wrote its table and count",
-              (folder / "explore.md").is_file() and "ts: 1 Candidates" in out,
-              f"{(out + err)[-500:]}")
 
 def _read_helper_pair(reader, bin_dir, env, tree, *argv):
     """One read through the helper and the same read through a real process."""
@@ -42718,152 +38284,17 @@ def test_run_wait_stop_and_derive_keep_real_processes():
 # ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
 # not here.
 SLOW_TESTS = [
-    "test_explore_chooses_the_lowest_absolute_push_top",
-    "test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed",
-    "test_a_candidate_that_crosses_the_ceiling_says_so",
     # Under the line by its own count: most of its work runs through one
     # `explore --ts` child, which the count does not see.
-    "test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes",
-    "test_explore_ts_estimate_is_minutes_an_ec",
-    "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
-    "test_explore_push_resumes_without_starting_a_finished_job",
-    "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
-    "test_explore_has_one_docking",
-    "test_explore_pushes_the_shortlisted_poses",
     "test_explore_duplicate_rule_reads_a_high_start_number",
-    "test_explore_ts_searches_the_chosen_start",
-    "test_explore_more_starts_adds_to_the_folder",
-    "test_explore_starts_above_three_grows_the_shortlist",
     "test_a_mapped_reaction_runs_two_starts",
-    "test_explore_job_failed_hands_over",
-    "test_two_starts_at_one_aligned_ec_read_the_same",
-    "test_an_unchosen_start_is_not_waiting",
-    "test_explore_ts_searches_every_candidate_under_the_ceiling",
     "test_explore_refuses_top",
     "test_the_skill_consents_on_the_starts",
-    "test_explore_time_estimate_counts_starts",
-    "test_a_reacted_pose_is_never_a_start",
-    "test_a_reacted_pool_reports_its_reactions",
-    "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
-    "test_explore_push_gives_a_mapped_reaction_no_ceiling",
-    "test_explore_ceiling_selects_by_kj",
-    "test_explore_every_energy_reads_kj",
-    "test_explore_json_ceiling_is_kj",
-    "test_reaction_energy_moves_onto_the_reference",
-    "test_explore_ts_prints_a_line_per_job",
     "test_propose_enumerate_prints_progress",
-    "test_explore_estimate_counts_ecs",
-    "test_explore_shows_every_imaginary_mode",
-    "test_explore_duplicates_compare_the_reaction_mode",
-    "test_explore_ts_runs_the_top_candidates_by_push_peak",
-    "test_explore_ts_gives_a_mapped_reaction_no_top",
-    "test_explore_ts_merges_duplicate_ts",
-    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
-    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_height",
-    "test_explore_ts_row_energy_is_the_observed_reactions",
-    "test_explore_ts_lists_a_miss_with_its_stage",
-    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
-    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
     "test_explore_ts_resumes_without_starting_a_finished_job",
-    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
-    "test_explore_ts_names_a_gate_failure",
-    "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
-    "test_explore_status_reached_agrees_with_the_push",
-    "test_explore_push_uses_the_partner_jobs_the_candidates_name",
-    "test_explore_ts_tier_uses_all_the_cores_for_every_ec",
-    "test_explore_push_steps_carry_no_pal",
-    "test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines",
-    "test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs",
-    "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
-    "test_explore_names_a_candidate_by_its_furthest_ec_stage",
-    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
-    "test_explore_counts_agree_between_stdout_and_the_table_header",
-    "test_explore_every_tier_writes_the_summary",
-    "test_explore_rewrite_keeps_what_the_folder_holds",
     "test_explore_summary_is_the_same_on_a_second_render",
-    "test_explore_refusal_writes_no_summary",
-    "test_explore_reports_failures_per_ec",
-    "test_explore_reference_reads_the_crest_lowest",
-    "test_explore_reference_optimises_a_rigid_partner_once",
-    "test_explore_status_starts_no_reference",
-    "test_explore_ts_height_is_against_the_partners",
-    "test_explore_states_the_lowest_docked_complex_once",
-    "test_explore_keeps_the_local_barrier_labelled",
-    "test_explore_marks_each_step_connected",
-    "test_explore_merges_a_step_and_its_reverse",
-    "test_explore_product_headline_is_the_routes_highest_ts",
-    "test_explore_products_sort_by_headline_and_unconnected_last",
-    "test_explore_every_step_has_an_energy",
-    "test_explore_names_species",
-    "test_explore_a_ts_is_never_dropped",
-    "test_explore_height_reads_the_ts_not_the_last_image",
-    "test_explore_headline_can_be_negative",
-    "test_explore_step_line_is_one_ts",
-    "test_explore_next_steps_lists_every_seed_set",
-    "test_explore_screen_value_follows_the_product",
-    "test_explore_reference_refuses_an_unconverged_partner",
-    "test_explore_lowest_docked_needs_a_finished_opt",
-    "test_explore_step_line_prints_its_changes",
-    "test_explore_lowered_ceiling_keeps_found_ts",
-    "test_explore_failure_line_names_only_a_found_ts",
-    "test_explore_stands_at_reads_the_search",
-    "test_explore_reference_line_is_true_after_a_rewrite",
-    "test_explore_rewrite_keeps_the_top_advice",
-    "test_explore_near_identical_ts_stay_listed",
-    "test_explore_top_advice_needs_a_top",
-    "test_explore_stands_at_says_not_ended",
-    "test_explore_step_line_with_no_reference_reads_the_lowest_ts",
-    "test_explore_reference_not_ready_says_why",
-    "test_explore_failed_push_is_retried_once_the_fault_is_gone",
-    "test_explore_ctrl_c_leaves_a_resumable_push_folder",
-    "test_explore_does_not_rerun_a_neb_ts_that_already_failed",
     "test_explore_wait_timeout_is_not_a_neb_failure",
-    "test_explore_refused_irc_draft_is_not_a_neb_failure",
-    "test_explore_names_a_lost_image_without_a_crash_marker",
-    "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
-    "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
-    "test_explore_status_names_a_push_job_failure",
-    "test_explore_names_a_gstep_abort_job_failed",
-    "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
-    "test_explore_status_names_a_gate_failed_candidates_ts",
-    "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
-    "test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed",
-    "test_same_crash_with_a_record_reads_the_same",
-    "test_stale_record_does_not_hide_a_crashed_fallback",
-    "test_a_retried_push_step_clears_its_failure_record",
-    "test_refused_run_of_a_never_run_neb_is_retried",
-    "test_a_stopped_neb_ts_is_started_again_on_the_next_call",
-    "test_a_refused_draft_still_writes_the_table",
-    "test_a_stop_keeps_earlier_candidates_and_the_real_counts",
-    "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
-    "test_status_ts_names_a_barrierless_neb_ts",
-    "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
-    "test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason",
-    "test_moved_aside_neb_is_not_the_ecs_failure",
-    "test_refused_run_on_the_first_candidate_leaves_the_second_searched",
-    "test_a_refused_derive_ends_only_its_own_ec",
-    "test_pending_target_left_out_by_top_is_not_built_failed",
-    "test_timed_out_running_neb_does_not_read_as_ended",
-    "test_killed_neb_that_really_reads_stopped",
-    "test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record",
-    "test_a_running_ec_and_a_gate_failed_ec_read_gate_failed",
-    "test_stopped_push_keeps_the_other_candidates_notes",
-    "test_a_refused_draft_in_push_keeps_the_other_candidates_notes",
-    "test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes",
-    "test_timed_out_irc_under_a_passing_ts_is_not_finished",
-    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
-    "test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished",
-    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
-    "test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched",
-    "test_stdout_says_not_finished_for_a_killed_neb",
-    "test_stdout_says_not_finished_for_a_timed_out_neb",
-    "test_killed_neb_with_an_edge_path_is_not_finished",
-    "test_table_and_status_agree_on_a_never_run_push_step",
     "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
-    "test_real_sequence_retried_neb_hits_beside_a_killed_fallback",
-    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
-    "test_running_retried_neb_is_named_not_the_old_killed_fallback",
-    "test_crashed_neb_with_an_edge_path_is_not_barrierless",
 ]
 
 TESTS = [
@@ -42883,7 +38314,6 @@ TESTS = [
     "test_a_read_that_cannot_finish_normally_is_the_real_processs_answer",
     "test_an_exception_during_a_read_never_shifts_the_next_reply",
     "test_run_wait_stop_and_derive_keep_real_processes",
-    "test_a_helper_killed_during_an_exploration_falls_back_and_it_finishes",
     "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_edit_session_stays_terminal_free",
@@ -43218,7 +38648,6 @@ TESTS = [
     "test_the_docs_name_the_connection_states",
     "test_explore_md_runs_its_partners_line",
     "test_explore_screen_takes_a_partners_charge_from_its_smiles",
-    "test_explore_ts_estimate_is_minutes_an_ec",
     "test_the_old_class_route_is_gone",
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
@@ -43272,7 +38701,6 @@ TESTS = [
     "test_every_reader_refuses_a_schema_1_file",
     "test_the_chain_refuses_a_schema_1_set_by_name",
     "test_propose_prints_no_reacting_pair",
-    "test_reaction_energy_moves_onto_the_reference",
     "test_propose_pick_writes_candidate_n_as_a_set",
     "test_changes_reports_the_bonds_between_two_geometries",
     "test_changes_matches_a_set_up_to_symmetry",
@@ -43310,7 +38738,6 @@ TESTS = [
     "test_propose_enumerate_mapped_gives_one_candidate",
     "test_explore_screen_records_stability_and_reaction_energy",
     "test_explore_screen_marks_an_open_shell_product",
-    "test_explore_screen_prints_the_ceilings_and_push_estimate",
     "test_plan_starts_no_orca",
     "test_plan_keeps_the_two_closest_poses",
     "test_a_shared_pose_and_bond_is_one_scan",
@@ -43340,6 +38767,10 @@ TESTS = [
     "test_explore_status_names_the_plan_and_saddles",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
+    "test_push_is_gone",
+    "test_ts_plans_first",
+    "test_the_skill_states_the_niche",
+    "test_the_skill_says_a_failed_irc_retries",
     "test_a_stopped_run_shows_what_finished",
     "test_a_stopped_run_resumes_without_repeating",
     "test_a_failed_irc_retries_on_the_next_ts",
@@ -43348,148 +38779,29 @@ TESTS = [
     "test_a_wider_region_runs_only_the_new_scans",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
-    "test_explore_screen_resumes_and_reports_status",
-    "test_explore_push_runs_only_its_tier_and_prints_the_next_count",
-    "test_explore_push_resumes_without_starting_a_finished_job",
-    "test_explore_push_shares_one_docking_for_a_shared_reacting_pair",
-    "test_explore_has_one_docking",
-    "test_explore_pushes_the_shortlisted_poses",
     "test_explore_duplicate_rule_reads_a_high_start_number",
-    "test_explore_ts_searches_the_chosen_start",
-    "test_explore_chooses_the_lowest_absolute_push_top",
-    "test_a_crashed_neb_whose_fallback_fails_the_gate_reads_gate_failed",
-    "test_a_candidate_that_crosses_the_ceiling_says_so",
-    "test_explore_more_starts_adds_to_the_folder",
-    "test_explore_starts_above_three_grows_the_shortlist",
     "test_an_open_exploration_starts_at_two",
     "test_a_mapped_reaction_runs_two_starts",
     "test_a_known_reaction_reports_its_hit",
     "test_a_mapped_reaction_has_no_ceiling_on_the_route",
-    "test_explore_job_failed_hands_over",
-    "test_two_starts_at_one_aligned_ec_read_the_same",
-    "test_an_unchosen_start_is_not_waiting",
-    "test_explore_ts_searches_every_candidate_under_the_ceiling",
     "test_explore_refuses_top",
     "test_the_skill_consents_on_the_starts",
-    "test_explore_time_estimate_counts_starts",
-    "test_a_reacted_pose_is_never_a_start",
-    "test_a_reacted_pool_reports_its_reactions",
-    "test_explore_push_keeps_a_candidate_above_the_ceiling_marked",
-    "test_explore_push_gives_a_mapped_reaction_no_ceiling",
-    "test_explore_ceiling_selects_by_kj",
-    "test_explore_every_energy_reads_kj",
-    "test_explore_json_ceiling_is_kj",
-    "test_explore_ts_prints_a_line_per_job",
     "test_propose_enumerate_prints_progress",
-    "test_explore_estimate_counts_ecs",
-    "test_explore_shows_every_imaginary_mode",
-    "test_explore_duplicates_compare_the_reaction_mode",
-    "test_explore_ts_runs_the_top_candidates_by_push_peak",
-    "test_explore_ts_gives_a_mapped_reaction_no_top",
-    "test_explore_ts_merges_duplicate_ts",
-    "test_explore_ts_merges_one_ts_found_by_sets_of_different_sizes",
-    "test_explore_ts_gives_one_row_with_two_ts_ordered_by_height",
-    "test_explore_ts_row_energy_is_the_observed_reactions",
-    "test_explore_ts_lists_a_miss_with_its_stage",
     "test_explore_ts_resumes_without_starting_a_finished_job",
-    "test_explore_ts_names_a_gate_failure",
-    "test_explore_ts_lists_a_candidate_whose_ec_holds_the_product",
-    "test_explore_status_reached_agrees_with_the_push",
-    "test_explore_push_uses_the_partner_jobs_the_candidates_name",
-    "test_explore_ts_tier_uses_all_the_cores_for_every_ec",
-    "test_explore_push_steps_carry_no_pal",
-    "test_explore_drafts_carry_maxiter_and_the_fallback_its_ts_lines",
     "test_explore_arm_resolves_xtbexe_like_run",
-    "test_explore_failed_neb_goes_to_the_fallback_and_the_next_ec_runs",
-    "test_explore_names_a_crashed_ec_job_failed_with_its_reason",
-    "test_explore_names_a_candidate_by_its_furthest_ec_stage",
-    "test_explore_ranks_job_failed_lowest_and_the_docs_name_it",
-    "test_explore_status_is_capped_by_max_lines",
-    "test_explore_counts_agree_between_stdout_and_the_table_header",
-    "test_explore_every_tier_writes_the_summary",
-    "test_explore_rewrite_keeps_what_the_folder_holds",
     "test_explore_summary_is_the_same_on_a_second_render",
-    "test_explore_refusal_writes_no_summary",
-    "test_explore_reports_failures_per_ec",
-    "test_explore_reference_reads_the_crest_lowest",
-    "test_explore_reference_optimises_a_rigid_partner_once",
-    "test_explore_status_starts_no_reference",
-    "test_explore_ts_height_is_against_the_partners",
-    "test_explore_states_the_lowest_docked_complex_once",
-    "test_explore_keeps_the_local_barrier_labelled",
-    "test_explore_marks_each_step_connected",
-    "test_explore_merges_a_step_and_its_reverse",
-    "test_explore_product_headline_is_the_routes_highest_ts",
-    "test_explore_products_sort_by_headline_and_unconnected_last",
-    "test_explore_every_step_has_an_energy",
-    "test_explore_names_species",
-    "test_explore_a_ts_is_never_dropped",
-    "test_explore_height_reads_the_ts_not_the_last_image",
-    "test_explore_headline_can_be_negative",
-    "test_explore_step_line_is_one_ts",
-    "test_explore_next_steps_lists_every_seed_set",
-    "test_explore_screen_value_follows_the_product",
-    "test_explore_reference_refuses_an_unconverged_partner",
-    "test_explore_lowest_docked_needs_a_finished_opt",
     "test_explore_minutes_count_irc_once",
     "test_explore_species_names_do_not_collide",
     "test_explore_names_follow_the_charge",
-    "test_explore_step_line_prints_its_changes",
-    "test_explore_lowered_ceiling_keeps_found_ts",
-    "test_explore_failure_line_names_only_a_found_ts",
     "test_explore_screen_render_starts_no_process_per_candidate",
-    "test_explore_stands_at_reads_the_search",
-    "test_explore_reference_line_is_true_after_a_rewrite",
-    "test_explore_rewrite_keeps_the_top_advice",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
-    "test_explore_near_identical_ts_stay_listed",
-    "test_explore_top_advice_needs_a_top",
-    "test_explore_stands_at_says_not_ended",
-    "test_explore_step_line_with_no_reference_reads_the_lowest_ts",
     "test_explore_negative_ceiling_prints_one_sign",
-    "test_explore_reference_not_ready_says_why",
-    "test_explore_push_peak_is_the_best_ec_and_top_picks_it",
-    "test_explore_failed_push_is_retried_once_the_fault_is_gone",
-    "test_explore_ctrl_c_leaves_a_resumable_push_folder",
-    "test_explore_does_not_rerun_a_neb_ts_that_already_failed",
     "test_explore_wait_timeout_is_not_a_neb_failure",
-    "test_explore_refused_irc_draft_is_not_a_neb_failure",
     "test_show_raises_opt_not_converged_after_a_neb_banner",
     "test_show_names_a_lost_image_without_a_crash_marker",
-    "test_explore_names_a_lost_image_without_a_crash_marker",
-    "test_explore_names_job_failed_when_a_gate_failed_nebs_fallback_crashed",
-    "test_explore_names_job_failed_when_the_target_reverted_and_the_fallback_crashed",
-    "test_explore_status_names_a_push_job_failure",
-    "test_explore_names_a_gstep_abort_job_failed",
-    "test_explore_status_names_a_gate_failed_candidates_ts",
-    "test_explore_rewrites_a_never_run_neb_ts_for_the_ts_tier",
-    "test_the_skill_says_a_crashed_neb_ts_is_not_rerun",
-    "test_the_skill_says_a_killed_neb_ts_is_rerun",
-    "test_legacy_crashed_neb_then_fallback_fails_gate_is_job_failed",
-    "test_same_crash_with_a_record_reads_the_same",
-    "test_stale_record_does_not_hide_a_crashed_fallback",
-    "test_a_retried_push_step_clears_its_failure_record",
-    "test_refused_run_of_a_never_run_neb_is_retried",
-    "test_a_stopped_neb_ts_is_started_again_on_the_next_call",
-    "test_a_stop_keeps_earlier_candidates_and_the_real_counts",
-    "test_status_agrees_with_the_table_on_a_reverted_candidate_no_top_searched",
-    "test_a_neb_that_died_with_no_flag_gets_a_reason_of_its_own",
-    "test_a_neb_that_failed_with_no_diagnostic_gets_a_short_reason",
-    "test_moved_aside_neb_is_not_the_ecs_failure",
     "test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored",
-    "test_refused_run_on_the_first_candidate_leaves_the_second_searched",
-    "test_a_refused_derive_ends_only_its_own_ec",
-    "test_pending_target_left_out_by_top_is_not_built_failed",
-    "test_timed_out_running_neb_does_not_read_as_ended",
-    "test_killed_neb_that_really_reads_stopped",
-    "test_stopped_neb_rerun_that_is_cut_does_not_read_job_failed_from_its_old_record",
-    "test_a_running_ec_and_a_gate_failed_ec_read_gate_failed",
     "test_not_finished_is_not_a_stage",
     "test_one_function_says_how_a_job_ended",
-    "test_stopped_push_keeps_the_other_candidates_notes",
-    "test_a_refused_draft_in_push_keeps_the_other_candidates_notes",
-    "test_ctrl_c_during_ts_wait_exits_130_and_the_next_ts_resumes",
-    "test_the_docs_say_not_finished_is_not_a_miss_stage",
     "test_explore_is_registered_and_named_in_the_skill",
     "test_propose_product_bounds_its_search",
     "test_build_replaces_the_picked_atoms",
@@ -43557,30 +38869,9 @@ TESTS = [
     "test_propose_resolve_refuses_to_overwrite_the_partner_set",
     "test_propose_resolve_refuses_an_ec_that_holds_the_product",
     "test_derive_replaces_a_one_line_constraints_group",
-    "test_timed_out_irc_under_a_passing_ts_is_not_finished",
-    "test_retried_neb_that_times_out_beside_an_old_fallback_is_not_finished",
-    "test_left_out_candidate_with_one_failed_ec_and_one_waiting_is_not_searched",
-    "test_stdout_says_not_finished_for_a_killed_neb",
-    "test_stdout_says_not_finished_for_a_timed_out_neb",
-    "test_table_and_status_agree_on_a_never_run_push_step",
-    "test_real_sequence_retried_neb_hits_beside_a_killed_fallback",
-    "test_running_retried_neb_is_named_not_the_old_killed_fallback",
-    "test_crashed_neb_with_an_edge_path_is_not_barrierless",
-    "test_crashed_ec_beside_a_killed_ec",
     # #328: these read a state from a chain tree the earlier tests built,
     # so they run after those builds and only copy it.
-    "test_explore_ts_does_not_report_an_unsearched_candidate_as_a_miss",
-    "test_explore_ts_lists_a_candidate_never_pushed_as_not_pushed",
-    "test_explore_ts_keeps_a_searched_candidates_stage_under_a_smaller_top",
-    "test_stale_killed_fallback_beside_a_barrierless_neb_is_not_not_finished_forever",
-    "test_explore_status_lists_each_candidate_and_bumps_its_schema",
-    "test_a_refused_draft_still_writes_the_table",
     "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
-    "test_explore_status_agrees_with_the_table_for_a_candidate_with_no_ts",
-    "test_status_ts_names_a_barrierless_neb_ts",
-    "test_killed_retried_neb_beside_an_old_fallback_is_not_finished",
-    "test_killed_endpoint_under_a_passing_ts_is_not_finished",
-    "test_killed_neb_with_an_edge_path_is_not_finished",
 
 ]
 

@@ -448,10 +448,10 @@ serves exactly the entries it was planned for. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
 `orcamon propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
 candidates.json`, as TS-tools is given the mapped reaction, then the three
-tiers `orcamon explore` ships -- `--screen --solvent S`, `--push` and `--ts`.
-A mapped Reaction folder has one consent point: its one Candidate is pushed
-whatever its reaction energy and searched without a top-K; its `starts`
-defaults to 3. A run is scored
+tiers `orcamon explore` ships -- `--screen --solvent S`, `--plan` and `--ts`.
+A mapped Reaction folder has one consent point: its one Candidate is planned
+and scanned whatever its reaction energy and without a top-K; its `starts`
+defaults to 2. A run is scored
 only for its served entries, and a passing TS whose observed CGR is another
 in-scope entry of the pair's is `another reaction` naming that entry as its
 `sibling`; a TS that matches no entry of the pair names none. A product the
@@ -498,13 +498,13 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 `--given explore` runs the exploration line, which is given the two partners
 and nothing else: one run per reactant pair, at the entry's own solvent, with
 `orcamon propose partners/A partners/B --enumerate` at the default 2/2/5
-bounds and no Search region, then `orcamon explore --screen`, `--push
+bounds and no Search region, then `orcamon explore --screen`, `--plan
 --ceiling 250` and `--ts` (every Candidate under the ceiling). Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times plus the
 screen's. Its record section carries the funnel (Candidates, stable, under the
-ceiling, pushed, reached the product, NEB-TS, TS found, reference reached) and
-one row per pair.
+ceiling, poses, scans, TS guesses, gate passed, distinct saddles, verified,
+reference reached) and one row per pair.
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \

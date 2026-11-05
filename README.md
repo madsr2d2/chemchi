@@ -123,11 +123,14 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except `explore --status`: its document carries its own `schema`,
-currently 3. Schema 2 added `candidates`, one row per Candidate with its
-`rank`, `stage`, `reached` flag, `push_peaks` (its peak per EC) and `ts` (its
-TS job, or null); schema 1 had the totals only. Schema 3 reads every energy
-`explore` reports — the `ceiling` and each `push_peaks` value — in kJ/mol,
-where schema 2 reported them in kcal/mol. `set.json` and `candidates.json`
+currently 4. Schema 2 added `candidates`, one row per Candidate; schema 3
+reads every energy `explore` reports in kJ/mol, where schema 2 reported them
+in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
+and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
+`saddles`, `ts` and `imaginary_modes`. `plan.json` is schema 1, with
+`schema`, `solvent`, `ceiling`, `starts`, `poses`, `scans` and
+`charged_skipped`; a scan has `kind`, `pose`, `bonds`, `answer`, `atoms` and
+`changes`. `set.json` and `candidates.json`
 each carry their own `schema`, currently 2: schema 2 removed the set's
 `reacting_pair`, added the Candidates' `starts`, and stores energies and the
 ceiling in kJ/mol, with a schema-1 file refused by every reader. A Candidate row whose TS job runs also carries `imaginary_modes`,
@@ -2262,10 +2265,10 @@ options:
 ```
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       (--screen | --status | --plan | --push | --ts) [--solvent NAME]
-                       [--open-shell] [--ceiling KJ] [--starts N] [--charged-concerted]
-                       [--no-irc] [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N]
-                       [--json] [--max-lines N]
+                       (--screen | --status | --plan | --ts) [--solvent NAME]
+                       [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
+                       [--charged-concerted] [--no-irc] [--orca PATH] [--xtb PATH]
+                       [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2289,19 +2292,19 @@ options:
   --status              print where the folder stands and each Candidate's stage
   --plan                run CREST, the reference and the docking, then plan the scans;
                         starts no ORCA job
-  --push                dock the Start pool and push every Candidate under the ceiling
-                        to its Target complex
-  --ts                  run NEB-TS, its gate, the IRC and the push fallback for every
-                        Candidate under the ceiling, lowest push top first, then write
-                        explore.md
+  --ts                  run the planned scans, both OptTS stages, the gate, the merge
+                        and one IRC per saddle; plans the folder first when it holds no
+                        plan.json
   --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired
                         electrons run
-  --ceiling KJ          with --push or --ts: the Energy ceiling in kJ/mol (default: 250,
+  --ceiling KJ          with --plan or --ts: the Energy ceiling in kJ/mol (default: 250,
                         or the ceiling candidates.json already holds)
   --starts N            how many of a Candidate's closest poses the plan scans and the
                         TS search takes (default: 2), stored in candidates.json
+  --poses N             with --plan: the docking's --nfinal, the poses each guest keeps
+                        (default: 15)
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified

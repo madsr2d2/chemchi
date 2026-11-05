@@ -1,5 +1,7 @@
 # The Target complex is built by a stepwise push
 
+_Superseded by ADR 0024._
+
 The Target complex is now built by a **push**: the Aligned EC's set bonds are walked together toward their targets (formed bonds to the covalent sum, broken bonds to 1.6 times it, the targets ADR 0018's single jump used) in a few constrained optimisations, six by default, each starting from the last, then relaxed in one free optimisation. This replaces ADR 0018's single constrained optimisation from the Aligned EC straight to the targets. NEB-TS still finds the transition state between the Aligned EC and the Target complex; the push only builds the product end, and its energy profile is kept as a constrained barrier estimate and a TS guess.
 
 This amends ADR 0018's rejection of "a concerted constrained drive of every changed distance". That rejection was of the drive as a TS finder, which gave cusps; here it builds an endpoint, and NEB-TS and the IRC still decide the saddle and what it connects.

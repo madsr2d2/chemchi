@@ -321,69 +321,79 @@ _Avoid_: live result, partial ensemble
 ## Reactions and barriers
 
 **Start pool**:
-Every pose of one unbiased ORCA-DOCKER job, under `dock/`, numbered from 1
-upward by ascending energy and labelled `guest G · structure N`. A Candidate
-pushes a shortlist of its closest distinct poses and searches its
-push-chosen start first; the pool's duplicate rule counts two poses as one
-when their energies are within 0.4 kJ/mol and their sorted
-partner-to-partner heavy-atom distances agree within 0.15 Å.
+The union of the final poses of the xtb docking jobs under `dock/g<N>/`,
+numbered from 1 upward by ascending energy and labelled
+`guest G · structure N`. A Candidate scans from a shortlist of its closest
+distinct poses; the pool's duplicate rule counts two poses as one when their
+energies are within 0.4 kJ/mol and their sorted partner-to-partner heavy-atom
+distances agree within 0.15 Å.
 _Avoid_: docking pool, pose set, guest list
 
 **Reacting pair**:
 Retired; a Candidate's start is a pose of the **Start pool**.
 
 **Bond-change set**:
-The reaction a run plans: every bond the step forms or breaks, between the
-partners or within either, or within the one molecule, named on its atoms up
-to symmetry. For two partners at least one bond forms between them. Applied
-to the partners' bond graphs it gives the planned CGR, which the observed CGR
-of a transition state's IRC is compared with. The agent never writes one by
-hand.
+Every bond a step forms or breaks, between the partners or within either, or
+within the one molecule, named on its atoms up to symmetry. In an exploration
+it prompts the scans: one-bond and concerted scans move its bonds. In a
+known-reaction run it is the reaction the person asked for. For two partners
+at least one bond forms between them; applied to their bond graphs it gives
+the planned CGR.
 _Avoid_: coordinate, reaction template, bond-change list
 
-**Encounter complex (EC)**:
-A pose of the **Start pool** a Candidate starts from, numbered by ascending
-energy and written as the Candidate's `c<rank>/ec-G`, at the xtb level. Its
-optimisation gives the **optimised EC**: the minimum its chain's Aligned EC is
-built from, and the one its Reactant complex is compared with. It is geometry
-only.
-_Avoid_: reactant complex, docking pose, RC
-
-**Aligned EC**:
-An optimised EC with every bond its Bond-change set forms between the
-partners brought to a pre-reaction distance in a few constrained steps, each
-from the last, and then relaxed: the reactant end of the chain's NEB-TS path.
-It aligns a second forming bond, such as a cycloaddition's, that an unbiased
-docking pose leaves misaligned. It is not the Reactant complex, which only an
-IRC reaches.
-_Avoid_: reactive complex, pre-reaction complex, RC
-
-**Target complex**:
-The product orcamon builds from an Aligned EC and its Bond-change set by a
-push, then relaxed. It is the planned product and the product end of the
-NEB-TS path; its bond graph must still match the set. One that reverts to S
-means the level has no stable product for that set; one that reverts to
-another minimum is still the NEB-TS path's product end, and the IRC says
-what its TS connects. It is not the Product complex, which only an IRC
-reaches.
-_Avoid_: product guess, built product, PC
-
-**Push**:
-The walk from an Aligned EC to a Target complex in a few constrained steps,
-each from the last, that moves every bond of the Bond-change set together
-from its starting length toward its target: formed bonds to bonded length,
-broken bonds past it, and a broken bond already past its target stays where
-it starts. A step that forms or breaks a bond outside the set is redone with
-that pair held at its length in the step before, as are the steps after it. Its energy along the way gives a constrained estimate
-of the barrier and a guess of the TS. It builds the product end; it does not
-find the transition state.
-_Avoid_: drive, scan, pull
-
 **Candidate**:
-A Bond-change set that enumeration proposes for a pair, before the person
-confirms any: one entry in a ranked list that pruning narrows and the chain
-works down.
+A Bond-change set that enumeration proposes for a pair: a prompt for scans,
+not a prediction of a reaction. Each is one entry in a ranked list that the
+screen narrows and the route scans.
 _Avoid_: trial, guess, option
+
+**One-bond scan**:
+An xtb `$scan` of one changed bond of a Candidate from a pose's distance to
+its target, formed bonds to the covalent sum and broken bonds to 1.6 times it.
+A breaking bond to hydrogen is not scanned. A pose and bond is scanned once,
+whichever Candidates share it, and the scan answers to the first in rank
+order that planned it.
+_Avoid_: single-bond scan, relaxed scan
+
+**Concerted scan**:
+An xtb `$scan` with `mode=concerted` over all of a charge-free Candidate's
+changed bonds at once, once per pose and distinct bond list. A charged
+Candidate gets none unless `--charged-concerted` is given, and is listed when
+skipped.
+_Avoid_: all-bond scan, simultaneous scan
+
+**TS guess**:
+A scan's highest frame when it is neither the first nor the last point: the
+geometry both OptTS stages start from. A profile highest at either end gives
+no guess, and a Candidate with none reads `no peak`.
+_Avoid_: transition-state candidate, peak geometry
+
+**TS-active OptTS**:
+The first OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with
+`TS_Active_Atoms` over the answering Candidate's atoms. It is not a gate.
+_Avoid_: constrained OptTS, first OptTS
+
+**full OptTS**:
+The second OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with no
+active-atom limit, starting from the TS-active stage's geometry. The gate
+reads it.
+_Avoid_: free OptTS, second OptTS
+
+**Verified**:
+A saddle whose IRC ran with both ends minimised and identified. It says
+nothing about which reaction it is; the IRC ends do.
+_Avoid_: confirmed, validated
+
+**Hit**:
+A saddle whose IRC ends are the reaction of a Candidate's Bond-change set, up
+to symmetry. A verified saddle that is not a hit is still in the table as
+another reaction.
+_Avoid_: match, success
+
+**no peak**:
+A Candidate's stage when none of its scans gave a TS guess. It never means
+barrierless: such a scan usually just climbs to its last point.
+_Avoid_: barrierless, no barrier
 
 **Enumeration**:
 Proposing every Bond-change set within a bound on how many bonds form and
@@ -399,26 +409,25 @@ _Avoid_: reactive atoms, reacting pair, active site
 
 **Energy ceiling**:
 The highest reaction energy, product minus partners at the xtb level, in
-kJ/mol, a Candidate may have to go on to the chain. The person sets it after
-the product screen; an exploration keeps products with ΔE ≤ +X kJ/mol, and a
+kJ/mol, a Candidate may have to be scanned. The person sets it after the
+product screen; an exploration keeps products with ΔE ≤ +X kJ/mol, and a
 Candidate above it is kept and marked, not discarded. It judges the value the
 table shows: against the screen's partners, then against `reference.json` once
-that exists, so a pushed Candidate near the line can cross it and get no search.
+that exists, so a Candidate near the line can cross it and get no scan.
 _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
 The folder an exploration writes, named for the two partners or the one
-molecule, holding its ranked Candidates, the conformer searches, one unbiased **Start
-pool**, a chain for each Candidate that was run (its
-optimised EC, resolved Bond-change set, Aligned EC, push and Target complex,
-the TS with its IRC, RC and PC), the reference every TS is measured from, and
-`explore.md`, the table of reactions found, which every tier rewrites from
-what the folder holds.
+molecule, holding its ranked Candidates, the conformer searches, the xtb
+docking under `dock/`, `plan.json`, one scan folder per pose and bond under
+`scans/` (its scan, both OptTS stages, one IRC and both minimised ends), the
+reference every saddle is measured from, and `explore.md`, the table of
+reactions found, which the route rewrites from what the folder holds.
 _Avoid_: project folder, run folder
 
 **Seed set**:
 What a reaction run hands over for refinement. For each distinct TS, its
-optimised EC, the TS, and its Reactant and Product complexes, all at the
+optimised pose, the TS, and its IRC ends, all at the
 xtb level. Not a result.
 _Avoid_: results, final geometries
 
