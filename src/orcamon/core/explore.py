@@ -773,15 +773,18 @@ def _recorded_answer(tree, scan_name: str) -> dict | None:
     return found if isinstance(found, dict) else None
 
 
-def scan_answer_rank(tree, document: dict, scan: dict) -> int:
+def scan_answer_rank(tree, document: dict, scan: dict,
+                     answers: dict | None = None) -> int:
     """The rank a scan answers to in `document` now.
 
     A scan is identified by its atoms and never by a rank, so a finished scan
     keeps the Candidate it answered to even when a wider region renumbers the
     Candidates (#367). Its recorded set is matched against the document's
     Candidates; the rank falls back to the plan's own answer when the set is
-    no longer there."""
-    recorded = _recorded_answer(tree, scan_folder_name(scan))
+    no longer there. `answers` is a render's one read of each `answer.json`."""
+    name = scan_folder_name(scan)
+    recorded = (answers.get(name) if answers is not None
+                else _recorded_answer(tree, name))
     wanted = None if recorded is None else recorded.get("set")
     if wanted is None:
         # A scan not yet run after a re-`propose` answers to the Candidate
@@ -794,9 +797,11 @@ def scan_answer_rank(tree, document: dict, scan: dict) -> int:
     return scan["answer"]
 
 
-def answer_ranks(tree, document: dict, scans: list) -> dict:
+def answer_ranks(tree, document: dict, scans: list,
+                 answers: dict | None = None) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
-    return {scan_folder_name(scan): scan_answer_rank(tree, document, scan)
+    return {scan_folder_name(scan): scan_answer_rank(tree, document, scan,
+                                                     answers)
             for scan in scans}
 
 
@@ -832,10 +837,13 @@ def _record_reaction(tree, record: dict):
     return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
 
 
-def _answering_candidate(tree, document: dict, record: dict):
+def _answering_candidate(tree, document: dict, record: dict,
+                         answers: dict | None = None):
     """The Candidate a saddle answers to now: the one whose set the scan
     recorded, else the one its rank names (#358, gate 26)."""
-    recorded = _recorded_answer(tree, record.get("scan") or "")
+    name = record.get("scan") or ""
+    recorded = (answers.get(name) if answers is not None
+                else _recorded_answer(tree, name))
     wanted = None if recorded is None else recorded.get("set")
     if wanted is not None:
         for candidate in document["candidates"]:
@@ -851,12 +859,12 @@ def _answering_candidate(tree, document: dict, record: dict):
 
 
 def _matches_answering_candidate(tree, document: dict, record: dict,
-                                 reaction) -> bool:
+                                 reaction, answers: dict | None = None) -> bool:
     """Whether a reaction is its answering Candidate's own set: a hit reads
     only that Candidate, not any Candidate's set (#358, gate 23)."""
     if reaction is None:
         return False
-    candidate = _answering_candidate(tree, document, record)
+    candidate = _answering_candidate(tree, document, record, answers)
     if candidate is None:
         return False
     graph = candidate_graph(document, candidate)
@@ -875,7 +883,8 @@ def _reverse_reaction(reaction: dict) -> dict:
             "elements": reaction["elements"]}
 
 
-def route_marks(tree, document: dict, record: dict) -> dict:
+def route_marks(tree, document: dict, record: dict,
+                answers: dict | None = None) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a
     first step), whether its two ends are one bond graph (a same-graph
     reaction), whether an end lost a lone H, and whether it is the set's own
@@ -910,22 +919,26 @@ def route_marks(tree, document: dict, record: dict) -> dict:
         "h_atom_lost": (_lone_h(rc["species"] if rc else None)
                         or _lone_h(pc["species"] if pc else None)),
         "no_change": no_change,
-        "hit": _matches_answering_candidate(tree, document, record, shown),
+        "hit": _matches_answering_candidate(tree, document, record, shown,
+                                            answers),
         "barrier_kj": barrier,
         "rc_energy_eh": rc_energy,
         "pc_energy_eh": pc_energy,
     }
 
 
-def route_groups(tree, document: dict, saddles: list) -> dict:
+def route_groups(tree, document: dict, saddles: list,
+                 precomputed: dict | None = None) -> dict:
     """The saddles split as the table shows them: reactions grouped by their
-    condensed graph, unverified saddles, H atom lost, and no change."""
+    condensed graph, unverified saddles, H atom lost, and no change.
+    `precomputed` is a render's one marks read per saddle."""
     reactions, unverified, h_lost, no_change = [], [], [], []
     for record in saddles:
         if not record.get("verified") or record.get("reaction") is None:
             unverified.append(record)
             continue
-        marks = route_marks(tree, document, record)
+        marks = (precomputed or {}).get(record.get("scan")) or route_marks(
+            tree, document, record)
         if marks["h_atom_lost"]:
             h_lost.append({**record, **marks})
             continue
@@ -959,7 +972,8 @@ def route_groups(tree, document: dict, saddles: list) -> dict:
             "h_lost": h_lost, "no_change": no_change}
 
 
-def route_funnel(tree, document: dict, plan: dict) -> dict:
+def route_funnel(tree, document: dict, plan: dict,
+                 saddles: list | None = None) -> dict:
     """The route's funnel: Candidates, stable, under the ceiling, poses,
     scans, TS guesses, gate passes, distinct saddles and verified saddles."""
     reference = read_reference(tree)
@@ -972,7 +986,8 @@ def route_funnel(tree, document: dict, plan: dict) -> dict:
     scans = len(plan.get("scans") or [])
     guesses = len(list(Path(tree).glob("scans/*/ts-active")))
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
-    saddles = read_saddles(tree)
+    if saddles is None:
+        saddles = read_saddles(tree)
     return {
         "candidates": len(document["candidates"]),
         "stable": stable,
@@ -1034,18 +1049,48 @@ ROUTE_LIMITS = (
 )
 
 
+def render_screen_table(document: dict, reference: dict | None = None) -> str:
+    """`explore.md` after the screen and before a plan: the screen's funnel
+    and the route's limits (#358, gate 28)."""
+    screens = [candidate["screen"] for candidate in document["candidates"]
+               if candidate["screen"] is not None]
+    stable = sum(1 for screen in screens if screen["stable"])
+    ceiling = document.get("ceiling")
+    if ceiling is not None or one_consent(document):
+        under = len(chosen(document, ceiling, bool(document["open_shell"]),
+                           reference))
+    else:
+        under = 0
+    lines = ["# The exploration route", "",
+             f"Candidates {len(document['candidates'])} \u2192 stable {stable} "
+             f"\u2192 under the ceiling {under}", "",
+             "The product screen has run; no scan plan exists yet. Run "
+             "`orcamon explore FOLDER --plan` for the docking, poses and scan "
+             "counts.", "",
+             "## Known limits", ""]
+    lines += [f"- {limit}" for limit in ROUTE_LIMITS]
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_route_table(document: dict, plan: dict, saddles: list,
                        notes=None, tree=None, docking=None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits (#358)."""
     tree = Path(tree or ".")
-    ranks = answer_ranks(tree, document, (plan or {}).get("scans") or [])
+    scans = (plan or {}).get("scans") or []
+    names = {scan_folder_name(scan) for scan in scans}
+    names |= {record.get("scan") for record in saddles if record.get("scan")}
+    answers = {name: _recorded_answer(tree, name) for name in names}
+    ranks = answer_ranks(tree, document, scans, answers)
     saddles = [{**record, "candidate": ranks.get(record.get("scan"),
                                                  record.get("answer"))}
                for record in saddles]
-    groups = route_groups(tree, document, saddles)
-    funnel = route_funnel(tree, document, plan)
+    marks = {record.get("scan"): route_marks(tree, document, record, answers)
+             for record in saddles}
+    groups = route_groups(tree, document, saddles, precomputed=marks)
+    funnel = route_funnel(tree, document, plan, saddles=saddles)
     lines = ["# The exploration route", ""]
     lines += [f"Candidates {funnel['candidates']} \u2192 stable "
               f"{funnel['stable']} \u2192 under the ceiling "
@@ -1054,6 +1099,11 @@ def render_route_table(document: dict, plan: dict, saddles: list,
               f"{funnel['guesses']} \u2192 gate passed "
               f"{funnel['gate_passed']} \u2192 distinct saddles "
               f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
+    skipped = (plan or {}).get("charged_skipped") or []
+    if skipped:
+        lines += ["Charged, no concerted scan: "
+                  + ", ".join(f"c{rank}" for rank in skipped)
+                  + " (--charged-concerted includes them)", ""]
     lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) from the "
               "xtb-minimised ends, and every height is E(TS) \u2212 E(separated "
               "partners). \u0394G\u2021 appears only if an ORCA Opt Freq ran.",
@@ -1923,13 +1973,6 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:
             return []
     if plan.tree is None:
         return []
-    products = []
-    for candidate in document["candidates"]:
-        try:
-            found = bondset.read(plan.tree / f"c{candidate['rank']}/set.json")
-        except (OSError, bondset.SetFileError):
-            continue
-        products.append(candidate_product(found))
     document_set = None
     for candidate in document["candidates"]:
         try:
@@ -1943,9 +1986,6 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:
     for pose in pool_poses(plan):
         found = pose_reaction(document_set, pose.atoms)
         if found is None:
-            continue
-        if any(cgr.mapping(found["product"], product) is not None
-               for product in products):
             continue
         for entry in grouped:
             if cgr.mapping(entry["reaction"]["product"], found["product"]) is not None:
@@ -3631,7 +3671,9 @@ def _ec_stages(reader, ecs: list) -> list:
     return found
 
 
-def _route_counts(tree, document: dict, counts: dict) -> None:
+def _route_counts(tree, document: dict, counts: dict,
+                  saddles: list | None = None,
+                  marks: dict | None = None) -> None:
     """The route's plan, scans, saddles, funnel and reactions on a status
     document. A folder with no `plan.json` is the old route's and gains
     nothing."""
@@ -3644,13 +3686,16 @@ def _route_counts(tree, document: dict, counts: dict) -> None:
         "starts": plan.get("starts"),
         "ceiling": plan.get("ceiling"),
         "solvent": plan.get("solvent"),
+        "charged_skipped": list(plan.get("charged_skipped") or []),
     }
     counts["scans"] = counts["plan"]["scans"]
-    counts["saddles"] = read_saddles(tree)
-    counts["funnel"] = route_funnel(tree, document, plan)
-    counts["reactions"] = len(route_groups(tree, document,
-                                           counts["saddles"])["reactions"])
-    counts["ts"] = len(counts["saddles"])
+    if saddles is None:
+        saddles = read_saddles(tree)
+    counts["saddles"] = saddles
+    counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles)
+    counts["reactions"] = len(route_groups(tree, document, saddles,
+                                           precomputed=marks)["reactions"])
+    counts["ts"] = len(saddles)
     counts["searched"] = len({
         scan["answer"] for scan in plan.get("scans") or []
         if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
@@ -3670,44 +3715,99 @@ def route_reacted_candidate(tree, document: dict, candidate: dict):
         return None
 
 
-def route_status_row(tree, document: dict, plan: dict, candidate: dict) -> dict:
+def _scan_ended(tree, name: str) -> bool:
+    return (Path(tree) / "scans" / name / "scan" / "job.out").is_file()
+
+
+def _scan_finished(tree, name: str) -> bool:
+    return _normal_termination(Path(tree) / "scans" / name / "scan" / "job.out")
+
+
+def _job_died(path) -> bool:
+    """An output that exists without its program's normal termination: the
+    job ended badly and will not improve on its own."""
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return False
+    return ("ORCA TERMINATED NORMALLY" not in text
+            and "normal termination of xtb" not in text)
+
+
+def route_status_row(tree, document: dict, plan: dict, candidate: dict,
+                     ranks: dict | None = None, saddles: list | None = None,
+                     marks: dict | None = None,
+                     answers: dict | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
-    stage its own set's chemistry reads."""
+    stage its own set's chemistry reads.
+
+    `no peak` needs every one of its scans to have finished, including a scan
+    it shares. A Candidate with no scan yet reads `not planned`; one with a
+    scan still to run reads `scans waiting`; and one whose guesses all died
+    reads `job failed` rather than `gate failed` (#358, gate 29)."""
     rank = candidate["rank"]
-    ranks = answer_ranks(tree, document, plan.get("scans") or [])
-    scans = [scan for scan in plan.get("scans") or []
-             if ranks.get(scan_folder_name(scan)) == rank]
+    all_scans = plan.get("scans") or []
+    if ranks is None:
+        ranks = answer_ranks(tree, document, all_scans)
+    if saddles is None:
+        saddles = read_saddles(tree)
+    scans = []
+    for scan in all_scans:
+        name = scan_folder_name(scan)
+        shared = (scan.get("set") is not None
+                  and scan.get("set") == candidate.get("changes"))
+        if ranks.get(name) == rank or shared:
+            scans.append(scan)
     guesses = [scan for scan in scans
                if (Path(tree) / "scans" / scan_folder_name(scan)
                    / "ts-active").is_dir()]
-    saddles = [record for record in read_saddles(tree)
-               if ranks.get(record.get("scan"), record.get("answer")) == rank]
-    if not guesses:
-        stage = ("barrierless, product reached"
-                 if route_reacted_candidate(tree, document, candidate)
-                 is not None else "no peak")
-    elif not saddles:
-        stage = "gate failed"
+    mine = [record for record in saddles
+            if ranks.get(record.get("scan"), record.get("answer")) == rank]
+    reacted = route_reacted_candidate(tree, document, candidate)
+    if reacted is not None and not guesses:
+        stage = "barrierless, product reached"
+    elif not scans:
+        stage = "not planned"
+    elif not all(_scan_ended(tree, scan_folder_name(scan))
+                 for scan in scans):
+        stage = "scans waiting"
+    elif not guesses:
+        stage = ("no peak" if all(_scan_finished(tree, scan_folder_name(scan))
+                                  for scan in scans) else "job failed")
+    elif not mine:
+        deaths = []
+        for scan in guesses:
+            name = scan_folder_name(scan)
+            active = (Path(tree) / "scans" / name / "ts-active" / "job.out")
+            full = (Path(tree) / "scans" / name / "full" / "job.out")
+            if active.is_file() and _job_died(active):
+                deaths.append(True)
+            elif full.is_file() and _job_died(full):
+                deaths.append(True)
+            else:
+                deaths.append(False)
+        stage = "job failed" if deaths and all(deaths) else "gate failed"
     else:
         stages = []
-        for record in saddles:
-            marks = route_marks(tree, document, record)
+        for record in mine:
+            found = ((marks or {}).get(record.get("scan"))
+                     or route_marks(tree, document, record, answers))
             if not record.get("verified"):
                 stages.append("unverified")
-            elif marks["h_atom_lost"]:
+            elif found["h_atom_lost"]:
                 stages.append("H atom lost")
-            elif marks["no_change"]:
+            elif found["no_change"]:
                 stages.append("no change")
-            elif marks["hit"]:
+            elif found["hit"]:
                 stages.append("hit")
             else:
                 stages.append("another reaction")
         stage = ("hit" if "hit" in stages else stages[0] if stages
                  else "gate failed")
-    first = saddles[0] if saddles else {}
+    first = mine[0] if mine else {}
     return {
         "rank": rank, "stage": stage, "scans": len(scans),
-        "guesses": len(guesses), "saddles": len(saddles),
+        "guesses": len(guesses), "saddles": len(mine),
         "ts": first.get("job"), "imaginary_modes": first.get("imaginary_modes"),
     }
 
@@ -3716,7 +3816,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                 records: list | None = None, reader=None) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the
-    screen's counts; its rows carry the route's keys with nothing run."""
+    screen's counts; its rows carry the route's keys with nothing run.
+
+    A render reads each `answer.json` and `saddle.json` once: the plan's
+    scans and the saddles are read here and passed to every row (#358,
+    finding 17)."""
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
@@ -3741,9 +3845,19 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
             for candidate in document["candidates"]]
         return counts
-    _route_counts(tree, document, counts)
-    counts["candidates"] = [route_status_row(tree, document, plan, candidate)
-                            for candidate in document["candidates"]]
+    all_scans = plan.get("scans") or []
+    saddles = read_saddles(tree)
+    names = {scan_folder_name(scan) for scan in all_scans}
+    names |= {record.get("scan") for record in saddles if record.get("scan")}
+    answers = {name: _recorded_answer(tree, name) for name in names}
+    ranks = answer_ranks(tree, document, all_scans, answers)
+    marks = {record.get("scan"): route_marks(tree, document, record, answers)
+             for record in saddles}
+    _route_counts(tree, document, counts, saddles=saddles, marks=marks)
+    counts["candidates"] = [
+        route_status_row(tree, document, plan, candidate, ranks=ranks,
+                         saddles=saddles, marks=marks, answers=answers)
+        for candidate in document["candidates"]]
     return counts
 
 

@@ -24615,6 +24615,305 @@ def test_the_seed_set_is_in_the_table():
               seed[:500])
 
 
+# --------------------------------------------------------------------------
+# #375: what the run says when it is not finished.
+# --------------------------------------------------------------------------
+
+def test_status_before_a_plan_prints():
+    print("\n#358: --status on a screened folder with no plan prints, in text "
+          "and JSON")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        code, out, err = _explore(root, folder, "--status")
+        check("text --status on a screened folder with no plan works",
+              code == 0 and "candidates: 1" in out
+              and "plan: not run" in out,
+              f"{code} {(out + err).strip().splitlines()[-1] if out + err else ''}")
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "explore", str(folder), "--status"])
+        check("--status --json on the same folder works",
+              code == 0 and doc is not None
+              and doc["candidates"][0]["stage"] == "no plan",
+              f"{code} {err[-200:]}")
+
+
+def test_explore_screen_resumes_and_reports_status():
+    print("\n#307: --status says where the folder stands, and a second "
+          "--screen starts no finished species")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        code, out, err = _explore(root, folder, "--status")
+        check("--status before the screen says it has not run",
+              code == 0 and "candidates: 1" in out and "screen: not run" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+            first = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        code, out, err = _explore(root, folder, "--status")
+        check("--status after the screen counts what it found",
+              code == 0 and "candidates: 1" in out
+              and "screen: 1 stable, 0 unstable, 0 open-shell" in out
+              and "ceiling: not chosen" in out,
+              f"exit {code} {(out + err).strip()[:300]}")
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--xtb",
+                                      str(binary), "--cores", "1")
+            second = len(calls.read_text().splitlines()) if calls.is_file() else 0
+        check("a second --screen starts no finished species and needs no solvent",
+              code == 0 and second == first and first > 0,
+              f"exit {code} first {first} second {second} {(out + err).strip()[:200]}")
+
+
+def test_a_reacted_pose_with_a_candidates_product_is_in_the_table():
+    print("\n#358: a posed that reacted while docking is in the table even "
+          "when its product is a Candidate's")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_atoms(1.52)])
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        table = (folder / "explore.md").read_text()
+        check("explore.md reports the reacted pose",
+              code == 0 and "barrierless" in table,
+              f"{code} {table[:300]} {(out + err)[-200:]}")
+
+
+def test_a_candidate_never_scanned_is_not_no_peak():
+    print("\n#358: a Candidate with no scan yet reads not planned or scans "
+          "waiting, never no peak")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+        extra = json.loads(json.dumps(document["candidates"][0]))
+        extra["rank"] = 2
+        extra["screen"]["stable"] = False
+        document["candidates"].append(extra)
+        (folder / "candidates.json").write_text(json.dumps(document))
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        rows = {row["rank"]: row["stage"] for row in status["candidates"]}
+        check("before any scan ran, a planned Candidate is not no peak",
+              code == 0 and rows[1] != "no peak", str(rows))
+        check("an unstable Candidate with no scans is not no peak",
+              rows[2] != "no peak", str(rows))
+
+
+def test_no_peak_counts_shared_scans():
+    print("\n#358: a shared scan that finished gives no peak to every "
+          "Candidate that shares it")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _explore_entry(False)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        status = explore.read_status(folder,
+                                     json.loads((folder / "candidates.json")
+                                                .read_text()))
+        rows = {row["rank"]: row for row in status["candidates"]}
+        check("both Candidates read no peak from the shared finished scans",
+              code == 0 and rows[1]["stage"] == "no peak"
+              and rows[2]["stage"] == "no peak" and rows[2]["scans"] > 0,
+              f"{code} {[(r['rank'], r['stage'], r['scans']) for r in rows.values()]}")
+
+
+def test_a_candidate_whose_jobs_died_reads_job_failed():
+    print("\n#358: a Candidate whose guesses all died reads job failed, not "
+          "gate failed")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        for item in plan["scans"]:
+            scan = folder / "scans" / explore.scan_folder_name(item) / "scan"
+            scan.mkdir(parents=True, exist_ok=True)
+            (scan / "job.out").write_text("normal termination of xtb\n")
+        active = folder / "scans" / name / "ts-active"
+        active.mkdir(parents=True, exist_ok=True)
+        (active / "job.out").write_text(
+            "ORCA finished by error termination in SCF\n")
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        rows = {row["rank"]: row["stage"] for row in status["candidates"]}
+        check("a Candidate whose only guess died reads job failed",
+              code == 0 and rows[1] == "job failed", f"{code} {rows}")
+
+
+def test_charge_skips_reach_the_table_and_a_fresh_ts():
+    print("\n#358: a charged Candidate's skipped concerted scan reaches the "
+          "table and a fresh --ts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": charged}],
+            poses=[_bench_pair_at(2.0)])
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        table = (folder / "explore.md").read_text()
+        plan = json.loads((folder / "plan.json").read_text())
+        check("explore.md lists the Candidates the charge rule skipped",
+              code == 0 and "--charged-concerted" in table,
+              f"{code} plan skipped {plan['charged_skipped']}")
+        check("a --ts that planned first names them too",
+              "--charged-concerted" in out + err, out.strip()[:200])
+
+
+def test_status_cost_on_a_large_document():
+    print("\n#358: --status reads each answer.json and saddle.json once for "
+          "800 Candidates and 80 saddles")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _explore_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            None)
+        document = json.loads((folder / "candidates.json").read_text())
+        base = document["candidates"][0]
+        document["candidates"] = [
+            {**json.loads(json.dumps(base)), "rank": number + 1,
+             "changes": [{"kind": "formed",
+                          "atoms": [["A", 0], ["B", number % 5]]}],
+             "screen": {"stable": True, "product_energy_kj": -40.0,
+                        "above_ceiling": False, "open_shell": False}}
+            for number in range(800)]
+        scans = [{"kind": "one-bond", "pose": 1,
+                  "bonds": [[number, number + 1]],
+                  "answer": number + 1, "atoms": [number, number + 1],
+                  "changes": [],
+                  "set": document["candidates"][number]["changes"]}
+                 for number in range(800)]
+        plan = {"schema": explore.PLAN_SCHEMA, "solvent": None,
+                "ceiling": 250.0, "starts": 2,
+                "poses": [{"point": 1}], "scans": scans,
+                "charged_skipped": []}
+        explore.write_plan(folder, plan)
+        for scan in scans[:80]:
+            name = explore.scan_folder_name(scan)
+            folder_ = folder / "scans" / name
+            (folder_ / "scan").mkdir(parents=True, exist_ok=True)
+            (folder_ / "scan" / "job.out").write_text(
+                "normal termination of xtb\n")
+            (folder_ / "ts-active").mkdir()
+            _route_saddle(folder, name, _bench_pair_atoms(2.10),
+                          _bench_pair_atoms(1.40))
+        for scan in scans:
+            name = explore.scan_folder_name(scan)
+            path = folder / "scans" / name
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "answer.json").write_text(json.dumps(
+                {"answer": scan["answer"], "atoms": [], "changes": [],
+                 "set": scan["set"]}))
+        (folder / "candidates.json").write_text(json.dumps(document))
+        reads = {}
+        real = Path.read_text
+
+        def counted(path, *args, **kwargs):
+            if path.name in ("answer.json", "saddle.json"):
+                reads[str(path)] = reads.get(str(path), 0) + 1
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", counted):
+            explore.read_status(folder, document, None)
+        check("each answer.json and saddle.json is opened at most once",
+              reads and max(reads.values()) == 1,
+              f"{max(reads.values()) if reads else 0} reads, "
+              f"{len(reads)} files")
+
+
+def test_explore_every_tier_writes_the_summary():
+    print("\n#358: --screen, --plan and --ts each write explore.md")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        after_screen = (folder / "explore.md").read_text()
+        check("--screen wrote explore.md before any plan",
+              "# The exploration route" in after_screen
+              and "Candidates 1" in after_screen, after_screen[:300])
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        after_plan = (folder / "explore.md").read_text()
+        check("--plan rewrote it",
+              code == 0 and "Candidates 1" in after_plan
+              and "## Reactions" in after_plan, f"{code} {after_plan[:300]}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        after_ts = (folder / "explore.md").read_text()
+        check("--ts rewrote it",
+              code == 0 and "## Reactions" in after_ts,
+              f"{code} {after_ts[:300]}")
+
+
 def test_an_unplanned_reaction_is_in_the_table():
     print("\n#358: a saddle whose IRC is another reaction is in the table, "
           "verified, and not a hit")
@@ -39749,6 +40048,15 @@ TESTS = [
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_planned_scan_answers_after_renumbering",
     "test_the_seed_set_is_in_the_table",
+    "test_status_before_a_plan_prints",
+    "test_explore_screen_resumes_and_reports_status",
+    "test_a_reacted_pose_with_a_candidates_product_is_in_the_table",
+    "test_a_candidate_never_scanned_is_not_no_peak",
+    "test_no_peak_counts_shared_scans",
+    "test_a_candidate_whose_jobs_died_reads_job_failed",
+    "test_charge_skips_reach_the_table_and_a_fresh_ts",
+    "test_status_cost_on_a_large_document",
+    "test_explore_every_tier_writes_the_summary",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",

@@ -316,6 +316,11 @@ def _status_lines(document: dict, counts: dict) -> list:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
+        skipped = plan.get("charged_skipped") or []
+        if skipped:
+            lines.append("charged, no concerted scan: "
+                         + ", ".join(f"c{r}" for r in skipped)
+                         + " (--charged-concerted includes them)")
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
         funnel = counts.get("funnel") or {}
@@ -337,32 +342,22 @@ def _status_lines(document: dict, counts: dict) -> list:
     if not counts["screened"]:
         lines.append("screen: not run")
     else:
-        lines.append(f"screen: {counts['stable']} stable, {counts['unstable']} unstable, "
+        lines.append(f"screen: {counts['stable']} stable, "
+                     f"{counts['unstable']} unstable, "
                      f"{counts['open_shell']} open-shell")
         if explore.one_consent(document):
             lines.append("ceiling: none (the mapped reaction's Candidate)")
         elif document["ceiling"] is None:
             lines.append("ceiling: not chosen")
         else:
-            lines.append(f"ceiling: "
-                         f"{document['ceiling']:g} kJ/mol")
-        lines.append(f"push: {counts['pushed']} pushed, {counts['reached']} reached "
-                     f"the product")
-        if counts["neb"] or counts["ts"]:
-            lines.append(f"ts: {counts['neb']} NEB-TS, {counts['ts']} TSs found")
-        else:
-            lines.append("ts: not run")
+            lines.append(f"ceiling: {document['ceiling']:g} kJ/mol")
+    lines.append("plan: not run: run --plan for the docking, poses and scan "
+                 "counts")
     for row in counts["candidates"]:
-        peaks = " \u00b7 ".join(f"{ec} {value:+.1f}"
-                                for ec, value in row["push_peaks"].items())
         lines.append(
-            f"c{row['rank']}  {row['stage']}  "
-            f"{'reached the product' if row['reached'] else 'not reached'}  "
-            f"{peaks or 'no push peak'}  "
+            f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
+            f"{row['guesses']} guesses  {row['saddles']} saddles  "
             f"{_ts_text(row)}")
-        for entry in row.get("ec_stages") or []:
-            lines.append(f"  {entry['ec']}: {entry['stage']}"
-                         + (f": {entry['reason']}" if entry.get("reason") else ""))
     return lines
 
 
@@ -897,6 +892,8 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     if plan is not None:
         _write_route_table(folder, document, plan, notes or [], arm=arm)
         return explore.read_status(folder, document, arm, cores=cores)
+    (folder / "explore.md").write_text(
+        explore.render_screen_table(document, reference))
     return explore.read_status(folder, document, None, cores=cores)
 
 
