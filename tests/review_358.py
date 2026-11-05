@@ -299,7 +299,6 @@ def test_a_late_guest_does_not_renumber_planned_poses():
             code, out, err = t._route_plan_run(root, folder, standins, xtb)
         plan = json.loads((folder / "plan.json").read_text())
         print(code, out, err[-300:])
-        lowest = plan["scans"][0]
         print(sorted({s["pose"] for s in plan["scans"]}))
         with t._route_env(root, folder, root):
             t._route_ts(root, folder, standins, xtb)
@@ -324,7 +323,6 @@ def test_poses_on_a_later_plan():
         standins = t._bench_arm_standins(root)
         with t._route_env(root, folder, root):
             t._route_plan_run(root, folder, standins, xtb)
-            job = (folder / "dock" / "g1" / "job.xtb").read_text()
             code, out, err = t._route_plan_run(root, folder, standins, xtb, "--poses", "7")
         job2 = (folder / "dock" / "g1" / "job.xtb").read_text()
         print(code, out, err[-200:], job2)
@@ -347,7 +345,6 @@ def test_a_planned_scan_answers_after_renumbering():
         # to ranks 2 and 3, and another set takes rank 1.
         first, second = document["candidates"]
         scan = next(s for s in plan["scans"] if s["answer"] == 1)
-        wanted = first["changes"]
         other = {**second, "rank": 3}
         moved = {**first, "rank": 2}
         fresh = {**first, "rank": 1, "changes": [{"kind": "formed", "atoms": first["changes"][0]["atoms"][:1] + [["B", 1]]}]}
@@ -777,7 +774,7 @@ def test_status_cost_on_a_large_document():
                                 t._bench_pair_atoms(1.40))
             (folder / "candidates.json").write_text(json.dumps(doc))
             start = time.time()
-            counts = explore.read_status(folder, doc, None)
+            explore.read_status(folder, doc, None)
             took = time.time() - start
             start = time.time()
             explore.render_route_table(doc, plan, explore.read_saddles(folder), tree=folder)

@@ -203,7 +203,8 @@ partners are at one end. `--no-irc` stops at the merge and marks its saddles
 A **verified** saddle has both IRC ends minimised and identified. `orcamon
 changes JOB --against SET` reads a job's bond graph against a set when the
 person asks. A **hit** is
-a verified saddle whose reaction is a Candidate's set, up to symmetry. A
+a verified saddle whose reaction is the set of the Candidate its scan answers
+to, up to symmetry. A
 saddle whose end loses a lone H atom is listed under `H atom lost` and left
 out of the reactions. A same-graph reaction is counted and marked.
 

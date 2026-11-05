@@ -22607,7 +22607,7 @@ def test_plan_starts_no_orca():
                 os.environ["ORCAMON_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 1, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 2, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -22955,13 +22955,13 @@ def test_plan_json_keys_are_stable():
                                   "--cores", "1")
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan's top-level keys are exactly these",
-              code == 0 and plan["schema"] == 1
+              code == 0 and plan["schema"] == 2
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "poses", "scans", "charged_skipped"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
-                                 "changes"] for scan in plan["scans"]),
+                                 "changes", "set"] for scan in plan["scans"]),
               f"{[list(scan) for scan in plan['scans']]}")
 
 
@@ -23629,6 +23629,9 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
 
     _route_end(tree, scan, "F", rc)
     _route_end(tree, scan, "B", pc)
+    for side, atoms in (("F", rc), ("B", pc)):
+        (tree / "scans" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
+            explore.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
     reaction = explore.reaction_between(
         [atom[0] for atom in rc], chain.bond_pairs(rc), chain.bond_pairs(pc))
     record = {
@@ -23639,8 +23642,8 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
         "reaction": None if reaction is None else {
             "formed": reaction["changes"]["formed"],
             "broken": reaction["changes"]["broken"]},
-        "ends": {"rc": f"scans/{scan}/irc/endF",
-                 "pc": f"scans/{scan}/irc/endB"},
+        "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
+                 "pc": f"scans/{scan}/irc/minB.xtbopt"},
         "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": 30.0,
     }
     path = tree / "scans" / scan / "saddle.json"
@@ -23650,10 +23653,11 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 1, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 2, "solvent": None, "ceiling": 250.0, "starts": 2,
             "poses": [{"point": index + 1} for index in range(poses)],
             "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
-                       "answer": 1, "atoms": [0, 5], "changes": []}
+                       "answer": 1, "atoms": [0, 5], "changes": [],
+                       "set": []}
                       for _ in range(scans)],
             "charged_skipped": []}
 
@@ -23824,7 +23828,6 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        plan = json.loads((folder / "plan.json").read_text())
         name = core.scan_folder_name(scans[0])
         ran = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         lines = ran.splitlines()[2:]
@@ -24250,6 +24253,366 @@ def test_explore_reference_not_ready_says_why():
         check("no reference.json is written",
               not (folder / "reference.json").is_file(),
               f"{sorted(path.name for path in folder.iterdir())}")
+
+
+# --------------------------------------------------------------------------
+# #374: the route reads its pinned inputs and the minimised IRC ends.
+# --------------------------------------------------------------------------
+
+def test_irc_input_quotes_the_hessian():
+    print("\n#358: the IRC input names the full OptTS Hessian in quotes")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        text = (folder / "scans" / name / "irc" / "job.inp").read_text()
+        check("the IRC input holds the quoted Hess_Filename",
+              code == 0 and '  Hess_Filename "../full/job.hess"' in text,
+              f"{code} {text}")
+
+
+def test_the_orca_inputs_are_the_measured_ones():
+    print("\n#358: TS-active, full OptTS and IRC inputs are the pinned forms")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        scan = plan["scans"][0]
+        name = explore.scan_folder_name(scan)
+        modes = {explore.scan_folder_name(item): "last"
+                 for item in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        base = folder / "scans" / name
+        active = " ".join(str(atom) for atom in scan["atoms"])
+        expected_active = (
+            "! XTB OptTS Freq\n"
+            "%geom\n"
+            "  Calc_Hess true\n"
+            f"  TS_Active_Atoms {{ {active} }} end\n"
+            "  MaxIter 300\n"
+            "end\n"
+            "* xyzfile 0 1 guess.xyz\n")
+        expected_full = (
+            "! XTB OptTS Freq\n"
+            "%geom\n"
+            "  Calc_Hess true\n"
+            "  MaxIter 300\n"
+            "end\n"
+            "* xyzfile 0 1 guess.xyz\n")
+        expected_irc = (
+            "! XTB IRC\n"
+            "%irc\n"
+            "  MaxIter 50\n"
+            "  Direction Both\n"
+            "  InitHess Read\n"
+            '  Hess_Filename "../full/job.hess"\n'
+            "  DE_Init_Displ 0.1\n"
+            "end\n"
+            "* xyzfile 0 1 ../full/ts.xyz\n")
+        check("TS-active pins the measured input",
+              code == 0
+              and (base / "ts-active" / "job.inp").read_text() == expected_active,
+              (base / "ts-active" / "job.inp").read_text())
+        check("full OptTS pins the measured input",
+              code == 0
+              and (base / "full" / "job.inp").read_text() == expected_full,
+              (base / "full" / "job.inp").read_text())
+        check("the IRC pins the measured input",
+              code == 0
+              and (base / "irc" / "job.inp").read_text() == expected_irc,
+              (base / "irc" / "job.inp").read_text())
+
+
+def test_table_reads_the_minimised_ends():
+    print("\n#358: a saddle's reaction and the table read the minimised ends, "
+          "not the raw IRC ends")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        irc = prepared / "scans" / name / "irc"
+        for side in "FB":
+            (irc / f"min{side}.xtbopt.xyz").write_text(
+                explore.scan_xyz(_bench_pair_atoms(2.10),
+                                 "energy: -20.0 gnorm: 0.001"))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        record = json.loads((folder / "scans" / name / "saddle.json").read_text())
+        table = (folder / "explore.md").read_text()
+        check("saddle.json, read from the minimised ends, shows no change",
+              code == 0
+              and record["reaction"] == {"formed": [], "broken": []},
+              f"{code} {record['reaction']}")
+        check("the table agrees with the minimised ends",
+              "No reaction was found." in table,
+              next((line for line in table.splitlines()
+                    if line.startswith("### ")), ""))
+
+
+def test_no_irc_then_ts_runs_the_irc():
+    print("\n#358: a plain --ts after --no-irc runs the missing IRC")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--no-irc")
+            first = json.loads((folder / "scans" / name /
+                                "saddle.json").read_text())
+            code2, out2, err2 = _route_ts(root, folder, standins, xtb)
+        second = json.loads((folder / "scans" / name /
+                             "saddle.json").read_text())
+        check("after --no-irc, a plain --ts runs the IRC",
+              code == 0 and code2 == 0
+              and (folder / "scans" / name / "irc" / "job.out").is_file()
+              and first["verified"] is False and second["verified"] is True,
+              f"{code} {code2} {first['verified']} {second['verified']}")
+
+
+def test_ts_then_no_irc_keeps_the_verified_saddle():
+    print("\n#358: a later --no-irc leaves a verified saddle verified")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+            first = json.loads((folder / "scans" / name /
+                                "saddle.json").read_text())
+            code2, out2, err2 = _route_ts(root, folder, standins, xtb,
+                                          "--no-irc")
+        second = json.loads((folder / "scans" / name /
+                             "saddle.json").read_text())
+        check("a later --no-irc leaves a verified saddle verified",
+              code == 0 and code2 == 0 and first["verified"] is True
+              and second["verified"] is True,
+              f"{code} {code2} {first['verified']} {second['verified']}")
+
+
+def test_hit_is_the_answering_candidates_set():
+    print("\n#358: a hit is the answering Candidate's set, not any Candidate's")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        one = {"smiles": "CC", "charge": 0, "unpaired": 0}
+        folder, _entries = _explore_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True, "c1"),
+                    "product": one},
+                   {"rank": 2, "entry": _explore_entry(False, "c2"),
+                    "product": one}], None)
+        document = json.loads((folder / "candidates.json").read_text())
+        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                               _bench_pair_atoms(1.40))
+        marks = explore.route_marks(folder, document, record)
+        check("a saddle answering to c1 that shows c2's reaction is not a hit",
+              marks["hit"] is False, f"hit={marks['hit']}")
+
+
+def test_a_reaction_and_its_reverse_are_one_group():
+    print("\n#358: the same reaction read both ways is one table row")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        one = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                            _bench_pair_atoms(1.40), energy=-75.0)
+        two = _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.40),
+                            _bench_pair_atoms(2.10), energy=-75.01)
+        groups = explore.route_groups(folder, document, [one, two])
+        check("one reaction read both ways is one row of the table",
+              len(groups["reactions"]) == 1,
+              f"{len(groups['reactions'])} reactions")
+
+
+def test_a_first_step_reads_from_the_partners():
+    print("\n#358: a first step with the partners at the B end takes its "
+          "barrier and RC energy from that side")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(1.40),
+                               _bench_pair_atoms(2.10), energy=-75.0)
+        path = folder / "scans" / "p1-0-5" / "saddle.json"
+        data = json.loads(path.read_text())
+        data["pc_energy_eh"] = -74.99
+        path.write_text(json.dumps(data))
+        record = json.loads(path.read_text())
+        marks = explore.route_marks(folder, document, record)
+        expected = (-75.0 - -74.99) * 2625.4996
+        check("the partners at the B end make it a first step",
+              marks["first_step"] is True, f"{marks}")
+        check("the barrier and RC read the partners' side",
+              abs(marks["barrier_kj"] - expected) < 1e-6
+              and marks["rc_energy_eh"] == -74.99,
+              f"{marks['barrier_kj']} vs {expected}, rc {marks['rc_energy_eh']}")
+
+
+def test_a_lower_pass_in_a_later_run_is_one_saddle():
+    print("\n#358: a lower pass in a later run is the same saddle, with one IRC")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0), _bench_pair_at(2.5)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--starts", "1")
+        planned = [item for item in plan["scans"] if item["pose"] == 1]
+        explore.write_plan(folder, {**plan, "scans": planned})
+        first = explore.scan_folder_name(planned[0])
+        modes = {explore.scan_folder_name(item): "last"
+                 for item in plan["scans"]}
+        modes[first] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
+        other = explore.scan_folder_name(
+            next(item for item in plan["scans"] if item["pose"] == 2))
+        modes[other] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes,
+                                  full={other: (-75.0 - 0.1 / 2625.5, -461.0)})
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--starts", "2")
+            t2_code, t2_out, t2_err = _route_ts(root, folder, standins, xtb)
+        saddles = explore.read_saddles(folder)
+        check("the second guess of one saddle gets no second IRC",
+              t_code == 0 and code == 0 and t2_code == 0
+              and not (folder / "scans" / other / "irc").exists(),
+              f"{[s['scan'] for s in saddles]} {(t_out + t_err + t2_out + t2_err)[-300:]}")
+        check("the table counts one saddle", len(saddles) == 1,
+              f"{len(saddles)} saddles")
+
+
+def test_a_planned_scan_answers_after_renumbering():
+    print("\n#358: a scan planned before a widening answers to the set the "
+          "plan recorded")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        one, two = _explore_entry(False, "c1"), _explore_entry(True, "c2")
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": two,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": one,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+        first, second = document["candidates"]
+        scan = next(item for item in plan["scans"] if item["answer"] == 1)
+        other = {**second, "rank": 3}
+        moved = {**first, "rank": 2}
+        fresh = {**first, "rank": 1,
+                 "changes": [{"kind": "formed",
+                              "atoms": first["changes"][0]["atoms"][:1] + [["B", 1]]}]}
+        fresh_doc = {**document, "candidates": [fresh, moved, other]}
+        (folder / "candidates.json").write_text(json.dumps(fresh_doc))
+        modes = {explore.scan_folder_name(item): "last"
+                 for item in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        rank = explore.scan_answer_rank(folder, fresh_doc, scan)
+        check("a scan planned for the set now at c2 reads c2",
+              code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
+
+
+def test_the_seed_set_is_in_the_table():
+    print("\n#358: explore.md lists the Seed set: each saddle's pose, TS and "
+          "minimised ends")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                               _bench_pair_atoms(1.40))
+        text = explore.render_route_table(document, _route_plan(),
+                                          [record], tree=folder)
+        seed = text.split("## Seed set", 1)[-1].split("## Known limits", 1)[0]
+        check("the Seed set names the pose, TS and minimised ends",
+              "## Seed set" in text and "pose 1" in seed
+              and record["job"] in seed
+              and record["ends"]["rc"] + ".xyz" in seed
+              and record["ends"]["pc"] + ".xyz" in seed,
+              seed[:500])
 
 
 def test_an_unplanned_reaction_is_in_the_table():
@@ -25100,7 +25463,7 @@ def test_ts_plans_first():
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 1 and plan.get("scans"),
+              code == 0 and plan.get("schema") == 2 and plan.get("scans"),
               f"{code} {plan} {(out + err)[-400:]}")
 
 
@@ -39375,6 +39738,17 @@ TESTS = [
     "test_the_run_cores_reach_docking_and_crest",
     "test_explore_reference_refuses_an_unconverged_partner",
     "test_explore_reference_not_ready_says_why",
+    "test_irc_input_quotes_the_hessian",
+    "test_the_orca_inputs_are_the_measured_ones",
+    "test_table_reads_the_minimised_ends",
+    "test_no_irc_then_ts_runs_the_irc",
+    "test_ts_then_no_irc_keeps_the_verified_saddle",
+    "test_hit_is_the_answering_candidates_set",
+    "test_a_reaction_and_its_reverse_are_one_group",
+    "test_a_first_step_reads_from_the_partners",
+    "test_a_lower_pass_in_a_later_run_is_one_saddle",
+    "test_a_planned_scan_answers_after_renumbering",
+    "test_the_seed_set_is_in_the_table",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",

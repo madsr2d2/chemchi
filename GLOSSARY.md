@@ -385,9 +385,9 @@ nothing about which reaction it is; the IRC ends do.
 _Avoid_: confirmed, validated
 
 **Hit**:
-A saddle whose IRC ends are the reaction of a Candidate's Bond-change set, up
-to symmetry. A verified saddle that is not a hit is still in the table as
-another reaction.
+A saddle whose IRC ends are the reaction of the Candidate its scan answers
+to, up to symmetry. A verified saddle that is not a hit is still in the
+table as another reaction.
 _Avoid_: match, success
 
 **no peak**:
@@ -427,8 +427,7 @@ _Avoid_: project folder, run folder
 
 **Seed set**:
 What a reaction run hands over for refinement. For each distinct TS, its
-optimised pose, the TS, and its IRC ends, all at the
-xtb level. Not a result.
+pose, the TS, and its IRC ends, all at the xtb level. Not a result.
 _Avoid_: results, final geometries
 
 **First step**:

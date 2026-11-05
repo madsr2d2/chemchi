@@ -435,10 +435,10 @@ def pool_poses(plan) -> list:
     return poses
 
 
-PLAN_SCHEMA = 1
+PLAN_SCHEMA = 2
 PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "poses", "scans",
              "charged_skipped")
-SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes")
+SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 
 
 def plan_path(tree):
@@ -513,7 +513,8 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                     continue
                 scan = {"kind": "one-bond", "pose": pose.index,
                         "bonds": [change["bond"]], "answer": rank,
-                        "atoms": atoms, "changes": changes}
+                        "atoms": atoms, "changes": changes,
+                        "set": candidate["changes"]}
                 key = _scan_key(scan)
                 if key in seen:
                     continue
@@ -523,7 +524,8 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                 continue
             scan = {"kind": "concerted", "pose": pose.index,
                     "bonds": [list(pair) for pair in sorted(pairs)],
-                    "answer": rank, "atoms": atoms, "changes": changes}
+                    "answer": rank, "atoms": atoms, "changes": changes,
+                    "set": candidate["changes"]}
             key = _scan_key(scan)
             if key in seen:
                 continue
@@ -551,6 +553,18 @@ ROUTE_THREADS = 2
 ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
 ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 SCAN_POINTS = 19
+
+
+def _same_saddle(one: dict, other: dict) -> bool:
+    """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
+    the lowest imaginary mode within 5 cm-1."""
+    if one.get("energy_eh") is None or other.get("energy_eh") is None:
+        return False
+    if one.get("imaginary") is None or other.get("imaginary") is None:
+        return False
+    return (abs(one["energy_eh"] - other["energy_eh"]) * EH_TO_KJ_PER_MOL
+            <= ROUTE_ENERGY
+            and abs(one["imaginary"] - other["imaginary"]) <= ROUTE_FREQUENCY)
 
 
 def scan_folder_name(scan: dict) -> str:
@@ -673,7 +687,7 @@ def irc_input(solvent: str | None, charge: int, mult: int, hess: str,
     lines.append("  MaxIter 50")
     lines.append("  Direction Both")
     lines.append("  InitHess Read")
-    lines.append(f"  Hess_Filename {hess}")
+    lines.append(f'  Hess_Filename "{hess}"')
     lines.append("  DE_Init_Displ 0.1")
     lines.append("end")
     lines.append(f"* xyzfile {charge} {mult} {geometry}")
@@ -769,6 +783,10 @@ def scan_answer_rank(tree, document: dict, scan: dict) -> int:
     no longer there."""
     recorded = _recorded_answer(tree, scan_folder_name(scan))
     wanted = None if recorded is None else recorded.get("set")
+    if wanted is None:
+        # A scan not yet run after a re-`propose` answers to the Candidate
+        # the plan recorded, not to the rank that number now holds (#358).
+        wanted = scan.get("set")
     if wanted is not None:
         for candidate in document["candidates"]:
             if candidate.get("changes") == wanted:
@@ -814,24 +832,58 @@ def _record_reaction(tree, record: dict):
     return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
 
 
-def _matches_a_candidate(document: dict, reaction) -> bool:
+def _answering_candidate(tree, document: dict, record: dict):
+    """The Candidate a saddle answers to now: the one whose set the scan
+    recorded, else the one its rank names (#358, gate 26)."""
+    recorded = _recorded_answer(tree, record.get("scan") or "")
+    wanted = None if recorded is None else recorded.get("set")
+    if wanted is not None:
+        for candidate in document["candidates"]:
+            if candidate.get("changes") == wanted:
+                return candidate
+    rank = record.get("candidate")
+    if rank is None:
+        rank = record.get("answer")
+    for candidate in document["candidates"]:
+        if candidate.get("rank") == rank:
+            return candidate
+    return None
+
+
+def _matches_answering_candidate(tree, document: dict, record: dict,
+                                 reaction) -> bool:
+    """Whether a reaction is its answering Candidate's own set: a hit reads
+    only that Candidate, not any Candidate's set (#358, gate 23)."""
     if reaction is None:
         return False
-    for candidate in document["candidates"]:
-        graph = candidate_graph(document, candidate)
-        if graph_mapping(graph, reaction["graph"]) is not None:
-            return True
-        if reaction.get("reverse") is not None \
-                and graph_mapping(graph, reaction["reverse"]) is not None:
-            return True
-    return False
+    candidate = _answering_candidate(tree, document, record)
+    if candidate is None:
+        return False
+    graph = candidate_graph(document, candidate)
+    if graph_mapping(graph, reaction["graph"]) is not None:
+        return True
+    return (reaction.get("reverse") is not None
+            and graph_mapping(graph, reaction["reverse"]) is not None)
+
+
+def _reverse_reaction(reaction: dict) -> dict:
+    """The same reaction read from the other end: its reverse graph, and
+    formed and broken swapped."""
+    return {"graph": reaction["reverse"], "reverse": reaction["graph"],
+            "changes": {"formed": reaction["changes"]["broken"],
+                        "broken": reaction["changes"]["formed"]},
+            "elements": reaction["elements"]}
 
 
 def route_marks(tree, document: dict, record: dict) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a
     first step), whether its two ends are one bond graph (a same-graph
     reaction), whether an end lost a lone H, and whether it is the set's own
-    reaction (a hit)."""
+    reaction (a hit).
+
+    A first step is read from the partners' side: when they sit at the B end
+    the reaction is shown the other way, so its heading, barrier and RC
+    energy all start from the partners (#358, gate 24)."""
     reaction, rc, pc = _record_reaction(tree, record)
     if reaction is None:
         return {"reaction": None, "first_step": False, "same_graph": False,
@@ -839,17 +891,29 @@ def route_marks(tree, document: dict, record: dict) -> dict:
     changes = reaction["changes"]
     no_change = not changes["formed"] and not changes["broken"]
     reactants = reactant_species(document)
-    first = ((rc is not None and same_species(rc["species"], reactants))
-             or (pc is not None and same_species(pc["species"], reactants)))
+    rc_first = rc is not None and same_species(rc["species"], reactants)
+    pc_first = pc is not None and same_species(pc["species"], reactants)
+    reverse = pc_first and not rc_first
+    shown = _reverse_reaction(reaction) if reverse else reaction
+    barrier = record.get("barrier_kj")
+    rc_energy = record.get("rc_energy_eh")
+    pc_energy = record.get("pc_energy_eh")
+    if reverse and record.get("energy_eh") is not None \
+            and pc_energy is not None:
+        barrier = (record["energy_eh"] - pc_energy) * EH_TO_KJ_PER_MOL
+        rc_energy, pc_energy = pc_energy, rc_energy
     return {
-        "reaction": reaction,
-        "first_step": bool(first),
+        "reaction": shown,
+        "first_step": bool(rc_first or pc_first),
         "same_graph": (not no_change and rc is not None and pc is not None
                        and same_species(rc["species"], pc["species"])),
         "h_atom_lost": (_lone_h(rc["species"] if rc else None)
                         or _lone_h(pc["species"] if pc else None)),
         "no_change": no_change,
-        "hit": _matches_a_candidate(document, reaction),
+        "hit": _matches_answering_candidate(tree, document, record, shown),
+        "barrier_kj": barrier,
+        "rc_energy_eh": rc_energy,
+        "pc_energy_eh": pc_energy,
     }
 
 
@@ -869,8 +933,11 @@ def route_groups(tree, document: dict, saddles: list) -> dict:
             no_change.append({**record, **marks})
             continue
         for group in reactions:
-            if cgr.mapping(group["reaction"]["graph"],
-                           marks["reaction"]["graph"]) is not None:
+            other = marks["reaction"]
+            if (cgr.mapping(group["reaction"]["graph"], other["graph"]) is not None
+                    or (other.get("reverse") is not None
+                        and cgr.mapping(group["reaction"]["graph"],
+                                        other["reverse"]) is not None)):
                 group["saddles"].append({**record, **marks})
                 group["first_step"] = group["first_step"] or marks["first_step"]
                 group["same_graph"] = group["same_graph"] or marks["same_graph"]
@@ -1033,6 +1100,20 @@ def render_route_table(document: dict, plan: dict, saddles: list,
                          f"{poses}: {_changes_words(entry['changes'])} "
                          "(barrierless)")
         lines.append("")
+    if saddles:
+        lines += ["## Seed set", "",
+                  "Each distinct saddle's pose, TS and minimised IRC ends.", ""]
+        for record in saddles:
+            scan = record.get("scan") or ""
+            pose = scan.split("-", 1)[0].removeprefix("p") or "?"
+            ends = record.get("ends") or {}
+            if ends.get("rc") and ends.get("pc"):
+                end_text = f"`{ends['rc']}.xyz`, `{ends['pc']}.xyz`"
+            else:
+                end_text = "no IRC"
+            lines.append(f"- `{scan}`: pose {pose} \u00b7 TS "
+                         f"`{record.get('job')}` \u00b7 ends {end_text}")
+        lines.append("")
     lines += ["## Known limits", ""]
     lines += [f"- {limit}" for limit in ROUTE_LIMITS]
     lines.append("")
@@ -1130,8 +1211,9 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                 answer.write_text(json.dumps({
                     "answer": scan["answer"], "atoms": scan["atoms"],
                     "changes": scan["changes"],
-                    "set": None if recorded is None
-                    else recorded.get("changes")}, indent=1) + "\n")
+                    "set": scan.get("set") if scan.get("set") is not None
+                    else (None if recorded is None
+                          else recorded.get("changes"))}, indent=1) + "\n")
             if stop.is_set():
                 return
             pose = poses.get(scan["pose"])
@@ -1232,14 +1314,21 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         with ThreadPoolExecutor(max_workers=worker_count) as pool:
             list(pool.map(run_stages, sorted(guesses)))
 
+        existing = read_saddles(tree)
         kept = []
         for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
                                                           item["scan"])):
-            if any(abs(candidate["energy_eh"] - known["energy_eh"])
-                   * EH_TO_KJ_PER_MOL <= ROUTE_ENERGY
-                   and abs(candidate["imaginary"] - known["imaginary"])
-                   <= ROUTE_FREQUENCY
-                   for known in kept):
+            same = [record for record in existing
+                    if _same_saddle(candidate, record)]
+            if same:
+                # A saddle an earlier run recorded stays that one, even when
+                # this pass is slightly lower (#358, gate 25). The scan that
+                # recorded it keeps its pass so a missing IRC can still run.
+                if any(record.get("scan") == candidate["scan"]
+                       for record in same):
+                    kept.append(candidate)
+                continue
+            if any(_same_saddle(candidate, known) for known in kept):
                 continue
             kept.append(candidate)
 
@@ -1249,6 +1338,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             for pass_record in kept:
                 scan = next(entry for entry in entries
                             if entry["folder"] == pass_record["scan"])
+                path = saddle_path(tree, scan)
+                if path.is_file():
+                    try:
+                        held = json.loads(path.read_text())
+                    except (OSError, ValueError):
+                        held = {}
+                    if held.get("verified"):
+                        # `--no-irc` after a verified run keeps the saddle
+                        # (#358, gate 27).
+                        continue
                 record = {
                     "scan": pass_record["scan"], "kind": scan["kind"],
                     "answer": scan["answer"],
@@ -1273,8 +1372,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             name = pass_record["scan"]
             scan = next(entry for entry in entries if entry["folder"] == name)
             folder = route_scan_paths(tree, scan)
-            if saddle_path(tree, scan).is_file():
-                return
+            path = saddle_path(tree, scan)
+            if path.is_file():
+                try:
+                    held = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    held = {}
+                if held.get("verified"):
+                    return
+                # An unverified saddle from `--no-irc` still needs its IRC
+                # (#358, gate 27).
             solvent = plan.get("solvent") or None
             irc = folder / "irc"
             irc.mkdir(parents=True, exist_ok=True)
@@ -1335,8 +1442,8 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                 "reaction": None if reaction is None else {
                     "formed": reaction["changes"]["formed"],
                     "broken": reaction["changes"]["broken"]},
-                "ends": {"rc": f"scans/{name}/irc/endF",
-                         "pc": f"scans/{name}/irc/endB"},
+                "ends": {"rc": f"scans/{name}/irc/minF.xtbopt",
+                         "pc": f"scans/{name}/irc/minB.xtbopt"},
                 "rc_energy_eh": ends["F"]["energy_eh"],
                 "pc_energy_eh": ends["B"]["energy_eh"],
                 "barrier_kj": (None if ends["F"]["energy_eh"] is None else
