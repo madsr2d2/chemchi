@@ -22608,7 +22608,7 @@ def test_plan_starts_no_orca():
                 os.environ["ORCAMON_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 3, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 4, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -23661,7 +23661,7 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 3, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 4, "solvent": None, "ceiling": 250.0, "starts": 2,
             "poses": [{"point": index + 1} for index in range(poses)],
             "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
                        "answer": 1, "atoms": [0, 5], "changes": [],
@@ -27301,7 +27301,7 @@ def test_ts_plans_first():
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 3 and plan.get("scans"),
+              code == 0 and plan.get("schema") == 4 and plan.get("scans"),
               f"{code} {plan} {(out + err)[-400:]}")
 
 
