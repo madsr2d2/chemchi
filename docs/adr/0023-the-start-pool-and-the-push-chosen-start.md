@@ -25,18 +25,20 @@ reached every reaction site. Free re-optimisation of all 48 poses moved under
 
 ## Decision
 
-- **One docking, no bias.** A Reaction folder holds one `orcamon dock` job
-  under `dock/`, in the run's solvent, with the guest's lowest three
-  conformers. Exploration never passes `--host-atom` or `--guest-atom`; with
-  neither, no `BIAS` block is written. DOCKER's topology check stays on, and
-  a pool DOCKER emptied is docked once more without it, the emptied job moved
-  aside as `dock-topology`.
-- **The Start pool is every pose.** A DOCKER job reads as every optimised
-  pose, numbered from 1 upward by ascending energy and labelled
-  `guest G · structure N`. `ec-1` is always the lowest-energy pose, on a
-  one-guest job too. Reads list every pose; the duplicate rule applies to
-  the shortlist and the pool's distinct count, never to what a read lists.
-- **A Candidate's start.** Shortlist the three distinct poses closest by the
+- **One docking, no bias.** A Reaction folder holds the `orcamon dock` jobs
+  under `dock/`, in the run's solvent, with each flexible partner's chosen
+  conformers (ADR 0024 amends this to `xtb dock`, and #377 to `--conformers`
+  spread through the ensemble, N from each side). Exploration never passes
+  `--host-atom` or `--guest-atom`; with neither, no `BIAS` block is written.
+  DOCKER's topology check stays on, and a pool DOCKER emptied is docked once
+  more without it, the emptied job moved aside as `dock-topology`.
+- **The Start pool is every pose.** An xtb job reads as every optimised
+  pose, numbered from 1 upward as it is first read and labelled `guest G ·
+  structure N` or `host G · structure N`. Reads list every pose; the
+  duplicate rule applies to the shortlist and the pool's distinct count,
+  never to what a read lists.
+- **A Candidate's start.** Shortlist the run's `--starts` distinct poses,
+  from different docked conformers while another has one left, closest by the
   sum of the distances of every bond the set forms, inside a partner as well
   as between partners; resolve the set onto each pose with `propose
   --resolve`'s symmetry choice; ties go to the lower energy. Push every
