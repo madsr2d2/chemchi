@@ -212,21 +212,21 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     if given == "set":
         propose = ("orcamon propose partners/A partners/B --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        push = f"orcamon explore {tree} --push {flags}"
+        plan = f"orcamon explore {tree} --plan {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     elif given == "product":
         propose = ("orcamon propose partners/A partners/B --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
-        push = f"orcamon explore {tree} --push --ceiling 250 {flags}"
+        plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     else:
         propose = "orcamon propose partners/A partners/B --enumerate --out candidates.json"
-        push = f"orcamon explore {tree} --push --ceiling 250 {flags}"
+        plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     return [
         propose,
         f"orcamon explore {tree} --screen --solvent {solvent} {flags}",
-        push,
+        plan,
         ts,
     ]
 
@@ -385,21 +385,24 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                 log(f"# {given} {run['number']}: the screen failed: "
                     f"{(screen.stdout + screen.stderr).strip()[-300:]}")
                 continue
-            push = ["explore", str(tree), "--push"]
+            plan = ["explore", str(tree), "--plan"]
             if given != "set":
-                push += ["--ceiling", "250"]
-            push += ["--cores", str(cores), *binary_flags]
+                plan += ["--ceiling", "250"]
+            plan += ["--cores", str(cores), *binary_flags]
             ts = ["explore", str(tree), "--ts", "--cores", str(cores),
                   *binary_flags]
-            for argv in (push, ts):
+            for argv in (plan, ts):
                 done = run_command(argv)
                 if done.returncode == -15:
                     # The wall limit stopped the tier: the tree keeps what it
                     # did, and the outcome says the run was cut. The jobs the
                     # tier started run in their own sessions, so each is
                     # stopped by name.
+                    tier = next(flag for flag in argv if flag.startswith("--")
+                                and flag not in ("--ceiling", "--cores",
+                                                 "--orca", "--xtb", "--crest"))
                     (tree / "run.json").write_text(
-                        json.dumps({"limit": argv[2].lstrip("-")}) + "\n")
+                        json.dumps({"limit": tier.lstrip("-")}) + "\n")
                     for path in sorted(tree.rglob("job.inp")):
                         job = str(path.parent.relative_to(tree))
                         try:
@@ -411,7 +414,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         except (OSError, subprocess.TimeoutExpired):
                             continue
                     log(f"# {given} {run['number']}: the wall limit stopped "
-                        f"{argv[2].lstrip('-')}")
+                        f"{tier.lstrip('-')}")
                     break
                 if done.returncode != 0:
                     log(f"# {given} {run['number']}: {argv[2]} failed: "
@@ -420,71 +423,86 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             candidates = json.loads((tree / "candidates.json").read_text())
         except (OSError, ValueError):
             candidates = None
-        if candidates is None and given == "explore":
-            continue
+        entries = run.get("entries") or run.get("serves") or []
         wall_s = round(time.time() - started_at, 1)
-        if given != "explore":
+        if candidates is None:
             reader = scorer.ReactionReader(arm, tree)
-            siblings = [other for other in document["entries"]
-                        if other["scope"] == listing.IN_SCOPE
-                        and other["pair_key"] == run["pair_key"]
-                        and other["id"] not in run["serves"]]
-            for entry_id in run["serves"]:
+            for entry_id in entries:
                 entry = by_id[entry_id]
-                if scorer.screened_unstable(tree):
-                    result = scorer.no_stable_product(entry)
-                else:
-                    result = scorer.score_entry(entry, reader, tree, siblings)
+                result = scorer.score_entry(entry, reader, tree)
                 result.update({"arm": "procedure", "wall_s": wall_s,
-                               "cgr": run["cgr"], "given": given,
+                               "cgr": run.get("cgr"), "given": given,
                                "option": None})
                 if development:
                     result["development"] = True
                 store.append(outcomes, result, tree)
                 results.append(result)
-                extra = ""
-                if result.get("job"):
-                    extra = f" ({result['job']})"
-                elif result.get("reason"):
-                    extra = f" ({result['reason']})"
-                log(f"# run {run['number']} · {entry_id}: {result['verdict']}{extra}"
-                    f" · {wall_s} s")
+                log(f"# {given} {run['number']} · {entry_id}: "
+                    f"{result['verdict']} · {wall_s} s")
             continue
         counts = exploration.read_status(tree, candidates, arm)
         try:
-            records = exploration.ts_records(arm, tree, candidates,
-                                            candidates["candidates"], cores)
+            records = scorer.route_records(tree, candidates)
         except Exception:  # noqa: BLE001 -- a tree that cannot answer scores no hit
             records = []
-        in_scope = [by_id[entry_id] for entry_id in run["entries"]]
+        in_scope = [by_id[entry_id] for entry_id in entries]
         hits = _exploration_hits(document, in_scope, records)
         cpu_s = round(screen_seconds + _job_wall_seconds(arm, tree, env), 1)
+        funnel = counts.get("funnel") or {}
         funnel = {
             "Candidates": counts["candidate_count"],
             "stable": counts["stable"],
             "under the ceiling": counts["kept"],
-            "pushed": counts["pushed"],
-            "reached the product": counts["reached"],
-            "NEB-TS": counts["neb"],
-            "TS found": counts["ts"],
+            "poses": funnel.get("poses", 0),
+            "scans": funnel.get("scans", 0),
+            "TS guesses": funnel.get("guesses", 0),
+            "gate passed": funnel.get("gate_passed", 0),
+            "distinct saddles": funnel.get("saddles", 0),
+            "verified": funnel.get("verified", 0),
             "reference reached": sum(1 for value in hits.values() if value),
         }
+        limit = scorer.run_record(tree)
         for entry in in_scope:
-            result = {"arm": "exploration", "entry": entry["id"],
-                      "pair_key": entry["pair_key"], "given": "explore",
-                      "verdict": "hit" if hits[entry["id"]] else "miss",
-                      "stage": "hit" if hits[entry["id"]] else "miss",
+            if scorer.screened_unstable(tree):
+                result = scorer.no_stable_product(entry)
+                result.update({"arm": "exploration" if given == "explore"
+                               else "procedure", "wall_s": cpu_s,
+                               "funnel": funnel, "given": given,
+                               "candidates": counts["candidate_count"],
+                               "reached": False, "ts": len(records)})
+                if given != "explore":
+                    result.update({"cgr": run["cgr"], "option": None})
+                if development:
+                    result["development"] = True
+                store.append(outcomes, result, tree)
+                results.append(result)
+                log(f"# {given} {run['number']} · {entry['id']}: "
+                    f"{result['verdict']}")
+                continue
+            stopped = limit if limit is not None and not hits[entry["id"]] else None
+            result = {"arm": "exploration" if given == "explore" else "procedure",
+                      "entry": entry["id"],
+                      "pair_key": entry["pair_key"], "given": given,
+                      "verdict": (stopped[0] if stopped else
+                                  "hit" if hits[entry["id"]] else "miss"),
+                      "stage": (stopped[0] if stopped else
+                                "hit" if hits[entry["id"]] else "miss"),
+                      "job": stopped[1] if stopped else None,
                       "wall_s": cpu_s, "funnel": funnel,
                       "candidates": counts["candidate_count"],
-                      "reached": hits[entry["id"]], "ts": len(records),
-                      "target": None, "reason": None, "job": None,
+                      "reached": (stopped[0] if stopped
+                                  else hits[entry["id"]]),
+                      "ts": len(records),
+                      "target": None, "reason": None,
                       "reacting_pair": None, "product_graph_matches": None,
                       "sibling": None, "other_changes": [], "resumed": False}
+            if given != "explore":
+                result.update({"cgr": run["cgr"], "option": None})
             if development:
                 result["development"] = True
             store.append(outcomes, result, tree)
             results.append(result)
-            log(f"# explore {run['number']} · {entry['id']}: "
+            log(f"# {given} {run['number']} · {entry['id']}: "
                 f"{'hit' if hits[entry['id']] else 'miss'} · {cpu_s} s")
     return results
 

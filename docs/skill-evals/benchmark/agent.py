@@ -115,12 +115,10 @@ def exploration_results(arm, folder, entries: list):
         candidates = json.loads((Path(folder) / "candidates.json").read_text())
     except (OSError, ValueError):
         return None
-    from orcamon.core import explore as exploration
     from orcamon.core import graph as core
 
     try:
-        records = exploration.ts_records(arm, folder, candidates,
-                                         candidates["candidates"], 1)
+        records = scorer.route_records(folder, candidates)
     except Exception:  # noqa: BLE001 -- a tree that cannot answer reached nothing
         records = []
 

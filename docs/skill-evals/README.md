@@ -282,6 +282,16 @@ python3 docs/skill-evals/run.py --benchmark --set \
     docs/skill-evals/benchmark/solution.json --arm procedure --dry --entries S1
 ```
 
+The procedure arm plays the route: `orcamon propose --enumerate` writes the
+Candidates, `explore --screen` screens them, `explore --plan` docks, marks the
+ceiling and writes `plan.json`, and `explore --ts` scans, guesses, runs both
+OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
+`--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
+hold the entry's reference condensed graph; the funnel is the route's
+`Candidates`, `stable`, `under the ceiling`, `poses`, `scans`, `TS guesses`,
+`gate passed`, `distinct saddles`, `verified` and `reference reached`.
+`--dry --entries R4` prints those four tiers.
+
 The scorer reads one finished reaction folder in `explore.md`'s layout, or
 a bonds-level input, and prints an entry's verdict and the stage it reached:
 

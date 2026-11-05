@@ -41108,6 +41108,63 @@ sys.exit(0)
 '''
 
 
+_BENCH_ROUTE_XTB = '''#!/usr/bin/env python3
+"""The route's stand-in xtb: it answers --version, writes an xtb docking's
+one pose, serves a 19-point $scan, and writes an --opt result."""
+import json, os, shutil, sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("   * xtb version 6.7.1 (fake)")
+    sys.exit(0)
+if "dock" in args:
+    host = open("host.xyz").read().splitlines()
+    guest = open("guest.xyz").read().splitlines()
+    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
+    open("final_structures.xyz", "w").write(
+        f"{len(atoms)}\\n-41.0000000000\\n" + "\\n".join(atoms) + "\\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--input" in args:
+    here = os.path.basename(os.path.dirname(os.getcwd()))
+    modes = {}
+    if os.environ.get("BENCH_SCAN_PEAKS"):
+        modes = json.load(open(os.environ["BENCH_SCAN_PEAKS"]))
+    mode = modes.get(here, "last")
+    lines = open("pose.xyz").read().splitlines()
+    count = int(lines[0])
+    atoms = lines[2:2 + count]
+    points = 19
+    energies = []
+    for index in range(points):
+        if mode == "interior":
+            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
+        elif mode == "first":
+            energies.append(-20.0 - 0.001 * index)
+        else:
+            energies.append(-20.0 - 0.001 * (points - 1 - index))
+    open("xtbscan.log", "w").write("".join(
+        f"{count}\\nenergy: {energy:.10f}\\n" + "\\n".join(atoms) + "\\n"
+        for energy in energies))
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+if "--opt" in args:
+    geometry = args[0]
+    namespace = "xtbopt"
+    if "--namespace" in args:
+        namespace = args[args.index("--namespace") + 1]
+    lines = open(geometry).read().splitlines()
+    count = int(lines[0])
+    atoms = lines[2:2 + count]
+    open(f"{namespace}.xtbopt.xyz", "w").write(
+        f"{count}\\nenergy: -20.0000000000 gnorm: 0.001\\n"
+        + "\\n".join(atoms) + "\\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+print("normal termination of xtb", flush=True)
+sys.exit(0)
+'''
+
+
 def _bench_arm_standins(base):
     """The stand-in ORCA, xtb and CREST the arm is given, and a PATH ORCA
     that records any call to itself. Returns the paths."""
@@ -41121,10 +41178,7 @@ def _bench_arm_standins(base):
     for number in range(10):
         (bin_dir / f"orca_{number}").write_text("")
     xtb = bin_dir / "xtb"
-    xtb.write_text("#!/bin/sh\n"
-                   'if [ "$1" = "--version" ]; then\n'
-                   "  echo '   * xtb version 6.7.1 (fake)'\n"
-                   "  exit 0\nfi\nexit 0\n")
+    xtb.write_text(_BENCH_ROUTE_XTB)
     xtb.chmod(0o755)
     crest = bin_dir / "crest"
     crest.write_text("#!/bin/sh\n"
@@ -41161,42 +41215,61 @@ def _bench_arm_entry():
 
 
 def _bench_arm_prepare(root, entry_id="S2", entry=None):
-    """The outputs the stand-in ORCA copies, one directory per job, for an
-    exploration tree: the one unbiased Start pool at `dock`, the Candidate's
-    `c1/set.json` and `candidates.json`, and the chain under `c1/ec-1`."""
+    """The route's prepared outputs for an exploration tree: the partner jobs,
+    a filled candidates.json, a finished xtb pool, a reference, and the ORCA
+    and xtb outputs one interior scan needs for both OptTS stages, the gate,
+    its IRC and both minimised ends."""
+    import json
+
     from pathlib import Path
+
+    from orcamon.core import bondset, explore
 
     tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
     entry = entry or _bench_arm_entry()
-    _bench_candidates_document(tree, entry)
-    _bench_write_set(tree, "c1/ec-1", entry)
+    document = _bench_candidates_document(tree, entry)
+    halves = _bench_pair_atoms(2.00)
+    for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
+        _bench_opt(tree, f"partners/{name}", atoms)
+        (tree / "partners" / name / "job.xyz").write_text(_bench_xyz(atoms))
+    (tree / "reference.json").write_text(json.dumps({
+        "schema": 1, "energy_eh": -150.0, "partners": []}))
+    _xtb_dock_job(tree / "dock", 1, [(-41.0, _bench_pair_atoms(2.00))])
+    setdoc = bondset.read(tree / "c1" / "set.json")
+    poses = explore.dock_pool(tree / "dock")
+    scans, _skipped = explore.plan_scans(document, {1: setdoc}, poses, 3, False)
+    modes = {explore.scan_folder_name(scan): "last" for scan in scans}
+    chosen = next((scan for scan in scans
+                   if scan["kind"] == "one-bond"
+                   and sorted(scan["bonds"][0]) == [0, 5]), scans[0])
+    name = explore.scan_folder_name(chosen)
+    modes[name] = "interior"
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
-    # The docked complex is the pair system: atom 5 is 2.00 A from atom 0.
-    atoms = _bench_pair_atoms(2.00)
-    _bench_pool_dock(prepared, atoms)
-    _bench_opt(prepared, "c1/ec-1/opt", atoms)
-    for step in range(1, 6):
-        _bench_opt(prepared, f"c1/ec-1/align/s{step}", atoms)
-    _bench_opt(prepared, "c1/ec-1/aligned-constrained", atoms)
-    _bench_opt(prepared, "c1/ec-1/aligned", atoms)
-    for step in range(1, 7):
-        _bench_opt(prepared, f"c1/ec-1/push/s{step}", atoms,
-                   energy=-75.0 + step * 0.001)
-    target = list(_bench_pair_atoms(1.40))
-    target[1], target[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, "c1/ec-1/target", target)
-    _bench_ts(prepared, "c1/ec-1/ts", _bench_pair_atoms(1.52),
-              amplitudes=_BENCH_TS_MODE)
-    (prepared / "c1" / "ec-1" / "ts" / "job.hess").write_text(
-        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    _bench_irc10(prepared, "c1/ec-1/ts/irc",
-                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, "c1/ec-1/ts/RC", _bench_pair_atoms(2.10))
-    pc = list(_bench_pair_atoms(1.52))
-    pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, "c1/ec-1/ts/PC", pc)
+    _bench_ts(prepared, f"scans/{name}/ts-active", _bench_pair_at(1.60),
+              imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
+    (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
+        "$hessian\n$end\n")
+    _bench_ts(prepared, f"scans/{name}/full", _bench_pair_at(1.55),
+              imaginary=(-460.0,), amplitudes=_BENCH_TS_MODE, energy=-75.0)
+    (prepared / "scans" / name / "full" / "job.hess").write_text(
+        "$hessian\n$end\n")
+    rc = _bench_pair_atoms(2.00)
+    pc = list(_bench_pair_atoms(1.40))
+    pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.5, 0.0)
+    middle = _bench_pair_at(1.70)
+    irc = prepared / "scans" / name / "irc"
+    irc.mkdir(parents=True, exist_ok=True)
+    (irc / "job.out").write_text(_BENCH_IRC_OUT)
+    # The route reads F as RC and B as PC.
+    (irc / "job_IRC_F_trj.xyz").write_text(
+        _bench_frame(pc, "IRC forward") + _bench_frame(middle, "IRC forward")
+        + _bench_frame(rc, "IRC forward"))
+    (irc / "job_IRC_B_trj.xyz").write_text(
+        _bench_frame(rc, "IRC backward") + _bench_frame(middle, "IRC backward")
+        + _bench_frame(pc, "IRC backward"))
+    (Path(root) / "scan-peaks.json").write_text(json.dumps(modes))
     return prepared
 
 

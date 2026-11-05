@@ -75,6 +75,23 @@ class ReactionReader(Reader):
         return None
 
 
+def route_records(tree, document: dict) -> list:
+    """The route's finished saddles with the reaction their IRC ends show, as
+    the scoring reads them. A saddle whose ends could not be read has no
+    reaction and is not here."""
+    from orcamon.core import explore
+
+    tree = Path(tree)
+    found = []
+    for record in explore.read_saddles(tree):
+        if record.get("reaction") is None:
+            continue
+        marks = explore.route_marks(tree, document, record)
+        if marks.get("reaction") is not None:
+            found.append({**record, "reaction": marks["reaction"]})
+    return found
+
+
 def screened_unstable(tree) -> bool:
     """Whether the screen found every Candidate's product unstable. The
     screen is the first tier, so such an entry never reaches a chain stage:

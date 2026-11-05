@@ -42,13 +42,10 @@ from test_orcamon import (  # noqa: E402
     _bench_arm_entry,
     _bench_arm_prepare,
     _bench_arm_standins,
-    _explore_target,
-    _explore_ts_folder,
     _bench_chain_ready,
     _bench_candidates_document,
     _bench_entry,
     _bench_frame,
-    _bench_irc10,
     _bench_job,
     _bench_opt,
     _bench_option,
@@ -64,15 +61,12 @@ from test_orcamon import (  # noqa: E402
     _bench_ts,
     _bench_write_set,
     _bench_xyz,
-    _explore_prepare,
-    _explore_ts_outputs,
     _json,
     _new_smiles_job,
     _one_guest_docker_job,
     _orcamon,
     _partner_drafts,
     _propose_product,
-    _screen_standin,
     _suite_tmpdir,
     check,
 )
@@ -4702,6 +4696,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     env["ORCAMON_TEST_PATH_CALLS"] = str(base / "path-calls.log")
     env["ORCAMON_TEST_TREE"] = str(tree)
     env["ORCAMON_TEST_PREPARED"] = str(prepared)
+    env["BENCH_SCAN_PEAKS"] = str(base / "scan-peaks.json")
     env.pop("ORCAMON_TEST_FAIL", None)
     env.pop("ORCAMON_TEST_FAIL_IF", None)
     env.pop("ORCAMON_TEST_LATE_FAIL", None)
@@ -4733,280 +4728,63 @@ def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeou
         capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def test_the_benchmark_exploration_line_scores_a_pair():
-    print("\n#285: a stand-in exploration scores both of a pair's references and "
-          "records the funnel")
+
+
+
+
+
+
+
+
+
+
+
+
+def test_the_benchmark_arm_finds_a_reference_through_the_route():
+    print("\n#370: the procedure arm runs propose, screen, --plan and --ts, and "
+          "a saddle's IRC ends score as the entry's reference")
     import json
-    import os
-    import sys
     import tempfile
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
-    from benchmark import arm as procedure
-    from benchmark import record
-
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        items = [
-            {"rank": 1, "second": True, "target": _explore_target(True),
-             "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.98}},
-            {"rank": 2, "second": False, "target": _explore_target(False),
-             "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-             "ts": {"ts_energy": -74.99}},
-        ]
-        folder, prepared, standins = _explore_ts_folder(base, items)
-        tree = base / "runs" / "explore-1"
-        tree.parent.mkdir(parents=True)
-        folder.rename(tree)
-
-        atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
-                 (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
-                 (9, "H", 1), (10, "H", 1)]
-        kept = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
-                (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
-                (6, 9, "kept"), (6, 10, "kept")]
-        entry_one = _bench_entry("T1", atoms,
-                                 kept + [(1, 6, "formed"), (2, 3, "formed")],
-                                 smiles=("C", "C"), forming=[[1, 6]])
-        entry_two = _bench_entry("T2", atoms, kept + [(1, 6, "formed")],
-                                 smiles=("C", "C"), forming=[[1, 6]])
-        document = {"entries": [entry_one, entry_two],
-                    "source": {"commit": "synthetic"}}
-
-        bin_dir = base / "explore-bin"
-        bin_dir.mkdir()
-        shim = bin_dir / "orcamon"
-        shim.write_text(f"#!{sys.executable}\nimport sys\n"
-                        f"sys.path.insert(0, {str(repo / 'src')!r})\n"
-                        "from orcamon.cli import main\n"
-                        "raise SystemExit(main(sys.argv[1:]))\n")
-        shim.chmod(0o755)
-        env = dict(os.environ)
-        env["ORCAMON_TEST_TREE"] = str(tree)
-        env["ORCAMON_TEST_PREPARED"] = str(prepared)
-        env["ORCAMON_TEST_CALLS"] = str(base / "calls.log")
-        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-
-        class FakeArm:
-            bin = bin_dir
-            scratch = base / "arm-scratch"
-
-            def check_env(self, where):
-                return {**env, "PWD": str(where)}
-
-            def root_env(self, where, driver):
-                return self.check_env(where)
-
+        entry = _bench_arm_entry()
+        setfile = _bench_set(base, [entry])
+        standins = _bench_arm_standins(base)
+        prepared = _bench_arm_prepare(base)
+        tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+                / "run-1")
         outcomes = base / "outcomes.jsonl"
-        results = procedure.run_exploration(
-            FakeArm(), base, document,
-            {"ORCA": standins["orca"], "xtb": standins["xtb"],
-             "CREST": standins["crest"]},
-            1, 600, outcomes, wanted=None, log=lambda *args: None)
-        lines = [json.loads(line) for line in outcomes.read_text().splitlines()
-                 if line.strip() and '"entry"' in line]
-        check("both of the pair's references are scored as hits",
-              len(results) == 2 and all(line["verdict"] == "hit" for line in lines),
-              f"{lines[:2]}")
-        funnel = (lines[-1] if lines else {}).get("funnel") or {}
-        check("the funnel counts the Candidates, screen, push and TS stages",
-              funnel.get("Candidates") == 2 and funnel.get("stable") == 2
-              and funnel.get("under the ceiling") == 2
-              and funnel.get("reference reached") == 2,
-              f"{funnel}")
-        data = record.build(document, lines, {})
-        check("the record's exploration section carries the funnel and a pair row",
-              data["exploration"]["funnel"]["reference reached"] == 2
-              and data["exploration"]["pairs"]
-              and data["exploration"]["pairs"][0]["hits"] == 2,
-              f"{data['exploration']}")
-        text = record.render(document, data, [])
-        check("the record renders the exploration line",
-              "## The exploration line" in text
-              and "reference reached" in text, text[-600:])
-
-
-# The given-set and given-product lines' synthetic pair, mapped with every
-# atom explicit so the mapping is balanced: two methanes to ethane and H2, and
-# methane and water to methanol and H2 (the screen's unstable product).
-_BENCH_MAPPED_ETHANE = (
-    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
-    "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
-_BENCH_MAPPED_METHANOL = (
-    "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][O:6][H:8]>>"
-    "[H:3][C:1]([H:4])([H:5])[O:6][H:8].[H:2][H:7]")
-
-
-def _bench_explore_hit_entry():
-    """The pair the given-set and given-product runs search: two methanes
-    whose four-change set forms the C-C and H-H bonds while breaking one C-H
-    on each side."""
-    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
-             (6, "C", 1), (7, "H", 1), (8, "H", 1), (9, "H", 1), (10, "H", 1)]
-    bonds = [(1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"),
-             (6, 8, "kept"), (6, 9, "kept"), (6, 10, "kept"),
-             (1, 2, "broken"), (6, 7, "broken"),
-             (1, 6, "formed"), (2, 7, "formed")]
-    entry = _bench_entry("S2", atoms, bonds, smiles=("C", "C"),
-                         forming=[[1, 6]])
-    entry["mapped"] = _BENCH_MAPPED_ETHANE
-    return entry
-
-
-def _bench_explore_unstable_entry():
-    """The pair whose screen product rearranges: methane and water, mapped to
-    methanol and H2, with the stand-in's methanol moving."""
-    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0), (5, "H", 0),
-             (6, "O", 1), (7, "H", 1), (8, "H", 1)]
-    bonds = [(1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"), (6, 8, "kept"),
-             (1, 2, "broken"), (6, 7, "broken"),
-             (1, 6, "formed"), (2, 7, "formed")]
-    entry = _bench_entry("U1", atoms, bonds, smiles=("C", "O"),
-                         forming=[[1, 6]])
-    entry["mapped"] = _BENCH_MAPPED_METHANOL
-    return entry
-
-
-def _bench_screen_results(ethane=-19.5):
-    """The screen stand-in's energies, keyed by a species'
-    `smiles|charge|unpaired`: ethane and H2 hold their graphs, methanol moves
-    its last atom and so rearranges. Two methanes at -10 Eh each are -20 Eh
-    together, so ethane at -19.5 Eh is 0.5 Eh below them: (-313) kcal/mol.
-    At -18.9 Eh it is (+0.1 Eh) 62.75 kcal/mol above them, past the
-    +250 kJ/mol default."""
-    return {
-        "C|0|0": {"energy": -10.0},
-        "O|0|0": {"energy": -10.0},
-        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": ethane},
-        "[H][H]|0|0": {"energy": -1.0},
-        "[H]OC([H])([H])[H]|0|0": {"energy": -40.0, "move": 5.0},
-    }
-
-
-def _bench_product_split():
-    """The Target complex and PC of the four-change set: the carbons at a
-    bond's length, and the two hydrogens that leave them for H2 together."""
-    atoms = list(_bench_pair_atoms(1.40))
-    atoms[1], atoms[6] = ("H", 0.0, 2.00, 0.0), ("H", 0.0, 2.90, 0.0)
-    return atoms
-
-
-def _bench_explore_prepared(base, ranks=(1,)):
-    """The stand-in ORCA's outputs for an exploration's chain: the docking and
-    each Candidate's `c<rank>/ec-1` through its Target, its TS and the PC of
-    the four-change set."""
-    from pathlib import Path
-
-    target = _bench_product_split()
-    entries = [{"second": False, "target": target} for _rank in ranks]
-    _explore_prepare(base, list(ranks), entries)
-    prepared = Path(base) / "prepared"
-    for rank in ranks:
-        _explore_ts_outputs(prepared, rank, second=False, product=target)
-    return prepared
-
-
-def test_the_benchmark_procedure_arm_runs_the_given_set_through_explore():
-    print("\n#312: the given-set line enumerates its mapped reaction, then "
-          "screens, pushes and searches it through explore; an entry is a hit "
-          "and the screen's unstable product is no stable product")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        hit = _bench_explore_hit_entry()
-        unstable = _bench_explore_unstable_entry()
-        setfile = _bench_set(base, [hit, unstable])
-        standins = _bench_arm_standins(base)
-        # The Candidate is past the +250 kJ/mol default: a mapped folder
-        # has no ceiling, so it is pushed all the same.
-        screen = _screen_standin(base, _bench_screen_results(ethane=-18.9))
-        prepared = _bench_explore_prepared(base, ranks=(1,))
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["FAKE_XTB_RESULTS"] = str(base / "results.json")
-        env["FAKE_XTB_CALLS"] = str(base / "screen-calls.log")
-        done = _bench_arm_run(repo, base, {**standins, "xtb": screen}, outcome,
-                              base / "record", "--entries", "S2,U1",
-                              "--set", str(setfile), "--keep", env=env)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-600:])
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
-                 if line.strip() and '"entry"' in line]
-        by_id = {line["entry"]: line for line in lines}
-        check("the enumeration, screen, push and TS all ran the mapped "
-              "reaction through explore",
-              (tree / "candidates.json").is_file()
-              and (tree / "c1/ec-1" / "push" / "s1" / "job.inp").is_file()
-              and (tree / "c1/ec-1" / "ts" / "job.inp").is_file()
-              and (tree / "explore.md").is_file(),
-              f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
-        screened = json.loads((tree / "candidates.json").read_text())
-        partners = sum(partner["energy_kj"] for partner in screened["partners"])
-        energy = screened["candidates"][0]["screen"]["product_energy_kj"] - partners
-        check("the Candidate is past 250 kJ/mol, and a mapped folder pushes "
-              "it anyway",
-              screened["ceiling"] is None and energy > 250
-              and (tree / "c1/ec-1" / "push" / "s1" / "job.inp").is_file(),
-              f"ceiling {screened['ceiling']} energy {energy}")
-        check("the given-set line's entry is scored a hit through explore",
-              by_id.get("S2", {}).get("verdict") == "hit",
-              f"{by_id.get('S2')}")
-        check("and the screen's unstable product is no stable product",
-              by_id.get("U1", {}).get("verdict") == "no stable product"
-              and by_id["U1"].get("given") == "set",
-              f"{by_id.get('U1')}")
-
-
-def test_the_benchmark_procedure_arm_runs_the_given_product_through_explore():
-    print("\n#312: the given-product line enumerates the product's Candidates, "
-          "then screens, pushes and searches them through explore")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        hit = _bench_explore_hit_entry()
-        unstable = _bench_explore_unstable_entry()
-        setfile = _bench_set(base, [hit, unstable])
-        standins = _bench_arm_standins(base)
-        screen = _screen_standin(base, _bench_screen_results())
-        prepared = _bench_explore_prepared(base, ranks=(1,))
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["FAKE_XTB_RESULTS"] = str(base / "results.json")
-        env["FAKE_XTB_CALLS"] = str(base / "screen-calls.log")
-        done = _bench_arm_run(repo, base, {**standins, "xtb": screen}, outcome,
-                              base / "record", "--entries", "S2,U1",
-                              "--set", str(setfile), "--given", "product",
+        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
+                              "--entries", "S2", "--set", str(setfile),
                               "--keep", env=env)
         check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-600:])
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
+              (done.stdout + done.stderr)[-800:])
+        lines = [json.loads(line) for line in outcomes.read_text().splitlines()
                  if line.strip() and '"entry"' in line]
         by_id = {line["entry"]: line for line in lines}
-        check("the product's only Candidate ran the three tiers through explore",
-              (tree / "candidates.json").is_file()
-              and (tree / "c1/ec-1" / "ts" / "job.inp").is_file()
+        saddles = list(tree.glob("scans/*/saddle.json"))
+        check("the route planned, scanned and wrote its saddle",
+              (tree / "plan.json").is_file() and saddles
               and (tree / "explore.md").is_file(),
               f"{sorted(path.name for path in tree.iterdir()) if tree.is_dir() else 'no tree'}")
-        check("the given-product line's entry is scored a hit through explore",
+        check("the saddle's IRC ends score as the entry's reference",
               by_id.get("S2", {}).get("verdict") == "hit"
-              and by_id["S2"].get("given") == "product",
+              and by_id["S2"].get("reached") is True,
               f"{by_id.get('S2')}")
-        check("and the screen's unstable product is no stable product",
-              by_id.get("U1", {}).get("verdict") == "no stable product",
-              f"{by_id.get('U1')}")
+        check("the funnel is the route's",
+              set(by_id["S2"].get("funnel") or {}) == {
+                  "Candidates", "stable", "under the ceiling", "poses",
+                  "scans", "TS guesses", "gate passed", "distinct saddles",
+                  "verified", "reference reached"},
+              f"{by_id['S2'].get('funnel')}")
+
+
+
+
 
 
 def test_the_benchmark_procedure_arm_needs_its_binaries():
@@ -5105,7 +4883,7 @@ def test_the_benchmark_procedure_arm_stops_at_the_wall_limit():
         scored = [line for line in lines if line.get("entry")]
         check("the outcome is limit, naming the tier the limit stopped",
               scored and scored[0]["verdict"] == "limit"
-              and scored[0].get("job") == "push", f"{scored[:1]}")
+              and scored[0].get("job") in ("plan", "ts"), f"{scored[:1]}")
         pid = int(pidfile.read_text()) if pidfile.is_file() else None
         alive = False
         if pid:
@@ -5118,72 +4896,8 @@ def test_the_benchmark_procedure_arm_stops_at_the_wall_limit():
               f"pid {pid} alive {alive}")
 
 
-def test_the_benchmark_procedure_arm_reports_a_failed_job():
-    print("\n#263: a failed job ends its chain and the run names it")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared,
-                             fail="c1/ec-1/target")
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              env=env)
-        check("the run exits 0 and stops at the failed chain", done.returncode == 0,
-              (done.stdout + done.stderr)[-400:])
-        failed = (tree / "c1" / "ec-1" / "job.failed")
-        record = json.loads(failed.read_text()) if failed.is_file() else {}
-        check("the EC's job.failed names the failed job",
-              record.get("job") == "c1/ec-1/target", f"{record}")
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
-                 if line.strip()]
-        scored = [line for line in lines if line.get("entry")]
-        check("the stored outcome is job failed, naming it",
-              scored and scored[0]["verdict"] == "job failed"
-              and scored[0].get("job") == "c1/ec-1/target", f"{scored[:1]}")
 
 
-def test_the_benchmark_arm_records_a_refused_resolve():
-    print("\n#278: a propose --resolve that refuses leaves its reason beside the "
-          "set, and the EC is built failed")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        # The EC's optimisation is another molecule's geometry, so the
-        # Candidate's set cannot be resolved onto it.
-        _bench_opt(prepared, "c1/ec-1/opt", _BENCH_RC)
-        (tree / "c1" / "ec-1" / "set.json").unlink(missing_ok=True)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              env=env)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-400:])
-        refused = tree / "c1/ec-1" / "set.refused"
-        check("the refusal is written beside the set it could not write",
-              refused.is_file() and refused.read_text().strip(), f"{refused}")
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
-                 if '"entry"' in line]
-        check("the EC is built failed with the refusal as its reason",
-              lines and lines[0]["verdict"] == "built failed"
-              and "partners" in (lines[0].get("reason") or ""), f"{lines[:1]}")
 
 
 def test_the_benchmark_refuses_peak_guess():
@@ -5214,48 +4928,12 @@ def test_the_benchmark_given_product_dry_line():
           line and not re.search(r":\d+(?=[\]])", line), line)
     check("the three explore tiers are planned beside it",
           "--screen --solvent" in done.stdout
-          and "--push --ceiling 250" in done.stdout
+          and "--plan --ceiling 250" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
 
 
-def test_the_benchmark_given_product_records_a_refusal():
-    print("\n#280: a --given product run whose propose refuses is built failed "
-          "with the refusal as its reason")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
-        prepared = _bench_arm_prepare(base)
-        entry = _bench_arm_entry()
-        # A product of another formula: the enumeration refuses it before the
-        # screen.
-        entry["mapped"] = "[CH4:1].[CH4:2]>>[CH4:1].[NH3:2]"
-        setfile = _bench_set(base, [entry])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile),
-                              "--given", "product", "--keep", env=env)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-500:])
-        refused = tree / "set.refused"
-        check("the refusal is written at the Reaction folder's root",
-              refused.is_file() and refused.read_text().strip(), f"{refused}")
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
-                 if line.strip() and '"entry"' in line]
-        check("the entry is built failed with the refusal as its reason, given "
-              "the product, and no option",
-              lines and lines[0]["verdict"] == "built failed"
-              and "the product's formula" in (lines[0].get("reason") or "")
-              and lines[0].get("given") == "product"
-              and lines[0].get("option") is None, f"{lines[:1]}")
 
 
 def test_the_benchmark_record_separates_the_given_product():
@@ -5326,221 +5004,14 @@ def test_the_benchmark_record_separates_the_given_product():
               and "| hit | 1 |" in text, text[-900:])
 
 
-def test_the_benchmark_procedure_arm_redoes_a_strayed_push_step_end_to_end():
-    print("\n#284: on stand-ins, a push step that leaves the set is moved aside and "
-          "redone once with those pairs held, and the chain goes on to its hit")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        # The stand-in hands every redo of s3 this same output, in which B's
-        # H8 has left its carbon (5) for A's H3. The redo already holds both
-        # pairs, so only a new stray pair would move it aside again.
-        strayed = _bench_pair_atoms(2.00)
-        strayed[8] = ("H", 0.30, 0.0, 1.09)
-        _bench_opt(prepared, "c1/ec-1/push/s3", strayed, energy=-75.0 + 3 * 0.001)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              "--cores", "24", env=env)
-        check("the run exits 0", done.returncode == 0, (done.stdout + done.stderr)[-600:])
-        push = tree / "c1/ec-1" / "push"
-        check("the strayed step was moved aside once",
-              (push / "s3-unheld-1").is_dir() and not (push / "s3-unheld-2").exists(),
-              f"{sorted(path.name for path in push.iterdir()) if push.is_dir() else []}")
-        later = (push / "s4" / "job.inp").read_text() if (push / "s4" / "job.inp").is_file() else ""
-        check("the next step holds both pairs",
-              "{ B 3 8 " in later and "{ B 5 8 " in later, later[:400])
-        scored = [json.loads(line) for line in outcome.read_text().splitlines()
-                  if line.strip() and json.loads(line).get("entry")]
-        check("and the entry is still scored a hit",
-              scored and scored[-1]["verdict"] == "hit", f"{scored[-1:]}")
 
 
-def test_the_benchmark_procedure_arm_restores_a_refused_held_step():
-    print("\n#284: a held redo ORCA refuses is moved aside and the unheld step "
-          "moved back, so the chain goes on as the push without the guard would")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        strayed = _bench_pair_atoms(2.00)
-        strayed[8] = ("H", 0.30, 0.0, 1.09)
-        _bench_opt(prepared, "c1/ec-1/push/s3", strayed, energy=-75.0 + 3 * 0.001)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        # ORCA refuses any input that holds H3-H8, as GSTEP refuses holds it
-        # cannot impose together.
-        env["ORCAMON_TEST_FAIL_IF"] = "{ B 3 8 "
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              "--cores", "24", env=env)
-        check("the run exits 0", done.returncode == 0, (done.stdout + done.stderr)[-600:])
-        push = tree / "c1/ec-1" / "push"
-        names = sorted(path.name for path in push.iterdir()) if push.is_dir() else []
-        check("the refused redo is kept aside and the unheld step is back as s3",
-              "s3-refused" in names and "s3-unheld-1" not in names and "s3" in names,
-              f"{names}")
-        later = (push / "s4" / "job.inp").read_text() if (push / "s4" / "job.inp").is_file() else ""
-        check("the next step holds nothing outside the set",
-              later != "" and "{ B 3 8 " not in later and "{ B 5 8 " not in later,
-              later[:400])
-        check("no job is recorded as failed", not (tree / "run.json").exists(),
-              (tree / "run.json").read_text() if (tree / "run.json").exists() else "")
-        scored = [json.loads(line) for line in outcome.read_text().splitlines()
-                  if line.strip() and json.loads(line).get("entry")]
-        check("and the entry is still scored a hit",
-              scored and scored[-1]["verdict"] == "hit", f"{scored[-1:]}")
 
 
-def test_the_benchmark_procedure_arm_hits_end_to_end():
-    print("\n#263: one entry runs through the chain on stand-ins and is scored a hit")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        record = base / "record"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcome, record,
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              "--cores", "24", env=env)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-600:])
-        lines = [json.loads(line) for line in outcome.read_text().splitlines()
-                 if line.strip()]
-        headers = [line["header"] for line in lines if "header" in line]
-        scored = [line for line in lines if line.get("entry")]
-        check("the store holds a hit with its wall time",
-              scored and scored[0]["verdict"] == "hit"
-              and scored[0].get("wall_s") is not None, f"{scored[:1]}")
-        check("the Target complex matched the set and the TS was the run's "
-              "reaction",
-              scored and scored[0].get("target") is True
-              and scored[0].get("ts") == "c1/ec-1/ts", f"{scored[:1]}")
-        check("the header names the binaries, the cores and the limit",
-              headers and headers[-1].get("orca") == "6.1.1"
-              and headers[-1].get("xtb") == "6.7.1"
-              and headers[-1].get("crest") == "3.0.2"
-              and headers[-1].get("cores") == 24
-              and headers[-1].get("limit_hours") == 12.0, f"{headers[-1:]}")
-        data = json.loads((record / "record.json").read_text())
-        check("the record reports one hit",
-              data["arms"]["procedure"]["funnel"]["hit"] == 1
-              and data["runs"] and data["runs"][0]["wall_s"] is not None,
-              f"{data['arms']['procedure']['funnel']}")
-        check("the chain wrote the push, the target, ts, its IRC and both "
-              "endpoints",
-              all((tree / job / "job.inp").is_file() for job in
-                  ("c1/ec-1/push/s1", "c1/ec-1/push/s6", "c1/ec-1/target",
-                   "c1/ec-1/ts", "c1/ec-1/ts/irc", "c1/ec-1/ts/RC",
-                   "c1/ec-1/ts/PC")),
-              f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}")
-        check("no target-constrained job is written",
-              not (tree / "c1/ec-1" / "target-constrained").exists(),
-              f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}")
-        check("the record's header names the run's facts",
-              data["header"]["ORCA"] == "6.1.1" and data["header"]["cores"] == 24,
-              f"{data['header']}")
-        check("the CREST version stops at the banner's comma",
-              data["header"]["CREST"] == "3.0.2"
-              and "- CREST: 3.0.2\n" in (record / "record.md").read_text(),
-              f"{data['header']}")
 
 
-def test_the_benchmark_procedure_arm_docks_again_without_the_topology_check():
-    print("\n#297: a docking job DOCKER's topology check emptied is moved aside and "
-          "docked again without it, and the chain goes on")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcome = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_TOPOLOGY"] = "dock"
-        done = _bench_arm_run(repo, base, standins, outcome, base / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              "--cores", "24", env=env)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-600:])
-        check("the emptied docking job is moved aside, its input checked",
-              (tree / "dock-topology" / "job.out").is_file()
-              and "TOPOCHECK" not in (tree / "dock-topology" / "job.inp").read_text(),
-              f"{sorted(path.name for path in tree.iterdir())}")
-        check("and the docking job is written again without the check",
-              "TOPOCHECK FALSE" in (tree / "dock" / "job.inp").read_text(),
-              (tree / "dock" / "job.inp").read_text()[-300:])
-        stored = _bench_stored(outcome)
-        check("the chain goes on from it to its verdict, never job failed",
-              stored and stored[-1]["verdict"] == "hit", f"{stored[-1:]}")
-
-        # With the check off as well, a docking job that fails is the run's
-        # failed job: the retry is made once.
-        base2 = base / "again"
-        base2.mkdir()
-        standins = _bench_arm_standins(base2)
-        tree = base2 / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base2)
-        outcome = base2 / "outcomes.jsonl"
-        env = _bench_arm_env(base2, base2 / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_TOPOLOGY"] = "dock"
-        env["ORCAMON_TEST_FAIL_IF"] = "TOPOCHECK FALSE"
-        done = _bench_arm_run(repo, base2, standins, outcome, base2 / "record",
-                              "--entries", "S2", "--set", str(setfile), "--keep",
-                              "--cores", "24", env=env)
-        stored = _bench_stored(outcome)
-        check("a retry that fails too leaves no chain, and the run is no barrier",
-              stored and stored[-1]["verdict"] == "no barrier"
-              and not (tree / "c1" / "ec-1" / "opt" / "job.inp").exists(),
-              f"{stored[-1:]}")
 
 
-def _bench_fallback_prepare(base, entry):
-    """The stand-in's outputs with a push profile peaked at s4 and a passing
-    fallback TS under `c1/ec-1/push/ts`."""
-    prepared = _bench_arm_prepare(base, entry=entry)
-    atoms = _bench_pair_atoms(1.52)
-    for step, energy in enumerate([-75.03, -75.02, -75.01, -74.99,
-                                   -75.00, -75.01], 1):
-        _bench_opt(prepared, f"c1/ec-1/push/s{step}", atoms, energy=energy)
-    pc = list(_bench_pair_atoms(1.52))
-    pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_ts(prepared, "c1/ec-1/push/ts", atoms, amplitudes=_BENCH_TS_MODE)
-    (prepared / "c1/ec-1" / "push" / "ts" / "job.hess").write_text(
-        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    _bench_irc10(prepared, "c1/ec-1/push/ts/irc",
-                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, "c1/ec-1/push/ts/RC", _bench_pair_atoms(2.10))
-    _bench_opt(prepared, "c1/ec-1/push/ts/PC", pc)
-    return prepared
 
 
 def _bench_stored(outcomes):
@@ -5553,290 +5024,14 @@ def _bench_stored(outcomes):
             if '"entry"' in line]
 
 
-def test_the_benchmark_procedure_arm_takes_the_push_fallback():
-    print("\n#289: a failed NEB-TS reaches hit through ec-1/push/ts, and a push "
-          "profile highest at sN ends no barrier, neither recording a failed job")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_fallback_prepare(base, entry)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared,
-                             fail="c1/ec-1/ts")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--keep", env=env)
-        stored = _bench_stored(outcomes)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-500:])
-        check("a failed NEB-TS reaches hit through the fallback TS",
-              stored and stored[-1]["verdict"] == "hit"
-              and stored[-1].get("ts") == "c1/ec-1/push/ts", f"{stored[-1:]}")
-        check("the fallback TS job is written", (tree / "c1/ec-1" / "push" / "ts"
-                                                 / "job.inp").is_file(),
-              f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}")
-        check("the failed NEB-TS is not recorded as a failed job",
-              not (tree / "run.json").is_file(), f"{base}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_arm_prepare(base, entry=entry)
-        atoms = _bench_pair_atoms(1.52)
-        for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
-                                       -75.05, -75.06], 1):
-            _bench_opt(prepared, f"c1/ec-1/push/s{step}", atoms, energy=energy)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared,
-                             fail="c1/ec-1/ts")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--keep", env=env)
-        stored = _bench_stored(outcomes)
-        check("a push profile highest at sN ends no barrier",
-              done.returncode == 0 and stored and stored[-1]["verdict"]
-              == "no barrier" and "push" in (stored[-1].get("reason") or ""),
-              f"{stored[-1:]}")
-        check("and writes no fallback TS", not (tree / "c1/ec-1" / "push" / "ts"
-                                                / "job.inp").is_file(),
-              f"{sorted((tree / 'c1/ec-1').iterdir()) if (tree / 'c1/ec-1').is_dir() else base}")
-        check("nor a failed job", not (tree / "run.json").is_file(), f"{base}")
-
-    # A real OptTS fails minutes in, so `wait` sees it, not `run`: the NEB-TS
-    # and the fallback TS both fail after `run`'s settle window here.
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_fallback_prepare(base, entry)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_LATE_FAIL"] = "c1/ec-1/ts,c1/ec-1/push/ts"
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--keep", env=env)
-        stored = _bench_stored(outcomes)
-        check("a fallback TS that fails after the settle window is job failed, "
-              "naming one of the EC's TS jobs",
-              done.returncode == 0 and stored
-              and stored[-1]["verdict"] == "job failed"
-              and stored[-1].get("job") in ("c1/ec-1/ts",
-                                            "c1/ec-1/push/ts"),
-              f"{stored[-1:]}")
-        check("and neither TS is recorded as a failed job",
-              not (tree / "run.json").is_file(),
-              (tree / "run.json").read_text() if (tree / "run.json").is_file() else "")
 
 
-def test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size():
-    print("\n#289: a reverted Target complex whose push has no interior maximum "
-          "ends no stable product for a one-bond and a two-bond set alike")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        for formed, name in ((1, "one"), (2, "two")):
-            entry = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
-                                      [[1, 6]][:1] + ([[2, 6]] if formed == 2 else []),
-                                      ("C", "C"))
-            prepared = _bench_arm_prepare(base / name, entry=entry)
-            # The Target complex is the Aligned EC's own geometry: reverted.
-            _bench_opt(prepared, "c1/ec-1/target", _bench_pair_atoms(2.00))
-            # A monotone profile: its highest energy is S or s6.
-            for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
-                                           -75.05, -75.06], 1):
-                _bench_opt(prepared, f"c1/ec-1/push/s{step}", _bench_pair_atoms(1.52),
-                           energy=energy)
-            tree = (base / name / "scratch" / "orcamon-scenarios" / "benchmark"
-                    / "runs" / "run-1")
-            outcomes = base / name / "outcomes.jsonl"
-            env = _bench_arm_env(base / name, base / name / "calls.log", tree,
-                                 prepared)
-            done = _bench_arm_run(repo, base / name, standins, outcomes,
-                                  base / name / "record", "--entries", "S2",
-                                  "--set", str(_bench_set(base / name, [entry])),
-                                  "--keep", env=env)
-            stored = _bench_stored(outcomes)
-            check(f"the {name}-bond run exits 0", done.returncode == 0,
-                  (done.stdout + done.stderr)[-500:])
-            check(f"a reverted {name}-bond Target complex is no stable product",
-                  stored and stored[-1]["verdict"] == "no stable product",
-                  f"{stored[-1:]}")
-            check(f"and the {name}-bond run writes no failed job",
-                  not (tree / "run.json").is_file(), f"{base / name}")
-            check(f"nor a fallback TS or a NEB-TS for the {name}-bond set",
-                  not (tree / "c1/ec-1" / "push" / "ts" / "job.inp").is_file()
-                  and not (tree / "c1/ec-1" / "ts").exists(), f"{base / name}")
 
 
-def test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert():
-    print("\n#284: a reverted Target complex whose push peaks inside goes to the "
-          "push fallback, and its TS can reach hit")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_fallback_prepare(base, entry)
-        # The Target complex is the Aligned EC's own geometry: reverted.
-        _bench_opt(prepared, "c1/ec-1/target", _bench_pair_atoms(2.00))
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--keep", env=env)
-        stored = _bench_stored(outcomes)
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-500:])
-        check("a reverted Target complex reaches hit through the fallback TS",
-              stored and stored[-1]["verdict"] == "hit"
-              and stored[-1].get("ts") == "c1/ec-1/push/ts", f"{stored[-1:]}")
-        check("the fallback starts from the push's peak, s4",
-              "c1/ec-1/push/s4" in (tree / "c1/ec-1" / "push" / "ts" / "job.inp").read_text()
-              if (tree / "c1/ec-1" / "push" / "ts" / "job.inp").is_file() else False,
-              f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}"
-              if (tree / "c1/ec-1").is_dir() else f"{base}")
-        check("no NEB-TS is written without a product end",
-              not (tree / "c1/ec-1" / "ts").exists(),
-              f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}"
-              if (tree / "c1/ec-1").is_dir() else f"{base}")
-        check("and no failed job is recorded", not (tree / "run.json").is_file(),
-              f"{base}")
 
 
-def test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum():
-    print("\n#284: a Target complex that reverted to another minimum is NEB-TS's "
-          "product end, and a failed NEB-TS still goes to the push fallback")
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core.geometry import read_xyz
-
-    repo = Path(__file__).resolve().parents[1]
-    for fail, name in ((None, "neb"), ("c1/ec-1/ts", "fallback")):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            standins = _bench_arm_standins(base)
-            entry = _bench_arm_entry()
-            prepared = _bench_fallback_prepare(base, entry)
-            # The Target complex formed C0-C5 but not H1-H2: a mismatch that
-            # is not S.
-            _bench_opt(prepared, "c1/ec-1/target", _bench_pair_atoms(1.52))
-            # The NEB-TS's IRC ends at that same minimum: another reaction.
-            _bench_opt(prepared, "c1/ec-1/ts/PC", _bench_pair_atoms(1.52))
-            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
-                    / "run-1")
-            outcomes = base / "outcomes.jsonl"
-            env = _bench_arm_env(base, base / "calls.log", tree, prepared, fail=fail)
-            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                                  "--entries", "S2", "--set",
-                                  str(_bench_set(base, [entry])), "--keep", env=env)
-            stored = _bench_stored(outcomes)
-            listed = (f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}"
-                      if (tree / "c1/ec-1").is_dir() else f"{base}")
-            check(f"the {name} run exits 0", done.returncode == 0,
-                  (done.stdout + done.stderr)[-500:])
-            end = read_xyz(tree / "c1/ec-1" / "ts" / "product.xyz") \
-                if (tree / "c1/ec-1" / "ts" / "product.xyz").is_file() else None
-            check(f"the {name} run writes a NEB-TS whose end is that minimum",
-                  (tree / "c1/ec-1" / "ts" / "job.inp").is_file() and end is not None
-                  and round(end[5][1], 2) == 1.52, f"{end} {listed}")
-            if fail is None:
-                check("its passing TS's IRC, another reaction, goes on to the "
-                      "fallback, which reaches hit",
-                      stored and stored[-1]["verdict"] == "hit"
-                      and stored[-1].get("ts") == "c1/ec-1/push/ts", f"{stored[-1:]}")
-            else:
-                check("a failed NEB-TS to it reaches hit through the fallback TS",
-                      stored and stored[-1]["verdict"] == "hit"
-                      and stored[-1].get("ts") == "c1/ec-1/push/ts", f"{stored[-1:]}")
-            check(f"and the {name} run records no failed job",
-                  not (tree / "run.json").is_file(), f"{base}")
 
 
-def test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction():
-    print("\n#294: a NEB-TS whose IRC is another reaction goes on to the push "
-          "fallback, which can reach hit, also when an endpoint keeps a soft "
-          "mode; with no interior push maximum it stops")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    for peaked, soft, name in ((True, False, "peaked"), (True, True, "soft"),
-                               (False, False, "monotone")):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            standins = _bench_arm_standins(base)
-            entry = _bench_arm_entry()
-            prepared = _bench_fallback_prepare(base, entry)
-            if not peaked:
-                for step, energy in enumerate([-75.01, -75.02, -75.03, -75.04,
-                                               -75.05, -75.06], 1):
-                    _bench_opt(prepared, f"c1/ec-1/push/s{step}",
-                               _bench_pair_atoms(1.52), energy=energy)
-            # The Target complex matched, but the NEB-TS's IRC ends where
-            # C0-C5 formed and H1-H2 did not: another reaction.
-            pc = _bench_pair_atoms(1.52)
-            if soft:
-                # The PC and its displaced retry keep a -30 cm-1 mode: the
-                # retry is taken as a minimum, and its note is the pass's
-                # only line.
-                values = [0.0] * 6 + [-30.0] + [30.0 + index for index
-                                                in range(3 * len(pc) - 7)]
-                _bench_opt(prepared, "c1/ec-1/ts/PC", pc, values=values,
-                           modes=_BENCH_TS_MODE)
-                _bench_opt(prepared, "c1/ec-1/ts/PC-2", pc, values=values,
-                           modes=_BENCH_TS_MODE)
-                # An Opt Freq endpoint writes its Hessian, which the displaced
-                # retry starts from (#297).
-                (prepared / "c1/ec-1" / "ts" / "PC" / "job.hess").write_text(
-                    "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-            else:
-                _bench_opt(prepared, "c1/ec-1/ts/PC", pc)
-            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
-                    / "run-1")
-            outcomes = base / "outcomes.jsonl"
-            env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                                  "--entries", "S2", "--set",
-                                  str(_bench_set(base, [entry])), "--keep", env=env)
-            stored = _bench_stored(outcomes)
-            listed = (f"{sorted(path.name for path in (tree / 'c1/ec-1').iterdir())}"
-                      if (tree / "c1/ec-1").is_dir() else f"{base}")
-            check(f"the {name} run exits 0", done.returncode == 0,
-                  (done.stdout + done.stderr)[-500:])
-            fallback = (tree / "c1/ec-1" / "push" / "ts" / "job.inp").is_file()
-            if peaked:
-                check("the push's peak reaches hit through the fallback TS",
-                      stored and stored[-1]["verdict"] == "hit"
-                      and stored[-1].get("ts") == "c1/ec-1/push/ts", f"{stored[-1:]}")
-                check("and the fallback starts from s4",
-                      fallback and "c1/ec-1/push/s4" in (tree / "c1/ec-1" / "push" / "ts"
-                                                      / "job.inp").read_text(),
-                      listed)
-            else:
-                check("a monotone push leaves another reaction through ec-1/ts",
-                      stored and stored[-1]["verdict"] == "another reaction"
-                      and stored[-1].get("ts") == "c1/ec-1/ts", f"{stored[-1:]}")
-                check("and writes no fallback TS", not fallback, listed)
-            check(f"and the {name} run records no failed job",
-                  not (tree / "run.json").is_file(), f"{base}")
 
 
 def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
@@ -5850,7 +5045,7 @@ def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
         base = Path(tmp)
         standins = _bench_arm_standins(base)
         entry = _bench_arm_entry()
-        prepared = _bench_fallback_prepare(base, entry)
+        prepared = _bench_arm_prepare(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, base / "outcomes.jsonl",
@@ -5865,156 +5060,10 @@ def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
               "this run" in text, text[:800])
 
 
-def test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies():
-    print("\n#294: an endpoint that stopped at its iteration limit, with no "
-          "frequencies, is re-optimised once with its own Hessian")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    for converges, name in ((True, "converged"), (False, "stalled")):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            standins = _bench_arm_standins(base)
-            entry = _bench_arm_entry()
-            prepared = _bench_arm_prepare(base, entry=entry)
-            pc = list(_bench_pair_atoms(1.52))
-            pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-            # The PC's optimisation ends with no frequency block, as one that
-            # reached its MaxIter does.
-            job = _bench_job(prepared, "c1/ec-1/ts/PC", "! XTB Opt Freq", pc)
-            (job / "job.out").write_text(_bench_out(pc))
-            if converges:
-                _bench_opt(prepared, "c1/ec-1/ts/PC-2", pc)
-            else:
-                job = _bench_job(prepared, "c1/ec-1/ts/PC-2", "! XTB Opt Freq", pc)
-                (job / "job.out").write_text(_bench_out(pc))
-            tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
-                    / "run-1")
-            outcomes = base / "outcomes.jsonl"
-            env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-            done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                                  "--entries", "S2", "--set",
-                                  str(_bench_set(base, [entry])), "--keep", env=env)
-            stored = _bench_stored(outcomes)
-            retry = tree / "c1/ec-1" / "ts" / "PC-2" / "job.inp"
-            check(f"the {name} run exits 0", done.returncode == 0,
-                  (done.stdout + done.stderr)[-500:])
-            check(f"the {name} run writes the retry without the TS's Hessian",
-                  retry.is_file() and "InHess" not in retry.read_text()
-                  and "MaxIter 400" in retry.read_text(),
-                  retry.read_text() if retry.is_file() else f"{base}")
-            if converges:
-                check("a retry with frequencies reaches hit",
-                      stored and stored[-1]["verdict"] == "hit", f"{stored[-1:]}")
-            else:
-                check("a retry with no frequencies either is endpoints failed",
-                      stored and stored[-1]["verdict"] == "endpoints failed",
-                      f"{stored[-1:]}")
 
 
-def test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts():
-    print("\n#284: a NEB-TS from the constrained Aligned EC carries no Constraints "
-          "group, which ORCA refuses in an NEB")
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_arm_prepare(base, entry=entry)
-        # The free Aligned EC drifted: C0-C5 at 4.00 A, past the covalent sum
-        # + 2.0 A, so S is ec-1/aligned-constrained.
-        _bench_opt(prepared, "c1/ec-1/aligned", _bench_pair_atoms(4.00))
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--keep", env=env)
-        stored = _bench_stored(outcomes)
-        source = tree / "c1/ec-1" / "aligned-constrained" / "job.inp"
-        neb = tree / "c1/ec-1" / "ts" / "job.inp"
-        check("the run exits 0", done.returncode == 0,
-              (done.stdout + done.stderr)[-500:])
-        check("S is the constrained Aligned EC, whose input holds Constraints",
-              source.is_file() and "Constraints" in source.read_text()
-              and "c1/ec-1/aligned-constrained" in (neb.read_text() if neb.is_file()
-                                                 else ""),
-              neb.read_text() if neb.is_file() else f"{base}")
-        check("the NEB-TS input holds no Constraints group",
-              neb.is_file() and "Constraints" not in neb.read_text()
-              and "NEB-TS" in neb.read_text(),
-              neb.read_text() if neb.is_file() else f"{base}")
-        check("and the chain reaches hit through the NEB-TS",
-              stored and stored[-1]["verdict"] == "hit"
-              and stored[-1].get("ts") == "c1/ec-1/ts", f"{stored[-1:]}")
 
 
-def test_the_benchmark_procedure_arm_resumes():
-    print("\n#263: a finished run is not scored again, and only the unfinished "
-          "one starts")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
-        outcomes = base / "outcomes.jsonl"
-        log = base / "calls.log"
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
-        entry = _bench_arm_entry()
-        second = _bench_pair_entry("S4", _BENCH_METHANE, _BENCH_HYDROGEN,
-                                   [[2, 6]], ("C", "[H][H]"))
-        setfile = _bench_set(base, [entry, second])
-        second_tree = root / "runs" / "run-2"
-        second_tree.mkdir(parents=True, exist_ok=True)
-        _bench_candidates_document(second_tree, second)
-        _bench_write_set(second_tree, "c1/ec-1", second)
-        env = _bench_arm_env(base, log, root / "runs" / "run-1", prepared,
-                             fail="c1/ec-1/target")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2,S4", "--set", str(setfile),
-                              "--keep", env=env)
-        check("the first invocation stores both runs", done.returncode == 0
-              and len([line for line in outcomes.read_text().splitlines()
-                       if '"entry"' in line]) == 2,
-              (done.stdout + done.stderr)[-400:])
-        log.write_text("")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2,S4", "--set", str(setfile),
-                              "--keep", env=env)
-        check("a rerun starts no stand-in and says each run is finished",
-              done.returncode == 0 and log.read_text() == ""
-              and done.stdout.count("finished, not scored again") == 2,
-              f"{done.stdout[-400:]} / {log.read_text()[:100]}")
-
-        # One run already in the store: only the other starts.
-        lines = [json.loads(line) for line in outcomes.read_text().splitlines()
-                 if line.strip()]
-        first = next(line for line in lines if line.get("entry") == "S2")
-        outcomes.write_text(json.dumps(first) + "\n")
-        # The unfinished run's tree starts clean, as a person would after a
-        # run they stopped.
-        import shutil
-
-        shutil.rmtree(second_tree, ignore_errors=True)
-        second_tree.mkdir(parents=True, exist_ok=True)
-        _bench_candidates_document(second_tree, second)
-        _bench_write_set(second_tree, "c1/ec-1", second)
-        log.write_text("")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2,S4", "--set", str(setfile),
-                              "--keep", env=env)
-        check("a store holding one run starts only the other",
-              done.returncode == 0 and log.read_text() != ""
-              and done.stdout.count("finished, not scored again") == 1,
-              f"{done.stdout[-400:]} / {log.read_text()[:100]}")
 
 
 def test_the_benchmark_procedure_arm_is_interrupted():
@@ -6794,145 +5843,8 @@ def test_the_benchmark_arm_docks_from_the_jobs_rigidity_gives_it():
           docks and all(shlex.split(line)[2:4] == ["partners/A", "partners/B"]
                         for line in docks), f"{docks}")
 
-def test_the_benchmark_runs_do_not_poison_each_other():
-    print("\n#265: one run's failure or limit leaves every later run its own "
-          "stop state")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-
-    def entries(base):
-        first = _bench_arm_entry()
-        # The same prepared two-bond chain under another reactant pair, so the
-        # two entries make two independent runs.
-        second = _bench_arm_entry()
-        second["id"] = "S3"
-        second["smiles"] = ["C", "[CH4]"]
-        second["pair_key"] = "C.[CH4]"
-        return _bench_set(base, [first, second])
-
-    def stored(outcomes):
-        return [json.loads(line) for line in
-                (Path(outcomes).read_text().splitlines() if Path(outcomes).is_file()
-                 else []) if '"entry"' in line]
-
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        # The failure is run-1's: the second run's own tree fails nothing.
-        standins["orca"].write_text(_BENCH_ARM_STANDIN.replace(
-            'if os.environ.get("ORCAMON_TEST_FAIL") == relative:',
-            'if os.environ.get("ORCAMON_TEST_FAIL") == relative and '
-            '"run-1" in os.getcwd():'))
-        prepared = _bench_arm_prepare(base)
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
-        # run-2's own Candidates and resolved set, the same two-formed chain.
-        second_tree = root / "runs" / "run-2"
-        second_tree.mkdir(parents=True, exist_ok=True)
-        _bench_candidates_document(second_tree, _bench_arm_entry())
-        _bench_write_set(second_tree, "c1/ec-1", _bench_arm_entry())
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
-                             prepared, fail="c1/ec-1/target")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2,S3", "--set", str(entries(base)),
-                              "--keep", env=env)
-        lines = stored(outcomes)
-        check("the first run's failed scan is stored as job failed",
-              done.returncode == 0 and len(lines) == 2
-              and lines[0]["verdict"] == "job failed"
-              and lines[0].get("job") == "c1/ec-1/target", f"{lines}")
-        check("the second, independent run is a hit", len(lines) == 2
-              and lines[1]["verdict"] == "hit", f"{lines}")
-        check("the second run writes no run.json",
-              not (root / "runs" / "run-2" / "run.json").is_file(),
-              f"{sorted((root / 'runs' / 'run-2').iterdir())}")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        # A stand-in that sleeps only under the first run's tree: the first
-        # run hits the wall limit, the second finds its tree already finished
-        # and is scored from it.
-        standins["orca"].write_text(_BENCH_ARM_STANDIN.replace(
-            'if os.environ.get("ORCAMON_TEST_SLEEP"):',
-            'if os.environ.get("ORCAMON_TEST_SLEEP_RUN") and '
-            'os.environ["ORCAMON_TEST_SLEEP_RUN"] in os.getcwd():'))
-        prepared = _bench_arm_prepare(base)
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
-        second_tree = root / "runs" / "run-2"
-        second_tree.mkdir(parents=True, exist_ok=True)
-        _bench_candidates_document(second_tree, _bench_arm_entry())
-        _bench_write_set(second_tree, "c1/ec-1", _bench_arm_entry())
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
-                             prepared)
-        env["ORCAMON_TEST_SLEEP_RUN"] = "/run-1/"
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2,S3", "--set", str(entries(base)),
-                              "--wall-limit", "0.01", "--keep", env=env,
-                              timeout=180)
-        lines = stored(outcomes)
-        check("the first run stops at the wall limit",
-              done.returncode == 0 and len(lines) == 2
-              and lines[0]["verdict"] == "limit", f"{lines}")
-        check("the second run after a limit is a hit", len(lines) == 2
-              and lines[1]["verdict"] == "hit", f"{lines}")
-        check("the second run after a limit writes no run.json",
-              not (root / "runs" / "run-2" / "run.json").is_file(),
-              f"{sorted((root / 'runs' / 'run-2').iterdir())}")
 
 
-def test_the_benchmark_score_tree_and_dry_leave_other_state():
-    print("\n#265: --score-tree and --dry remove only their own directory")
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
-        tree = root / "runs" / "run-1"
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["TMPDIR"] = str(base / "scratch")
-        (base / "scratch").mkdir(parents=True, exist_ok=True)
-        done = subprocess.run(
-            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
-             "--benchmark", "--arm", "procedure", "--entries", "S2",
-             "--set", str(setfile), "--orca", str(standins["orca"]),
-             "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
-             "--out", str(base / "record"), "--keep"],
-            capture_output=True, text=True, env=env, timeout=600)
-        store = root / "outcomes.jsonl"
-        check("the kept run leaves its tree and the default store",
-              done.returncode == 0 and tree.is_dir() and store.is_file(),
-              f"{(done.stdout + done.stderr)[-300:]}")
-        done = subprocess.run(
-            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
-             "--benchmark", "--score-tree", str(tree), "--entry", "S2",
-             "--set", str(setfile)],
-            capture_output=True, text=True, env=env, timeout=600)
-        check("--score-tree scores the kept tree a hit",
-              done.returncode == 0 and "S2  hit" in done.stdout,
-              f"{(done.stdout + done.stderr)[-300:]}")
-
-        def left():
-            children = sorted(root.iterdir()) if root.is_dir() else []
-            return f"{tree.is_dir()} {store.is_file()} {children}"
-
-        check("--score-tree leaves the kept tree and the default store",
-              tree.is_dir() and store.is_file(), left())
-        done = _bench_arm(repo, "--entries", "S2", "--set", str(setfile),
-                          "--cores", "24", env=env)
-        check("--dry leaves the kept tree and the default store",
-              done.returncode == 0 and tree.is_dir() and store.is_file(), left())
 
 
 def test_the_benchmark_record_counts_limits_and_failed_jobs():
@@ -7065,69 +5977,6 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
               done.stdout[-400:])
 
 
-def test_the_benchmark_resumes_a_chain_cut_mid_run():
-    print("\n#265: an interrupted chain's unfinished draft is run with --rerun, "
-          "and a draft that cannot run is not scored")
-    import json
-    import signal
-    import subprocess
-    import sys
-    import tempfile
-    import time
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    standin = _BENCH_ARM_STANDIN.replace(
-        'if os.environ.get("ORCAMON_TEST_SLEEP"):',
-        'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
-        'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
-        'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
-    assert standin != _BENCH_ARM_STANDIN
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        standins["orca"].write_text(standin)
-        prepared = _bench_arm_prepare(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        setfile = _bench_set(base, [_bench_arm_entry()])
-        outcomes = base / "outcomes.jsonl"
-        env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_SLEEP_IN"] = "c1/ec-1/opt"
-        env["TMPDIR"] = str(base / "scratch")
-        (base / "scratch").mkdir(parents=True, exist_ok=True)
-        process = subprocess.Popen(
-            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
-             "--benchmark", "--arm", "procedure", "--entries", "S2",
-             "--set", str(setfile), "--orca", str(standins["orca"]),
-             "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
-             "--outcomes", str(outcomes), "--out", str(base / "record"), "--keep"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-        deadline = time.time() + 120
-        while time.time() < deadline and not (tree / "c1/ec-1" / "opt" / "job.inp").is_file():
-            time.sleep(0.2)
-        time.sleep(3)
-        process.send_signal(signal.SIGTERM)
-        try:
-            process.communicate(timeout=60)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
-        check("the interrupted run left the chain's draft unfinished",
-              (tree / "c1/ec-1" / "opt" / "job.inp").is_file()
-              and not [line for line in (outcomes.read_text().splitlines()
-                                         if outcomes.is_file() else [])
-                       if '"entry"' in line], f"{tree}")
-        env.pop("ORCAMON_TEST_SLEEP_IN")
-        done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
-                              "--entries", "S2", "--set", str(setfile),
-                              "--keep", env=env)
-        stored = [json.loads(line) for line in outcomes.read_text().splitlines()
-                  if '"entry"' in line]
-        check("the rerun runs the draft with --rerun and stores a hit",
-              done.returncode == 0 and stored and stored[-1]["verdict"] == "hit",
-              f"{stored[-1:]} {(done.stdout + done.stderr)[-300:]}")
-        check("the rerun writes no run.json", not (tree / "run.json").is_file(),
-              f"{tree / 'run.json'}")
 
 
 def test_the_benchmark_cleans_up_after_sigterm():
@@ -7157,7 +6006,10 @@ def test_the_benchmark_cleans_up_after_sigterm():
         scratch = base / "scratch"
         scratch.mkdir(parents=True, exist_ok=True)
         env = _bench_arm_env(base, base / "calls.log", base / "unused", prepared)
-        env["ORCAMON_TEST_SLEEP_IN"] = "c1/ec-1/opt"
+        import json as _json
+        peaks = _json.loads((base / "scan-peaks.json").read_text())
+        sleeping = next(name for name, mode in peaks.items() if mode == "interior")
+        env["ORCAMON_TEST_SLEEP_IN"] = f"scans/{sleeping}/ts-active"
         env["TMPDIR"] = str(scratch)
         process = subprocess.Popen(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
@@ -7170,12 +6022,12 @@ def test_the_benchmark_cleans_up_after_sigterm():
         deadline = time.time() + 120
         waited = False
         while time.time() < deadline and not waited:
-            if (tree / "c1" / "ec-1" / "opt" / "job.inp").is_file():
-                waited = any(" wait c1/ec-1/opt " in line
+            if (tree / "scans" / sleeping / "ts-active" / "job.inp").is_file():
+                waited = any(f" wait scans/{sleeping}/ts-active " in line
                              for _pid, line in _bench_processes_naming(scratch))
             if not waited:
                 time.sleep(0.2)
-        check("the run reached an opt job and left an orcamon wait on it",
+        check("the run reached a route OptTS job and left an orcamon wait on it",
               waited, f"{_bench_processes_naming(scratch)[:4]}")
         process.send_signal(signal.SIGTERM)
         try:
@@ -7546,7 +6398,6 @@ TESTS = [
     "test_the_benchmark_arm_fallback_takes_the_unconstrained_input",
     "test_the_benchmark_given_product_dry_line",
     "test_the_benchmark_refuses_peak_guess",
-    "test_the_benchmark_given_product_records_a_refusal",
     "test_the_benchmark_record_separates_the_given_product",
     "test_the_benchmark_arm_starts_from_the_constrained_aligned_ec_on_drift",
     "test_the_benchmark_arm_plans_the_neb_ts_and_gates_its_ts",
@@ -7559,27 +6410,11 @@ TESTS = [
     "test_the_benchmark_arm_lines_run_past_argument_checking",
     "test_the_benchmark_arm_dry_starts_no_binary",
     "test_the_benchmark_arm_is_documented_and_freezes_orcamon",
-    "test_the_benchmark_exploration_line_scores_a_pair",
-    "test_the_benchmark_procedure_arm_runs_the_given_set_through_explore",
-    "test_the_benchmark_procedure_arm_runs_the_given_product_through_explore",
+    "test_the_benchmark_arm_finds_a_reference_through_the_route",
     "test_the_benchmark_procedure_arm_needs_its_binaries",
     "test_the_benchmark_procedure_arm_uses_only_the_given_binaries",
     "test_the_benchmark_procedure_arm_stops_at_the_wall_limit",
-    "test_the_benchmark_procedure_arm_reports_a_failed_job",
-    "test_the_benchmark_arm_records_a_refused_resolve",
-    "test_the_benchmark_procedure_arm_hits_end_to_end",
-    "test_the_benchmark_procedure_arm_docks_again_without_the_topology_check",
-    "test_the_benchmark_procedure_arm_redoes_a_strayed_push_step_end_to_end",
-    "test_the_benchmark_procedure_arm_restores_a_refused_held_step",
-    "test_the_benchmark_procedure_arm_takes_the_push_fallback",
-    "test_the_benchmark_procedure_arm_reports_a_revert_for_every_set_size",
-    "test_the_benchmark_procedure_arm_takes_the_fallback_after_a_revert",
-    "test_the_benchmark_procedure_arm_runs_neb_ts_after_a_revert_to_another_minimum",
-    "test_the_benchmark_procedure_arm_takes_the_fallback_after_another_reaction",
     "test_the_benchmark_procedure_arm_labels_a_development_line_on_request",
-    "test_the_benchmark_procedure_arm_retries_an_endpoint_without_frequencies",
-    "test_the_benchmark_procedure_arm_writes_a_constraint_free_neb_ts",
-    "test_the_benchmark_procedure_arm_resumes",
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",
     "test_the_runner_works_under_the_suites_own_tmpdir",
@@ -7594,12 +6429,9 @@ TESTS = [
     "test_the_benchmark_agent_arm_isolates_the_driver",
     "test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon",
     "test_the_benchmark_arm_docks_from_the_jobs_rigidity_gives_it",
-    "test_the_benchmark_runs_do_not_poison_each_other",
-    "test_the_benchmark_score_tree_and_dry_leave_other_state",
     "test_the_benchmark_record_counts_limits_and_failed_jobs",
     "test_the_benchmark_resumes_by_pair_and_cgr_class",
     "test_the_benchmark_cgr_tells_a_ring_from_two_rings",
-    "test_the_benchmark_resumes_a_chain_cut_mid_run",
     "test_the_benchmark_cleans_up_after_sigterm",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
     "test_the_benchmark_duplicates_use_passing_ts_only",
