@@ -2264,8 +2264,8 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --push | --ts) [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--charged-concerted]
-                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
-                       [--max-lines N]
+                       [--no-irc] [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N]
+                       [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2303,6 +2303,8 @@ options:
   --starts N            how many of a Candidate's closest poses the plan scans and the
                         TS search takes (default: 2), stored in candidates.json
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
+  --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
+                        its saddles unverified
   --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
                         orca on PATH)
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
