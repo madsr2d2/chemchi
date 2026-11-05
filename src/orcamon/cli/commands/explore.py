@@ -16,6 +16,7 @@ standard library at module level.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -1047,35 +1048,60 @@ def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
     return counts
 
 
+def _write_route_table(folder: Path, document: dict, plan: dict,
+                       notes: list, arm=None) -> list:
+    """Write `explore.md` from what the folder holds, and return its saddles.
+    A table is always written from finished saddle records, never from a
+    job that had not finished (#367)."""
+    saddles = explore.read_saddles(folder)
+    try:
+        docking = explore.docking_reactions(
+            arm or explore.Arm(Path(folder), dict(os.environ)), folder,
+            document)
+    except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
+        docking = []
+    (folder / "explore.md").write_text(
+        explore.render_route_table(document, plan, saddles, notes=notes,
+                                   tree=folder, docking=docking))
+    return saddles
+
+
 def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
-    stages, the gate, the merge and one IRC per distinct saddle (#358)."""
+    stages, the gate, the merge and one IRC per distinct saddle (#358).
+    A SIGTERM during the tier still writes `explore.md` from what finished,
+    then the command exits through the interrupt (#367)."""
     folder = Path(flags.folder)
     binaries = _binaries(flags)
     cores = _cores(flags)
     notes: list = []
+    interrupted = False
     with explore.launcher() as launcher:
         arm = _arm(flags, binaries, launcher)
         env = arm.check_env(folder)
-        result = explore.run_route(arm, folder, env, document, plan, binaries,
-                                   cores, no_irc=flags.no_irc, progress=lambda text:
-                                   print(text, file=sys.stderr))
-        saddles = explore.read_saddles(folder)
         try:
-            docking = explore.docking_reactions(arm, folder, document)
-        except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
-            docking = []
-        (folder / "explore.md").write_text(
-            explore.render_route_table(document, plan, saddles,
-                                       notes=result["notes"], tree=folder,
-                                       docking=docking))
-    notes = result["notes"]
+            result = explore.run_route(arm, folder, env, document, plan,
+                                       binaries, cores, no_irc=flags.no_irc,
+                                       progress=lambda text:
+                                       print(text, file=sys.stderr))
+            notes = result["notes"]
+        except KeyboardInterrupt:
+            interrupted = True
+            notes = ["interrupted: the run was stopped"]
+        saddles = _write_route_table(folder, document, plan, notes, arm=arm)
+        guesses = (0 if interrupted else result["guesses"])
+        scans = (len(plan.get("scans") or []) if interrupted
+                 else result["scans"])
+        if interrupted:
+            # The table is written; the interrupt still ends the command the
+            # way it began, so a caller sees 130 and resumes next time.
+            raise KeyboardInterrupt
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
-    lines = [f"ts: {len(saddles)} saddles \u00b7 {result['guesses']} TS guesses "
-             f"\u00b7 {result['scans']} scans",
+    lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
+             f"\u00b7 {scans} scans",
              f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
     lines += [f"note: {note}" for note in notes]
-    return lines, {"scans": result["scans"], "guesses": result["guesses"],
+    return lines, {"scans": scans, "guesses": guesses,
                    "saddles": saddles, "verified": verified, "notes": notes}
 
 

@@ -23048,7 +23048,7 @@ def test_plan_json_keys_are_stable():
               f"{[list(scan) for scan in plan['scans']]}")
 
 
-_ROUTE_SCAN_XTB = r'''import json, os, shutil, sys
+_ROUTE_SCAN_XTB = r'''import json, os, shutil, sys, time
 args = sys.argv[1:]
 log = os.environ.get("ROUTE_XTB_CALLS")
 if log:
@@ -23056,6 +23056,13 @@ if log:
         handle.write(" ".join(args) + "\n")
 if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
+    sys.exit(0)
+here = os.path.basename(os.path.dirname(os.getcwd()))
+if os.environ.get("ROUTE_SCAN_HANG") == here:
+    marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
+    if marker:
+        open(marker, "w").write(here + "\n")
+    time.sleep(3600)
     sys.exit(0)
 if "dock" in args:
     host = open("host.xyz").read().splitlines()
@@ -23124,9 +23131,10 @@ def _route_xtb(root):
 
 
 @contextlib.contextmanager
-def _route_env(root, folder, prepared, modes=None, tree=None):
+def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
-            "ROUTE_XTB_CALLS", "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
+            "ROUTE_XTB_CALLS", "ROUTE_SCAN_HANG", "ROUTE_SCAN_HANG_MARKER",
+            "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
             "ORCAMON_TEST_CALLS")
     saved = {key: os.environ.get(key) for key in keys}
     peaks = root / "scan-peaks.json"
@@ -23135,6 +23143,12 @@ def _route_env(root, folder, prepared, modes=None, tree=None):
     os.environ["ROUTE_PREPARED"] = str(prepared)
     os.environ["ROUTE_TREE"] = str(tree or folder)
     os.environ["ROUTE_XTB_CALLS"] = str(root / "route-xtb-calls.log")
+    if hang is None:
+        os.environ.pop("ROUTE_SCAN_HANG", None)
+        os.environ.pop("ROUTE_SCAN_HANG_MARKER", None)
+    else:
+        os.environ["ROUTE_SCAN_HANG"] = hang
+        os.environ["ROUTE_SCAN_HANG_MARKER"] = str(root / "scan-hang.marker")
     os.environ["ORCAMON_TEST_TREE"] = str(folder)
     os.environ["ORCAMON_TEST_PREPARED"] = str(prepared)
     os.environ["ORCAMON_TEST_CALLS"] = str(root / "orca-calls.log")
@@ -24095,6 +24109,408 @@ def test_status_is_quick_on_a_large_route():
               f"{code} {len(status.get('saddles') or [])} {err[-300:]}")
         check("it starts no more than five processes itself",
               len(started) <= 5, f"{len(started)} {started[:8]}")
+
+
+def _route_ts(root, folder, standins, xtb, *extra):
+    return _explore(root, folder, "--ts",
+                    "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]),
+                    "--cores", "1", *extra)
+
+
+def _route_plan_run(root, folder, standins, xtb, *extra):
+    return _explore(root, folder, "--plan",
+                    "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb),
+                    "--crest", str(standins["crest"]),
+                    "--cores", "1", *extra)
+
+
+def _route_stopped_folder(root):
+    """A planned folder with one finished saddle, then a widened plan whose
+    last new scan hangs in the stand-in. Returns what the stop tests need."""
+    from orcamon.core import explore
+
+    poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+    folder, plan, standins, xtb = _route_folder(
+        root, [{"rank": 1, "entry": _explore_entry(False),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        poses=poses)
+    first = explore.scan_folder_name(plan["scans"][0])
+    modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+    modes[first] = "interior"
+    prepared = _route_prepare(root, folder, plan, modes)
+    with _route_env(root, folder, prepared, modes):
+        code, out, err = _route_ts(root, folder, standins, xtb)
+    if code != 0:
+        raise AssertionError(f"the stop fixture's first --ts exited {code}: "
+                             f"{out}{err}")
+    with _route_env(root, folder, prepared, modes):
+        code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                     "--starts", "3")
+    if code != 0:
+        raise AssertionError(f"the stop fixture's widened --plan exited {code}: "
+                             f"{out}{err}")
+    widened = json.loads((folder / "plan.json").read_text())
+    names = [explore.scan_folder_name(scan) for scan in widened["scans"]]
+    fresh = [name for name in names if name not in modes]
+    hang = fresh[-1]
+    modes = {name: "last" for name in names}
+    modes[first] = "interior"
+    return folder, widened, standins, xtb, prepared, modes, hang, first
+
+
+def test_a_stopped_run_shows_what_finished():
+    print("\n#367: SIGTERM mid-run leaves explore.md and --status holding the "
+          "finished saddles and not the unfinished one")
+    import os
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (folder, _plan, standins, xtb, prepared, modes, hang,
+         first) = _route_stopped_folder(root)
+        marker = root / "scan-hang.marker"
+        with _route_env(root, folder, prepared, modes, hang=hang):
+            process = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys; from orcamon.cli import main; "
+                 "sys.exit(main(sys.argv[1:]))",
+                 "--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "explore", str(folder), "--ts",
+                 "--orca", str(standins["orca"]),
+                 "--xtb", str(xtb),
+                 "--crest", str(standins["crest"]),
+                 "--cores", "1"],
+                env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
+                start_new_session=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            deadline = time.time() + 120
+            while time.time() < deadline and not marker.is_file():
+                time.sleep(0.2)
+            check("the stand-in reached the hanging scan", marker.is_file(),
+                  f"{hang} {sorted(path.name for path in folder.rglob('*'))[-10:]}")
+            process.terminate()
+            try:
+                out, _ = process.communicate(timeout=120)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                out, _ = process.communicate()
+        table = (folder / "explore.md").read_text()
+        code, status, err = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        saddles = (status or {}).get("saddles") or []
+        check("the interrupted run exits 130 and writes the table",
+              process.returncode == 130 and "interrupted" in out
+              and (folder / "explore.md").is_file(),
+              f"exit {process.returncode} {out[-300:]}")
+        check("the table holds the finished saddle, not the hung scan",
+              f"scans/{first}/full" in table and f"scans/{hang}/full" not in table,
+              table[:800])
+        check("--status names only the finished saddle",
+              code == 0 and len(saddles) == 1
+              and saddles[0]["scan"] == first, f"{code} {saddles} {err[-300:]}")
+
+
+def test_a_stopped_run_resumes_without_repeating():
+    print("\n#367: the next --ts starts no job that had finished before the stop")
+    import os
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (folder, plan, standins, xtb, prepared, modes, hang,
+         first) = _route_stopped_folder(root)
+        marker = root / "scan-hang.marker"
+        with _route_env(root, folder, prepared, modes, hang=hang):
+            process = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys; from orcamon.cli import main; "
+                 "sys.exit(main(sys.argv[1:]))",
+                 "--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "explore", str(folder), "--ts",
+                 "--orca", str(standins["orca"]),
+                 "--xtb", str(xtb),
+                 "--crest", str(standins["crest"]),
+                 "--cores", "1"],
+                env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
+                start_new_session=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            deadline = time.time() + 120
+            while time.time() < deadline and not marker.is_file():
+                time.sleep(0.2)
+            process.terminate()
+            try:
+                process.communicate(timeout=120)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+        finished = {path: path.stat().st_mtime_ns
+                    for path in folder.rglob("job.out")
+                    if path.is_file() and path.stat().st_size}
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        restarted = [path for path, stamp in finished.items()
+                     if path.is_file() and path.stat().st_mtime_ns != stamp]
+        check("the next --ts resumes and writes the table",
+              code == 0 and (folder / "explore.md").is_file(),
+              f"{code} {(out + err)[-400:]}")
+        check("no finished job is started again", not restarted,
+              f"{restarted}")
+
+
+def test_a_failed_irc_retries_on_the_next_ts():
+    print("\n#367: a failed IRC retries on the next --ts, and only it")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        irc = prepared / "scans" / name / "irc"
+        for path in irc.iterdir():
+            path.unlink()
+        (irc / "job.inp").write_text("! XTB IRC\n")
+        (irc / "job.out").write_text(
+            "ORCA finished by error termination in SCF\n")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("the first call leaves no saddle and a failed IRC",
+              code == 0 and not (folder / "scans" / name / "saddle.json").is_file()
+              and "irc" in (out + err),
+              f"{code} {(out + err)[-400:]}")
+        _bench_irc10(irc.parent, irc.name,
+                     (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00),
+                     pair=(0, 5))
+        before = (root / "orca-calls.log").read_text().splitlines()
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        calls = (root / "orca-calls.log").read_text().splitlines()
+        fresh = calls[len(before):]
+        started = {line.split("|")[1] for line in fresh if "|" in line}
+        check("the next --ts retries the IRC and keeps its saddle",
+              code == 0 and (folder / "scans" / name / "saddle.json").is_file()
+              and (folder / "scans" / name / "irc" / "job.out.1").is_file(),
+              f"{code} {fresh} {(out + err)[-400:]}")
+        check("only the IRC starts again",
+              len(started) == 1
+              and next(iter(started)).endswith(f"scans/{name}/irc"),
+              f"{started}")
+
+
+def test_lowering_starts_keeps_a_found_ts():
+    print("\n#367: --starts 3 then --starts 1 keeps the third pose's saddle")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                         "--starts", "3")
+        widened = json.loads((folder / "plan.json").read_text())
+        third = next(explore.scan_folder_name(scan) for scan in widened["scans"]
+                     if scan["pose"] == 3)
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in widened["scans"]}
+        modes[third] = "interior"
+        prepared = _route_prepare(root, folder, widened, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("the third pose's saddle is found",
+              code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                         "--starts", "1")
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        table = (folder / "explore.md").read_text()
+        check("--starts 1 keeps the saddle in the table",
+              code == 0 and f"scans/{third}/full" in table,
+              f"{code} {(out + err)[-300:]} {table[:500]}")
+
+
+def test_plan_counts_equal_the_scans_ts_runs():
+    print("\n#367: --plan's scan count is the number of scans --ts starts, on "
+          "a pool where Candidates share a pose and bond")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _explore_entry(False)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        scan_folders = sorted(path for path in (folder / "scans").iterdir()
+                              if (path / "scan" / "job.out").is_file())
+        check("the plan's count is the scans --ts ran",
+              code == 0 and len(plan["scans"]) == len(scan_folders),
+              f"{code} {len(plan['scans'])} {len(scan_folders)} "
+              f"{(out + err)[-300:]}")
+
+
+def test_a_wider_region_runs_only_the_new_scans():
+    print("\n#367: a wider region over a finished folder runs only the new "
+          "scans, keeps the old saddles under the new ranks, and leaves a "
+          "finished scan's recorded Candidate unchanged")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _explore_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            None)
+        wide = root / "wide.json"
+        code, out, err = _orcamon([
+            "--root", str(folder), "--liveness", "mtime", "--no-cache",
+            "propose", "partners/A", "partners/B", "--enumerate",
+            "--out", str(wide)])
+        document = json.loads(wide.read_text())
+        if code != 0 or len(document["candidates"]) < 3:
+            raise AssertionError(f"the widening fixture's propose exited {code}: "
+                                 f"{(out + err)[:400]}")
+        # The first run is a narrower region: Candidates 2 and 3 of the wide
+        # proposal, renumbered 1 and 2. Rank 1's set therefore moves to rank 2
+        # when the region widens.
+        narrow = {**document,
+                  "ceiling": 250.0, "solvent": None, "open_shell": False,
+                  "candidates": [{**candidate, "rank": rank}
+                                 for rank, candidate in enumerate(
+                                     document["candidates"][1:3], 1)]}
+        for partner in narrow["partners"]:
+            partner["energy_kj"] = -20.0
+        for candidate in narrow["candidates"]:
+            candidate["screen"] = {"stable": True,
+                                   "product_energy_kj": -40.0,
+                                   "above_ceiling": None,
+                                   "open_shell": False}
+        (folder / "reference.json").write_text(json.dumps({
+            "schema": 1, "energy_eh": -40.0 / 2625.4996, "partners": []}))
+        (folder / "candidates.json").write_text(
+            json.dumps(narrow, indent=1) + "\n")
+        for rank in (1, 2):
+            (folder / f"c{rank}").mkdir(parents=True, exist_ok=True)
+            picked = _orcamon([
+                "--root", str(folder), "--liveness", "mtime", "--no-cache",
+                "propose", "--pick", str(rank + 1), "--candidates", str(wide),
+                "--out", str(folder / f"c{rank}" / "set.json")])
+            if picked[0] != 0:
+                raise AssertionError(f"the widening fixture's pick exited "
+                                     f"{picked[0]}: {(picked[1] + picked[2])[:300]}")
+        _xtb_dock_job(folder / "dock", 1,
+                      [(-41.0, _bench_pair_at(2.0))])
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--cores", "1")
+        check("the narrow folder screens", code == 0, f"{code} {out} {err}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        first = json.loads((folder / "plan.json").read_text())
+        old_scan = next(explore.scan_folder_name(scan) for scan in first["scans"]
+                        if scan["answer"] == 1 and scan["kind"] == "one-bond")
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in first["scans"]}
+        modes[old_scan] = "interior"
+        prepared = _route_prepare(root, folder, first, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("the narrow run finds a saddle at its rank 1",
+              code == 0
+              and (folder / "scans" / old_scan / "saddle.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+        before_jobs = {path: path.stat().st_mtime_ns
+                       for path in folder.rglob("job.out") if path.is_file()}
+        # Widen: the full proposal, all screens already answered, then the
+        # screen, the plan and the TS tier over the finished folder.
+        for candidate in document["candidates"]:
+            candidate["screen"] = {"stable": True,
+                                   "product_energy_kj": -40.0,
+                                   "above_ceiling": None,
+                                   "open_shell": False}
+        document["ceiling"] = 250.0
+        document["solvent"] = None
+        document["open_shell"] = False
+        (folder / "candidates.json").write_text(
+            json.dumps(document, indent=1) + "\n")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--cores", "1")
+            code, plan_out, plan_err = _route_plan_run(root, folder, standins, xtb)
+        second = json.loads((folder / "plan.json").read_text())
+        old_keys = {explore.scan_folder_name(scan) for scan in first["scans"]}
+        fresh = [explore.scan_folder_name(scan) for scan in second["scans"]
+                 if explore.scan_folder_name(scan) not in old_keys]
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in second["scans"]}
+        prepared = _route_prepare(root, folder, second, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        after_jobs = {path: path.stat().st_mtime_ns
+                      for path in folder.rglob("job.out") if path.is_file()}
+        restarted = [path for path, stamp in before_jobs.items()
+                     if path.is_file() and after_jobs.get(path) != stamp]
+        started = {path for path in after_jobs
+                   if path not in before_jobs}
+        table = (folder / "explore.md").read_text()
+        answer = json.loads(
+            (folder / "scans" / old_scan / "answer.json").read_text())
+        check("the plan says how many scans are new", code == 0
+              and f"new scans: {len(fresh)}" in plan_out,
+              f"{plan_out[-400:]} {plan_err[-200:]}")
+        check("the new scans are the jobs --ts started",
+              len(started) == len(fresh), f"{len(started)} {len(fresh)} "
+              f"{sorted(str(path.relative_to(folder)) for path in started)}")
+        check("no old job starts again", not restarted,
+              f"{[str(path.relative_to(folder)) for path in restarted]}")
+        check("the old saddle is in the table under its new rank",
+              f"scans/{old_scan}/full" in table
+              and "| c2 |" in table, table[:800])
+        check("a finished scan's recorded Candidate is unchanged",
+              answer["answer"] == 1, f"{answer}")
 
 
 def test_explore_screen_records_stability_and_reaction_energy():
@@ -42851,6 +43267,12 @@ TESTS = [
     "test_explore_status_names_the_plan_and_saddles",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
+    "test_a_stopped_run_shows_what_finished",
+    "test_a_stopped_run_resumes_without_repeating",
+    "test_a_failed_irc_retries_on_the_next_ts",
+    "test_lowering_starts_keeps_a_found_ts",
+    "test_plan_counts_equal_the_scans_ts_runs",
+    "test_a_wider_region_runs_only_the_new_scans",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",

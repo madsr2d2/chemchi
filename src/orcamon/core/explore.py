@@ -21,6 +21,7 @@ import math
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -694,6 +695,39 @@ def _write_saddle(tree, scan: dict, record: dict) -> None:
     path.write_text(json.dumps(record, indent=1) + "\n")
 
 
+def _recorded_answer(tree, scan_name: str) -> dict | None:
+    """The Candidate a finished scan answered to, from its `answer.json`."""
+    path = Path(tree) / "scans" / scan_name / "answer.json"
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def scan_answer_rank(tree, document: dict, scan: dict) -> int:
+    """The rank a scan answers to in `document` now.
+
+    A scan is identified by its atoms and never by a rank, so a finished scan
+    keeps the Candidate it answered to even when a wider region renumbers the
+    Candidates (#367). Its recorded set is matched against the document's
+    Candidates; the rank falls back to the plan's own answer when the set is
+    no longer there."""
+    recorded = _recorded_answer(tree, scan_folder_name(scan))
+    wanted = None if recorded is None else recorded.get("set")
+    if wanted is not None:
+        for candidate in document["candidates"]:
+            if candidate.get("changes") == wanted:
+                return candidate["rank"]
+    return scan["answer"]
+
+
+def answer_ranks(tree, document: dict, scans: list) -> dict:
+    """Each scan folder's folder name mapped to the rank it answers to now."""
+    return {scan_folder_name(scan): scan_answer_rank(tree, document, scan)
+            for scan in scans}
+
+
 def _saddle_end(tree, record: dict, side: str):
     """One IRC end of a saddle: its elements, bond graph and species."""
     ends = record.get("ends") or {}
@@ -858,7 +892,7 @@ def _saddle_rows(records: list) -> list:
         if marks:
             reaction += " (" + ", ".join(marks) + ")"
         lines.append(
-            f"| {record.get('job')} | c{record.get('answer')} | "
+            f"| {record.get('job')} | c{record.get('candidate', record.get('answer'))} | "
             f"{_number(record.get('height_kj'), '+')} | "
             f"{_number(record.get('barrier_kj'), '+')} | "
             f"{_number(record.get('rc_energy_eh'))} | "
@@ -885,6 +919,10 @@ def render_route_table(document: dict, plan: dict, saddles: list,
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits (#358)."""
     tree = Path(tree or ".")
+    ranks = answer_ranks(tree, document, (plan or {}).get("scans") or [])
+    saddles = [{**record, "candidate": ranks.get(record.get("scan"),
+                                                 record.get("answer"))}
+               for record in saddles]
     groups = route_groups(tree, document, saddles)
     funnel = route_funnel(tree, document, plan)
     lines = ["# The exploration route", ""]
@@ -974,6 +1012,39 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
     run_env["MKL_NUM_THREADS"] = str(threads)
     run_env["OMP_STACKSIZE"] = "1G"
     timings_lock = threading.Lock()
+    stop = threading.Event()
+    active = set()
+    active_lock = threading.Lock()
+
+    def run_child(command, cwd) -> str:
+        """One xtb step, with its process registered so a SIGTERM that stops
+        the run ends it at once instead of waiting for it."""
+        process = subprocess.Popen(
+            command, cwd=cwd, env=run_env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with active_lock:
+            active.add(process)
+        try:
+            out, _ = process.communicate()
+            return out
+        finally:
+            with active_lock:
+                active.discard(process)
+
+    def interrupt(signum, frame):
+        stop.set()
+        with active_lock:
+            for process in list(active):
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.signal(signal.SIGTERM, interrupt)
+    except (ValueError, AttributeError):
+        previous = None
 
     def timing(kind: str, scan: str, start: float, end: float) -> None:
         with timings_lock:
@@ -986,238 +1057,252 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         if progress is not None:
             progress(text)
 
-    poses = {pose.index: pose for pose in dock_pool(tree / "dock")}
-    entries = route_scan_entries(tree)
-    notes = []
-    scans = {}
-    charge, mult = pair_charge_mult(arm, tree, document)
+    try:
+        poses = {pose.index: pose for pose in dock_pool(tree / "dock")}
+        entries = route_scan_entries(tree)
+        notes = []
+        scans = {}
+        charge, mult = pair_charge_mult(arm, tree, document)
 
-    def run_scan(entry: dict) -> None:
-        scan = entry
-        folder = route_scan_paths(tree, scan)
-        job = folder / "scan"
-        job.mkdir(parents=True, exist_ok=True)
-        answer = folder / "answer.json"
-        if not answer.is_file():
-            answer.write_text(json.dumps({"answer": scan["answer"],
-                                          "atoms": scan["atoms"],
-                                          "changes": scan["changes"]},
-                                         indent=1) + "\n")
-        pose = poses.get(scan["pose"])
-        if pose is None:
-            notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
-            return
-        if not (job / "pose.xyz").is_file():
-            (job / "pose.xyz").write_text(scan_xyz(pose.atoms, pose.label))
-        if not (job / "scan.inp").is_file():
-            (job / "scan.inp").write_text(scan_input(scan, pose.atoms))
-        command = scan_command(binaries["xtb"], plan.get("solvent") or None,
-                               charge, mult)
-        (job / "job.xtb").write_text(" ".join(command) + "\n")
-        finished = (job / "job.out").is_file() and _normal_termination(job / "job.out")
-        if not finished:
+        def run_scan(entry: dict) -> None:
+            scan = entry
+            folder = route_scan_paths(tree, scan)
+            job = folder / "scan"
+            job.mkdir(parents=True, exist_ok=True)
+            answer = folder / "answer.json"
+            if not answer.is_file():
+                recorded = next((candidate for candidate in document["candidates"]
+                                 if candidate["rank"] == scan["answer"]), None)
+                answer.write_text(json.dumps({
+                    "answer": scan["answer"], "atoms": scan["atoms"],
+                    "changes": scan["changes"],
+                    "set": None if recorded is None
+                    else recorded.get("changes")}, indent=1) + "\n")
+            if stop.is_set():
+                return
+            pose = poses.get(scan["pose"])
+            if pose is None:
+                notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
+                return
+            if not (job / "pose.xyz").is_file():
+                (job / "pose.xyz").write_text(scan_xyz(pose.atoms, pose.label))
+            if not (job / "scan.inp").is_file():
+                (job / "scan.inp").write_text(scan_input(scan, pose.atoms))
+            command = scan_command(binaries["xtb"], plan.get("solvent") or None,
+                                   charge, mult)
+            (job / "job.xtb").write_text(" ".join(command) + "\n")
+            finished = (job / "job.out").is_file() and _normal_termination(job / "job.out")
+            if not finished:
+                start = time.time()
+                try:
+                    text = run_child(command, job)
+                    (job / "job.out").write_text(text)
+                except OSError as exc:
+                    (job / "job.out").write_text(str(exc) + "\n")
+                timing("scan", entry["folder"], start, time.time())
+            profile = read_scan_profile(job / "xtbscan.log")
+            scans[entry["folder"]] = scan_guess(profile)
+
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            list(pool.map(run_scan, entries))
+
+        guesses = {name: guess for name, guess in scans.items() if guess is not None}
+        passes = []
+
+        def run_stages(name: str) -> None:
+            if stop.is_set():
+                return
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            folder = route_scan_paths(tree, scan)
+            solvent = plan.get("solvent") or None
+            guess = guesses[name]
+            active = folder / "ts-active"
+            active.mkdir(parents=True, exist_ok=True)
+            (active / "guess.xyz").write_text(scan_xyz(guess, "the scan's top frame"))
+            if not (active / "job.inp").is_file():
+                (active / "job.inp").write_text(ts_input(
+                    scan["atoms"], scan["atoms"], solvent, charge, mult,
+                    "guess.xyz", threads))
             start = time.time()
+            failure = _run_orca_job(arm, tree, run_env, active.relative_to(tree))
+            timing("ts-active", name, start, time.time())
+            if failure and not failure.startswith("stopped"):
+                notes.append(f"{name} ts-active: {failure}")
+            view = chain.View(chain.Reader(arm, tree))
             try:
-                done = subprocess.run(command, cwd=job, env=run_env,
-                                      stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True)
-                text = done.stdout + done.stderr
-                (job / "job.out").write_text(text)
-            except OSError as exc:
-                (job / "job.out").write_text(str(exc) + "\n")
-            timing("scan", entry["folder"], start, time.time())
-        profile = read_scan_profile(job / "xtbscan.log")
-        scans[entry["folder"]] = scan_guess(profile)
-
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        list(pool.map(run_scan, entries))
-
-    guesses = {name: guess for name, guess in scans.items() if guess is not None}
-    passes = []
-
-    def run_stages(name: str) -> None:
-        scan = next(entry for entry in entries if entry["folder"] == name)
-        folder = route_scan_paths(tree, scan)
-        solvent = plan.get("solvent") or None
-        guess = guesses[name]
-        active = folder / "ts-active"
-        active.mkdir(parents=True, exist_ok=True)
-        (active / "guess.xyz").write_text(scan_xyz(guess, "the scan's top frame"))
-        if not (active / "job.inp").is_file():
-            (active / "job.inp").write_text(ts_input(
-                scan["atoms"], scan["atoms"], solvent, charge, mult,
-                "guess.xyz", threads))
-        start = time.time()
-        failure = _run_orca_job(arm, tree, run_env, active.relative_to(tree))
-        timing("ts-active", name, start, time.time())
-        if failure and not failure.startswith("stopped"):
-            notes.append(f"{name} ts-active: {failure}")
-        view = chain.View(chain.Reader(arm, tree))
-        try:
-            final = view.reader.json("geom", str((active.relative_to(tree))),
-                                     "--json") or {}
-        except Exception:  # noqa: BLE001 -- a job without a geometry is no geometry
-            final = {}
-        full = folder / "full"
-        full.mkdir(parents=True, exist_ok=True)
-        atoms = final.get("atoms") or []
-        (full / "guess.xyz").write_text(
-            scan_xyz(atoms, "the TS-active final geometry") if atoms
-            else scan_xyz(guess, "the scan's top frame"))
-        if not (full / "job.inp").is_file():
-            (full / "job.inp").write_text(ts_input(
-                scan["atoms"], None, solvent, charge, mult, "guess.xyz",
-                threads))
-        start = time.time()
-        failure = _run_orca_job(arm, tree, run_env, full.relative_to(tree))
-        timing("full", name, start, time.time())
-        if failure:
-            if not failure.startswith("stopped"):
-                notes.append(f"{name} full: {failure}")
+                final = view.reader.json("geom", str((active.relative_to(tree))),
+                                         "--json") or {}
+            except Exception:  # noqa: BLE001 -- a job without a geometry is no geometry
+                final = {}
+            full = folder / "full"
+            full.mkdir(parents=True, exist_ok=True)
+            atoms = final.get("atoms") or []
+            (full / "guess.xyz").write_text(
+                scan_xyz(atoms, "the TS-active final geometry") if atoms
+                else scan_xyz(guess, "the scan's top frame"))
+            if not (full / "job.inp").is_file():
+                (full / "job.inp").write_text(ts_input(
+                    scan["atoms"], None, solvent, charge, mult, "guess.xyz",
+                    threads))
+            start = time.time()
+            failure = _run_orca_job(arm, tree, run_env, full.relative_to(tree))
+            timing("full", name, start, time.time())
+            if failure:
+                if not failure.startswith("stopped"):
+                    notes.append(f"{name} full: {failure}")
+                view.reader.close()
+                return
+            pairs = [tuple(change["bond"]) for change in scan["changes"]]
+            if not chain.gate(view, str(full.relative_to(tree)), pairs):
+                view.reader.close()
+                return
+            geometry = view.reader.json("geom", str(full.relative_to(tree)), "--json") or {}
+            full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
+            if full_atoms:
+                (full / "ts.xyz").write_text(scan_xyz(full_atoms, "the full OptTS geometry"))
+            energy = view.energy(str(full.relative_to(tree)))
+            imaginary = view.imaginary(str(full.relative_to(tree))) or []
+            stiff = chain.stiff_modes(imaginary)
             view.reader.close()
-            return
-        pairs = [tuple(change["bond"]) for change in scan["changes"]]
-        if not chain.gate(view, str(full.relative_to(tree)), pairs):
-            view.reader.close()
-            return
-        geometry = view.reader.json("geom", str(full.relative_to(tree)), "--json") or {}
-        full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
-        if full_atoms:
-            (full / "ts.xyz").write_text(scan_xyz(full_atoms, "the full OptTS geometry"))
-        energy = view.energy(str(full.relative_to(tree)))
-        imaginary = view.imaginary(str(full.relative_to(tree))) or []
-        stiff = chain.stiff_modes(imaginary)
-        view.reader.close()
-        if energy is None or not stiff:
-            notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
-            return
-        pass_record = {"scan": name, "kind": scan["kind"],
-                       "answer": scan["answer"],
-                       "energy_eh": energy, "imaginary": stiff[0]["cm1"],
-                       "imaginary_modes": [mode["cm1"] for mode in imaginary],
-                       "pairs": pairs}
-        (folder / "pass.json").write_text(json.dumps(pass_record, indent=1) + "\n")
-        passes.append(pass_record)
+            if energy is None or not stiff:
+                notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
+                return
+            pass_record = {"scan": name, "kind": scan["kind"],
+                           "answer": scan["answer"],
+                           "energy_eh": energy, "imaginary": stiff[0]["cm1"],
+                           "imaginary_modes": [mode["cm1"] for mode in imaginary],
+                           "pairs": pairs}
+            (folder / "pass.json").write_text(json.dumps(pass_record, indent=1) + "\n")
+            passes.append(pass_record)
 
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        list(pool.map(run_stages, sorted(guesses)))
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            list(pool.map(run_stages, sorted(guesses)))
 
-    kept = []
-    for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
-                                                      item["scan"])):
-        if any(abs(candidate["energy_eh"] - known["energy_eh"])
-               * EH_TO_KJ_PER_MOL <= ROUTE_ENERGY
-               and abs(candidate["imaginary"] - known["imaginary"])
-               <= ROUTE_FREQUENCY
-               for known in kept):
-            continue
-        kept.append(candidate)
+        kept = []
+        for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
+                                                          item["scan"])):
+            if any(abs(candidate["energy_eh"] - known["energy_eh"])
+                   * EH_TO_KJ_PER_MOL <= ROUTE_ENERGY
+                   and abs(candidate["imaginary"] - known["imaginary"])
+                   <= ROUTE_FREQUENCY
+                   for known in kept):
+                continue
+            kept.append(candidate)
 
-    reference = read_reference(tree)
+        reference = read_reference(tree)
 
-    if no_irc:
-        for pass_record in kept:
-            scan = next(entry for entry in entries
-                        if entry["folder"] == pass_record["scan"])
+        if no_irc:
+            for pass_record in kept:
+                scan = next(entry for entry in entries
+                            if entry["folder"] == pass_record["scan"])
+                record = {
+                    "scan": pass_record["scan"], "kind": scan["kind"],
+                    "answer": scan["answer"],
+                    "job": f"scans/{pass_record['scan']}/full",
+                    "energy_eh": pass_record["energy_eh"],
+                    "imaginary": pass_record["imaginary"],
+                    "imaginary_modes": pass_record["imaginary_modes"],
+                    "height_kj": (None if reference is None else
+                                  (pass_record["energy_eh"] - reference["energy_eh"])
+                                  * EH_TO_KJ_PER_MOL),
+                    "verified": False, "no_irc": True, "reaction": None,
+                    "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
+                    "barrier_kj": None,
+                }
+                _write_saddle(tree, scan, record)
+            return {"saddles": read_saddles(tree), "guesses": len(guesses),
+                    "scans": len(entries), "notes": notes}
+
+        def run_irc(pass_record: dict) -> None:
+            if stop.is_set():
+                return
+            name = pass_record["scan"]
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            folder = route_scan_paths(tree, scan)
+            if saddle_path(tree, scan).is_file():
+                return
+            solvent = plan.get("solvent") or None
+            irc = folder / "irc"
+            irc.mkdir(parents=True, exist_ok=True)
+            hess = folder / "full" / "job.hess"
+            geometry = folder / "full" / "ts.xyz"
+            if not geometry.is_file():
+                notes.append(f"{name}: no full OptTS geometry for the IRC")
+                return
+            if not (irc / "job.inp").is_file():
+                (irc / "job.inp").write_text(irc_input(
+                    solvent, charge, mult, "../full/job.hess", "../full/ts.xyz",
+                    threads))
+            start = time.time()
+            failure = _run_orca_job(arm, tree, run_env,
+                                    irc.relative_to(tree),
+                                    retry=(irc / "job.out").is_file())
+            timing("irc", name, start, time.time())
+            if failure:
+                notes.append(f"{name} irc: {failure}")
+                return
+            if not hess.is_file():
+                # A prepared or real full OptTS may write the Hessian under the
+                # job's own name; the IRC reads what is there.
+                notes.append(f"{name} irc: the full OptTS wrote no job.hess")
+            ends = {}
+            for side in ("F", "B"):
+                atoms = irc_end(folder / "irc", side)
+                if atoms is None:
+                    notes.append(f"{name} irc: no {side} end")
+                    return
+                (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
+                product = irc / f"min{side}.xtbopt.xyz"
+                if not product.is_file():
+                    command = end_command(binaries["xtb"], side, solvent, charge, mult)
+                    start = time.time()
+                    try:
+                        text = run_child(command, irc)
+                        (irc / f"min{side}.out").write_text(text)
+                    except OSError as exc:
+                        (irc / f"min{side}.out").write_text(str(exc) + "\n")
+                    timing("end", name, start, time.time())
+                ends[side] = read_end(product)
+                if ends[side] is None:
+                    notes.append(f"{name} irc: the {side} end was not minimised")
+                    return
+            reaction = reaction_between(ends["F"]["elements"],
+                                        ends["F"]["bonds"], ends["B"]["bonds"])
             record = {
-                "scan": pass_record["scan"], "kind": scan["kind"],
-                "answer": scan["answer"],
-                "job": f"scans/{pass_record['scan']}/full",
-                "energy_eh": pass_record["energy_eh"],
+                "scan": name, "kind": scan["kind"], "answer": scan["answer"],
+                "job": f"scans/{name}/full", "energy_eh": pass_record["energy_eh"],
                 "imaginary": pass_record["imaginary"],
                 "imaginary_modes": pass_record["imaginary_modes"],
                 "height_kj": (None if reference is None else
                               (pass_record["energy_eh"] - reference["energy_eh"])
                               * EH_TO_KJ_PER_MOL),
-                "verified": False, "no_irc": True, "reaction": None,
-                "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
-                "barrier_kj": None,
+                "verified": reaction is not None,
+                "no_irc": False,
+                "reaction": None if reaction is None else {
+                    "formed": reaction["changes"]["formed"],
+                    "broken": reaction["changes"]["broken"]},
+                "ends": {"rc": f"scans/{name}/irc/endF",
+                         "pc": f"scans/{name}/irc/endB"},
+                "rc_energy_eh": ends["F"]["energy_eh"],
+                "pc_energy_eh": ends["B"]["energy_eh"],
+                "barrier_kj": (None if ends["F"]["energy_eh"] is None else
+                               (pass_record["energy_eh"] - ends["F"]["energy_eh"])
+                               * EH_TO_KJ_PER_MOL),
             }
             _write_saddle(tree, scan, record)
+
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            list(pool.map(run_irc, kept))
+
         return {"saddles": read_saddles(tree), "guesses": len(guesses),
                 "scans": len(entries), "notes": notes}
+    finally:
+        if previous is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous)
+            except (ValueError, AttributeError):
+                pass
 
-    def run_irc(pass_record: dict) -> None:
-        name = pass_record["scan"]
-        scan = next(entry for entry in entries if entry["folder"] == name)
-        folder = route_scan_paths(tree, scan)
-        if saddle_path(tree, scan).is_file():
-            return
-        solvent = plan.get("solvent") or None
-        irc = folder / "irc"
-        irc.mkdir(parents=True, exist_ok=True)
-        hess = folder / "full" / "job.hess"
-        geometry = folder / "full" / "ts.xyz"
-        if not geometry.is_file():
-            notes.append(f"{name}: no full OptTS geometry for the IRC")
-            return
-        if not (irc / "job.inp").is_file():
-            (irc / "job.inp").write_text(irc_input(
-                solvent, charge, mult, "../full/job.hess", "../full/ts.xyz",
-                threads))
-        start = time.time()
-        failure = _run_orca_job(arm, tree, run_env, irc.relative_to(tree))
-        timing("irc", name, start, time.time())
-        if failure:
-            notes.append(f"{name} irc: {failure}")
-            return
-        if not hess.is_file():
-            # A prepared or real full OptTS may write the Hessian under the
-            # job's own name; the IRC reads what is there.
-            notes.append(f"{name} irc: the full OptTS wrote no job.hess")
-        ends = {}
-        for side in ("F", "B"):
-            atoms = irc_end(folder / "irc", side)
-            if atoms is None:
-                notes.append(f"{name} irc: no {side} end")
-                return
-            (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
-            product = irc / f"min{side}.xtbopt.xyz"
-            if not product.is_file():
-                command = end_command(binaries["xtb"], side, solvent, charge, mult)
-                start = time.time()
-                try:
-                    done = subprocess.run(command, cwd=irc, env=run_env,
-                                          stdin=subprocess.DEVNULL,
-                                          capture_output=True, text=True)
-                    (irc / f"min{side}.out").write_text(done.stdout + done.stderr)
-                except OSError as exc:
-                    (irc / f"min{side}.out").write_text(str(exc) + "\n")
-                timing("end", name, start, time.time())
-            ends[side] = read_end(product)
-            if ends[side] is None:
-                notes.append(f"{name} irc: the {side} end was not minimised")
-                return
-        reaction = reaction_between(ends["F"]["elements"],
-                                    ends["F"]["bonds"], ends["B"]["bonds"])
-        record = {
-            "scan": name, "kind": scan["kind"], "answer": scan["answer"],
-            "job": f"scans/{name}/full", "energy_eh": pass_record["energy_eh"],
-            "imaginary": pass_record["imaginary"],
-            "imaginary_modes": pass_record["imaginary_modes"],
-            "height_kj": (None if reference is None else
-                          (pass_record["energy_eh"] - reference["energy_eh"])
-                          * EH_TO_KJ_PER_MOL),
-            "verified": reaction is not None,
-            "no_irc": False,
-            "reaction": None if reaction is None else {
-                "formed": reaction["changes"]["formed"],
-                "broken": reaction["changes"]["broken"]},
-            "ends": {"rc": f"scans/{name}/irc/endF",
-                     "pc": f"scans/{name}/irc/endB"},
-            "rc_energy_eh": ends["F"]["energy_eh"],
-            "pc_energy_eh": ends["B"]["energy_eh"],
-            "barrier_kj": (None if ends["F"]["energy_eh"] is None else
-                           (pass_record["energy_eh"] - ends["F"]["energy_eh"])
-                           * EH_TO_KJ_PER_MOL),
-        }
-        _write_saddle(tree, scan, record)
-
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        list(pool.map(run_irc, kept))
-
-    return {"saddles": read_saddles(tree), "guesses": len(guesses),
-            "scans": len(entries), "notes": notes}
 
 
 def pair_charge_mult(arm, tree, document: dict) -> tuple:
@@ -1260,22 +1345,26 @@ def irc_end(folder, side: str):
     return frames[-1][1] if frames else None
 
 
-def _run_orca_job(arm, tree, env, job) -> str | None:
+def _run_orca_job(arm, tree, env, job, retry: bool = False) -> str | None:
     """Start and wait for one route job through the arm's own `orcamon`.
-    None when it finished, a note when it was refused, failed or stopped."""
+    None when it finished, a note when it was refused, failed or stopped.
+    `retry` starts a job whose output ended badly again, keeping the old
+    output: the route retries a failed IRC on the next `--ts` (#367)."""
     tree = Path(tree)
     view = chain.View(chain.Reader(arm, tree))
     try:
         status = view.status(str(job))
         if status == "finished":
             return None
-        if (tree / job / "job.out").is_file():
+        if (tree / job / "job.out").is_file() and not retry:
             # An output that ended without success is this guess's answer:
             # nothing starts it again in the same tier.
             return f"failed: {status or 'ended'}"
         # The route's own waits are short: the old chain's 3 s settle and
         # 15 s poll were most of the 12.9 s it added between jobs (#368).
         line = f"orcamon run {job} --no-focus --settle 1"
+        if retry and (tree / job / "job.out").is_file():
+            line += " --rerun"
         done = chain.execute(arm, tree, env, line)
         if done is None:
             return "stopped"
@@ -1507,10 +1596,19 @@ def run_lines(arm, tree, env, view, plan, lines, preexisting) -> Failure | None:
 # --------------------------------------------------------------------------
 
 def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | None:
-    """Write Candidate N's partner set into its own folder, once."""
+    """Write Candidate N's partner set into its own folder, once.
+
+    A wider region renumbers the Candidates, so a rank's set may now be a
+    different one: a set whose changes are not this Candidate's is written
+    again (#367)."""
     path = Path(tree) / f"c{candidate['rank']}" / "set.json"
     if path.is_file():
-        return None
+        try:
+            held = bondset.read(path)
+        except (OSError, bondset.SetFileError):
+            held = None
+        if held is not None and held.get("changes") == candidate.get("changes"):
+            return None
     path.parent.mkdir(parents=True, exist_ok=True)
     line = (f"orcamon propose --pick {candidate['rank']} --candidates "
             f"candidates.json --out c{candidate['rank']}/set.json")
@@ -3737,12 +3835,14 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads."""
     rank = candidate["rank"]
-    scans = [scan for scan in plan.get("scans") or [] if scan["answer"] == rank]
+    ranks = answer_ranks(tree, document, plan.get("scans") or [])
+    scans = [scan for scan in plan.get("scans") or []
+             if ranks.get(scan_folder_name(scan)) == rank]
     guesses = [scan for scan in scans
                if (Path(tree) / "scans" / scan_folder_name(scan)
                    / "ts-active").is_dir()]
     saddles = [record for record in read_saddles(tree)
-               if record.get("answer") == rank]
+               if ranks.get(record.get("scan"), record.get("answer")) == rank]
     if not guesses:
         stage = ("barrierless, product reached"
                  if route_reacted_candidate(tree, document, candidate)
