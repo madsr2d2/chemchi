@@ -655,6 +655,17 @@ def _running_dock_jobs(folder: Path, jobs: list) -> list:
 
 
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
+    """The plan tier, holding the folder's route record while it runs, so a
+    second writing tier refuses during CREST and the docking too (#358,
+    gate 73, review 7)."""
+    explore.write_route_pid(path.parent)
+    try:
+        return _plan_steps(flags, document, path)
+    finally:
+        explore.clear_route_pid(path.parent)
+
+
+def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
     It starts no ORCA job and writes `plan.json` (#358).

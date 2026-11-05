@@ -26169,6 +26169,73 @@ def test_sigterm_during_plan_leaves_no_wait():
                 pass
 
 
+def test_a_writing_tier_refuses_while_a_plan_docks():
+    print("\n#358 review 7: a plan holds the folder while it docks")
+    import hashlib
+    import tempfile
+    import time
+    from pathlib import Path
+
+    def snapshot(folder):
+        return {str(path.relative_to(folder)): hashlib.sha1(path.read_bytes()).hexdigest()
+                for path in sorted(Path(folder).rglob("*")) if path.is_file()
+                and "dock" not in path.relative_to(folder).parts}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        standins = _bench_arm_standins(root)
+        marker = root / "sleep"
+        marker.write_text("x")
+        slow = _plan_slow_xtb(root, marker)
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from orcamon.cli import main; "
+             "sys.exit(main(sys.argv[1:]))",
+             "--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--plan",
+             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "--crest", str(standins["crest"]), "--cores", "1"],
+            start_new_session=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 60
+            while time.time() < deadline and not (root / "docking").exists():
+                time.sleep(0.2)
+            before = snapshot(folder)
+            request = (folder / "dock" / "request.json").read_text() \
+                if (folder / "dock" / "request.json").is_file() else None
+            code, out, err = _explore(root, folder, "--plan", "--starts", "1",
+                                      "--conformers", "8",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(slow),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+            after = snapshot(folder)
+            changed = sorted(k for k in set(before) | set(after)
+                             if before.get(k) != after.get(k))
+            request_after = (folder / "dock" / "request.json").read_text() \
+                if (folder / "dock" / "request.json").is_file() else None
+            check("a second --plan refuses while the first docks",
+                  code != 0 and "another --ts is running" in out + err,
+                  f"{code} {(out + err)[-300:]}")
+            check("it changes nothing, the docking request included",
+                  not changed and request_after == request,
+                  f"changed {changed}; request {request} -> {request_after}")
+        finally:
+            _kill_under(folder)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.communicate(timeout=10)
+            except Exception:
+                pass
+
+
 def test_the_second_plan_after_a_sigterm_resumes():
     print("\n#379: the next --plan after a SIGTERM resumes the unfinished "
     "docking")
@@ -42917,6 +42984,7 @@ TESTS = [
     "test_ctrl_c_stops_the_orca_job",
     "test_sigterm_during_plan_leaves_no_wait",
     "test_the_second_plan_after_a_sigterm_resumes",
+    "test_a_writing_tier_refuses_while_a_plan_docks",
     "test_a_docking_that_times_out_is_not_a_clean_plan",
     "test_lowering_the_ceiling_narrows_the_plan",
     "test_lower_starts_drops_unstarted_scans",
