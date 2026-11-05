@@ -659,9 +659,9 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     starts = flags.starts if flags.starts is not None else int(
         document.get("starts") or 2)
     starts = max(1, starts)
-    conformers = (flags.conformers if flags.conformers is not None
-                  else chain.DEFAULT_CONFORMERS)
     old_plan = explore.read_plan(folder) or {}
+    conformers = (flags.conformers if flags.conformers is not None
+                  else old_plan.get("conformers") or chain.DEFAULT_CONFORMERS)
     charged_concerted = bool(flags.charged_concerted
                              or old_plan.get("charged_concerted"))
     dock = (explore.docking_name(document, document["candidates"][0])
@@ -803,6 +803,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                             "scans": merged,
                             "charged_skipped": skipped,
                             "charged_concerted": charged_concerted,
+                            "conformers": conformers,
                         })
                         _render_summary(arm, folder, document, cores,
                                         chosen=kept, reference=reference)

@@ -22956,10 +22956,10 @@ def test_plan_json_keys_are_stable():
                                   "--cores", "1")
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan's top-level keys are exactly these",
-              code == 0 and plan["schema"] == 3
+              code == 0 and plan["schema"] == 4
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "poses", "scans", "charged_skipped",
-                                 "charged_concerted"],
+                                 "charged_concerted", "conformers"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
@@ -25966,6 +25966,15 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
         check("the plan docks 1, 7, 14 and 20 and the host's 2 and 3",
               code == 0 and jobs == ["g1", "g14", "g20", "g7", "h2", "h3"],
               f"{code} {jobs} {(out + err)[-400:]}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--starts", "3")
+        later = sorted(path.name for path in (folder / "dock").iterdir()
+                       if path.is_dir())
+        check("a later --plan with no flag keeps the stored cap",
+              code == 0 and later == jobs
+              and json.loads((folder / "plan.json").read_text())["conformers"] == 4,
+              f"{code} {later} {(out + err)[-400:]}")
 
 
 def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():

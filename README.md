@@ -127,10 +127,10 @@ currently 4. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy `explore` reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
-`saddles`, `ts` and `imaginary_modes`. `plan.json` is schema 1, with
-`schema`, `solvent`, `ceiling`, `starts`, `poses`, `scans` and
-`charged_skipped`; a scan has `kind`, `pose`, `bonds`, `answer`, `atoms` and
-`changes`. `set.json` and `candidates.json`
+`saddles`, `ts` and `imaginary_modes`. `plan.json` is schema 4, with
+`schema`, `solvent`, `ceiling`, `starts`, `poses`, `scans`,
+`charged_skipped`, `charged_concerted` and `conformers`; a scan has `kind`,
+`pose`, `bonds`, `answer`, `atoms`, `changes` and `set`. `set.json` and `candidates.json`
 each carry their own `schema`, currently 2: schema 2 removed the set's
 `reacting_pair`, added the Candidates' `starts`, and stores energies and the
 ceiling in kJ/mol, with a schema-1 file refused by every reader. A Candidate row whose TS job runs also carries `imaginary_modes`,

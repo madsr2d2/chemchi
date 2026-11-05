@@ -392,9 +392,9 @@ def pool_poses(plan) -> list:
     return poses
 
 
-PLAN_SCHEMA = 3
+PLAN_SCHEMA = 4
 PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "poses", "scans",
-             "charged_skipped", "charged_concerted")
+             "charged_skipped", "charged_concerted", "conformers")
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 
 
