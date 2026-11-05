@@ -23760,8 +23760,14 @@ def test_a_real_dock_log_reads_as_finished():
         code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "show", "dock/g1"])
         status = ((doc or {}).get("job") or {}).get("status")
+        wait_code, wait_doc, wait_err = _json(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "wait", "dock/g1", "--until", "done", "--timeout", "5"])
         check("a finished real xtb dock job reads finished",
-              code == 0 and status == "finished", f"{code} {status!r} {err[-200:]}")
+              code == 0 and status == "finished",
+              f"{code} {status!r} {err[-200:]}")
+        check("orcamon wait on it returns at once",
+              wait_code == 0, f"{wait_code} {wait_err[-200:]} {wait_doc}")
 
 
 def test_a_fast_first_guest_leaves_the_others_docked():
