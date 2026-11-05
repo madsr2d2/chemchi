@@ -159,7 +159,8 @@ def _probe_head(head: bytes) -> tuple[str | None, str | None]:
     # banner would otherwise make the ORCA log look like an xtb log.
     if b"O   R   C   A" in head:
         return (None, None)
-    positions = [at for at in (head.find(b"x T B"), head.find(b"xtb version"))
+    positions = [at for at in (head.find(b"x T B"), head.find(b"xtb version"),
+                               head.find(b"xtb-docking"))
                  if at != -1]
     xtb_at = min(positions) if positions else -1
     crest_at = head.find(b"Conformer-Rotamer Ensemble Sampling Tool")

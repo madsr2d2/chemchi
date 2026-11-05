@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -575,6 +576,27 @@ def _xtb_dock_finished(job: Path) -> bool:
                for line in text.splitlines())
 
 
+DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
+
+
+def _docked_nfinal(base: Path) -> int | None:
+    """The `--nfinal` a finished docking's own job line asks for, or None."""
+    for job in sorted(base.glob("g*")):
+        if not (job / "job.xtb").is_file() or not _xtb_dock_finished(job):
+            continue
+        try:
+            argv = shlex.split((job / "job.xtb").read_text().strip()
+                               .splitlines()[-1])
+        except (OSError, IndexError, ValueError):
+            continue
+        if "--nfinal" in argv:
+            try:
+                return int(argv[argv.index("--nfinal") + 1])
+            except (IndexError, ValueError):
+                continue
+    return None
+
+
 def _above_ranks(document: dict, ceiling, reference) -> set:
     if ceiling is None:
         return set()
@@ -590,7 +612,11 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
-    It starts no ORCA job and writes `plan.json` (#358)."""
+    It starts no ORCA job and writes `plan.json` (#358).
+
+    A stored `starts` is the plan's when no `--starts` is given, `--poses`
+    cannot differ from a finished docking, and a docking that does not finish
+    stops the plan with a message and no `plan.json` (#358, gates 20-22)."""
     folder = path.parent
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
@@ -599,78 +625,122 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     binaries = _plan_binaries(flags)
     cores = _cores(flags)
     notes: list = []
+    starts = flags.starts if flags.starts is not None else int(
+        document.get("starts") or 2)
+    starts = max(1, starts)
+    dock = (explore.docking_name(document, document["candidates"][0])
+            if document["candidates"] else "dock")
+    docked = _docked_nfinal(folder / dock)
+    if flags.poses is not None and docked is not None and docked != flags.poses:
+        raise UsageError(f"explore --plan: --poses {flags.poses} differs from "
+                         f"the finished docking's --nfinal {docked}; the "
+                         "docking is not redone")
+    merged, fresh, poses = [], 0, []
+    kept, skipped, crossed = [], [], []
+    ceiling, reference = None, None
+    stopped = None
     with explore.launcher() as launcher:
         arm = _plan_arm(flags, binaries, launcher)
         env = arm.check_env(folder)
+        job_env = {**env, "OMP_NUM_THREADS": str(cores),
+                   "MKL_NUM_THREADS": str(cores), "OMP_STACKSIZE": "1G"}
         view = chain.View(chain.Reader(arm, folder))
-        plan = _plan_crew(document, view, cores)
-        preexisting = explore._preexisting(folder)
         try:
-            lines = _plan_crest_lines(plan)
-            if lines:
-                failure = explore.drive(arm, folder, env, view, lines,
-                                        preexisting, plan)
-                if failure is not None:
-                    notes.append(f"crest: {failure.reason}")
-            old_reference = explore.read_reference(folder)
-            reference = old_reference
-            if reference is None:
-                try:
-                    reference = _make_reference(arm, folder, document,
-                                                binaries, env)
-                except _ReferenceNotReady as exc:
-                    notes.append(f"reference: {' '.join(str(exc).split())}")
-            mapped = explore.one_consent(document)
-            ceiling = None if mapped else (
-                flags.ceiling if flags.ceiling is not None
-                else (document["ceiling"] if document["ceiling"] is not None
-                      else DEFAULT_CEILING))
-            before = _above_ranks(document, ceiling, old_reference)
-            if ceiling is not None:
-                explore.mark(document, ceiling, reference)
-                candidates.write(path, document)
-            crossed = sorted(_above_ranks(document, ceiling, reference)
-                             - before)
-            for _step in range(2):
-                lines = _plan_dock_lines(plan, flags.poses)
-                if not lines:
-                    break
-                failure = explore.drive(arm, folder, env, view, lines,
-                                        preexisting, plan)
-                if failure is not None:
-                    notes.append(f"dock: {failure.reason}")
-                    break
-            kept = explore.chosen(document, ceiling,
-                                  bool(document["open_shell"]), reference)
-            sets = {}
-            for candidate in kept:
-                failure = explore.write_set(arm, folder, env, view, document,
-                                            candidate)
-                if failure:
-                    notes.append(f"c{candidate['rank']}: {failure}")
-                    continue
-                try:
-                    sets[candidate["rank"]] = bondset.read(
-                        folder / f"c{candidate['rank']}" / "set.json")
-                except (OSError, bondset.SetFileError) as exc:
-                    notes.append(f"c{candidate['rank']}: {exc}")
-            poses = explore.dock_pool(folder / plan.dock)
-            starts = flags.starts if flags.starts is not None else 2
-            scans, skipped = explore.plan_scans(
-                document, sets, poses, starts, flags.charged_concerted)
-            old = explore.read_plan(folder) or {"scans": []}
-            merged, fresh = explore.merged_scans(old["scans"], scans)
-            explore.write_plan(folder, {
-                "schema": explore.PLAN_SCHEMA,
-                "solvent": document["solvent"],
-                "ceiling": ceiling,
-                "starts": starts,
-                "poses": explore.pose_entries(poses),
-                "scans": merged,
-                "charged_skipped": skipped,
-            })
-            _render_summary(arm, folder, document, cores, chosen=kept,
-                            reference=reference)
+            try:
+                plan = _plan_crew(document, view, cores)
+            except explore.ExploreError as exc:
+                raise UsageError(str(exc)) from None
+            preexisting = explore._preexisting(folder)
+            try:
+                lines = _plan_crest_lines(plan)
+                if lines:
+                    failure = explore.drive(arm, folder, job_env, view, lines,
+                                            preexisting, plan)
+                    if failure is not None:
+                        notes.append(f"crest: {failure.reason}")
+                old_reference = explore.read_reference(folder)
+                reference = old_reference
+                if reference is None:
+                    try:
+                        reference = _make_reference(arm, folder, document,
+                                                    binaries, env)
+                    except _ReferenceNotReady as exc:
+                        notes.append(f"reference: "
+                                     f"{' '.join(str(exc).split())}")
+                mapped = explore.one_consent(document)
+                ceiling = None if mapped else (
+                    flags.ceiling if flags.ceiling is not None
+                    else (document["ceiling"]
+                          if document["ceiling"] is not None
+                          else DEFAULT_CEILING))
+                before = _above_ranks(document, ceiling, old_reference)
+                if ceiling is not None:
+                    explore.mark(document, ceiling, reference)
+                    candidates.write(path, document)
+                crossed = sorted(_above_ranks(document, ceiling, reference)
+                                 - before)
+                dock_failures = []
+                for _step in range(2):
+                    lines = _plan_dock_lines(plan, flags.poses)
+                    if not lines:
+                        break
+                    failure = explore.drive(arm, folder, job_env, view, lines,
+                                            preexisting, plan)
+                    if failure is not None:
+                        dock_failures.append(failure)
+                        notes.append(f"dock: {failure.reason}")
+                        break
+                jobs = [job for job in sorted((folder / plan.dock).glob("g*"))
+                        if (job / "job.xtb").is_file()]
+                unfinished = [job for job in jobs
+                              if not _xtb_dock_finished(job)]
+                if not jobs or unfinished:
+                    names = (", ".join(str(job.relative_to(folder))
+                                       for job in unfinished) or plan.dock)
+                    if not jobs or any(failure.kind == "killed"
+                                       for failure in dock_failures):
+                        notes.append(f"the docking needs {DOCK_BUILD}")
+                    detail = "; ".join(notes)
+                    raise UsageError(
+                        f"explore --plan: the docking did not finish ({names})"
+                        + (f": {detail}" if detail else ""))
+                kept = explore.chosen(document, ceiling,
+                                      bool(document["open_shell"]), reference)
+                sets = {}
+                for candidate in kept:
+                    failure = explore.write_set(arm, folder, env, view,
+                                                document, candidate)
+                    if failure:
+                        notes.append(f"c{candidate['rank']}: {failure}")
+                        continue
+                    try:
+                        sets[candidate["rank"]] = bondset.read(
+                            folder / f"c{candidate['rank']}" / "set.json")
+                    except (OSError, bondset.SetFileError) as exc:
+                        notes.append(f"c{candidate['rank']}: {exc}")
+                poses = explore.dock_pool(folder / plan.dock)
+                scans, skipped = explore.plan_scans(
+                    document, sets, poses, starts, flags.charged_concerted)
+                old = explore.read_plan(folder) or {"scans": []}
+                merged, fresh = explore.merged_scans(old["scans"], scans)
+                explore.write_plan(folder, {
+                    "schema": explore.PLAN_SCHEMA,
+                    "solvent": document["solvent"],
+                    "ceiling": ceiling,
+                    "starts": starts,
+                    "poses": explore.pose_entries(poses),
+                    "scans": merged,
+                    "charged_skipped": skipped,
+                })
+                _render_summary(arm, folder, document, cores, chosen=kept,
+                                reference=reference)
+            except explore.Stopped as stop:
+                # A stop keeps what earlier steps wrote: no plan is invented,
+                # and the table is rewritten from what finished (#373).
+                notes.append(str(stop))
+                stopped = str(stop)
+                _render_summary(arm, folder, document, cores, chosen=kept,
+                                reference=reference)
         finally:
             view.reader.close()
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
@@ -686,9 +756,12 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
         lines.append("crossed the ceiling with the reference: "
                      + ", ".join(f"c{rank}" for rank in crossed))
     lines += [f"note: {note}" for note in notes]
-    return lines, {"ceiling": ceiling, "starts": starts, "poses": len(poses),
-                   "scans": merged, "new_scans": fresh,
-                   "charged_skipped": skipped, "notes": notes}
+    extra = {"ceiling": ceiling, "starts": starts, "poses": len(poses),
+             "scans": merged, "new_scans": fresh,
+             "charged_skipped": skipped, "notes": notes}
+    if stopped is not None:
+        extra["stopped"] = stopped
+    return lines, extra
 
 
 def chain_view(folder: Path, arm) -> object:
@@ -887,15 +960,23 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     """The route's TS tier. A folder with no `plan.json` runs the planning
     tier's steps first, so `--ts` on a screened folder needs no separate
-    `--plan` call (#371)."""
+    `--plan` call (#371). A flag that changes the plan replans first, and the
+    planning tier's lines are shown with the route's (#373)."""
     folder = Path(flags.folder)
     plan = explore.read_plan(folder)
-    if plan is None:
-        _run_plan(flags, document, path)
+    replan = (plan is None or flags.starts is not None
+              or flags.charged_concerted or flags.ceiling is not None
+              or flags.poses is not None)
+    plan_lines: list = []
+    if replan:
+        plan_lines, plan_extra = _run_plan(flags, document, path)
+        if plan_extra.get("stopped"):
+            return plan_lines, plan_extra
         plan = explore.read_plan(folder)
         if plan is None:
             raise UsageError("explore --ts: the plan could not be written")
-    return _run_route(flags, document, path, plan)
+    lines, extra = _run_route(flags, document, path, plan)
+    return [*plan_lines, *lines], extra
 
 
 def _ceiling_kj(document: dict):

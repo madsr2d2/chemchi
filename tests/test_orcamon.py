@@ -22767,6 +22767,7 @@ if log:
 args = sys.argv[1:]
 print("   * xtb version 6.7.0 (fake, route)", flush=True)
 if "dock" in args:
+    print("   * xtb-docking algorithm 6.7.1 (fake, route)", flush=True)
     host = open("host.xyz").read().splitlines()
     guest = open("guest.xyz").read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
@@ -22981,6 +22982,7 @@ if os.environ.get("ROUTE_SCAN_HANG") == here:
     time.sleep(3600)
     sys.exit(0)
 if "dock" in args:
+    print("   * xtb-docking algorithm 6.7.1 (fake, route)", flush=True)
     host = open("host.xyz").read().splitlines()
     guest = open("guest.xyz").read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
@@ -23042,6 +23044,23 @@ sys.exit(0)
 def _route_xtb(root):
     path = root / "route-scan-xtb"
     path.write_text(f"#!{sys.executable}\n" + _ROUTE_SCAN_XTB)
+    path.chmod(0o755)
+    return path
+
+
+def _dying_xtb(root, marker):
+    """The route's stand-in xtb, except that `dock` dies by SIGSEGV while
+    `marker` exists."""
+    path = root / "dying-xtb"
+    path.write_text(f"#!{sys.executable}\n"
+                    "import os, signal, sys\n"
+                    "if 'dock' in sys.argv[1:] and os.path.exists("
+                    f"{str(marker)!r}):\n"
+                    "    print('   * xtb-docking algorithm 6.7.1 (fake, dying)', "
+                    "flush=True)\n"
+                    "    print('crash', flush=True)\n"
+                    "    os.kill(os.getpid(), signal.SIGSEGV)\n"
+                    + _ROUTE_SCAN_XTB)
     path.chmod(0o755)
     return path
 
@@ -23637,6 +23656,600 @@ def _route_plan(scans=3, poses=2):
                        "answer": 1, "atoms": [0, 5], "changes": []}
                       for _ in range(scans)],
             "charged_skipped": []}
+
+
+# --------------------------------------------------------------------------
+# #373: a real docking finishes, fails loudly, keeps its pose numbers, and the
+# plan reads the flags a later --ts gives it.
+# --------------------------------------------------------------------------
+
+_COMBINED_XTB = r'''import json, os, shutil, sys
+if "--version" in sys.argv:
+    print("   * xtb version 6.7.1 (fake, combined)")
+    sys.exit(0)
+if "dock" in sys.argv[1:]:
+    print("   * xtb-docking algorithm 6.7.1 (fake, combined)", flush=True)
+    host = open("host.xyz").read().splitlines()
+    guest = open("guest.xyz").read().splitlines()
+    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
+    open("final_structures.xyz", "w").write(
+        f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+geometry = next(arg for arg in sys.argv[1:] if arg.endswith(".xyz"))
+lines = open(geometry).read().splitlines()
+key = lines[1].strip()
+results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
+answer = results.get(key, {"energy": -40.0})
+print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
+if answer.get("converged", True):
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+count = int(lines[0])
+open("xtbopt.xyz", "w").write(f"{count}\n\n" + "\n".join(lines[2:2 + count]) + "\n")
+sys.exit(0)
+'''
+
+
+def _combined_xtb(root, results):
+    from pathlib import Path
+
+    script = Path(root) / "combined-xtb"
+    script.write_text(f"#!{sys.executable}\n" + _COMBINED_XTB)
+    script.chmod(0o755)
+    (Path(root) / "combined-results.json").write_text(json.dumps(results))
+    return script
+
+
+@contextlib.contextmanager
+def _combined_env(root):
+    from pathlib import Path
+
+    saved = {key: os.environ.get(key)
+             for key in ("FAKE_XTB_RESULTS", "FAKE_XTB_CALLS")}
+    os.environ["FAKE_XTB_RESULTS"] = str(Path(root) / "combined-results.json")
+    os.environ["FAKE_XTB_CALLS"] = str(Path(root) / "combined-calls.log")
+    try:
+        yield Path(root) / "combined-calls.log"
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _plan_pose(distance=2.0):
+    return _bench_pair_at(distance)
+
+
+def test_a_real_dock_log_reads_as_finished():
+    print("\n#358: a real xtb dock log opens with the docking banner, so the "
+          "job reads finished and `wait` returns at once")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "dock" / "g1"
+        job.mkdir(parents=True)
+        atoms = _bench_pair_at(2.0)
+        (job / "host.xyz").write_text(explore.scan_xyz(atoms[:5], "host"))
+        (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
+        (job / "job.xtb").write_text(
+            "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+        (job / "job.out").write_text(
+            "      |                          a I S S                          |\n"
+            "   * xtb-docking algorithm 6.7.1 (9e3ccc0) compiled by '@Linux' on \n"
+            " * started run on 2026/11/05 at 15:25:51.653\n"
+            "          omp threads                :                    32\n\n"
+            "normal termination of xtb\n")
+        (job / "final_structures.xyz").write_text(
+            explore.scan_xyz(atoms, "  -40.65502529078379"))
+        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+                                "--no-cache", "show", "dock/g1"])
+        status = ((doc or {}).get("job") or {}).get("status")
+        check("a finished real xtb dock job reads finished",
+              code == 0 and status == "finished", f"{code} {status!r} {err[-200:]}")
+
+
+def test_a_fast_first_guest_leaves_the_others_docked():
+    print("\n#358: a guest that finishes inside the settle does not drop the "
+          "later guests from the plan")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        atoms = _bench_pair_at(2.0)
+        for number in (1, 2):
+            job = folder / "dock" / f"g{number}"
+            job.mkdir(parents=True)
+            (job / "host.xyz").write_text(explore.scan_xyz(atoms[:5], "host"))
+            (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
+            (job / "job.xtb").write_text(
+                "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("both guests are docked by one --plan",
+              code == 0
+              and (folder / "dock" / "g1" / "job.out").is_file()
+              and (folder / "dock" / "g2" / "job.out").is_file(),
+              f"{code} {(out + err)[:300]}")
+
+
+def test_a_late_guest_does_not_renumber_planned_poses():
+    print("\n#358: a guest that finishes after a plan takes later pose numbers, "
+          "so a planned scan still runs on its own pose")
+    import math
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import bondset, explore as core
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
+        low = _bench_pair_at(3.3)
+        _xtb_dock_job(folder / "dock", 2, [(-50.0, low)])
+        g2 = folder / "dock" / "g2"
+        done = (g2 / "job.out").read_text()
+        (g2 / "job.out").write_text("still going\n")
+        before = {pose.index: pose.atoms
+                  for pose in core.dock_pool(folder / "dock")}
+        document = json.loads((folder / "candidates.json").read_text())
+        sets = {1: bondset.read(folder / "c1" / "set.json")}
+        scans, _skip = core.plan_scans(document, sets,
+                                       core.dock_pool(folder / "dock"), 2)
+        core.write_plan(folder, {"schema": core.PLAN_SCHEMA, "solvent": None,
+                                 "ceiling": 250.0, "starts": 2, "poses": [],
+                                 "scans": scans, "charged_skipped": []})
+        (g2 / "job.out").write_text(done)
+        after = {pose.index: pose.atoms
+                 for pose in core.dock_pool(folder / "dock")}
+        moved = [number for number, atoms in before.items()
+                 if after.get(number) != atoms]
+        check("a pose a planned scan refers to keeps its number", not moved,
+              f"pose numbers whose geometry changed: {moved}")
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+            t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
+        plan = json.loads((folder / "plan.json").read_text())
+        name = core.scan_folder_name(scans[0])
+        ran = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        lines = ran.splitlines()[2:]
+        first = [float(x) for x in lines[0].split()[1:]]
+        sixth = [float(x) for x in lines[5].split()[1:]]
+        check("the scan planned on the 2.0 A pose runs on it",
+              code == 0 and t_code == 0
+              and abs(math.dist(first, sixth) - 2.0) < 0.01,
+              f"{code} {t_code} ran on {math.dist(first, sixth):.2f} A "
+              f"{(out + err + t_out + t_err)[-300:]}")
+
+
+def test_a_dead_docking_is_not_a_clean_empty_plan():
+    print("\n#358: a dead docking stops --plan with a message, no plan, and "
+          "--ts says it too")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        marker = root / "crash"
+        marker.write_text("")
+        xtb = _dying_xtb(root, marker)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("--plan names the build and writes no plan",
+              code != 0 and "1089" in out + err
+              and not (folder / "plan.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+        with _route_env(root, folder, root):
+            t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
+        check("--ts on that folder says the docking died, not a clean empty run",
+              t_code != 0 and "dock" in (t_out + t_err),
+              f"{t_code} {(t_out + t_err)[-300:]}")
+        marker.unlink()
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        plan = json.loads((folder / "plan.json").read_text())
+        check("the next --plan with a working build docks and plans",
+              code == 0 and plan["poses"] and plan["scans"],
+              f"{code} {len(plan['poses'])} {len(plan['scans'])}")
+
+
+def test_a_fresh_ts_says_the_docking_died():
+    print("\n#358: --ts with no plan and a dead docking names the build")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        marker = root / "crash"
+        marker.write_text("")
+        xtb = _dying_xtb(root, marker)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("--ts with no plan and a dead docking names the build",
+              code != 0 and "1089" in out + err,
+              f"{code} {(out + err)[-300:]}")
+
+
+def _slow_dying_xtb(root):
+    from pathlib import Path
+
+    script = Path(root) / "slow-dying-xtb"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys, time\n"
+        "if 'dock' in sys.argv[1:]:\n"
+        "    print('   * xtb-docking algorithm 6.7.1 (fake, slow)', flush=True)\n"
+        "    time.sleep(4)\n"
+        "    os.kill(os.getpid(), signal.SIGSEGV)\n"
+        + _ROUTE_SCAN_XTB)
+    script.chmod(0o755)
+    return script
+
+
+def test_a_docking_that_dies_after_the_settle_names_the_build():
+    print("\n#358: a docking that survives the settle and then dies by signal "
+          "names the build within seconds")
+    import time
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        xtb = _slow_dying_xtb(root)
+        standins = _bench_arm_standins(root)
+        start = time.time()
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        took = time.time() - start
+        check("a docking that dies after the settle names the build, quickly",
+              code != 0 and "1089" in out + err and took < 30,
+              f"{code} {took:.1f}s {(out + err)[-300:]}")
+
+
+def test_stored_starts_reach_the_plan():
+    print("\n#358: --plan reads the starts candidates.json stores")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        document = json.loads((folder / "candidates.json").read_text())
+        document["starts"] = 3
+        (folder / "candidates.json").write_text(json.dumps(document))
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        plan = json.loads((folder / "plan.json").read_text())
+        used = sorted({scan["pose"] for scan in plan["scans"]})
+        check("a stored starts of 3 gives 3 poses",
+              code == 0 and len(used) == 3,
+              f"{code} poses {used} plan starts {plan['starts']}")
+
+
+def test_ts_starts_on_a_planned_folder():
+    print("\n#358: --ts --starts widens a planned folder before the route")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        before = len(plan["scans"])
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--starts", "4")
+        after = json.loads((folder / "plan.json").read_text())
+        stored = json.loads((folder / "candidates.json").read_text())["starts"]
+        check("--ts --starts 4 widens the plan",
+              code == 0 and len(after["scans"]) > before and stored == 4,
+              f"{code}, scans {before} -> {len(after['scans'])}, "
+              f"stored starts {stored} {(out + err)[-300:]}")
+
+
+def test_poses_on_a_later_plan():
+    print("\n#358: --poses differing from a finished docking is refused by name")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            first = _route_plan_run(root, folder, standins, xtb)
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--poses", "7")
+        check("--poses on a later --plan is refused, naming the flag",
+              first[0] == 0 and code != 0 and "--poses" in out + err,
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_ts_flags_replan():
+    print("\n#358: --ts flags that change the plan replan before the route")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root,
+            [{"rank": 1, "entry": _explore_entry(True),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+             {"rank": 2, "entry": _explore_entry(False),
+              "product": {"smiles": "C[N+](C)(C)C", "charge": 1,
+                          "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        before = json.loads((folder / "plan.json").read_text())
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--charged-concerted")
+        charged = json.loads((folder / "plan.json").read_text())
+        check("--ts --charged-concerted replans and gives the charged Candidate "
+              "a concerted scan",
+              code == 0 and charged["charged_skipped"] == []
+              and any(scan["kind"] == "concerted" and scan["answer"] == 2
+                      for scan in charged["scans"]),
+              f"{code} {charged['charged_skipped']} "
+              f"{[(s['kind'], s['answer']) for s in charged['scans']]}")
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--ceiling", "100")
+        ceiling = json.loads((folder / "plan.json").read_text())
+        check("--ts --ceiling replans at the new ceiling",
+              code == 0 and ceiling["ceiling"] == 100.0
+              and ceiling["ceiling"] != before["ceiling"],
+              f"{code} {ceiling['ceiling']} before {before['ceiling']}")
+
+
+def test_a_refused_or_missing_partner_is_a_usage_error():
+    print("\n#358: --plan with a partner gone is a usage error, not a traceback")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        shutil.rmtree(folder / "partners" / "B")
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("--plan with a partner gone exits with a message",
+              code == 2 and "partners/B" in err and "Traceback" not in err,
+              f"{code} {err[-300:]}")
+
+
+def test_plan_catches_a_stopped_step():
+    print("\n#358: --plan catches a stopped step and keeps its notes")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with mock.patch.object(explore, "drive",
+                               side_effect=explore.Stopped("dock/g1: stopped")):
+            with _route_env(root, folder, root):
+                code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("a stopped step exits as the other tiers do, with its note",
+              code == 0 and "stopped" in out
+              and not (folder / "plan.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_the_run_cores_reach_docking_and_crest():
+    print("\n#358: --cores sets OMP_NUM_THREADS for the docking and CREST")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
+            written = _new_smiles_job(folder, smiles, name)
+            assert written[0] == 0, (name, written)
+        proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
+                                      out="candidates.json")
+        assert proposed[0] == 0, proposed
+        screen = _screen_standin(root, {})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        assert code == 0, (out, err)
+        document = json.loads((folder / "candidates.json").read_text())
+        document["ceiling"] = 250.0
+        for candidate in document["candidates"]:
+            candidate["screen"]["above_ceiling"] = None
+            candidate["screen"]["product_energy_kj"] = -40.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        prepared = root / "prepared"
+        crest = prepared / "crest" / "A"
+        crest.mkdir(parents=True)
+        geometry = (folder / "partners" / "A" / "job.xyz").read_text()
+        (crest / "job.out").write_text(
+            _BENCH_CREST_LOG.replace("-12.51000", "-12.51000"))
+        (crest / "crest_best.xyz").write_text(geometry)
+        (crest / "crest_conformers.xyz").write_text(geometry * 3)
+        env_log = root / "env.log"
+        crest_bin = root / "route-crest"
+        crest_bin.write_text(
+            f"#!{sys.executable}\n"
+            "import os, shutil, sys\n"
+            "if '--version' in sys.argv:\n"
+            "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
+            "    print('        Version 3.0.2 (fake, route)')\n"
+            "    sys.exit(0)\n"
+            f"open({str(env_log)!r}, 'a').write("
+            "'crest ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
+            "prepared = os.environ.get('ROUTE_CREST_PREPARED')\n"
+            "here = os.path.basename(os.getcwd())\n"
+            "if prepared:\n"
+            "    source = os.path.join(prepared, 'crest', here)\n"
+            "    for name in os.listdir(source):\n"
+            "        shutil.copy2(os.path.join(source, name), name)\n"
+            "sys.exit(0)\n")
+        crest_bin.chmod(0o755)
+        xtb = root / "route-xtb"
+        xtb.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if '--version' in args:\n"
+            "    print('   * xtb version 6.7.1 (fake, route)')\n"
+            "    sys.exit(0)\n"
+            "if 'dock' in args:\n"
+            f"    open({str(env_log)!r}, 'a').write("
+            "'dock ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
+            "    print('   * xtb-docking algorithm 6.7.1 (fake, route)')\n"
+            "    host = open('host.xyz').read().splitlines()\n"
+            "    guest = open('guest.xyz').read().splitlines()\n"
+            "    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]\n"
+            "    open('final_structures.xyz', 'w').write(\n"
+            "        f\"{len(atoms)}\\n-41.0000000000\\n\" + \"\\n\".join(atoms) + \"\\n\")\n"
+            "    print('normal termination of xtb', flush=True)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n")
+        xtb.chmod(0o755)
+        standins = _bench_arm_standins(root)
+        saved = {key: os.environ.get(key)
+                 for key in ("ROUTE_CREST_PREPARED",)}
+        os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
+        try:
+            code, out, err = _explore(root, folder, "--plan",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(crest_bin),
+                                      "--cores", "4")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        seen = env_log.read_text().splitlines() if env_log.is_file() else []
+        check("docking and CREST each run at the core count",
+              code == 0 and "dock 4" in seen and "crest 4" in seen,
+              f"{code} {seen} {(out + err)[-300:]}")
+
+
+def test_explore_reference_refuses_an_unconverged_partner():
+    print("\n#342: an unconverged partner writes no reference.json, says why, "
+          "and the next --plan tries again")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)], reference=False)
+        xtb = _combined_xtb(root, {"C|0|0": {"energy": -25.0,
+                                             "converged": False}})
+        standins = _bench_arm_standins(root)
+        with _combined_env(root):
+            with _route_env(root, folder, root):
+                code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("the plan says the partner did not converge",
+              code == 0 and "did not converge" in out + err,
+              f"{code} {(out + err)[-300:]}")
+        check("an unconverged partner writes no reference.json",
+              not (folder / "reference.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        converged = _combined_xtb(root, {"C|0|0": {"energy": -25.0}})
+        with _combined_env(root):
+            with _route_env(root, folder, root):
+                code, out, err = _route_plan_run(root, folder, standins,
+                                                 converged)
+        check("the next call tries again and makes the reference",
+              code == 0 and (folder / "reference.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+
+
+def test_explore_reference_not_ready_says_why():
+    print("\n#338: an unfinished CREST job leaves no reference.json and says "
+          "why, naming the job")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore as core
+    from orcamon.cli.commands import explore as command
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
+            written = _new_smiles_job(folder, smiles, name)
+            assert written[0] == 0, (name, written)
+        document = {"partners": [
+            {"label": "A", "job": "partners/A", "smiles": "OCc1ccccc1"},
+            {"label": "B", "job": "partners/B", "smiles": "C"}],
+            "solvent": None}
+        with core.launcher() as launcher:
+            arm = core.Arm(launcher[0], launcher[1])
+            env = arm.check_env(folder)
+            try:
+                command._make_reference(arm, folder, document,
+                                        {"xtb": "/bin/false"}, env)
+                message = None
+            except command._ReferenceNotReady as exc:
+                message = str(exc)
+        check("an unfinished CREST job says which job is not there",
+              message is not None and "crest/A" in message,
+              f"{message}")
+        check("no reference.json is written",
+              not (folder / "reference.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
 
 
 def test_an_unplanned_reaction_is_in_the_table():
@@ -24776,7 +25389,7 @@ def _explore_folder(root, entries, products, source=None):
         "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
         "region": None,
         "source": source or {"kind": "enumerated"},
-        "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
+        "solvent": None, "open_shell": None, "ceiling": None, "starts": 2,
         "candidates": candidates,
     }
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
@@ -36987,6 +37600,7 @@ if "--version" in args:
     print("   * xtb version 6.7.1 (fake)")
     sys.exit(0)
 if "dock" in args:
+    print("   * xtb-docking algorithm 6.7.1 (fake)")
     host = open("host.xyz").read().splitlines()
     guest = open("guest.xyz").read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
@@ -38746,6 +39360,21 @@ TESTS = [
     "test_a_charged_pair_carries_its_charge_through_the_plan",
     "test_plan_runs_in_order",
     "test_plan_json_keys_are_stable",
+    "test_a_real_dock_log_reads_as_finished",
+    "test_a_fast_first_guest_leaves_the_others_docked",
+    "test_a_late_guest_does_not_renumber_planned_poses",
+    "test_a_dead_docking_is_not_a_clean_empty_plan",
+    "test_a_fresh_ts_says_the_docking_died",
+    "test_a_docking_that_dies_after_the_settle_names_the_build",
+    "test_stored_starts_reach_the_plan",
+    "test_ts_starts_on_a_planned_folder",
+    "test_poses_on_a_later_plan",
+    "test_ts_flags_replan",
+    "test_a_refused_or_missing_partner_is_a_usage_error",
+    "test_plan_catches_a_stopped_step",
+    "test_the_run_cores_reach_docking_and_crest",
+    "test_explore_reference_refuses_an_unconverged_partner",
+    "test_explore_reference_not_ready_says_why",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",

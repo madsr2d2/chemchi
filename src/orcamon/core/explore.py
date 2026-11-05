@@ -341,14 +341,68 @@ def _pool_key(plan) -> tuple:
     return (str(base), tuple(stamps))
 
 
+POOL_SCHEMA = 1
+POOL_FILE = "pool.json"
+
+
+def _read_pose_numbers(directory) -> dict:
+    """The pose numbers a docking folder has already pinned, as
+    `(guest, structure) -> point`, or an empty mapping when it holds none."""
+    try:
+        document = json.loads((Path(directory) / POOL_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(document, dict) or document.get("schema") != POOL_SCHEMA:
+        return {}
+    numbers = {}
+    for row in document.get("poses") or []:
+        try:
+            key = (int(row["guest"]), int(row["structure"]))
+            point = int(row["point"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if point > 0:
+            numbers[key] = point
+    return numbers
+
+
+def _write_pose_numbers(directory, numbers: dict) -> None:
+    rows = [{"point": point, "guest": guest, "structure": structure}
+            for (guest, structure), point in sorted(numbers.items(),
+                                                    key=lambda item: item[1])]
+    (Path(directory) / POOL_FILE).write_text(json.dumps(
+        {"schema": POOL_SCHEMA, "poses": rows}, indent=1) + "\n")
+
+
 def dock_pool(directory) -> list:
     """The Start pool an xTB docking folder holds: one `Pose` per final
     structure of every finished `g<N>` job, numbered from 1 by ascending
     energy across guest conformers, so `guest N · structure M` names each.
-    A job that has not finished, or failed, holds no pose (#358)."""
-    return [pool.Pose(index, atoms, energy, guest=guest, structure=structure)
-            for index, (guest, structure, energy, atoms, _source) in enumerate(
-                paths.xtb_dock_poses(directory), 1)]
+    A job that has not finished, or failed, holds no pose (#358).
+
+    A pose's number is pinned in `dock/pool.json` the first time the docking
+    is read: a guest that finishes later takes the next numbers, and a rerun
+    never changes the pose an existing start refers to (#358, gate 20)."""
+    directory = Path(directory)
+    found = paths.xtb_dock_poses(directory)
+    pinned = _read_pose_numbers(directory)
+    next_number = max(pinned.values(), default=0) + 1
+    changed = False
+    poses = []
+    for guest, structure, energy, atoms, _source in found:
+        key = (guest, structure)
+        point = pinned.get(key)
+        if point is None:
+            point = next_number
+            next_number += 1
+            pinned[key] = point
+            changed = True
+        poses.append((point, guest, structure, energy, atoms))
+    if changed:
+        _write_pose_numbers(directory, pinned)
+    poses.sort(key=lambda row: row[0])
+    return [pool.Pose(point, atoms, energy, guest=guest, structure=structure)
+            for point, guest, structure, energy, atoms in poses]
 
 
 def pool_poses(plan) -> list:
@@ -442,7 +496,7 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
         if not shortlist:
             continue
         free = candidates.charge_free(document, candidate)
-        if not free and rank not in skipped:
+        if not free and not charged_concerted and rank not in skipped:
             skipped.append(rank)
         for pose in shortlist:
             found = pool.resolve(setdoc, pose.atoms)
@@ -1574,6 +1628,11 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 # any other.
                 if done.returncode == USAGE:
                     raise Refused(f"{job or line}: {text or 'refused'}")
+                if job and _normal_termination(Path(tree) / job / "job.out"):
+                    # `run` can report an exit inside its settle window for a
+                    # program that actually finished: its own termination line
+                    # is the finish (#358, #373).
+                    continue
                 return _ended(view, job, text) or Failure(job, text or "failed",
                                                           kind="killed")
             if verb == "wait":
