@@ -26930,6 +26930,13 @@ def test_guest_jobs_dock_on_the_hosts_lowest():
               all(_same_x(docked_guests[f"g{number}"], guests[number - 1])
                   for number in (1, 2, 3)),
               f"{ {name: atoms[0][1] for name, atoms in docked_guests.items()} }")
+        host_guests = {name: _xyz_coords(root / "dock" / name / "guest.xyz")
+                       for name in ("h2", "h3")}
+        check("each host job docks the guest's lowest conformer",
+              all(_same_x(atoms, guests[0])
+                  for atoms in host_guests.values()),
+              f"{ {name: atoms[0][1] for name, atoms in host_guests.items()} } "
+              f"vs {guests[0][0][1]}")
 
 
 def _plan_two_flexible(root, a=20, b=3):
@@ -27619,6 +27626,375 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
                     continue
                 if runner.alive(pid):
                     runner.stop_tree([pid], 0.5)
+
+
+# --------------------------------------------------------------------------
+# #381: the fourth review's findings -- a lower cap's reach, what a waiting
+# or stopped job reads, the stop marker.
+# --------------------------------------------------------------------------
+
+def _one_candidate(root):
+    return _route_folder(
+        root, [{"rank": 1, "entry": _explore_entry(False),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        poses=[_bench_pair_at(2.0)])
+
+
+def test_a_stopped_scan_does_not_read_running():
+    from pathlib import Path
+    print("\n#381: a scan with a partial output and no process reads stopped, "
+          "not running")
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _one_candidate(root)
+        for scan in plan["scans"]:
+            job = folder / "scans" / explore.scan_folder_name(scan) / "scan"
+            job.mkdir(parents=True, exist_ok=True)
+            (job / "job.out").write_text(
+                "      -----------------------------------------------------------\n"
+                "     |                   =====================                   |\n"
+                "     |                           x T B                           |\n"
+                " CYCLE    1\n")
+            os.utime(job / "job.out", (1, 1))
+        document = json.loads((folder / "candidates.json").read_text())
+        row = explore.read_status(folder, document)["candidates"][0]
+        check("a stopped scan with no process reads stopped",
+              row["stage"] == "stopped", f"stage {row['stage']}")
+
+
+def test_a_scan_the_run_stopped_does_not_read_running():
+    from pathlib import Path
+    print("\n#381: SIGTERM during a scan's run leaves it reading stopped")
+    import signal
+    import subprocess
+    import time
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _one_candidate(root)
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        hang = explore.scan_folder_name(plan["scans"][-1])
+        marker = root / "scan-hang.marker"
+        src = Path(__file__).resolve().parents[1] / "src"
+        try:
+            with _route_env(root, folder, prepared, modes, hang=hang):
+                process = subprocess.Popen(
+                    [sys.executable, "-c",
+                     "import sys; from orcamon.cli import main; "
+                     "sys.exit(main(sys.argv[1:]))",
+                     "--root", str(root), "--no-cache",
+                     "explore", str(folder), "--ts",
+                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                     "--crest", str(standins["crest"]), "--cores", "1"],
+                    env={**os.environ, "PYTHONPATH": str(src),
+                         "HERDR_ENV": "0"},
+                    start_new_session=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                deadline = time.time() + 120
+                while time.time() < deadline and not marker.is_file():
+                    time.sleep(0.2)
+                process.terminate()
+                try:
+                    out, _ = process.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    out, _ = process.communicate()
+                time.sleep(2)
+                left = _procs_under(folder)
+            document = json.loads((folder / "candidates.json").read_text())
+            row = explore.read_status(folder, document)["candidates"][0]
+            check("the scan was reached", marker.is_file(), out[-300:])
+            check("after the run's stop, a scan with no process reads "
+                  "stopped (gate 63)",
+                  not left and row["stage"] == "stopped",
+                  f"left {left}; stage {row['stage']}")
+        finally:
+            _kill_under(folder)
+
+
+def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
+    from pathlib import Path
+    print("\n#381: a guess waiting for its full OptTS reads running while "
+          "the route lives, and stopped after it has gone")
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _one_candidate(root)
+        for scan in plan["scans"]:
+            name = explore.scan_folder_name(scan)
+            (folder / "scans" / name / "scan").mkdir(parents=True,
+                                                     exist_ok=True)
+            (folder / "scans" / name / "scan" / "job.out").write_text(
+                "normal termination of xtb\n")
+            (folder / "scans" / name / "ts-active").mkdir(exist_ok=True)
+            (folder / "scans" / name / "ts-active" / "job.out").write_text(
+                "                             ****ORCA TERMINATED NORMALLY****\n")
+            (folder / "scans" / name / "full").mkdir(exist_ok=True)
+            (folder / "scans" / name / "full" / "job.inp").write_text(
+                "! OptTS\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        explore.write_route_pid(folder)
+        alive = explore.read_status(folder, document)["candidates"][0]
+        (folder / "route.pid").unlink()
+        gone = explore.read_status(folder, document)["candidates"][0]
+        check("while the route lives, the waiting guess reads running",
+              alive["stage"] == "running", f"stage {alive['stage']}")
+        check("after the route is gone, the waiting guess reads stopped",
+              gone["stage"] == "stopped", f"stage {gone['stage']}")
+
+
+def test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on():
+    from pathlib import Path
+    print("\n#381: a lower --conformers never deletes a docking a plan rests "
+          "on, but still rewrites one where no job finished")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        standins = _bench_arm_standins(root)
+        marker = root / "die"
+        dying = _dying_xtb(root, marker)
+        with _route_env(root, folder, root / "prepared"):
+            first = _route_plan_run(root, folder, standins, dying,
+                                    "--conformers", "2")
+            g1 = folder / "dock" / "g1" / "job.out"
+            pool_before = (folder / "dock" / "pool.json").read_text() \
+                if (folder / "dock" / "pool.json").is_file() else None
+            ino_before = g1.stat().st_ino if g1.is_file() else None
+            marker.write_text("x")
+            second = _route_plan_run(root, folder, standins, dying,
+                                     "--conformers", "4")
+            marker.unlink()
+            jobs_mid = _plan_job_names(folder)
+            third = _route_plan_run(root, folder, standins, dying,
+                                    "--conformers", "3")
+            ino_after = g1.stat().st_ino if g1.is_file() else None
+            pool_after = (folder / "dock" / "pool.json").read_text() \
+                if (folder / "dock" / "pool.json").is_file() else None
+        check("the first plan finished and pinned its pool",
+              first[0] == 0 and pool_before is not None,
+              f"{first[0]} {(first[1] + first[2])[-300:]}")
+        check("the dead plan left unfinished added jobs",
+              second[0] != 0 and jobs_mid, f"{second[0]} {jobs_mid}")
+        check("a lower cap keeps the finished g1 and the pool it names",
+              ino_before is not None and ino_before == ino_after
+              and pool_before == pool_after,
+              f"{ino_before} -> {ino_after}; pool same "
+              f"{pool_before == pool_after}")
+        check("the refusal names --conformers",
+              third[0] != 0 and "--conformers" in (third[1] + third[2]),
+              f"{third[0]} {(third[1] + third[2])[-300:]}")
+
+        # A docking where no job finished is still rewritten at the lower cap.
+        other = root / "other"
+        folder2 = _plan_two_flexible(other)
+        marker.write_text("x")
+        with _route_env(other, folder2, other / "prepared"):
+            dead = _route_plan_run(other, folder2, standins, dying,
+                                   "--conformers", "4")
+            marker.unlink()
+            lowered = _route_plan_run(other, folder2, standins, dying,
+                                      "--conformers", "3")
+            plan = json.loads((folder2 / "plan.json").read_text())
+        check("a docking with no finished job rewrites at the lower cap",
+              dead[0] != 0 and lowered[0] == 0
+              and plan["conformers"] == 3,
+              f"{dead[0]} {lowered[0]} {plan.get('conformers')}")
+
+
+def test_a_stale_rank_set_is_not_barrierless():
+    from pathlib import Path
+    print("\n#381: a stale rank-numbered set does not make its Candidate "
+          "barrierless")
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, _standins, _xtb = _one_candidate(root)
+        document = json.loads((folder / "candidates.json").read_text())
+        base = document["candidates"][0]
+        new = {**json.loads(json.dumps(base)), "rank": 2,
+               "changes": [{"kind": "formed", "atoms": [["A", 9], ["B", 9]]}]}
+        new["screen"] = {**(new.get("screen") or {}), "above_ceiling": True}
+        document["candidates"].append(new)
+        (folder / "c2").mkdir(exist_ok=True)
+        (folder / "c2" / "set.json").write_text(
+            (folder / "c1" / "set.json").read_text())
+        (folder / "candidates.json").write_text(json.dumps(document))
+        reacted = folder / "dock" / "g1"
+        (reacted / "job.out").write_text("normal termination of xtb\n")
+        atoms = list(_bench_pair_atoms(1.30))
+        (reacted / "final_structures.xyz").write_text(
+            f"{len(atoms)}\n-41.0000000000\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms))
+        rows = {row["rank"]: row for row in
+                explore.read_status(folder, document)["candidates"]}
+        check("c1 reads barrierless from its own set (control)",
+              rows[1]["stage"] == "barrierless, product reached",
+              rows[1]["stage"])
+        check("a stale set does not make c2 barrierless",
+              rows[2]["stage"] != "barrierless, product reached",
+              f"c2 stage {rows[2]['stage']}")
+
+
+def test_a_restarted_job_is_not_read_as_stopped():
+    from pathlib import Path
+    print("\n#381: a job the person restarts by hand after orcamon stop "
+          "reads running under process and auto")
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "job"
+        job.mkdir()
+        (job / "job.inp").write_text(
+            "! XTB Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        (job / "job.out").write_text(
+            "                                 * O   R   C   A *\n")
+        standins = _bench_arm_standins(root)
+        env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+               "ORCAMON_TEST_SLEEP_MARKER": str(root / "running.marker")}
+        first = second = None
+        try:
+            first = subprocess.Popen(
+                [str(standins["orca"]), "job.inp"], cwd=job, env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            deadline = time.time() + 30
+            while time.time() < deadline and not (
+                    root / "running.marker").is_file():
+                time.sleep(0.1)
+            code, out, err = _orcamon([
+                "--root", str(root), "--liveness", "process", "--no-cache",
+                "stop", "job", "--grace", "1"])
+            first.wait(timeout=20)
+            marker = root / "restarted.marker"
+            env = {**env, "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
+            second = subprocess.Popen(
+                [str(standins["orca"]), "job.inp"], cwd=job, env=env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            deadline = time.time() + 30
+            while time.time() < deadline and not marker.is_file():
+                time.sleep(0.1)
+            statuses = {}
+            for mode in ("process", "auto"):
+                code, document, err = _json([
+                    "--root", str(root), "--liveness", mode, "--no-cache",
+                    "show", "job"])
+                statuses[mode] = (document or {}).get("job", {}).get("status")
+            check("the stop wrote its marker", code == 0, f"{code} {err[-200:]}")
+            check("the restarted job reads running under process and auto",
+                  statuses == {"process": "running", "auto": "running"},
+                  f"{statuses} {err[-200:]}")
+        finally:
+            for process in (first, second):
+                if process is not None and process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    process.wait(timeout=10)
+
+
+def _slow_crest(root, marker, prepared):
+    """A CREST stand-in that sleeps while `marker` exists and otherwise copies
+    the prepared finished search into its own folder."""
+    path = root / "slow-crest"
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import os, shutil, sys, time\n"
+        "if '--version' in sys.argv[1:]:\n"
+        "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
+        "    print('        Version 3.0.2 (fake, slow)')\n"
+        "    sys.exit(0)\n"
+        f"if os.path.exists({str(marker)!r}):\n"
+        "    print('sampling', flush=True)\n"
+        "    time.sleep(120)\n"
+        "    sys.exit(0)\n"
+        "here = os.path.basename(os.getcwd())\n"
+        f"source = os.path.join({str(prepared)!r}, 'crest', here)\n"
+        "for name in os.listdir(source):\n"
+        "    src = os.path.join(source, name)\n"
+        "    if name == 'job.out':\n"
+        "        sys.stdout.write(open(src).read())\n"
+        "    elif os.path.isfile(src):\n"
+        "        shutil.copy2(src, name)\n"
+        "sys.exit(0)\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_a_plan_stopped_in_crest_keeps_its_cap():
+    from pathlib import Path
+    print("\n#381: --plan --conformers 4 stopped in CREST resumes at 4")
+    import shutil
+    import signal
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        prepared = root / "crest-prepared"
+        shutil.copytree(folder / "crest", prepared / "crest")
+        shutil.rmtree(folder / "crest")
+        marker = root / "crest-sleep"
+        marker.write_text("x")
+        crest = _slow_crest(root, marker, prepared)
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        process = None
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys; from orcamon.cli import main; "
+                 "sys.exit(main(sys.argv[1:]))",
+                 "--root", str(root), "--liveness", "mtime", "--no-cache",
+                 "explore", str(folder), "--plan", "--conformers", "4",
+                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                 "--crest", str(crest), "--cores", "1"],
+                start_new_session=True, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True)
+            deadline = time.time() + 120
+            while time.time() < deadline and not (
+                    folder / "crest" / "A" / "job.out").is_file():
+                time.sleep(0.2)
+            time.sleep(1)
+            process.terminate()
+            out = process.communicate(timeout=60)[0]
+            request_file = folder / "dock" / "request.json"
+            request = (json.loads(request_file.read_text())
+                       if request_file.is_file() else {})
+            check("the stop came during CREST", process.returncode == 130,
+                  f"{process.returncode} {out[-300:]}")
+            check("the stopped plan wrote its cap before CREST",
+                  request.get("conformers") == 4,
+                  f"{request} {out[-300:]}")
+            check("no plan is invented", not (folder / "plan.json").is_file(),
+                  out[-300:])
+            marker.unlink()
+            code, out2, err2 = _explore(
+                root, folder, "--plan",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(crest), "--cores", "1")
+            plan = json.loads((folder / "plan.json").read_text())
+            check("the next plan docks at the stored cap of 4",
+                  code == 0 and plan["conformers"] == 4,
+                  f"{code} {plan.get('conformers')} {(out2 + err2)[-300:]}")
+        finally:
+            _kill_under(folder)
+            if process is not None and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                process.wait(timeout=10)
 
 
 def _route_stopped_folder(root):
@@ -42392,6 +42768,13 @@ TESTS = [
     "test_read_commands_write_nothing",
     "test_a_stale_rank_set_shares_no_scan",
     "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
+    "test_a_stopped_scan_does_not_read_running",
+    "test_a_scan_the_run_stopped_does_not_read_running",
+    "test_a_guess_waiting_for_its_full_optts_is_not_gate_failed",
+    "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
+    "test_a_stale_rank_set_is_not_barrierless",
+    "test_a_restarted_job_is_not_read_as_stopped",
+    "test_a_plan_stopped_in_crest_keeps_its_cap",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_duplicate_rule_reads_a_high_start_number",

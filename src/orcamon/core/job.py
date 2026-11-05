@@ -232,7 +232,11 @@ class Job:
             no_log = self.state.program != "orca" and self.state.log_name is None
             if no_log:
                 self.status = no_log_status(liveness, self._newest_program_age(now), quiet_after)
-                if self.state.stopped_marker and self.status is not Status.FINISHED:
+                # The marker counts only when no live or queued process is
+                # found: a job the person restarted some other way is running
+                # again (#381, gate 65).
+                if self.state.stopped_marker and self.status not in (
+                        Status.FINISHED, Status.RUNNING, Status.QUEUED):
                     self.status = Status.STOPPED
             else:
                 self.status = compute_status(self.state, liveness, now, quiet_after)

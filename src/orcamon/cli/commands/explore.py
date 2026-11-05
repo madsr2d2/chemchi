@@ -687,8 +687,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                              or (request or {}).get("charged_concerted")
                              or old_plan.get("charged_concerted"))
     dock_jobs = _dock_jobs(folder, dock)
-    docking_finished = (bool(dock_jobs)
-                        and all(_xtb_dock_finished(job) for job in dock_jobs))
+    any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
     docked = _docked_nfinal(folder / dock)
     if flags.poses is not None and docked is not None and docked != flags.poses:
         raise UsageError(f"explore --plan: --poses {flags.poses} differs from "
@@ -698,16 +697,19 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                   else (request or {}).get("poses") or docked or 15)
     lower_cap = (flags.conformers is not None and stored_conformers is not None
                  and flags.conformers < stored_conformers)
-    if lower_cap and docking_finished:
+    if lower_cap and any_dock_finished:
+        # A lower cap rewrites only a docking where no job finished: anything
+        # partly or fully finished holds poses a plan may rest on (#381,
+        # gate 62).
         raise UsageError(
             f"explore --plan: --conformers {flags.conformers} is below the "
-            f"finished docking's --conformers {stored_conformers}; the "
-            "docking is not redone")
+            f"docking's --conformers {stored_conformers} and it has finished "
+            "jobs; the docking is not redone")
     # Nothing finished is reused when --poses or a lower cap rewrites an
     # unfinished docking: its jobs are made again at N (#358, gate 39;
-    # #380, gates 51 and 53).
+    # #380, gates 51 and 53; #381, gate 62).
     rewrite_dock = ((flags.poses is not None and docked is None)
-                    or (lower_cap and not docking_finished))
+                    or (lower_cap and not any_dock_finished))
     merged, fresh, poses = [], 0, []
     kept, skipped, crossed = [], [], []
     ceiling, reference = None, None
@@ -737,6 +739,11 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                         plan = _plan_crew(document, view, cores, conformers)
                     except explore.ExploreError as exc:
                         raise UsageError(str(exc)) from None
+                    # The request is the plan's first step, before CREST:
+                    # a plan stopped in the long search still resumes with
+                    # the cap it was asked for (#381, gate 66).
+                    explore.write_request(folder / plan.dock, conformers,
+                                          dock_poses, charged_concerted)
                     preexisting = explore._preexisting(folder)
                     try:
                         lines = _plan_crest_lines(plan)
@@ -781,8 +788,6 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                             candidates.write(path, document)
                         crossed = sorted(_above_ranks(
                             document, ceiling, reference) - before)
-                        explore.write_request(folder / plan.dock, conformers,
-                                              dock_poses, charged_concerted)
                         dock_failures = []
                         for _step in range(2):
                             lines = _plan_dock_lines(plan, dock_poses)

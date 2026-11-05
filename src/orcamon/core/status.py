@@ -90,12 +90,12 @@ def compute_status(
         return Status.FAILED
     if state.normal_completion:
         return Status.FINISHED
-    if state.stopped_marker:
-        return Status.STOPPED
     if alive:
         return Status.RUNNING
     if queued:
         return Status.QUEUED  # re-submitted over an old output
+    if state.stopped_marker:
+        return Status.STOPPED
     if alive is None:
         age = output_age(state, now)
         return Status.QUIET if age is not None and age >= quiet_after else Status.RUNNING

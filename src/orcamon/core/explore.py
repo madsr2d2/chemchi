@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -417,6 +418,82 @@ def read_plan(tree) -> dict | None:
 
 def write_plan(tree, plan: dict) -> None:
     plan_path(tree).write_text(json.dumps(plan, indent=1) + "\n")
+
+
+# The route's own pid record beside `plan.json`, and the marker a stopped
+# run leaves: a job that has not ended reads `running` only while the route
+# that owns it is alive (#381, gate 63).
+ROUTE_PID = "route.pid"
+ROUTE_STOPPED = "route.stopped"
+
+
+def route_pid_path(tree) -> Path:
+    return Path(tree) / ROUTE_PID
+
+
+def route_stopped_path(tree) -> Path:
+    return Path(tree) / ROUTE_STOPPED
+
+
+def write_route_pid(tree) -> None:
+    """Record this process as the route that owns the folder's jobs, before
+    it starts any of them (#381, gate 63)."""
+    pid = os.getpid()
+    route_pid_path(tree).write_text(
+        f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0}\n")
+
+
+def clear_route_pid(tree) -> None:
+    try:
+        route_pid_path(tree).unlink()
+    except OSError:
+        pass
+
+
+def clear_route_stopped(tree) -> None:
+    try:
+        route_stopped_path(tree).unlink()
+    except OSError:
+        pass
+
+
+def write_route_stopped(tree) -> None:
+    route_stopped_path(tree).write_text("stopped\n")
+
+
+def _route_owner(tree) -> str | None:
+    """The route that owns the folder's jobs: `running` while the pid it
+    wrote is alive, `stopped` when it left its stop marker, `failed` when it
+    wrote a pid and that process is gone without a stop, and None when no
+    route record exists. Reads a live process and no output (#381, gate 63)."""
+    tree = Path(tree)
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        fields = []
+    if fields:
+        try:
+            pid = int(fields[0])
+        except ValueError:
+            pid = None
+        if pid is not None:
+            host = fields[1] if len(fields) > 1 else None
+            ticks = 0
+            if len(fields) > 2:
+                try:
+                    ticks = int(fields[2])
+                except ValueError:
+                    ticks = 0
+            same_host = host is None or host == socket.gethostname()
+            if same_host and runner.alive(pid) \
+                    and (not ticks or runner.start_ticks(pid) == ticks):
+                return "running"
+        if route_stopped_path(tree).is_file():
+            return "stopped"
+        return "failed"
+    if route_stopped_path(tree).is_file():
+        return "stopped"
+    return None
 
 
 REQUEST_SCHEMA = 1
@@ -1344,6 +1421,8 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         if progress is not None:
             progress(text)
 
+    clear_route_stopped(tree)
+    write_route_pid(tree)
     try:
         poses = {pose.index: pose for pose in dock_pool(tree / "dock",
                                                         pin=False)}
@@ -1631,11 +1710,14 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         if stop.is_set():
             # A child the stop raced with is stopped before the command can
             # leave it behind (#376), and every ORCA job this run started is
-            # stopped by its folder (#379).
+            # stopped by its folder (#379). The marker is what a later
+            # `--status` reads in place of the route's pid (#381, gate 63).
+            write_route_stopped(tree)
             chain.stop_children()
             with started_lock:
                 jobs = sorted(started_jobs)
             stop_jobs(arm, tree, run_env, jobs)
+        clear_route_pid(tree)
         if previous is not None:
             try:
                 signal.signal(signal.SIGTERM, previous)
@@ -3786,9 +3868,19 @@ def route_reacted_candidate(tree, document: dict, candidate: dict,
                             setdoc: dict | None = None, poses=None):
     """The reaction a pool pose already shows for this Candidate's set: the
     route's only source of `barrierless`. A render passes the set and poses it
-    already read (#380, finding 4)."""
+    already read (#380, finding 4), and only a set whose `changes` match the
+    Candidate's is used, the guard `_candidate_bonds` applies, so a stale
+    rank-numbered set gives no answer (#381, gate 64)."""
     from types import SimpleNamespace
 
+    if setdoc is None:
+        try:
+            setdoc = bondset.read(
+                Path(tree) / f"c{candidate['rank']}/set.json")
+        except (OSError, bondset.SetFileError):
+            return None
+    if setdoc.get("changes") != candidate.get("changes"):
+        return None
     plan = SimpleNamespace(
         tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
         dock="dock", view=SimpleNamespace(tree=str(tree)))
@@ -3832,29 +3924,59 @@ def _job_finished(path) -> bool:
     return "ORCA TERMINATED NORMALLY" in text
 
 
+def _waiting_state(tree) -> str:
+    """A guess whose next stage has not started: `running` only while the
+    route that owns it is alive, `stopped` once it has gone (#381, gate 63)."""
+    return "running" if _route_owner(tree) == "running" else "stopped"
+
+
 def _guess_state(tree, name: str) -> str:
     """One guess's furthest job: `finished`, `failed`, `stopped` or
     `running`. The full OptTS is the gate, so a finished full decides the
     guess even when TS-active died; without a full, TS-active's own end is
     all there is.
 
-    A job with no output yet is `running` only while its run record shows a
-    live process; a stop marker the run's own `orcamon stop` wrote makes it
-    `stopped`; any other job without a termination line is `job failed`
-    (#380, gate 52). This reads the pidfile, never starts a process."""
+    A guess whose full OptTS has not started (its folder or its job is there,
+    its output is not) is `running` only while the route that owns it is
+    alive, and `stopped` once that route is gone (#381, gate 63). A job with
+    no output yet is `running` only while its run record shows a live
+    process; a stop marker the run's own `orcamon stop` wrote makes it
+    `stopped`, unless that job has a live process again; any other job
+    without a termination line is `job failed` (#380, gate 52). This reads
+    the pidfile, never starts a process."""
     full = Path(tree) / "scans" / name / "full" / "job.out"
     active = Path(tree) / "scans" / name / "ts-active" / "job.out"
-    path = full if full.is_file() else active if active.is_file() else None
-    if path is None:
-        return "running"
+    if full.is_file():
+        path = full
+    elif active.is_file():
+        path = active
+        if _job_finished(path):
+            if full.parent.is_dir():
+                # The full OptTS's own folder is written before its job
+                # starts: the guess waits for that stage (#381, finding 2).
+                return _waiting_state(tree)
+            owner = _route_owner(tree)
+            if owner == "running":
+                return "running"
+            if owner == "stopped":
+                return "stopped"
+            return "finished"
+    else:
+        return _waiting_state(tree)
     if _job_finished(path):
         return "finished"
-    if runner.stopped_marker_path(path.parent, "job").is_file():
-        return "stopped"
     if _job_died(path):
         return "failed"
-    return "running" if liveness.recorded_alive(path.parent, "job", "orca") \
-        else "failed"
+    if liveness.recorded_alive(path.parent, "job", "orca"):
+        return "running"
+    if runner.stopped_marker_path(path.parent, "job").is_file():
+        return "stopped"
+    owner = _route_owner(tree)
+    if owner == "running":
+        return "running"
+    if owner == "stopped":
+        return "stopped"
+    return "failed"
 
 
 def _candidate_bonds(tree, candidate: dict, pose_index: int,
@@ -3975,16 +4097,29 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
         stage = "not planned"
     elif not all(_scan_ended(tree, scan_folder_name(scan))
                  for scan in scans):
-        stage = "scans waiting"
+        owner = _route_owner(tree)
+        stage = ("stopped" if owner == "stopped"
+                 else "job failed" if owner == "failed"
+                 else "scans waiting")
     elif not guesses:
-        if all(_scan_finished(tree, scan_folder_name(scan)) for scan in scans):
+        unfinished = [scan for scan in scans
+                      if not _scan_finished(tree,
+                                            scan_folder_name(scan))]
+        owner = _route_owner(tree)
+        if not unfinished:
             stage = "no peak"
-        elif any(not _job_died(
-                Path(tree) / "scans" / scan_folder_name(scan) / "scan"
-                / "job.out") for scan in scans):
+        elif owner == "running":
             stage = "running"
-        else:
+        elif owner == "stopped":
+            stage = "stopped"
+        elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
+                           / "scan" / "job.out") for scan in unfinished):
             stage = "job failed"
+        else:
+            # No route is alive and no scan died with an error: the run that
+            # owned it ended (or was stopped), as `status` reads a killed job
+            # with no error line (#381, gate 63).
+            stage = "stopped"
     elif not mine:
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]
