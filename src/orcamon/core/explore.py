@@ -3938,8 +3938,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     `no peak` needs every one of its scans to have finished, including a scan
     it shares. A Candidate with no scan yet reads `not planned`; one with a
     scan still to run reads `scans waiting`; and `job failed` needs every one
-    of its guesses' jobs dead -- a job still running reads `running`
-    (#358, gates 29, 40, 41 and 42). `sets`, `poses` and `bonds` are one
+    of its guesses' jobs dead -- a job still running reads `running`, and one
+    the run stopped reads `stopped` (#358, gates 29, 40, 41, 42 and 52). `sets`, `poses` and `bonds` are one
     render's read of each `set.json` and the pool (#380, finding 4)."""
     rank = candidate["rank"]
     all_scans = plan.get("scans") or []
@@ -3989,7 +3989,9 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]
         if all(state in ("failed", "stopped") for state in states):
-            stage = "job failed"
+            # A guess the run stopped will be rerun, so it isn't a failure
+            # (gate 52); only guesses that all died read `job failed`.
+            stage = "stopped" if "stopped" in states else "job failed"
         elif any(state == "running" for state in states):
             stage = "running"
         else:

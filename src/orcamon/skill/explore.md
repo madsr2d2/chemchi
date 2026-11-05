@@ -217,7 +217,8 @@ out of the reactions. A same-graph reaction is counted and marked.
 
 A Candidate whose scans all finished without a guess reads `no peak`; one
 waiting on a scan reads `scans waiting`; one whose guesses all died reads
-`job failed`, while a job still running reads `running`.
+`job failed`, while a job still running reads `running` and one the run
+stopped reads `stopped`, which the next `--ts` reruns.
 
 Each tier skips finished work, so a cut exploration resumes where it stopped.
 A refused or failed job ends only its own guess. A failed IRC retries on the

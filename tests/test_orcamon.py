@@ -27309,8 +27309,8 @@ def test_a_stopped_job_does_not_read_running():
                         if "orca" in item[2]]
             document = json.loads((folder / "candidates.json").read_text())
             row = explore.read_status(folder, document)["candidates"][0]
-            check("after a stop, nothing is running and --status does not "
-                  "read running", not left and row["stage"] != "running",
+            check("after a stop, nothing is running and --status reads "
+                  "stopped (gate 52)", not left and row["stage"] == "stopped",
                   f"left {left}; stage {row['stage']}")
         finally:
             _kill_under(folder)
