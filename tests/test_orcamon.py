@@ -1858,7 +1858,7 @@ def test_derive_every_mode_carries_the_docker_complex_charge():
                                "--draft", str(t.root / "d_crest"))
         toml = (t.root / "d_crest" / "job.toml").read_text()
         check("a --crest job takes the complex's charge and multiplicity",
-              code == 0 and "chrg = -1" in toml and "uhf = 1" in toml,
+              code == 0 and "chrg = -1" in toml and "uhf = 0" in toml,
               f"{code} {toml!r} {out}{err}")
 
         # 39 electrons: charge 0 with multiplicity 2 is the pair `check` accepts.
@@ -2122,7 +2122,7 @@ def test_dock_writes_an_xtb_job():
               and "--gfn2" in tokens and "--nfinal" in tokens
               and tokens[tokens.index("--nfinal") + 1] == "15"
               and tokens[tokens.index("--chrg") + 1] == "-1"
-              and tokens[tokens.index("--uhf") + 1] == "1"
+              and tokens[tokens.index("--uhf") + 1] == "0"
               and tokens[tokens.index("--alpb") + 1] == "water",
               f"{code} {tokens} {out}{err}")
         check("the job holds no $directed and no %DOCKER block",

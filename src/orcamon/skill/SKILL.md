@@ -219,16 +219,11 @@ roles or where its geometry came from, instead of opening the raw `.inp`
 yourself.
 
 `orcamon dock HOST GUEST --draft DIR` writes one xtb docking job per guest
-conformer under `DIR/g<N>/`: `host.xyz`, the guest geometry, and `job.xtb`,
-whose command is `xtb dock host.xyz guest.xyz --gfn2 --nfinal N` with the
-complex's charge and multiplicity and the run's ALPB solvent. It starts
-nothing, and the docking needs xtb 6.7.0 or a build containing PR #1089.
-`orcamon dock HOST GUEST --orca-docker --host-atom I --guest-atom J` writes
-an ORCA-DOCKER job instead: one record per chosen guest point (the
-`--guest-points` ensemble) and a `%DOCKER` block whose bond bias is guest
-atom first and host atom second. It prints the picked pair's atom numbers in
-the docked complex, and they are in the draft's Note. Read
-[new-jobs.md](new-jobs.md) for the writer commands.
+conformer under `DIR/g<N>/`, as `job.xtb` running `xtb dock host.xyz
+guest.xyz --gfn2 --nfinal N` with the complex's charge, multiplicity and
+ALPB solvent; it needs xtb 6.7.0 or a build containing PR #1089.
+`--orca-docker` writes the ORCA-DOCKER job instead, with `--host-atom` and
+`--guest-atom` biasing it guest atom first. Read [new-jobs.md](new-jobs.md).
 
 Before changing anything:
 - ask the person before `--replace`, and pass `--yes` only after their explicit yes;
