@@ -435,12 +435,15 @@ def route_stopped_path(tree) -> Path:
     return Path(tree) / ROUTE_STOPPED
 
 
-def write_route_pid(tree) -> None:
-    """Record this process as the route that owns the folder's jobs, before
-    it starts any of them (#381, gate 63)."""
+def write_route_pid(tree, kind: str = "route") -> None:
+    """Record this process as the owner of the folder's jobs, before it
+    starts any of them (#381, gate 63). `kind` is `route` for the TS tier and
+    `plan` for the plan tier: both hold the folder against a second writing
+    tier (gate 74), but only a route runs scans and guesses, so only its
+    record speaks for them in a status read (#358, review 8)."""
     pid = os.getpid()
     route_pid_path(tree).write_text(
-        f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0}\n")
+        f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0} {kind}\n")
 
 
 def clear_route_pid(tree) -> None:
@@ -469,11 +472,21 @@ def write_route_stopped(tree) -> None:
     route_stopped_path(tree).write_text("stopped\n")
 
 
-def _route_owner(tree) -> str | None:
+def folder_owned(tree) -> bool:
+    """Whether a live plan or route holds the folder, so a second writing
+    tier must refuse (#358, gates 73 and 74)."""
+    return _route_owner(tree, plans=True) == "running"
+
+
+def _route_owner(tree, plans: bool = False) -> str | None:
     """The route that owns the folder's jobs: `running` while the pid it
     wrote is alive, `stopped` when it left its stop marker, `failed` when it
     wrote a pid and that process is gone without a stop, and None when no
-    route record exists. Reads a live process and no output (#381, gate 63)."""
+    route record exists. Reads a live process and no output (#381, gate 63).
+
+    A live plan's record isn't a route: unless `plans`, it reads as though
+    the record were absent, so a stopped route's jobs still read `stopped`
+    while a later plan docks (#358, review 8)."""
     tree = Path(tree)
     try:
         fields = route_pid_path(tree).read_text().split()
@@ -495,7 +508,9 @@ def _route_owner(tree) -> str | None:
             same_host = host is None or host == socket.gethostname()
             if same_host and runner.alive(pid) \
                     and (not ticks or runner.start_ticks(pid) == ticks):
-                return "running"
+                if plans or (fields[3] if len(fields) > 3 else "route") != "plan":
+                    return "running"
+                return "stopped" if route_stopped_path(tree).is_file() else None
         if route_stopped_path(tree).is_file():
             return "stopped"
         return "failed"

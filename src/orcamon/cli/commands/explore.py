@@ -658,7 +658,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too (#358,
     gate 73, review 7)."""
-    explore.write_route_pid(path.parent)
+    explore.write_route_pid(path.parent, kind="plan")
     try:
         return _plan_steps(flags, document, path)
     finally:
@@ -1042,7 +1042,7 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
     A SIGTERM during the tier still writes `explore.md` from what finished,
     then the command exits through the interrupt (#367)."""
     folder = Path(flags.folder)
-    if explore._route_owner(folder) == "running":
+    if explore.folder_owned(folder):
         # One route owns a folder's jobs at a time: a second would rewrite
         # the first's record and stop markers (#358, review 5).
         raise UsageError(f"explore --ts: another --ts is running on {folder}; "
@@ -1136,7 +1136,7 @@ def handler(args) -> Result:
         raise UsageError("--conformers needs --plan or --ts")
     if flags.conformers is not None and flags.conformers < 1:
         raise UsageError("--conformers takes at least 1")
-    if not flags.status and explore._route_owner(path.parent) == "running":
+    if not flags.status and explore.folder_owned(path.parent):
         # One route owns a folder's jobs at a time. A tier that writes is
         # refused before it stores a flag or replans under the running
         # route (#358, gate 71, review 6).

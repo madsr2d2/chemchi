@@ -26236,6 +26236,68 @@ def test_a_writing_tier_refuses_while_a_plan_docks():
                 pass
 
 
+def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
+    print("\n#358 review 8: a plan's record doesn't speak for a stopped route's jobs")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        # What a stopped route left: a guess between its two OptTS stages,
+        # one whose TS-active job has no termination line, and the marker.
+        waiting = folder / "scans" / "s1"
+        (waiting / "ts-active").mkdir(parents=True)
+        (waiting / "ts-active" / "job.out").write_text("ORCA TERMINATED NORMALLY\n")
+        (waiting / "full").mkdir()
+        killed = folder / "scans" / "s2" / "ts-active"
+        killed.mkdir(parents=True)
+        (killed / "job.out").write_text("partial output\n")
+        explore.write_route_stopped(folder)
+        before = (explore._guess_state(folder, "s1"),
+                  explore._guess_state(folder, "s2"))
+        standins = _bench_arm_standins(root)
+        marker = root / "sleep"
+        marker.write_text("x")
+        slow = _plan_slow_xtb(root, marker)
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from orcamon.cli import main; "
+             "sys.exit(main(sys.argv[1:]))",
+             "--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--plan",
+             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "--crest", str(standins["crest"]), "--cores", "1"],
+            start_new_session=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 60
+            while time.time() < deadline and not (root / "docking").exists():
+                time.sleep(0.2)
+            owner = explore._route_owner(folder)
+            during = (explore._guess_state(folder, "s1"),
+                      explore._guess_state(folder, "s2"))
+            print(f"  before plan: {before}; owner during plan: {owner}; "
+                  f"during plan: {during}")
+            check("the stopped route's guesses read stopped before the plan",
+                    before == ("stopped", "stopped"), str(before))
+            check("they still read stopped while the plan docks",
+                    during == ("stopped", "stopped"), str(during))
+        finally:
+            _kill_under(folder)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                process.communicate(timeout=10)
+            except Exception:
+                pass
+
+
 def test_the_second_plan_after_a_sigterm_resumes():
     print("\n#379: the next --plan after a SIGTERM resumes the unfinished "
     "docking")
@@ -42985,6 +43047,7 @@ TESTS = [
     "test_sigterm_during_plan_leaves_no_wait",
     "test_the_second_plan_after_a_sigterm_resumes",
     "test_a_writing_tier_refuses_while_a_plan_docks",
+    "test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks",
     "test_a_docking_that_times_out_is_not_a_clean_plan",
     "test_lowering_the_ceiling_narrows_the_plan",
     "test_lower_starts_drops_unstarted_scans",
