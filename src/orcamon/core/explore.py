@@ -1353,17 +1353,24 @@ def _run_orca_job(arm, tree, env, job, retry: bool = False) -> str | None:
     tree = Path(tree)
     view = chain.View(chain.Reader(arm, tree))
     try:
-        status = view.status(str(job))
-        if status == "finished":
+        end = chain.job_end(view, job)
+        if end.kind == "finished":
             return None
-        if (tree / job / "job.out").is_file() and not retry:
-            # An output that ended without success is this guess's answer:
-            # nothing starts it again in the same tier.
-            return f"failed: {status or 'ended'}"
+        # A job that stopped without an answer is resumed; one that failed is
+        # this guess's answer and starts again only when the caller asks (an
+        # IRC retry). A job still running is stopped first: this tier owns it.
+        restart = retry or end.kind in ("killed", "running", "never run",
+                                        "absent")
+        if end.kind == "running":
+            chain.execute(arm, tree, env, f"orcamon stop {job} --grace 1")
+        if end.kind == "failed" and not retry:
+            return f"failed: {end.status or 'ended'}"
+        if (tree / job / "job.out").is_file() and not restart:
+            return f"failed: {end.status or 'ended'}"
         # The route's own waits are short: the old chain's 3 s settle and
         # 15 s poll were most of the 12.9 s it added between jobs (#368).
         line = f"orcamon run {job} --no-focus --settle 1"
-        if retry and (tree / job / "job.out").is_file():
+        if restart and (tree / job / "job.out").is_file():
             line += " --rerun"
         done = chain.execute(arm, tree, env, line)
         if done is None:
