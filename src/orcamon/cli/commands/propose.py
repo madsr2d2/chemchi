@@ -60,7 +60,7 @@ def add_arguments(p) -> None:
                    help="with --pick: the Candidates file to read (default: %(default)s)")
     p.add_argument("--max-form", type=int, default=2, metavar="N",
                    help="with --enumerate: the most bonds a set forms (default: %(default)s)")
-    p.add_argument("--max-break", type=int, default=2, metavar="N",
+    p.add_argument("--max-break", type=int, default=3, metavar="N",
                    help="with --enumerate: the most bonds a set breaks (default: %(default)s)")
     p.add_argument("--max-changes", type=int, default=5, metavar="N",
                    help="with --enumerate: the most bonds a set changes in all "
@@ -619,8 +619,6 @@ def _product_candidates(partners: list, flags: _Flags,
     product = _product_side(flags.product)
     chosen = enumeration.enumerate_sets(partners, region=region, product=product,
                                         progress=progress, **bounds)
-    everywhere = (len(enumeration.enumerate_sets(partners, product=product, **bounds))
-                  if region is not None else None)
     if not chosen:
         raise UsageError("--product: no Candidate makes the product at the raised "
                          "bounds")
@@ -636,7 +634,7 @@ def _product_candidates(partners: list, flags: _Flags,
         "starts": 3,
         "candidates": chosen,
     }
-    return document, everywhere
+    return document, None
 
 
 def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
@@ -731,21 +729,19 @@ def _bounds(flags: _Flags) -> dict:
 
 def _enumerated(partners: list, flags: _Flags,
                 progress=None) -> tuple[dict, int | None]:
-    """The Candidates document the pair enumerates, and the count without the
-    Search region when one was given."""
+    """The Candidates document the pair enumerates. A run with a Search
+    region enumerates only that region, once: the whole space's count is
+    neither computed nor printed (#358)."""
     from ...build import enumeration
 
     region = _search_region(partners, flags.atoms)
     bounds = _bounds(flags)
-    if region is not None:
-        everywhere = enumeration.enumerate_sets(partners, **bounds)
-        chosen = enumeration.enumerate_sets(partners, region=region,
-                                            progress=progress, **bounds)
-        without_region = len(everywhere)
-    else:
-        chosen = enumeration.enumerate_sets(partners, progress=progress,
-                                            **bounds)
-        without_region = None
+    chosen = (enumeration.enumerate_sets(partners, region=region,
+                                         progress=progress, **bounds)
+              if region is not None
+              else enumeration.enumerate_sets(partners, progress=progress,
+                                              **bounds))
+    without_region = None
     document = {
         "schema": candidates.SCHEMA,
         "partners": partners,
@@ -762,13 +758,9 @@ def _enumerated(partners: list, flags: _Flags,
 
 
 def _enumerate_lines(document: dict, without_region: int | None) -> list:
-    """What `--enumerate` prints: the Candidate count without the Search
-    region, the count with it, and the file written."""
-    count = without_region if without_region is not None else len(document["candidates"])
-    lines = [f"candidates: {count}"]
-    if document["region"] is not None:
-        lines.append(f"with the search region: {len(document['candidates'])}")
-    return lines
+    """What `--enumerate` prints: the Candidates' count. A run with a Search
+    region has no whole-space total to print (#358)."""
+    return [f"candidates: {len(document['candidates'])}"]
 
 
 def _picked(flags: _Flags) -> dict:

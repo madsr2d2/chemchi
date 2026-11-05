@@ -31,6 +31,7 @@ The document is versioned like the report and the set: a changed key set bumps
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 SCHEMA = 2
@@ -46,6 +47,116 @@ SCREEN_KEYS = ("stable", "product_energy_kj", "above_ceiling", "open_shell")
 class CandidatesFileError(ValueError):
     """A Candidates file that cannot be read: a schema or a JSON document the
     reader does not know."""
+
+
+_ORGANIC_ATOMS = ("Cl", "Br", "B", "C", "N", "O", "P", "S", "F", "I",
+                  "b", "c", "n", "o", "p", "s")
+_BRACKET_ATOM_RE = re.compile(r"([A-Z][a-z]?|[a-z])")
+_BRACKET_CHARGE_RE = re.compile(r"([+-]+)(\d*)")
+
+
+def _smiles_atoms(smiles: str) -> tuple[list, list]:
+    """A SMILES's atoms as `(element, formal charge)` and the atom numbers a
+    bond joins. Branches, ring closures and bond symbols are followed; bond
+    orders are not needed for the charge rule. Only a bracket atom can carry
+    a charge, so its `[S+]`-style annotation is the charge."""
+    atoms: list = []
+    edges: list = []
+    branches: list = []
+    rings: dict = {}
+    previous = None
+    index = 0
+
+    def add(element: str, charge: int) -> None:
+        nonlocal previous
+        atoms.append((element, charge))
+        if previous is not None:
+            edges.append((previous, len(atoms) - 1))
+        previous = len(atoms) - 1
+
+    while index < len(smiles):
+        char = smiles[index]
+        if char == "[":
+            end = smiles.find("]", index)
+            if end < 0:
+                break
+            body = smiles[index + 1:end]
+            found = _BRACKET_ATOM_RE.match(body)
+            element = found.group(0) if found else body[:1]
+            charge = 0
+            charged = _BRACKET_CHARGE_RE.search(body)
+            if charged is not None:
+                count = int(charged.group(2)) if charged.group(2) \
+                    else len(charged.group(1))
+                charge = count if charged.group(1)[0] == "+" else -count
+            add(element.upper(), charge)
+            index = end + 1
+        elif char == "%":
+            number = smiles[index + 1:index + 3]
+            index += 3
+            if previous is not None:
+                if number in rings:
+                    edges.append((rings.pop(number), previous))
+                else:
+                    rings[number] = previous
+        elif char.isdigit():
+            if previous is not None:
+                if char in rings:
+                    edges.append((rings.pop(char), previous))
+                else:
+                    rings[char] = previous
+            index += 1
+        elif char == "(":
+            branches.append(previous)
+            index += 1
+        elif char == ")":
+            previous = branches.pop() if branches else previous
+            index += 1
+        elif char == ".":
+            previous = None
+            index += 1
+        elif char in "-=#:$/\\":
+            index += 1
+        else:
+            two = smiles[index:index + 2]
+            if two in ("Cl", "Br"):
+                add(two, 0)
+                index += 2
+            elif smiles[index:index + 1] in _ORGANIC_ATOMS:
+                add(char.upper(), 0)
+                index += 1
+            else:
+                index += 1
+    return atoms, edges
+
+
+def _absolute_charge(smiles: str) -> int:
+    """A molecule's total absolute formal charge, with an adjacent `[S+]` and
+    `[O-]` pair counted as none: the pair is a sulfoxide's dative bond, not
+    two ions (#358)."""
+    if not smiles:
+        return 0
+    atoms, edges = _smiles_atoms(smiles)
+    total = sum(abs(charge) for _element, charge in atoms)
+    dative = 0
+    for first, second in edges:
+        one, other = atoms[first], atoms[second]
+        if ((one == ("S", 1) and other == ("O", -1))
+                or (one == ("O", -1) and other == ("S", 1))):
+            dative += 1
+    return total - 2 * dative
+
+
+def charge_free(document: dict, candidate: dict) -> bool:
+    """Whether a Candidate's product holds no more absolute formal charge
+    than the partners, an adjacent `[S+]`-`[O-]` pair counting as none. Read
+    from the document's own SMILES, so the core needs no chemistry toolkit
+    (#358)."""
+    products = sum(_absolute_charge(product.get("smiles") or "")
+                   for product in candidate.get("products") or [])
+    partners = sum(_absolute_charge(partner.get("smiles") or "")
+                   for partner in document.get("partners") or [])
+    return products <= partners
 
 
 def read(path) -> dict:

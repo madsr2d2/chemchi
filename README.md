@@ -2238,7 +2238,7 @@ options:
   --candidates FILE     with --pick: the Candidates file to read (default:
                         candidates.json)
   --max-form N          with --enumerate: the most bonds a set forms (default: 2)
-  --max-break N         with --enumerate: the most bonds a set breaks (default: 2)
+  --max-break N         with --enumerate: the most bonds a set breaks (default: 3)
   --max-changes N       with --enumerate: the most bonds a set changes in all (default:
                         5)
   --atoms ATOM [ATOM ...]

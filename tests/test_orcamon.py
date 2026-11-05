@@ -21897,13 +21897,116 @@ def test_propose_enumerate_takes_a_search_region():
               ("B", 2) in touched or ("B", 3) in touched, f"{sorted(touched)}")
         check("every changed atom lies in the region",
               touched <= allowed, f"{sorted(touched - allowed)}")
-        check("the printed count is the one without the region, then the one "
-              "with it",
-              f"candidates: {len(everywhere['candidates'])}" in out
-              and f"with the search region: {len(region['candidates'])}" in out,
+        check("the printed count is the region's and no whole-space total is "
+              "printed",
+              f"candidates: {len(region['candidates'])}" in out
+              and f"candidates: {len(everywhere['candidates'])}" not in out
+              and "with the search region" not in out,
               f"{out!r}")
         check("the region is recorded as the atoms the person marked",
               region["region"] == [["A", 0], ["B", 0]], f"{region.get('region')}")
+
+
+def test_propose_enumerates_three_breaking_bonds_by_default():
+    print("\n#358: --max-break defaults to 3, so a set that breaks three bonds "
+          "is enumerated by default and absent at 2")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "C"),
+                                        ("B", "O=S(=O)(O)O")])
+        code, out, err = _propose_enumerate(root, out="default.json")
+        default = (json.loads((root / "default.json").read_text())
+                   if code == 0 else None)
+        code2, out2, err2 = _propose_enumerate(root, "--max-break", "2",
+                                               out="two.json")
+        two = (json.loads((root / "two.json").read_text())
+               if code2 == 0 else None)
+        broken = lambda document: max(
+            [sum(1 for change in candidate["changes"]
+                 if change["kind"] == "broken")
+             for candidate in document["candidates"]], default=0)
+        check("the default run holds a set that breaks three bonds",
+              failed is None and code == 0 and default is not None
+              and broken(default) == 3,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("--max-break 2 holds none",
+              code2 == 0 and two is not None and broken(two) <= 2,
+              f"exit {code2} {(out2 + err2).strip()[:300]}")
+        check("the default bounds record max_break 3",
+              default is not None and default["bounds"]["max_break"] == 3,
+              f"{default and default['bounds']}")
+
+
+def test_propose_region_prints_no_total():
+    print("\n#358: a region run enumerates only the region, once, and its "
+          "JSON holds no whole-space count")
+    import tempfile
+    from pathlib import Path
+    from orcamon.build import enumeration
+    from orcamon.cli.commands import propose
+
+    partners = [
+        {"label": "A", "smiles": "O", "elements": ["O", "H", "H"],
+         "bonds": [[0, 1], [0, 2]]},
+        {"label": "B", "smiles": "C=O", "elements": ["C", "O", "H", "H"],
+         "bonds": [[0, 1], [0, 2], [0, 3]]},
+    ]
+    flags = propose._Flags(partners=(), mapped=None, product=None,
+                           resolve=None, enumerate=True, pick=None,
+                           candidates="candidates.json", max_form=2,
+                           max_break=3, max_changes=5, atoms=("a0", "b0"),
+                           set="set.json", out=None)
+    calls = []
+    original = enumeration.enumerate_sets
+
+    def counting(*args, **kwargs):
+        calls.append(kwargs.get("region"))
+        return original(*args, **kwargs)
+
+    enumeration.enumerate_sets = counting
+    try:
+        document, without_region = propose._enumerated(partners, flags)
+    finally:
+        enumeration.enumerate_sets = original
+    check("the enumeration ran once, with the region",
+          len(calls) == 1 and calls[0] is not None, f"{calls}")
+    check("there is no whole-space count to report", without_region is None,
+          f"{without_region}")
+    lines = propose._enumerate_lines(document, without_region)
+    check("the text prints the region's count and no total",
+          lines == [f"candidates: {len(document['candidates'])}"], f"{lines}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, "--atoms", "a0", "b0")
+        check("the CLI's output carries no whole-space total",
+              failed is None and code == 0
+              and "candidates: " in out and "with the search region" not in out,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge():
+    print("\n#358: a product's absolute charge counts an adjacent [S+]-[O-] as "
+          "none, and a separated ion pair is charged")
+    from orcamon.core import candidates as documents
+
+    partners = [{"label": "A", "smiles": "CS(C)=O", "elements": ["C"], "bonds": []}]
+    sulfoxide = {"products": [{"smiles": "C[S+]([O-])C", "charge": 0,
+                               "unpaired": 0}]}
+    separated = {"products": [{"smiles": "C[N+](C)(C)C.[O-]C", "charge": 0,
+                               "unpaired": 0}]}
+    check("the adjacent [S+]-[O-] counts as no charge, so the product is "
+          "charge-free", documents.charge_free({"partners": partners}, sulfoxide),
+          f"{documents._absolute_charge('C[S+]([O-])C')}")
+    check("the separated [N+] and [O-] are over the partners' charge, so the "
+          "product is not",
+          not documents.charge_free({"partners": partners}, separated),
+          f"{documents._absolute_charge('C[N+](C)(C)C.[O-]C')}")
 
 
 def test_the_candidates_file_keys_are_stable():
@@ -21926,7 +22029,7 @@ def test_the_candidates_file_keys_are_stable():
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
               and document["schema"] == 2
               and document["source"] == {"kind": "enumerated"}
-              and document["bounds"] == {"max_form": 2, "max_break": 2,
+              and document["bounds"] == {"max_form": 2, "max_break": 3,
                                          "max_changes": 5},
               f"{document and (document['schema'], document['bounds'], document['source'])}")
         check("a Candidate's keys are exactly these",
@@ -40869,6 +40972,9 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_propose_enumerates_three_breaking_bonds_by_default",
+    "test_propose_region_prints_no_total",
+    "test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge",
     "test_the_candidates_file_keys_are_stable",
     "test_every_reader_refuses_a_schema_1_file",
     "test_the_chain_refuses_a_schema_1_set_by_name",
