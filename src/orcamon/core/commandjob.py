@@ -199,19 +199,28 @@ def _check_job_file(job) -> InputCheck:
         return InputCheck(atoms=None, electrons=None, charge=None, mult=None,
                           errors=errors, warnings=warnings)
 
-    coordinate = tokens[1]
-    path = job.state.path / coordinate
+    # xtb's `dock` subcommand names its host and guest files as arguments
+    # rather than a leading coordinate file (#358).
+    coordinates = ([tokens[2], tokens[3]] if program == "xtb"
+                   and tokens[1] == "dock" and len(tokens) >= 4
+                   else [tokens[1]])
     atoms = None
-    if not path.is_file():
-        errors.append(Finding("geometry", f"{coordinate}: the coordinate file does not exist"))
-    elif path.suffix == ".xyz":
-        atoms = read_xyz(path)
-        if atoms is None:
-            errors.append(Finding("geometry", f"{coordinate}: no atoms read"))
-    else:
-        warnings.append(Finding(
-            "geometry_unread",
-            f"{coordinate}: only .xyz is read here; atoms and electrons are not checked"))
+    for coordinate in coordinates:
+        path = job.state.path / coordinate
+        if not path.is_file():
+            errors.append(Finding("geometry",
+                                  f"{coordinate}: the coordinate file does not exist"))
+        elif path.suffix == ".xyz":
+            read = read_xyz(path)
+            if read is None:
+                errors.append(Finding("geometry", f"{coordinate}: no atoms read"))
+            elif atoms is None:
+                atoms = read
+        else:
+            warnings.append(Finding(
+                "geometry_unread",
+                f"{coordinate}: only .xyz is read here; atoms and electrons are not "
+                "checked"))
 
     numbers = None
     if atoms:

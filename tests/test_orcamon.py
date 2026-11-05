@@ -1879,7 +1879,7 @@ def test_dock_writes_a_checked_docker_job():
         _dock_host(t.root / "host")
         _dock_guest(t.root / "guest")
 
-        code, out, err = t.run("dock", "host", "guest", "--host-atom", "0",
+        code, out, err = t.run("dock", "--orca-docker", "host", "guest", "--host-atom", "0",
                                "--guest-atom", "2", "--guest-points", "1,2,3",
                                "--solvent", "water", "--no-focus",
                                "--draft", str(t.root / "ec"))
@@ -1913,7 +1913,7 @@ def test_dock_writes_a_checked_docker_job():
               code == 0 and "the docking job:" in out and "orcamon dock: host" in out
               and "guest" in out and "EC atoms: 0 5" in out, out + err)
 
-        code, out, err = t.run("dock", "host", "guest", "--host-atom", "1",
+        code, out, err = t.run("dock", "--orca-docker", "host", "guest", "--host-atom", "1",
                                "--guest-atom", "0", "--guest-points", "1",
                                "--method", "gfnff", "--no-focus",
                                "--draft", str(t.root / "ec_ff"))
@@ -1927,7 +1927,7 @@ def test_dock_writes_a_checked_docker_job():
         # --host-point 2; a guest with no --guest-points takes its one latest
         # geometry.
         _dock_guest(t.root / "crest_host", charge=0)
-        code, out, err = t.run("dock", "crest_host", "host", "--host-atom", "0",
+        code, out, err = t.run("dock", "--orca-docker", "crest_host", "host", "--host-atom", "0",
                                "--guest-atom", "0", "--no-focus",
                                "--draft", str(t.root / "d_crest_default"))
         default_host = read_xyz(t.root / "d_crest_default" / "host.xyz")
@@ -1937,7 +1937,7 @@ def test_dock_writes_a_checked_docker_job():
               code == 0 and default_host[0][3] == 0.0 and len(one_guest) == 1
               and len(one_guest[0][1]) == 3,
               f"{code} {default_host!r} {one_guest!r} {out}{err}")
-        code, out, err = t.run("dock", "crest_host", "host", "--host-atom", "1",
+        code, out, err = t.run("dock", "--orca-docker", "crest_host", "host", "--host-atom", "1",
                                "--guest-atom", "0", "--host-point", "2", "--no-focus",
                                "--draft", str(t.root / "d_crest_two"))
         second_host = read_xyz(t.root / "d_crest_two" / "host.xyz")
@@ -1945,7 +1945,7 @@ def test_dock_writes_a_checked_docker_job():
               code == 0 and second_host[0][3] == 0.1,
               f"{code} {second_host!r} {out}{err}")
 
-        code, doc, err = t.json("dock", "host", "guest", "--host-atom", "0",
+        code, doc, err = t.json("dock", "--orca-docker", "host", "guest", "--host-atom", "0",
                                 "--guest-atom", "2", "--guest-points", "1,2",
                                 "--no-focus", "--draft", str(t.root / "ec_json"))
         check("--json gives exactly the dock document, its draft meaning derive's",
@@ -1970,7 +1970,7 @@ def test_dock_with_no_atoms_writes_no_bias():
         _dock_host(t.root / "host")
         _dock_guest(t.root / "guest")
 
-        code, out, err = t.run("dock", "host", "guest", "--guest-points", "1,2,3",
+        code, out, err = t.run("dock", "--orca-docker", "host", "guest", "--guest-points", "1,2,3",
                                "--no-focus", "--draft", str(t.root / "ec_free"))
         written = (t.root / "ec_free" / "job.inp").read_text()
         check("the input has no BIAS block and check accepts it",
@@ -1983,7 +1983,7 @@ def test_dock_with_no_atoms_writes_no_bias():
               "bias       none: DOCKER docks without a bias" in out
               and "EC atoms" not in out, out + err)
 
-        code, doc, err = t.json("dock", "host", "guest", "--guest-points", "1",
+        code, doc, err = t.json("dock", "--orca-docker", "host", "guest", "--guest-points", "1",
                                 "--no-focus", "--draft", str(t.root / "ec_free_json"))
         check("--json says there is no bias and no EC atom pair",
               code == 0 and doc is not None and doc["bias"] is None
@@ -1996,7 +1996,7 @@ def test_dock_without_the_topology_check():
     with _Tree() as t:
         _dock_host(t.root / "host")
         _dock_guest(t.root / "guest")
-        code, out, err = t.run("dock", "host", "guest", "--host-atom", "0",
+        code, out, err = t.run("dock", "--orca-docker", "host", "guest", "--host-atom", "0",
                                "--guest-atom", "2", "--guest-points", "1",
                                "--no-topology-check", "--no-focus",
                                "--draft", str(t.root / "ec"))
@@ -2007,7 +2007,7 @@ def test_dock_without_the_topology_check():
         check("and the text says the topology is not checked",
               "topology   not checked: a pose whose bonds changed is kept"
               in out.splitlines(), out)
-        code, doc, err = t.json("dock", "host", "guest", "--host-atom", "0",
+        code, doc, err = t.json("dock", "--orca-docker", "host", "guest", "--host-atom", "0",
                                 "--guest-atom", "2", "--guest-points", "1",
                                 "--no-topology-check", "--no-focus",
                                 "--draft", str(t.root / "ec_json"))
@@ -2044,7 +2044,7 @@ def test_dock_refuses_a_bad_request():
         bare.mkdir()
         (bare / "job.inp").write_text("! XTB Opt\n")
 
-        base = ["dock", "host", "guest", "--host-atom", "0", "--guest-atom", "0",
+        base = ["dock", "--orca-docker", "host", "guest", "--host-atom", "0", "--guest-atom", "0",
                 "--guest-points", "1"]
         cases = [
             (["--host-atom", "99"], "out of range"),
@@ -2073,7 +2073,7 @@ def test_dock_refuses_a_bad_request():
 
         for k, atom_flag in enumerate(("--host-atom", "--guest-atom")):
             draft = t.root / f"refused_one_atom_{k}"
-            code, out, err = t.run("dock", "host", "guest", atom_flag, "0",
+            code, out, err = t.run("dock", "--orca-docker", "host", "guest", atom_flag, "0",
                                    "--guest-points", "1", "--no-focus", "--draft",
                                    str(draft))
             check(f"{atom_flag} without the other is refused with its reason and no "
@@ -2081,10 +2081,10 @@ def test_dock_refuses_a_bad_request():
                   code == 2 and "--host-atom and --guest-atom" in err and not draft.exists(),
                   f"{code} {out!r} {err!r}")
 
-        for side, argv in (("host", ["dock", "nocharge", "guest", "--host-atom", "0",
-                                     "--guest-atom", "0"]),
-                           ("guest", ["dock", "host", "nocharge", "--host-atom", "0",
-                                      "--guest-atom", "0"])):
+        for side, argv in (("host", ["dock", "--orca-docker", "nocharge", "guest",
+                                     "--host-atom", "0", "--guest-atom", "0"]),
+                           ("guest", ["dock", "--orca-docker", "host", "nocharge",
+                                      "--host-atom", "0", "--guest-atom", "0"])):
             draft = t.root / f"refused_{side}_charge"
             code, out, err = t.run(*argv, "--no-focus", "--draft", str(draft))
             check(f"a {side} whose charge is not known is refused, naming it",
@@ -2093,12 +2093,251 @@ def test_dock_refuses_a_bad_request():
 
     with _Remote() as r:
         tmp = r.root.parent
-        code, out, err = _orcamon(["--root", r.spec, "dock", "opt_done", "opt_done",
+        code, out, err = _orcamon(["--root", r.spec, "dock", "--orca-docker",
+                                   "opt_done", "opt_done",
                                    "--host-atom", "0", "--guest-atom", "0",
                                    "--draft", str(tmp / "remote_dock")])
         check("dock refuses a remote root and writes no directory",
               code == 2 and "works only on a local root" in err
               and not (tmp / "remote_dock").exists(), f"{code} {out!r} {err!r}")
+
+
+def test_dock_writes_an_xtb_job():
+    print("\ndock: the default form writes one xtb dock command job per guest "
+          "conformer, and starts nothing")
+    import shlex
+
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+        code, out, err = t.run("dock", "host", "guest", "--guest-points", "1,2",
+                               "--solvent", "water", "--no-focus",
+                               "--draft", str(t.root / "dock"))
+        job = t.root / "dock" / "g1"
+        line = (job / "job.xtb").read_text().splitlines()[-1]
+        tokens = shlex.split(line)
+        check("the job is an xtb dock command with --gfn2, --nfinal 15, the "
+              "complex's charge and multiplicity, and --alpb",
+              code == 0 and tokens[:4] == ["xtb", "dock", "host.xyz", "guest.xyz"]
+              and "--gfn2" in tokens and "--nfinal" in tokens
+              and tokens[tokens.index("--nfinal") + 1] == "15"
+              and tokens[tokens.index("--chrg") + 1] == "-1"
+              and tokens[tokens.index("--uhf") + 1] == "0"
+              and tokens[tokens.index("--alpb") + 1] == "water",
+              f"{code} {tokens} {out}{err}")
+        check("the job holds no $directed and no %DOCKER block",
+              "$directed" not in (job / "job.xtb").read_text()
+              and "%DOCKER" not in (job / "job.xtb").read_text(),
+              (job / "job.xtb").read_text())
+        check("two guest points give two g folders, each with the host and its "
+              "guest geometry",
+              sorted(path.name for path in (t.root / "dock").iterdir()) == ["g1", "g2"]
+              and (job / "host.xyz").is_file() and (job / "guest.xyz").is_file(),
+              sorted(path.name for path in (t.root / "dock").iterdir()))
+        check("nothing was started: no job.out and no final structures",
+              not (job / "job.out").exists()
+              and not (job / "final_structures.xyz").exists(),
+              sorted(path.name for path in job.iterdir()))
+
+
+def test_dock_poses_sets_nfinal():
+    print("\ndock: --poses sets the xtb job's --nfinal")
+    import shlex
+
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+        code, out, err = t.run("dock", "host", "guest", "--guest-points", "1",
+                               "--poses", "7", "--no-focus",
+                               "--draft", str(t.root / "dock"))
+        tokens = shlex.split((t.root / "dock" / "g1" / "job.xtb").read_text()
+                             .splitlines()[-1])
+        check("the job's --nfinal is 7", code == 0
+              and tokens[tokens.index("--nfinal") + 1] == "7",
+              f"{code} {tokens} {out}{err}")
+
+
+def test_dock_orca_docker_keeps_the_docker_job():
+    print("\ndock: --orca-docker keeps the DOCKER job, and its flags need it")
+    with _Tree() as t:
+        _dock_host(t.root / "host")
+        _dock_guest(t.root / "guest")
+        for extra in (["--host-atom", "0", "--guest-atom", "0"],
+                      ["--method", "gfn2"], ["--no-topology-check"]):
+            code, out, err = t.run("dock", "host", "guest", *extra,
+                                   "--guest-points", "1", "--no-focus",
+                                   "--draft", str(t.root / "refused"))
+            check(f"{' '.join(extra)} without --orca-docker is refused",
+                  code == 2 and "--orca-docker" in err
+                  and not (t.root / "refused").exists(),
+                  f"{code} {out!r} {err!r}")
+
+
+def _xtb_pool_atoms(z):
+    """Six atoms whose last oxygens sit at `z` and `z + 1.4`, so a pose read
+    from the wrong guest or structure is visible."""
+    return [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0),
+            ("C", 3.0, 0.0, 0.0), ("C", 4.5, 0.0, 0.0),
+            ("O", 0.0, 0.0, z), ("O", 0.0, 0.0, z + 1.4)]
+
+
+def _xtb_dock_job(root, guest, frames):
+    """One finished `xtb dock` job under `<root>/g<guest>`: each frame is
+    `(energy_eh, atoms)`."""
+    from pathlib import Path
+
+    job = Path(root) / f"g{guest}"
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.xtb").write_text(
+        "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 1\n")
+    (job / "job.out").write_text("normal termination of xtb\n")
+    (job / "final_structures.xyz").write_text("".join(
+        f"{len(atoms)}\n{energy:.10f}\n"
+        + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                  for element, x, y, z in atoms)
+        for energy, atoms in frames))
+    return job
+
+
+def test_the_xtb_pool_numbers_poses_by_energy():
+    print("\n#358: two xtb guest jobs read as one pool, by ascending energy, "
+          "labelled guest N · structure M")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dock = root / "dock"
+        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0)),
+                                (-40.99, _xtb_pool_atoms(2.0))])
+        _xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
+                                (-40.5, _xtb_pool_atoms(4.0))])
+        poses = explore.dock_pool(dock)
+        check("the four poses are one list by ascending energy",
+              [(pose.index, pose.label) for pose in poses] == [
+                  (1, "guest 2 · structure 1"), (2, "guest 1 · structure 1"),
+                  (3, "guest 1 · structure 2"), (4, "guest 2 · structure 2")],
+              f"{[(p.index, p.label, p.energy_eh) for p in poses]}")
+        check("the energies are the frames' own first field",
+              [pose.energy_eh for pose in poses] == [-41.5, -41.0, -40.99, -40.5],
+              f"{[p.energy_eh for p in poses]}")
+        with _Tree() as t:
+            # The pool answers --point by its pool number.
+            _xtb_dock_job(t.root / "dock", 1, [(-41.0, _xtb_pool_atoms(1.0)),
+                                                (-40.99, _xtb_pool_atoms(2.0))])
+            _xtb_dock_job(t.root / "dock", 2, [(-41.5, _xtb_pool_atoms(3.0)),
+                                                (-40.5, _xtb_pool_atoms(4.0))])
+            code, doc, err = t.json("geom", str(t.root / "dock"), "--point", "2")
+            check("--point 2 is guest 1's first structure",
+                  code == 0 and doc is not None
+                  and doc["atoms"][4] == ["O", 0.0, 0.0, 1.0],
+                  f"{code} {doc} {err}")
+
+
+def test_an_unfinished_xtb_docking_holds_no_pose():
+    print("\n#358: a docking with no normal termination holds no pose")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dock = root / "dock"
+        job = _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
+        (job / "job.out").write_text("abnormal termination of xtb\n")
+        check("the failed job's final structures are not a pose",
+              explore.dock_pool(dock) == [], f"{explore.dock_pool(dock)}")
+        never = root / "never" / "g1"
+        never.mkdir(parents=True)
+        (never / "final_structures.xyz").write_text(
+            "6\n-41.0\n" + "".join(
+                f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                for element, x, y, z in _xtb_pool_atoms(1.0)))
+        check("a job that never ran holds no pose either",
+              explore.dock_pool(never.parent) == [], "no pose")
+
+
+def test_a_rerun_leaves_existing_pose_numbers():
+    print("\n#358: reading the pool again, and refusing to dock over it, keeps "
+          "every pose's number")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dock = root / "dock"
+        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
+        _xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
+        first = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
+        second = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
+        check("a second read gives every pose the same number and label",
+              first == second, f"{first} {second}")
+
+
+def test_a_reacted_xtb_pose_is_never_a_start():
+    print("\n#358: a reacted xtb pose is no start and is reported once per "
+          "reaction")
+    import json
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from orcamon.core import bondset, explore, pool
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "reaction"
+        entry = _bench_arm_entry()
+        _bench_candidates_document(tree, entry)
+        _bench_write_set(tree, "c1", entry)
+        dock = tree / "dock"
+        # Two frames of one reacted pose (the carbons bonded, with no H2) and
+        # one unreacted pose, the energies ordering them 1, 2, 3.
+        _xtb_dock_job(dock, 1, [(-41.0, _bench_pair_atoms(1.20)),
+                                (-40.9, _bench_pair_atoms(1.20)),
+                                (-40.8, _bench_pair_at(2.0))])
+        document = json.loads((tree / "candidates.json").read_text())
+        setdoc = bondset.read(tree / "c1" / "set.json")
+        poses = explore.dock_pool(dock)
+        starts = pool.shortlist(setdoc, poses)
+        check("the reacted poses are not a start",
+              [pose.index for pose in starts] == [3], f"{[p.index for p in starts]}")
+        plan = SimpleNamespace(tree=tree, dock="dock",
+                               view=SimpleNamespace(tree=str(tree)))
+        reactions = explore.docking_reactions(None, tree, document, plan=plan)
+        check("the other reaction is reported once, naming both its poses",
+              len(reactions) == 1 and reactions[0]["poses"] == [1, 2],
+              f"{reactions}")
+
+
+def test_a_docking_killed_by_a_signal_names_the_build():
+    print("\n#358: an xtb docking killed by SIGSEGV names the build it needs")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "dock" / "g1"
+        job.mkdir(parents=True)
+        (job / "job.xtb").write_text(
+            "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+        (job / "host.xyz").write_text("1\nhost\nC 0.0 0.0 0.0\n")
+        (job / "guest.xyz").write_text("1\nguest\nC 3.0 0.0 0.0\n")
+        binary = root / "xtb"
+        binary.write_text(f"#!{sys.executable}\n"
+                          "import os, signal, sys\n"
+                          "if '--version' in sys.argv:\n"
+                          "    print(' * xtb version 6.7.0 (fake)')\n"
+                          "    sys.exit(0)\n"
+                          "os.kill(os.getpid(), signal.SIGSEGV)\n")
+        binary.chmod(0o755)
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "run", str(job), "--xtb",
+                                   str(binary)])
+        check("the run exits 1 and names xtb 6.7.0 and PR #1089",
+              code == 1 and "6.7.0" in (out + err) and "PR #1089" in (out + err),
+              f"{code} {(out + err).strip()[:400]}")
 
 
 def _dock_host(root):
@@ -40631,6 +40870,14 @@ TESTS = [
     "test_dock_with_no_atoms_writes_no_bias",
     "test_dock_without_the_topology_check",
     "test_dock_refuses_a_bad_request",
+    "test_dock_writes_an_xtb_job",
+    "test_dock_poses_sets_nfinal",
+    "test_dock_orca_docker_keeps_the_docker_job",
+    "test_the_xtb_pool_numbers_poses_by_energy",
+    "test_an_unfinished_xtb_docking_holds_no_pose",
+    "test_a_rerun_leaves_existing_pose_numbers",
+    "test_a_reacted_xtb_pose_is_never_a_start",
+    "test_a_docking_killed_by_a_signal_names_the_build",
     "test_a_multilayer_job_uses_the_whole_system",
     "test_the_pane_draws_a_multilayer_job_whole",
     "test_the_pane_animates_a_multilayer_mode_whole",

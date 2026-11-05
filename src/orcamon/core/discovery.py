@@ -324,7 +324,13 @@ def other_runs(directory: Path, names: list[str],
                 and read_job_file(directory / f"{stem}.toml", "crest") is not None):
             continue
         tokens = read_job_file(directory / name, program)
-        if tokens is None or tokens[1] not in names:
+        if tokens is None:
+            continue
+        # An xtb docking job names its host and guest files as arguments,
+        # not one leading coordinate file (#358).
+        coordinates = (tokens[2:4] if program == "xtb" and tokens[1] == "dock"
+                       else tokens[1:2])
+        if not coordinates or any(coord not in names for coord in coordinates):
             continue
         log = f"{stem}.out" if (program, f"{stem}.out") in probed else None
         if log is not None:

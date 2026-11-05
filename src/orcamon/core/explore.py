@@ -24,7 +24,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, candidates, chain, pool
+from . import bondset, candidates, chain, paths, pool
 from . import graph as cgr
 from .units import EH_TO_KJ_PER_MOL
 
@@ -321,24 +321,44 @@ _POOL_CACHE: dict = {}
 def _pool_key(plan) -> tuple:
     base = Path(plan.view.tree) / plan.dock
     stamps = []
-    for path in sorted(base.glob("job.docker*.xyz")):
+    names = [*(base.glob("job.docker*.xyz")),
+             *(base.glob("g*/final_structures.xyz")),
+             *(base.glob("g*/job.out")),
+             base / "final_structures.xyz", base / "job.out"]
+    for path in sorted(names):
         try:
             stat = path.stat()
         except OSError:
             continue
-        stamps.append((path.name, stat.st_mtime_ns, stat.st_size))
+        stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
     return (str(base), tuple(stamps))
 
 
+def dock_pool(directory) -> list:
+    """The Start pool an xTB docking folder holds: one `Pose` per final
+    structure of every finished `g<N>` job, numbered from 1 by ascending
+    energy across guest conformers, so `guest N · structure M` names each.
+    A job that has not finished, or failed, holds no pose (#358)."""
+    return [pool.Pose(index, atoms, energy, guest=guest, structure=structure)
+            for index, (guest, structure, energy, atoms, _source) in enumerate(
+                paths.xtb_dock_poses(directory), 1)]
+
+
 def pool_poses(plan) -> list:
-    """Every pose of the docking job's Start pool, numbered and read as the
-    path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
+    """Every pose of the docking folder's Start pool, numbered and read as
+    the path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
     first. A folder with no finished docking job holds no pose."""
     if plan.view is None or not plan.dock:
         return []
     key = _pool_key(plan)
     if key in _POOL_CACHE:
         return _POOL_CACHE[key]
+    base = Path(plan.view.tree) / plan.dock
+    if any(base.glob("g*/final_structures.xyz")) \
+            or (base / "final_structures.xyz").is_file():
+        poses = dock_pool(base)
+        _POOL_CACHE[key] = poses
+        return poses
     poses = []
     for row in plan.view.scan(plan.dock):
         point = row.get("point")

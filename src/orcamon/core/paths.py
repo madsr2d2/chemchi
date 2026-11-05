@@ -100,6 +100,70 @@ def _stamp(path: Path) -> tuple | None:
     return (st.st_mtime_ns, st.st_size)
 
 
+# The file an `xtb dock` run leaves its poses in, and xtb's own termination
+# line: without it the docking has not finished, and it holds no pose.
+XTB_DOCK_FILE = "final_structures.xyz"
+XTB_DOCK_DONE = "normal termination of xtb"
+
+
+def _xtb_dock_done(job_dir: Path) -> bool:
+    try:
+        text = (job_dir / "job.out").read_text(errors="replace")
+    except OSError:
+        return False
+    return any(line.strip().lower() == XTB_DOCK_DONE
+               for line in text.splitlines())
+
+
+def xtb_dock_poses(directory) -> list:
+    """Every finished `xtb dock` job's final structures under `directory`, as
+    `(guest, structure, energy_eh, atoms, source)` sorted by ascending energy,
+    guest and structure.
+
+    A pool folder holds one `g<N>` job per guest conformer; a single job's own
+    folder holds its `final_structures.xyz` directly. A job with no normal
+    termination line has not finished, and a failed one wrote none, so neither
+    gives a pose (#358)."""
+    directory = Path(directory)
+    jobs = []
+    if (directory / XTB_DOCK_FILE).is_file():
+        jobs.append(directory)
+    jobs += [path for path in sorted(directory.glob("g*"))
+             if path.is_dir() and (path / XTB_DOCK_FILE).is_file()]
+    poses = []
+    for job_dir in jobs:
+        if not _xtb_dock_done(job_dir):
+            continue
+        found = re.fullmatch(r"g(\d+)", job_dir.name)
+        guest = int(found.group(1)) if found else 1
+        for position, (comment, atoms) in enumerate(
+                _frames(job_dir / XTB_DOCK_FILE), 1):
+            energy = re.search(r"-?\d+\.\d+", comment)
+            if not atoms or energy is None:
+                continue
+            poses.append((guest, position, float(energy.group(0)), tuple(atoms),
+                          XTB_DOCK_FILE))
+    poses.sort(key=lambda pose: (pose[2], pose[0], pose[1]))
+    return poses
+
+
+def _xtb_dock_path(job) -> PathView | None:
+    """An `xtb dock` job's final structures as a path: one point per pose,
+    numbered by ascending energy, each labelled `guest N · structure M` and
+    carrying its energy from the comment's first field."""
+    poses = xtb_dock_poses(job.state.path)
+    if not poses:
+        return None
+    lowest = poses[0][2]
+    points = [PathPoint(
+        kind="docker", index=k + 1,
+        label=f"guest {guest} · structure {structure}",
+        energy=energy, de_kj_mol=(energy - lowest) * EH_TO_KJ_PER_MOL,
+        atoms=atoms, source=source, guest=guest,
+    ) for k, (guest, structure, energy, atoms, source) in enumerate(poses)]
+    return PathView("docker", points, 0)
+
+
 def reaction_path(job) -> PathView | None:
     """The job's IRC, NEB or finished CREST ensemble path, or None when it
     has none.
@@ -115,6 +179,10 @@ def reaction_path(job) -> PathView | None:
         # A CREST run's result is its conformer ensemble, and only its own
         # termination line makes that ensemble a result (D6, D10).
         return _ensemble_path(job)
+    if state.program == "xtb":
+        view = _xtb_dock_path(job)
+        if view is not None:
+            return view
     if state.docker_poses_file:
         view = _docker_pose_path(job)
         if view is not None:

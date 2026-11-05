@@ -1261,8 +1261,9 @@ positional arguments:
                         distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
-    dock                write an ORCA-DOCKER job from a host and a guest, with an
-                        optional bond bias toward their picked atoms
+    dock                write an xtb docking job per guest conformer, or an ORCA-DOCKER
+                        job with --orca-docker (the xtb form needs xtb 6.7.0 or a build
+                        containing PR #1089)
     new                 write a new job from a structure file or a SMILES, checked and
                         not run
     build               replace picked atoms (and what lies beyond them) with a
@@ -1914,13 +1915,13 @@ options:
 usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--host-atom I] [--guest-atom J]
                     [--host-point N] [--guest-points N,...] [--method {gfn2,gfnff}]
-                    [--solvent NAME] [--no-topology-check] --draft DIR [--note TEXT]
-                    [--no-focus] [--json]
+                    [--poses N] [--orca-docker] [--solvent NAME] [--no-topology-check]
+                    --draft DIR [--note TEXT] [--no-focus] [--json]
                     HOST GUEST
 
-write an ORCA-DOCKER job from a host and a guest, with an optional bond bias toward their picked atoms
+write an xtb docking job per guest conformer, or an ORCA-DOCKER job with --orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)
 
-example: orcamon dock host guest --host-atom 0 --guest-atom 1 --guest-points 1,2,3 --draft ec
+example: orcamon dock host guest --guest-points 1,2,3 --draft dock
 
 positional arguments:
   HOST                  the host job: its latest geometry (for a CREST job, its lowest
@@ -1937,22 +1938,27 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --host-atom I         the picked host atom, 0-based in HOST's own numbering; give it
-                        with --guest-atom, or neither for a docking with no bias
-  --guest-atom J        the picked guest atom, 0-based in GUEST's own numbering; give it
-                        with --host-atom, or neither for a docking with no bias
+  --host-atom I         with --orca-docker: the picked host atom, 0-based in HOST's own
+                        numbering; give it with --guest-atom
+  --guest-atom J        with --orca-docker: the picked guest atom, 0-based in GUEST's
+                        own numbering; give it with --host-atom
   --host-point N        the host geometry to take: a path point as --point takes it
   --guest-points N,...  the guest geometries to dock: path points as --point takes them,
                         comma-separated (default: GUEST's latest geometry)
   --method {gfn2,gfnff}
-                        the docking method: gfn2 writes `! XTB`, gfnff `! GFN-FF`
-                        (default: gfn2)
-  --solvent NAME        ALPB implicit solvent, e.g. water; a plain name, since ALPB is
-                        DOCKER's only solvation model
+                        with --orca-docker: the docking method, gfn2 writing `! XTB` and
+                        gfnff `! GFN-FF` (default: gfn2)
+  --poses N             the default xtb job's --nfinal: poses to keep per guest
+                        conformer (default: 15)
+  --orca-docker         write today's ORCA-DOCKER job instead of an xtb one; only this
+                        form takes --host-atom, --guest-atom, --method and --no-
+                        topology-check
+  --solvent NAME        ALPB implicit solvent, e.g. water; a plain name
   --no-topology-check   keep a pose whose bonds changed while DOCKER optimised it
                         (TOPOCHECK FALSE), for a pair that reacts as it docks: by
                         default DOCKER discards such a pose
-  --draft DIR           the new job directory; it must not exist
+  --draft DIR           the folder to write: one g<N> job per guest geometry, or with
+                        --orca-docker the job directory; it must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied

@@ -94,6 +94,10 @@ def _from_path(path: Path, root: Path) -> JobRef:
             f"{path} holds {len(refs)} jobs; name the file instead:\n"
             + _candidates(candidates)
         )
+    # A docking pool: a folder of `g<N>` xtb docking jobs, read as one path
+    # so `--point` addresses the poses by their pool number (#358).
+    if any(path.glob("g*/final_structures.xyz")):
+        return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
     # A directory with an output but no input -- a copied result, say.
     stems = sorted(p.stem for p in path.glob("*.out"))
     if not stems:

@@ -276,9 +276,17 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
                      f"orcamon show {req.label} has the result")
         return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
     if outcome.exited is not None:
+        message = (f"{name} exited with status {outcome.exited} within "
+                   f"{req.settle:g} s; the output's last lines are above")
+        if (req.program == "xtb" and outcome.exited < 0
+                and req.tokens[1:2] == ["dock"]):
+            # No version is parsed: a docking killed by a signal is the build
+            # without the fix, and the message names the requirement (#358).
+            message = (f"{name}'s docking was killed by signal "
+                       f"{-outcome.exited}: it needs xtb 6.7.0 or a build "
+                       "containing PR #1089")
         return Result(doc=doc, lines=lines, capped=False, code=EXIT_JOB_BAD,
-                      error=f"{name} exited with status {outcome.exited} within "
-                            f"{req.settle:g} s; the output's last lines are above")
+                      error=message)
     if req.program == "orca":
         lines.append(f"started {req.label}: pid {outcome.pid}, {req.binary} "
                      f"{req.stem}.inp, output {req.out}")

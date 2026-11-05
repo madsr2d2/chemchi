@@ -37,10 +37,20 @@ SHORTLIST = 3
 @dataclass(frozen=True)
 class Pose:
     """One pool pose as the rules need it: the number it is read under, its
-    atoms in the pose's own order and its Eopt in Eh."""
+    atoms in the pose's own order and its Eopt in Eh. An xtb docking's pose
+    also knows the guest conformer and the structure within it, so the table
+    and the plan can name it `guest N · structure M`."""
     index: int
     atoms: tuple
     energy_eh: float
+    guest: int | None = None
+    structure: int | None = None
+
+    @property
+    def label(self) -> str:
+        if self.guest is None:
+            return f"structure {self.structure}"
+        return f"guest {self.guest} · structure {self.structure}"
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,11 @@
-"""`orcamon dock`: write an ORCA-DOCKER job from two jobs. Everything about
-this command lives here: its name, help line and example, its arguments, its
+"""`orcamon dock`: write docking jobs from two jobs. The default form writes
+one `xtb dock` job per guest conformer under the draft's `g<N>` folders; with
+`--orca-docker` it writes today's ORCA-DOCKER job. Everything about this
+command lives here: its name, help line and example, its arguments, its
 handler and its two declared facts."""
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,10 +18,14 @@ from ._shared import (
 )
 
 NAME = "dock"
-HELP = ("write an ORCA-DOCKER job from a host and a guest, with an optional bond bias "
-        "toward their picked atoms")
-EXAMPLE = ("orcamon dock host guest --host-atom 0 --guest-atom 1 "
-           "--guest-points 1,2,3 --draft ec")
+HELP = ("write an xtb docking job per guest conformer, or an ORCA-DOCKER job with "
+        "--orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)")
+EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
+
+
+# The xtb build the docking command needs, from the ticket that measured it:
+# no version is parsed, and a run killed by a signal names this.
+XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
 
 
 def add_arguments(p) -> None:
@@ -29,27 +36,35 @@ def add_arguments(p) -> None:
                    help="the guest job: --guest-points' geometries (for a CREST job, "
                         "conformer numbers), or its latest geometry")
     p.add_argument("--host-atom", type=int, metavar="I",
-                   help="the picked host atom, 0-based in HOST's own numbering; give it "
-                        "with --guest-atom, or neither for a docking with no bias")
+                   help="with --orca-docker: the picked host atom, 0-based in HOST's own "
+                        "numbering; give it with --guest-atom")
     p.add_argument("--guest-atom", type=int, metavar="J",
-                   help="the picked guest atom, 0-based in GUEST's own numbering; give it "
-                        "with --host-atom, or neither for a docking with no bias")
+                   help="with --orca-docker: the picked guest atom, 0-based in GUEST's own "
+                        "numbering; give it with --host-atom")
     p.add_argument("--host-point", type=int, metavar="N",
                    help="the host geometry to take: a path point as --point takes it")
     p.add_argument("--guest-points", metavar="N,...",
                    help="the guest geometries to dock: path points as --point takes them, "
                         "comma-separated (default: GUEST's latest geometry)")
-    p.add_argument("--method", choices=("gfn2", "gfnff"), default="gfn2",
-                   help="the docking method: gfn2 writes `! XTB`, gfnff `! GFN-FF` "
-                        "(default: %(default)s)")
+    p.add_argument("--method", choices=("gfn2", "gfnff"), default=None,
+                   help="with --orca-docker: the docking method, gfn2 writing `! XTB` "
+                        "and gfnff `! GFN-FF` (default: gfn2)")
+    p.add_argument("--poses", type=int, default=15, metavar="N",
+                   help="the default xtb job's --nfinal: poses to keep per guest "
+                        "conformer (default: %(default)s)")
+    p.add_argument("--orca-docker", action="store_true",
+                   help="write today's ORCA-DOCKER job instead of an xtb one; only this "
+                        "form takes --host-atom, --guest-atom, --method and "
+                        "--no-topology-check")
     p.add_argument("--solvent", metavar="NAME",
-                   help="ALPB implicit solvent, e.g. water; a plain name, since ALPB is "
-                        "DOCKER's only solvation model")
+                   help="ALPB implicit solvent, e.g. water; a plain name")
     p.add_argument("--no-topology-check", action="store_true",
                    help="keep a pose whose bonds changed while DOCKER optimised it "
                         "(TOPOCHECK FALSE), for a pair that reacts as it docks: by "
                         "default DOCKER discards such a pose")
-    draft_target(p, required=True, help_="the new job directory; it must not exist")
+    draft_target(p, required=True,
+                 help_="the folder to write: one g<N> job per guest geometry, or with "
+                       "--orca-docker the job directory; it must not exist")
     no_focus(p, help_="do not show the new job in the person's TUI")
     output(p, lines=False)
 
@@ -63,7 +78,9 @@ class _Flags:
     guest_atom: int | None
     host_point: int | None
     guest_points: str | None
-    method: str
+    method: str | None
+    poses: int
+    orca_docker: bool
     solvent: str | None
     topology_check: bool
     draft: str
@@ -75,6 +92,7 @@ def _read(args) -> _Flags:
     return _Flags(host=args.host, guest=args.guest, host_atom=args.host_atom,
                   guest_atom=args.guest_atom, host_point=args.host_point,
                   guest_points=args.guest_points, method=args.method,
+                  poses=args.poses, orca_docker=args.orca_docker,
                   solvent=args.solvent, topology_check=not args.no_topology_check,
                   draft=args.draft, no_focus=args.no_focus,
                   own_note=args.note)
@@ -136,6 +154,55 @@ def _guest_frames(flags: _Flags, guest):
     return numbers, frames
 
 
+def _write_xtb(flags: _Flags, host_atoms, host_comment: str, frames,
+               numbers, host_charge: int, host_mult: int,
+               guest_charge: int, guest_mult: int) -> Result:
+    """Write one `xtb dock` job per guest geometry under `<draft>/g<N>/`, as a
+    command job so a person can also run or watch it. The whole flight is one
+    process's: the folder must not exist, and its parent must. Every job
+    carries `--gfn2`, `--nfinal` from `--poses`, the complex's charge and
+    multiplicity and `--alpb` when a solvent is given, and holds no
+    `$directed` and no `%DOCKER` block (#358)."""
+    base = Path(flags.draft)
+    if base.exists():
+        raise UsageError(f"{base} exists: a draft never goes into an existing directory")
+    if not base.parent.is_dir():
+        raise UsageError(f"{base.parent} does not exist: a draft directory is made "
+                         "in an existing one")
+    labels = (list(numbers) if len(numbers) == len(frames)
+              and all(n > 0 for n in numbers)
+              and len(set(numbers)) == len(numbers)
+              else list(range(1, len(frames) + 1)))
+    charge, mult = host_charge + guest_charge, max(1, host_mult + guest_mult - 1)
+    base.mkdir()
+    jobs = []
+    for number, atoms in zip(labels, frames):
+        job_dir = base / f"g{number}"
+        job_dir.mkdir()
+        (job_dir / "host.xyz").write_text(draft.xyz_text(host_atoms, host_comment))
+        (job_dir / "guest.xyz").write_text(
+            draft.xyz_text(atoms, f"{guest_charge} {guest_mult}"))
+        command = ["xtb", "dock", "host.xyz", "guest.xyz", "--gfn2",
+                   "--nfinal", str(flags.poses), "--chrg", str(charge),
+                   "--uhf", str(mult - 1)]
+        if flags.solvent is not None:
+            command += ["--alpb", flags.solvent.strip()]
+        header = (f"# orcamon dock: guest {number} docked onto the host\n"
+                  f"# needs {XTB_DOCK_BUILD}\n")
+        (job_dir / "job.xtb").write_text(header + shlex.join(command) + "\n")
+        jobs.append(job_dir)
+    return Result(doc={
+        "host": {"job": flags.host, "atoms": len(host_atoms),
+                 "charge": host_charge, "mult": host_mult},
+        "guest": {"points": labels, "charge": guest_charge, "mult": guest_mult},
+        "poses": flags.poses, "charge": charge, "mult": mult,
+        "draft": {"directory": str(base), "jobs": [str(job) for job in jobs]},
+        "build": XTB_DOCK_BUILD,
+    }, lines=[f"wrote xtb docking job {job}: job.xtb, host.xyz, guest.xyz "
+              f"(needs {XTB_DOCK_BUILD})" for job in jobs],
+        code=0, capped=False)
+
+
 def handler(args) -> Result:
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
@@ -150,7 +217,18 @@ def handler(args) -> Result:
     and writes them into the draft's Note, so the mapping survives in
     `orcamon notes`. Every refusal comes before a directory exists."""
     opts, flags = read_common(args), _read(args)
-    if (flags.host_atom is None) != (flags.guest_atom is None):
+    if not flags.orca_docker:
+        refused = [name for name, given in (
+            ("--host-atom", flags.host_atom is not None),
+            ("--guest-atom", flags.guest_atom is not None),
+            ("--method", flags.method is not None),
+            ("--no-topology-check", not flags.topology_check)) if given]
+        if refused:
+            raise UsageError(f"{', '.join(refused)}: an xtb docking docks unbiased: "
+                             "give --orca-docker for a DOCKER job")
+        if flags.poses < 1:
+            raise UsageError("--poses takes at least 1")
+    if flags.orca_docker and (flags.host_atom is None) != (flags.guest_atom is None):
         raise UsageError("--host-atom and --guest-atom: give both, for a docking biased "
                          "toward the pair, or neither for one with no bias")
     if flags.solvent is not None:
@@ -173,6 +251,11 @@ def handler(args) -> Result:
     host_point = _host_point(flags, host)
     guest_points, frames = _guest_frames(flags, guest)
     host_atoms = host_point.atoms
+    host_where = describe_point(host_point) or "latest"
+    if not flags.orca_docker:
+        return _write_xtb(flags, host_atoms, f"{host.label} · {host_where}",
+                          frames, guest_points, host_charge, host_mult,
+                          guest_charge, guest_mult)
     n_host = len(host_atoms)
     if flags.host_atom is not None and not 0 <= flags.host_atom < n_host:
         raise UsageError(f"--host-atom {flags.host_atom} is out of range: {host.label}'s "
@@ -182,12 +265,11 @@ def handler(args) -> Result:
         raise UsageError(f"--guest-atom {flags.guest_atom} is out of range: {guest.label}'s "
                          f"geometry has {n_guest} atoms (0-{n_guest - 1})")
 
-    keywords = "! " + ("XTB" if flags.method == "gfn2" else "GFN-FF")
+    keywords = "! " + ("XTB" if (flags.method or "gfn2") == "gfn2" else "GFN-FF")
     if flags.solvent is not None:
         keywords += f" ALPB({flags.solvent.strip()})"
     biased = flags.host_atom is not None
     ec_atoms = [flags.host_atom, n_host + flags.guest_atom] if biased else []
-    host_where = describe_point(host_point) or "latest"
     guest_where = (f"structure {guest_points[0]}" if len(guest_points) == 1
                    else "structures " + ", ".join(str(n) for n in guest_points)
                    if guest_points else "latest")
