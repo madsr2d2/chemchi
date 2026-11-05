@@ -90,6 +90,8 @@ def compute_status(
         return Status.FAILED
     if state.normal_completion:
         return Status.FINISHED
+    if state.stopped_marker:
+        return Status.STOPPED
     if alive:
         return Status.RUNNING
     if queued:

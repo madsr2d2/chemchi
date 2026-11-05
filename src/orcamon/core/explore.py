@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, candidates, chain, paths, pool
+from . import bondset, candidates, chain, liveness, paths, pool, runner
 from . import graph as cgr
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
@@ -346,17 +346,18 @@ def _pool_key(plan) -> tuple:
     return (str(base), tuple(stamps))
 
 
-def dock_pool(directory) -> list:
+def dock_pool(directory, pin: bool = True) -> list:
     """The Start pool an xTB docking folder holds: one `Pose` per final
     structure of every finished `g<N>` guest and `h<N>` host job, at its
     pinned number, so `guest N · structure M` and `host N · structure M`
     name each. A job that has not finished, or failed, holds no pose (#358).
 
-    A pose's number is pinned in `dock/pool.json` the first time the docking
-    is read: a conformer that finishes later takes the next numbers, and a
-    rerun never changes the pose an existing start refers to (#358, gate
-    20)."""
-    found = paths.pinned_dock_poses(directory)
+    With `pin`, a pose's number is recorded in `dock/pool.json` the first
+    time the docking is read: a conformer that finishes later takes the next
+    numbers, and a rerun never changes the pose an existing start refers to
+    (#358, gate 20). A read passes `pin=False`, so only `--plan` pins
+    (#380, gate 54)."""
+    found = paths.pinned_dock_poses(directory, pin=pin)
     return [pool.Pose(point, atoms, energy, guest=number,
                       structure=structure, side=side)
             for point, side, number, structure, energy, atoms, _source in found]
@@ -416,6 +417,40 @@ def read_plan(tree) -> dict | None:
 
 def write_plan(tree, plan: dict) -> None:
     plan_path(tree).write_text(json.dumps(plan, indent=1) + "\n")
+
+
+REQUEST_SCHEMA = 1
+REQUEST_KEYS = ("schema", "conformers", "poses", "charged_concerted")
+
+
+def request_path(dock) -> Path:
+    return Path(dock) / "request.json"
+
+
+def read_request(dock) -> dict | None:
+    """A docking folder's `request.json`: the conformer cap, poses and
+    `--charged-concerted` it was asked for, written before its first job
+    (#380, gate 53). None when the folder holds none or it does not read as
+    this schema."""
+    try:
+        document = json.loads(request_path(dock).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("schema") != REQUEST_SCHEMA:
+        return None
+    return document
+
+
+def write_request(dock, conformers: int, poses: int,
+                  charged_concerted: bool) -> None:
+    """Record what a plan asked the docking for before starting any job, so a
+    plan that dies or is stopped resumes as it was asked (#380, gate 53)."""
+    path = request_path(dock)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schema": REQUEST_SCHEMA, "conformers": int(conformers),
+        "poses": int(poses), "charged_concerted": bool(charged_concerted),
+    }, indent=1) + "\n")
 
 
 def pose_entries(poses) -> list:
@@ -776,8 +811,8 @@ def scan_answer_rank(tree, document: dict, scan: dict,
 def answer_ranks(tree, document: dict, scans: list,
                  answers: dict | None = None) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
-    return {scan_folder_name(scan): scan_answer_rank(tree, document, scan,
-                                                     answers)
+    return {(scan.get("scan") or scan_folder_name(scan)):
+            scan_answer_rank(tree, document, scan, answers)
             for scan in scans}
 
 
@@ -1083,6 +1118,8 @@ ROUTE_LIMITS = (
     "A clean result means not found in this search, not ruled out.",
     "Charged pairs have never been run on this route. All measurements are on "
     "neutral singlets.",
+    "The conformer search takes hours on a large partner, and the "
+    "10-conformer default is chosen for cost, not proven.",
 )
 
 
@@ -1120,9 +1157,10 @@ def render_route_table(document: dict, plan: dict, saddles: list,
     names = {scan_folder_name(scan) for scan in scans}
     names |= {record.get("scan") for record in saddles if record.get("scan")}
     answers = {name: _recorded_answer(tree, name) for name in names}
-    ranks = answer_ranks(tree, document, scans, answers)
-    saddles = [{**record, "candidate": ranks.get(record.get("scan"),
-                                                 record.get("answer"))}
+    saddle_scans = [{"scan": record.get("scan"),
+                     "answer": record.get("answer")} for record in saddles]
+    ranks = answer_ranks(tree, document, [*scans, *saddle_scans], answers)
+    saddles = [{**record, "candidate": ranks.get(record.get("scan"))}
                for record in saddles]
     members = saddle_members(tree, document, saddles, answers)
     marks = {record.get("scan"): route_marks(
@@ -1307,7 +1345,8 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             progress(text)
 
     try:
-        poses = {pose.index: pose for pose in dock_pool(tree / "dock")}
+        poses = {pose.index: pose for pose in dock_pool(tree / "dock",
+                                                        pin=False)}
         entries = route_scan_entries(tree)
         notes = []
         scans = {}
@@ -1887,14 +1926,21 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
 
 
 def drive(arm, tree, env, view, lines: list, preexisting: set,
-          plan: chain.Plan | None = None, progress=None) -> Failure | None:
+          plan: chain.Plan | None = None, progress=None,
+          on_start=None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
     line whose job ended badly as a `Failure`, or None when every line ran. A
     cut wait and a wait that timed out with its job still running raise
     `Stopped` (the whole command stops); a `run` or `derive` the program
     refused raises `Refused` (that EC ends): neither records a failure
     (#321, #323). A draft's `%geom` block is added once `derive` has written
-    it (#316). `progress`, when given, is told each job as it starts (#340)."""
+    it (#316). `progress`, when given, is told each job as it starts (#340);
+    `on_start`, when given, is told each job this call starts, and never one
+    that was already running (#380, gate 49)."""
+    running_at_start = ({path.resolve()
+                         for path, entry in liveness.ProcessProbe()
+                         .snapshot().items() if entry.alive}
+                        if on_start is not None else set())
     for line in lines:
         if line.startswith(("mkdir ", "mv ")):
             try:
@@ -1925,6 +1971,11 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             # The tree's unfinished job is started again, as a rerun of a
             # stopped or killed arm does (#265).
             line += " --rerun"
+        if verb == "run" and on_start is not None:
+            # Record only a job this run starts: one already running is the
+            # tree's, and the run line refuses it (#380, gate 49).
+            if (Path(tree) / job).resolve() not in running_at_start:
+                on_start(job)
         if verb == "propose":
             done = chain.execute(arm, tree, env, line)
             if done is not None and done.returncode != 0:
@@ -2107,18 +2158,23 @@ def _reaction_changes(document: dict, found: dict) -> dict:
                              for one, other in found["broken"])}
 
 
-def docking_answer(plan: chain.Plan) -> dict | None:
+def docking_answer(plan: chain.Plan, document: dict | None = None,
+                   poses=None) -> dict | None:
     """The reaction a Start pool pose already shows that this Candidate's set
     plans, or None: a Candidate whose product matches a reacted pose reads
-    `barrierless, product reached` and takes no TS search (#353)."""
+    `barrierless, product reached` and takes no TS search (#353). `document`
+    and `poses` let a render pass what it already read (#380, finding 4)."""
     if plan.tree is None or plan.view is None:
         return None
-    try:
-        document = bondset.read(plan.tree / plan.set_path)
-    except (OSError, bondset.SetFileError):
-        return None
+    if document is None:
+        try:
+            document = bondset.read(plan.tree / plan.set_path)
+        except (OSError, bondset.SetFileError):
+            return None
     product = candidate_product(document)
-    for pose in pool_poses(plan):
+    if poses is None:
+        poses = pool_poses(plan)
+    for pose in poses:
         found = pose_reaction(document, pose.atoms)
         if found is not None and cgr.mapping(found["product"], product) is not None:
             return {**found, "pose": pose.index, "changes":
@@ -3726,16 +3782,18 @@ def _route_counts(tree, document: dict, counts: dict,
         if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
 
 
-def route_reacted_candidate(tree, document: dict, candidate: dict):
+def route_reacted_candidate(tree, document: dict, candidate: dict,
+                            setdoc: dict | None = None, poses=None):
     """The reaction a pool pose already shows for this Candidate's set: the
-    route's only source of `barrierless`."""
+    route's only source of `barrierless`. A render passes the set and poses it
+    already read (#380, finding 4)."""
     from types import SimpleNamespace
 
     plan = SimpleNamespace(
         tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
         dock="dock", view=SimpleNamespace(tree=str(tree)))
     try:
-        return docking_answer(plan)
+        return docking_answer(plan, document=setdoc, poses=poses)
     except Exception:  # noqa: BLE001 -- a pool that cannot be read is no answer
         return None
 
@@ -3775,52 +3833,90 @@ def _job_finished(path) -> bool:
 
 
 def _guess_state(tree, name: str) -> str:
-    """One guess's furthest job: `finished`, `failed` or `running`. The full
-    OptTS is the gate, so a finished full decides the guess even when
-    TS-active died; without a full, TS-active's own end is all there is."""
+    """One guess's furthest job: `finished`, `failed`, `stopped` or
+    `running`. The full OptTS is the gate, so a finished full decides the
+    guess even when TS-active died; without a full, TS-active's own end is
+    all there is.
+
+    A job with no output yet is `running` only while its run record shows a
+    live process; a stop marker the run's own `orcamon stop` wrote makes it
+    `stopped`; any other job without a termination line is `job failed`
+    (#380, gate 52). This reads the pidfile, never starts a process."""
     full = Path(tree) / "scans" / name / "full" / "job.out"
     active = Path(tree) / "scans" / name / "ts-active" / "job.out"
-    if full.is_file():
-        if _job_finished(full):
-            return "finished"
-        return "failed" if _job_died(full) else "running"
-    if active.is_file():
-        if _job_died(active):
-            return "failed"
+    path = full if full.is_file() else active if active.is_file() else None
+    if path is None:
         return "running"
-    return "running"
+    if _job_finished(path):
+        return "finished"
+    if runner.stopped_marker_path(path.parent, "job").is_file():
+        return "stopped"
+    if _job_died(path):
+        return "failed"
+    return "running" if liveness.recorded_alive(path.parent, "job", "orca") \
+        else "failed"
 
 
-def _candidate_bonds(tree, candidate: dict, pose_index: int) -> set:
+def _candidate_bonds(tree, candidate: dict, pose_index: int,
+                     sets: dict | None = None, poses: dict | None = None,
+                     cache: dict | None = None,
+                     keys: dict | None = None) -> set:
     """A Candidate's own changed bonds on a scan's pose, as pose atom pairs.
     A Candidate's set names partner atoms, so it is mapped onto the pose the
-    way the plan mapped it; a test's set that already names pose atoms is
-    read directly."""
+    plan mapped it; a test's set that already names pose atoms is read
+    directly. A `set.json` whose changes are not this Candidate's is stale
+    and gives it no bonds, as `write_set` compares them (#380, finding 12).
+    `sets`, `poses`, `keys` and `cache` let one render read each file once
+    and resolve a shared set once per pose (#380, finding 4)."""
+    rank = candidate["rank"]
+    cache_key = (keys.get(rank, rank) if keys is not None else rank,
+                 pose_index)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     changes = candidate.get("changes") or []
     if changes and "bond" in changes[0]:
-        return {tuple(sorted(change["bond"])) for change in changes}
-    try:
-        setdoc = bondset.read(Path(tree) / f"c{candidate['rank']}" / "set.json")
-    except (OSError, bondset.SetFileError):
-        return set()
-    pose = next((pose for pose in dock_pool(Path(tree) / "dock")
-                 if pose.index == pose_index), None)
-    if pose is None:
-        return set()
-    found = pool.resolve(setdoc, pose.atoms)
-    if found is None:
-        return set()
-    return {tuple(sorted(pair)) for pair in found.changes}
+        found = {tuple(sorted(change["bond"])) for change in changes}
+        if cache is not None:
+            cache[cache_key] = found
+        return found
+    if sets is not None:
+        setdoc = sets.get(rank)
+    else:
+        try:
+            setdoc = bondset.read(Path(tree) / f"c{rank}" / "set.json")
+        except (OSError, bondset.SetFileError):
+            setdoc = None
+    if setdoc is None or setdoc.get("changes") != changes:
+        found = set()
+    else:
+        if poses is not None:
+            pose = poses.get(pose_index)
+        else:
+            pose = next((item for item in dock_pool(Path(tree) / "dock",
+                                                    pin=False)
+                         if item.index == pose_index), None)
+        found = set()
+        if pose is not None:
+            resolved = pool.resolve(setdoc, pose.atoms)
+            if resolved is not None:
+                found = {tuple(sorted(pair)) for pair in resolved.changes}
+    if cache is not None:
+        cache[cache_key] = found
+    return found
 
 
-def _scan_shared_with(tree, scan: dict, candidate: dict) -> bool:
+def _scan_shared_with(tree, scan: dict, candidate: dict,
+                      sets: dict | None = None, poses: dict | None = None,
+                      cache: dict | None = None,
+                      keys: dict | None = None) -> bool:
     """Whether a Candidate shares a scan (#358, gate 40): a one-bond scan
     when its bond is one of the Candidate's own, a Concerted scan when its
     bond list is the Candidate's own."""
     bonds = {tuple(sorted(bond)) for bond in scan.get("bonds") or []}
     if not bonds:
         return False
-    own = _candidate_bonds(tree, candidate, scan.get("pose"))
+    own = _candidate_bonds(tree, candidate, scan.get("pose"), sets=sets,
+                           poses=poses, cache=cache, keys=keys)
     if not own:
         return False
     if scan.get("kind") == "concerted":
@@ -3832,7 +3928,10 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
                      ranks: dict | None = None, saddles: list | None = None,
                      marks: dict | None = None,
                      answers: dict | None = None,
-                     members: dict | None = None) -> dict:
+                     members: dict | None = None,
+                     sets: dict | None = None, poses: dict | None = None,
+                     bonds: dict | None = None,
+                     set_keys: dict | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -3840,7 +3939,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     it shares. A Candidate with no scan yet reads `not planned`; one with a
     scan still to run reads `scans waiting`; and `job failed` needs every one
     of its guesses' jobs dead -- a job still running reads `running`
-    (#358, gates 29, 40, 41 and 42)."""
+    (#358, gates 29, 40, 41 and 42). `sets`, `poses` and `bonds` are one
+    render's read of each `set.json` and the pool (#380, finding 4)."""
     rank = candidate["rank"]
     all_scans = plan.get("scans") or []
     if ranks is None:
@@ -3852,14 +3952,23 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     scans = []
     for scan in all_scans:
         name = scan_folder_name(scan)
-        if ranks.get(name) == rank or _scan_shared_with(tree, scan, candidate):
+        if ranks.get(name) == rank or _scan_shared_with(
+                tree, scan, candidate, sets=sets, poses=poses, cache=bonds,
+                keys=set_keys):
             scans.append(scan)
     guesses = [scan for scan in scans
                if (Path(tree) / "scans" / scan_folder_name(scan)
                    / "ts-active").is_dir()]
     mine = [record for record in saddles
             if rank in (members.get(record.get("scan")) or set())]
-    reacted = route_reacted_candidate(tree, document, candidate)
+    reacted = None
+    if sets is not None:
+        if sets.get(rank) is not None:
+            reacted = route_reacted_candidate(
+                tree, document, candidate, setdoc=sets.get(rank),
+                poses=(list(poses.values()) if poses is not None else None))
+    else:
+        reacted = route_reacted_candidate(tree, document, candidate)
     if reacted is not None and not guesses:
         stage = "barrierless, product reached"
     elif not scans:
@@ -3879,7 +3988,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     elif not mine:
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]
-        if all(state == "failed" for state in states):
+        if all(state in ("failed", "stopped") for state in states):
             stage = "job failed"
         elif any(state == "running" for state in states):
             stage = "running"
@@ -3949,6 +4058,22 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     names |= {record.get("scan") for record in saddles if record.get("scan")}
     answers = {name: _recorded_answer(tree, name) for name in names}
     ranks = answer_ranks(tree, document, all_scans, answers)
+    sets: dict = {}
+    set_keys: dict = {}
+    for candidate in document["candidates"]:
+        changes = candidate.get("changes") or []
+        if changes and "bond" in changes[0]:
+            continue
+        try:
+            setdoc = bondset.read(
+                tree / f"c{candidate['rank']}" / "set.json")
+        except (OSError, bondset.SetFileError):
+            setdoc = None
+        sets[candidate["rank"]] = setdoc
+        if setdoc is not None and setdoc.get("changes") == changes:
+            set_keys[candidate["rank"]] = json.dumps(changes, sort_keys=True)
+    poses = {pose.index: pose for pose in dock_pool(tree / "dock", pin=False)}
+    bonds: dict = {}
     passes = _pass_records(tree)
     members = saddle_members(tree, document, saddles, answers, passes=passes)
     marks = {record.get("scan"): route_marks(
@@ -3959,7 +4084,8 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
-                         members=members)
+                         members=members, sets=sets, poses=poses, bonds=bonds,
+                         set_keys=set_keys)
         for candidate in document["candidates"]]
     return counts
 

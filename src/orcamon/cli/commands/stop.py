@@ -55,6 +55,7 @@ def handler(args, job) -> Result:
         terminated, killed = runner.stop_tree(roots, grace)
     except runner.RunError as exc:
         raise UsageError(str(exc)) from None
+    runner.write_stopped_marker(job.state.path, stem)
     doc = {"job": job.label, "terminated": terminated, "killed": killed}
     n = len(terminated)
     lines = [f"stopped {job.label}: SIGTERM to {n} process{'es' if n != 1 else ''} "

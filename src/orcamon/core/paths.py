@@ -203,12 +203,14 @@ def xtb_dock_poses(directory) -> list:
     return poses
 
 
-def pinned_dock_poses(directory) -> list:
+def pinned_dock_poses(directory, pin: bool = False) -> list:
     """The pool's poses with their pinned numbers, as `(point, side, number,
-    structure, energy_eh, atoms, source)`, lowest point first. A pose's
-    number is pinned in `pool.json` the first time the docking is read, so a
-    guest or host conformer that finishes later takes the next numbers and a
-    rerun never changes the pose an existing start refers to (#358)."""
+    structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
+    pose's number is recorded in `pool.json` the first time the docking is
+    read, so a guest or host conformer that finishes later takes the next
+    numbers and a rerun never changes the pose an existing start refers to
+    (#358). A read never writes: without `pin`, a pose the file does not hold
+    takes the next number in this answer only (#380, gate 54)."""
     found = xtb_dock_poses(directory)
     pinned = _read_pose_numbers(directory)
     next_number = max(pinned.values(), default=0) + 1
@@ -223,7 +225,7 @@ def pinned_dock_poses(directory) -> list:
             pinned[key] = point
             changed = True
         rows.append((point, side, number, structure, energy, atoms, source))
-    if changed:
+    if changed and pin:
         _write_pose_numbers(directory, pinned)
     rows.sort(key=lambda row: row[0])
     return rows
@@ -233,7 +235,8 @@ def _xtb_dock_path(job) -> PathView | None:
     """An `xtb dock` job's final structures as a path: one point per pose at
     its pinned number, each labelled `<side> N · structure M` and carrying
     its energy from the comment's first field. `geom --point` and `energies`
-    therefore read the same numbers `explore` pins."""
+    therefore read the same numbers `explore` pins, and write no pool file
+    (#380, gate 54)."""
     poses = pinned_dock_poses(job.state.path)
     if not poses:
         return None

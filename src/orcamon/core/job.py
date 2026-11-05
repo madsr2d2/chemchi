@@ -232,6 +232,8 @@ class Job:
             no_log = self.state.program != "orca" and self.state.log_name is None
             if no_log:
                 self.status = no_log_status(liveness, self._newest_program_age(now), quiet_after)
+                if self.state.stopped_marker and self.status is not Status.FINISHED:
+                    self.status = Status.STOPPED
             else:
                 self.status = compute_status(self.state, liveness, now, quiet_after)
             if self.state.wall_time_s is not None:

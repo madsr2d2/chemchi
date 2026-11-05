@@ -468,6 +468,9 @@ class JobState:
     eigen_history: deque = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
     qm2_error_count: int = 0
     crashed_marker: bool = False
+    # `stop` ended this job's run: its marker beside the output says so,
+    # whatever the liveness probe answers (#380, gate 55).
+    stopped_marker: bool = False
     # DOCKER kept no pose because its topology check rejected them (#297).
     docker_topology_broken: bool = False
     crash_lines: deque = field(default_factory=lambda: deque(maxlen=10))
@@ -1245,6 +1248,7 @@ class JobState:
 
 
 def update_job(state: JobState) -> None:
+    state.stopped_marker = (state.path / f"{state.stem}.stopped").is_file()
     out_path = state.log_path()
     if out_path is None:
         # A run with no log has nothing to read; `has_out` stays False and no

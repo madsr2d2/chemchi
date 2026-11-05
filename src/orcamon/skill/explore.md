@@ -273,6 +273,8 @@ ends), `reference.json`, `timings.jsonl` and `explore.md`.
 - A clean result means not found in this search, not ruled out.
 - Charged pairs have never been run on this route. All measurements are on
   neutral singlets.
+- The conformer search takes hours on a large partner.
+- The 10-conformer default is chosen for cost, not proven.
 
 ## When the person already knows the reaction
 

@@ -70,6 +70,7 @@ SINFO_TIMEOUT_S = 10.0
 # last word on liveness when the probe cannot tell (D8), and it is ignored on
 # a machine that did not start the process.
 PIDFILE_SUFFIX = ".orca.pid"
+STOPPED_SUFFIX = ".stopped"
 
 # What each program's `--version` must say for the binary to be itself (D4):
 # xtb and CREST have no `orca_*` neighbours to recognize them by, and a
@@ -276,6 +277,25 @@ def read_pidfile(job_dir: Path, stem: str,
         return int(parts[0]), parts[1], int(parts[2])
     except ValueError:
         return None
+
+
+def stopped_marker_path(job_dir: Path, stem: str) -> Path:
+    """Where `stop` records that it ended the job's run, so `show` reads the
+    job as stopped whatever liveness mode asks (#380, gate 55)."""
+    return Path(job_dir) / f"{stem}{STOPPED_SUFFIX}"
+
+
+def write_stopped_marker(job_dir: Path, stem: str) -> Path:
+    path = stopped_marker_path(job_dir, stem)
+    path.write_text("stopped\n")
+    return path
+
+
+def clear_stopped_marker(job_dir: Path, stem: str) -> None:
+    try:
+        stopped_marker_path(job_dir, stem).unlink()
+    except OSError:
+        pass
 
 
 def driver_pids(job_dir: Path, stem: str) -> list[int]:

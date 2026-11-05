@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, chain, explore, runner
+from ...core import bondset, candidates, chain, explore, liveness, runner
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
@@ -628,14 +628,30 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
     return found
 
 
-def _plan_jobs(lines: list) -> set:
-    """The job folders a plan's lines start, so a stop can stop them too."""
-    return {chain._job_of(line) for line in lines
-            if line.startswith("orcamon run ") and chain._job_of(line)}
-
-
 def _plan_pose_count(held: dict, poses) -> int:
     return len(held.get("poses") or []) if held else len(poses)
+
+
+def _dock_jobs(folder: Path, dock: str) -> list:
+    """Every written docking job under `folder/dock`."""
+    base = folder / dock
+    return [job for pattern in ("g*", "h*")
+            for job in sorted(base.glob(pattern))
+            if job.is_dir() and (job / "job.xtb").is_file()]
+
+
+def _running_dock_jobs(folder: Path, jobs: list) -> list:
+    """The docking jobs a plan must not rewrite or start: those with a live
+    program in their own folder when it begins (#380, gates 36 and 49). The
+    process table answers, not a fresh output: a mode that cannot see
+    processes would call an abandoned job running."""
+    snapshot = liveness.ProcessProbe().snapshot()
+    running = []
+    for job in jobs:
+        entry = snapshot.get(job.resolve())
+        if entry is not None and entry.alive:
+            running.append(str(job.relative_to(folder)))
+    return running
 
 
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
@@ -660,28 +676,43 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
         document.get("starts") or 2)
     starts = max(1, starts)
     old_plan = explore.read_plan(folder) or {}
-    conformers = (flags.conformers if flags.conformers is not None
-                  else old_plan.get("conformers") or chain.DEFAULT_CONFORMERS)
-    charged_concerted = bool(flags.charged_concerted
-                             or old_plan.get("charged_concerted"))
     dock = (explore.docking_name(document, document["candidates"][0])
             if document["candidates"] else "dock")
+    request = explore.read_request(folder / dock)
+    stored_conformers = ((request or {}).get("conformers")
+                         or old_plan.get("conformers"))
+    conformers = (flags.conformers if flags.conformers is not None
+                  else stored_conformers or chain.DEFAULT_CONFORMERS)
+    charged_concerted = bool(flags.charged_concerted
+                             or (request or {}).get("charged_concerted")
+                             or old_plan.get("charged_concerted"))
+    dock_jobs = _dock_jobs(folder, dock)
+    docking_finished = (bool(dock_jobs)
+                        and all(_xtb_dock_finished(job) for job in dock_jobs))
     docked = _docked_nfinal(folder / dock)
     if flags.poses is not None and docked is not None and docked != flags.poses:
         raise UsageError(f"explore --plan: --poses {flags.poses} differs from "
                          f"the finished docking's --nfinal {docked}; the "
                          "docking is not redone")
-    if flags.poses is not None and docked is None:
-        # Nothing finished is reused: the docking's jobs are rewritten at N
-        # (#358, gate 39).
-        base = folder / dock
-        if base.exists():
-            shutil.rmtree(base)
+    dock_poses = (flags.poses if flags.poses is not None
+                  else (request or {}).get("poses") or docked or 15)
+    lower_cap = (flags.conformers is not None and stored_conformers is not None
+                 and flags.conformers < stored_conformers)
+    if lower_cap and docking_finished:
+        raise UsageError(
+            f"explore --plan: --conformers {flags.conformers} is below the "
+            f"finished docking's --conformers {stored_conformers}; the "
+            "docking is not redone")
+    # Nothing finished is reused when --poses or a lower cap rewrites an
+    # unfinished docking: its jobs are made again at N (#358, gate 39;
+    # #380, gates 51 and 53).
+    rewrite_dock = ((flags.poses is not None and docked is None)
+                    or (lower_cap and not docking_finished))
     merged, fresh, poses = [], 0, []
     kept, skipped, crossed = [], [], []
     ceiling, reference = None, None
     stopped = None
-    plan_jobs: set = set()
+    started: set = set()
     try:
         with explore.interrupt_signals():
             with explore.launcher() as launcher:
@@ -692,6 +723,16 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                            "OMP_STACKSIZE": "1G"}
                 view = chain.View(chain.Reader(arm, folder))
                 try:
+                    if rewrite_dock:
+                        running = _running_dock_jobs(
+                            folder, _dock_jobs(folder, dock))
+                        if running:
+                            raise UsageError(
+                                "explore --plan: the docking is running ("
+                                + ", ".join(running)
+                                + "); the docking is not redone")
+                        if (folder / dock).exists():
+                            shutil.rmtree(folder / dock)
                     try:
                         plan = _plan_crew(document, view, cores, conformers)
                     except explore.ExploreError as exc:
@@ -700,9 +741,9 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                     try:
                         lines = _plan_crest_lines(plan)
                         if lines:
-                            plan_jobs |= _plan_jobs(lines)
                             failure = explore.drive(arm, folder, job_env, view,
-                                                    lines, preexisting, plan)
+                                                    lines, preexisting, plan,
+                                                    on_start=started.add)
                             if failure is not None:
                                 notes.append(f"crest: {failure.reason}")
                         unfinished = [
@@ -740,23 +781,21 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                             candidates.write(path, document)
                         crossed = sorted(_above_ranks(
                             document, ceiling, reference) - before)
+                        explore.write_request(folder / plan.dock, conformers,
+                                              dock_poses, charged_concerted)
                         dock_failures = []
                         for _step in range(2):
-                            lines = _plan_dock_lines(plan, flags.poses)
+                            lines = _plan_dock_lines(plan, dock_poses)
                             if not lines:
                                 break
-                            plan_jobs |= _plan_jobs(lines)
                             failure = explore.drive(
                                 arm, folder, job_env, view, lines, preexisting,
-                                plan)
+                                plan, on_start=started.add)
                             if failure is not None:
                                 dock_failures.append(failure)
                                 notes.append(f"dock: {failure.reason}")
                                 break
-                        jobs = [job for pattern in ("g*", "h*")
-                                for job in sorted((folder / plan.dock)
-                                                  .glob(pattern))
-                                if (job / "job.xtb").is_file()]
+                        jobs = _dock_jobs(folder, plan.dock)
                         unfinished = [job for job in jobs
                                       if not _xtb_dock_finished(job)]
                         if not jobs or unfinished:
@@ -813,7 +852,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                         # gate 36).
                         raise UsageError(f"explore --plan: {stop}") from None
                     except explore.TimedOut as stop:
-                        explore.stop_jobs(arm, folder, job_env, plan_jobs)
+                        explore.stop_jobs(arm, folder, job_env, started)
                         raise UsageError(f"explore --plan: {stop}") from None
                     except explore.Stopped as stop:
                         # A stop keeps what earlier steps wrote: no plan is
@@ -824,7 +863,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
                         _render_summary(arm, folder, document, cores,
                                         chosen=kept, reference=reference)
                     except KeyboardInterrupt:
-                        explore.stop_jobs(arm, folder, job_env, plan_jobs)
+                        explore.stop_jobs(arm, folder, job_env, started)
                         raise
                 finally:
                     view.reader.close()

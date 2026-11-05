@@ -130,27 +130,34 @@ def _points(text: str) -> list:
         raise UsageError(f"--guest-points {text}: the points are whole numbers") from None
 
 
+def _lowest(flags: _Flags, job, label: str):
+    """A partner's lowest conformer: the point the run means when no explicit
+    point list names it -- a CREST job's conformer 1, else its latest
+    geometry. `--host-point` still picks the host's own geometry."""
+    if label == "host" and flags.host_point is not None:
+        try:
+            return _requested_point(job, Address(point=flags.host_point))
+        except UsageError as exc:
+            raise UsageError(f"--host-point {flags.host_point}: {exc}") from None
+    if job.state.program == "crest":
+        try:
+            return _requested_point(job, Address(point=1))
+        except UsageError as exc:
+            raise UsageError(f"{job.label}: its lowest conformer cannot be taken: {exc}") from None
+    return _requested_point(job)
+
+
 def _host_point(flags: _Flags, host):
     """HOST's geometry: --host-point, else a CREST job's lowest conformer, else
     its latest geometry."""
-    if flags.host_point is not None:
-        try:
-            return _requested_point(host, Address(point=flags.host_point))
-        except UsageError as exc:
-            raise UsageError(f"--host-point {flags.host_point}: {exc}") from None
-    if host.state.program == "crest":
-        try:
-            return _requested_point(host, Address(point=1))
-        except UsageError as exc:
-            raise UsageError(f"{host.label}: its lowest conformer cannot be taken: {exc}") from None
-    return _requested_point(host)
+    return _lowest(flags, host, "host")
 
 
 def _guest_frames(flags: _Flags, guest):
     """The guest geometries to dock and the point numbers they came from:
-    --guest-points, else GUEST's latest geometry."""
+    --guest-points, else GUEST's lowest geometry."""
     if flags.guest_points is None:
-        point = _requested_point(guest)
+        point = _lowest(flags, guest, "guest")
         numbers = [point.index] if isinstance(point, PathPoint) else []
         return numbers, [point.atoms]
     numbers = _points(flags.guest_points)
@@ -165,12 +172,14 @@ def _guest_frames(flags: _Flags, guest):
 
 def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
                guest_frames, guest_numbers, host_charge: int, host_mult: int,
-               guest_charge: int, guest_mult: int) -> Result:
+               guest_charge: int, guest_mult: int,
+               host_lowest, guest_lowest) -> Result:
     """Write one `xtb dock` job per docked conformer, as a command job so a
     person can also run or watch it. The guest's conformers go under
     `<draft>/g<N>/`, each against the host's lowest; the host's conformers
-    above the lowest go under `<draft>/h<N>/`, each against the guest's
-    lowest, so the two-lowest pair runs once (#377). Every job carries
+    above the lowest go under `<draft>/h<N>/` (only with --host-points), each
+    against the guest's lowest, so the two-lowest pair runs once (#377,
+    finding 1). Every job carries
     `--gfn2`, `--nfinal` from `--poses`, the complex's charge and
     multiplicity and `--alpb` when a solvent is given, and holds no
     `$directed` and no `%DOCKER` block (#358). `--add` writes only the jobs
@@ -213,7 +222,7 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
         (job_dir / "job.xtb").write_text(header + shlex.join(command) + "\n")
         return True
 
-    lowest_host = host_frames[0]
+    lowest_host = host_lowest
     guest_labels = labels(guest_numbers, guest_frames)
     jobs = []
     for number, atoms in zip(guest_labels, guest_frames):
@@ -222,15 +231,19 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
                  f"guest {number} docked onto the host"):
             jobs.append(job_dir)
     host_labels = labels(host_numbers, host_frames)
-    for number, atoms in zip(host_labels, host_frames):
-        if number == 1:
-            # The lowest host conformer is already in every guest job, so the
-            # two-lowest pair runs once (#377).
-            continue
-        job_dir = base / f"h{number}"
-        if write(job_dir, atoms, guest_frames[0],
-                 f"host {number} docked onto the guest"):
-            jobs.append(job_dir)
+    # --host-point names the host geometry itself, not an ensemble: it writes
+    # only the guest jobs, as on the base (#380, finding 10). --host-points is
+    # the request for host conformers.
+    if flags.host_points is not None:
+        for number, atoms in zip(host_labels, host_frames):
+            if number == 1:
+                # The lowest host conformer is already in every guest job, so
+                # the two-lowest pair runs once (#377).
+                continue
+            job_dir = base / f"h{number}"
+            if write(job_dir, atoms, guest_lowest,
+                     f"host {number} docked onto the guest"):
+                jobs.append(job_dir)
     return Result(doc={
         "host": {"job": flags.host, "atoms": len(host_frames[0]),
                  "points": host_labels, "charge": host_charge, "mult": host_mult},
@@ -296,6 +309,8 @@ def handler(args) -> Result:
 
     guest_points, frames = _guest_frames(flags, guest)
     if not flags.orca_docker:
+        guest_lowest = _lowest(flags, guest, "guest").atoms
+        host_lowest = _host_point(flags, host).atoms
         if flags.host_points is not None:
             host_numbers = _points(flags.host_points)
             host_frames, places = [], []
@@ -312,7 +327,7 @@ def handler(args) -> Result:
         return _write_xtb(flags, host_frames, host_numbers,
                           f"{host.label} · {host_where}",
                           frames, guest_points, host_charge, host_mult,
-                          guest_charge, guest_mult)
+                          guest_charge, guest_mult, host_lowest, guest_lowest)
     host_point = _host_point(flags, host)
     host_atoms = host_point.atoms
     host_where = describe_point(host_point) or "latest"

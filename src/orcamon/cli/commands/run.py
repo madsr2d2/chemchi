@@ -14,7 +14,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import commandjob, envfile, inputcheck, runner, steer
+from ...core import cache, commandjob, envfile, inputcheck, runner, steer
 from ...core.resolve import ResolveError
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
@@ -205,6 +205,14 @@ def _work(req: _Start) -> _Outcome:
     """Step two: plan the run (`--dry-run`) or start the process."""
     if req.dry_run:
         return _Outcome(dry_run=True, tail=[])
+    runner.clear_stopped_marker(req.path, req.stem)
+    # A new run may get the old output's inode back after a folder is made
+    # again: an entry from the previous run would then count its offset into
+    # this one and skip the new output (#380).
+    try:
+        cache.entry_path(req.out).unlink()
+    except (OSError, TypeError):
+        pass
     if req.previous is not None:
         os.replace(req.out, req.previous)
     if req.program == "orca":
