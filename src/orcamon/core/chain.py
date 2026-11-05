@@ -470,7 +470,7 @@ ONE_FREQUENCY = 5.0   # cm-1, the duplicate's imaginary frequency
 ONE_DISTANCE = 0.02   # A, the duplicate's pair distance
 
 
-LOWEST_GUEST_POINTS = 3
+DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner (#377)
 
 
 HARTREE_KJ = 2625.5
@@ -891,7 +891,8 @@ class Plan:
 
     def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
                  timeout=None, dock: str = "ec", set_path: str = "set.json",
-                 stage: str = "full", jobs: dict | None = None):
+                 stage: str = "full", jobs: dict | None = None,
+                 conformers: int = DEFAULT_CONFORMERS):
         self.run = run
         self.entry = entry
         self.drafts = drafts
@@ -920,10 +921,8 @@ class Plan:
         # once even though the chain asks again on every pass.
         self.checks = {}
         self.announced = set()
+        self.conformers = max(1, conformers)
         self.host, self.guest = self._host_guest()
-        # The docking's guest points: the lowest conformers of a flexible
-        # guest. A Start pool is unbiased, so no atom pair names it.
-        self.points = self._guest_points()
         # The ECs the chains follow: a Candidate's shortlisted Start pool
         # poses, set by the tier that reads the pool (`set_numbers`).
         self.numbers = []
@@ -956,21 +955,44 @@ class Plan:
         return "A", "B"
 
     def _conformers(self, name: str) -> int:
+        """How many conformers the partner has, from a finished CREST run;
+        one before the search or for a rigid partner."""
         draft = self.drafts[name]
         if draft.rigid:
             return 1
         if self.view is not None and self.view.finished(f"crest/{name}"):
             return len(self.view.scan(f"crest/{name}")) or 1
-        return LOWEST_GUEST_POINTS
+        return 1
 
-    def _guest_points(self):
-        if self.drafts[self.guest].rigid:
-            return None
-        count = self._conformers(self.guest)
+    def refresh_roles(self):
+        """Choose the guest again once CREST has run: the guest is the
+        partner with more conformers, as `_host_guest` decides."""
+        self.host, self.guest = self._host_guest()
+
+    def chosen_points(self, name: str) -> list:
+        """The conformer numbers to dock for a partner: all of them when it
+        has `--conformers` or fewer, else an even spread through the
+        energy-sorted list from the first to the last (#377)."""
+        if self.drafts[name].rigid:
+            return []
+        count = self._conformers(name)
         if count <= 1:
-            return None
-        return ",".join(str(point) for point in range(1, min(count,
-                                                             LOWEST_GUEST_POINTS) + 1))
+            return []
+        if count <= self.conformers:
+            return list(range(1, count + 1))
+        if self.conformers == 1:
+            return [1]
+        return sorted({1 + round(index * (count - 1) / (self.conformers - 1))
+                       for index in range(self.conformers)})
+
+    def guest_points(self) -> list:
+        """The guest's conformers, docked against the host's lowest."""
+        return self.chosen_points(self.guest)
+
+    def host_points(self) -> list:
+        """The host's conformers above the lowest, docked against the guest's
+        lowest; the two-lowest pair runs once, as the first guest job."""
+        return [point for point in self.chosen_points(self.host) if point != 1]
 
     # -- the values the tree gives ---------------------------------------
 

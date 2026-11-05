@@ -321,12 +321,13 @@ _Avoid_: live result, partial ensemble
 ## Reactions and barriers
 
 **Start pool**:
-The union of the final poses of the xtb docking jobs under `dock/g<N>/`,
-numbered from 1 upward by ascending energy and labelled
-`guest G · structure N`. A Candidate scans from a shortlist of its closest
-distinct poses; the pool's duplicate rule counts two poses as one when their
-energies are within 0.4 kJ/mol and their sorted partner-to-partner heavy-atom
-distances agree within 0.15 Å.
+The union of the final poses of the xtb docking jobs under `dock/g<N>/` and
+`dock/h<N>/`, numbered from 1 upward as they are first read and labelled
+`guest G · structure N` or `host G · structure N`. A Candidate scans from a
+shortlist of its closest distinct poses, taken from different docked
+conformers while another conformer has one left; the pool's duplicate rule
+counts two poses as one when their energies are within 0.4 kJ/mol and their
+sorted partner-to-partner heavy-atom distances agree within 0.15 Å.
 _Avoid_: docking pool, pose set, guest list
 
 **Reacting pair**:
@@ -350,16 +351,16 @@ _Avoid_: trial, guess, option
 **One-bond scan**:
 An xtb `$scan` of one changed bond of a Candidate from a pose's distance to
 its target, formed bonds to the covalent sum and broken bonds to 1.6 times it.
-A breaking bond to hydrogen is not scanned. A pose and bond is scanned once,
-whichever Candidates share it, and the scan answers to the first in rank
-order that planned it.
+A breaking bond to hydrogen is not scanned. A pose and bond is scanned once;
+every Candidate whose own changed bonds include that bond shares the scan,
+and it answers to the first in rank order that planned it.
 _Avoid_: single-bond scan, relaxed scan
 
 **Concerted scan**:
 An xtb `$scan` with `mode=concerted` over all of a charge-free Candidate's
-changed bonds at once, once per pose and distinct bond list. A charged
-Candidate gets none unless `--charged-concerted` is given, and is listed when
-skipped.
+changed bonds at once, once per pose and distinct bond list. Every Candidate
+whose changed bond list is that list shares it. A charged Candidate gets none
+unless `--charged-concerted` is given, and is listed when skipped.
 _Avoid_: all-bond scan, simultaneous scan
 
 **TS guess**:
@@ -385,14 +386,16 @@ nothing about which reaction it is; the IRC ends do.
 _Avoid_: confirmed, validated
 
 **Hit**:
-A saddle whose IRC ends are the reaction of the Candidate its scan answers
-to, up to symmetry. A verified saddle that is not a hit is still in the
-table as another reaction.
+A saddle whose IRC ends are the reaction of any Candidate whose guess is that
+saddle -- its scan's answer, or a guess the merge folded into it -- up to
+symmetry. A verified saddle that is not a hit is still in the table as
+another reaction.
 _Avoid_: match, success
 
 **no peak**:
-A Candidate's stage when none of its scans gave a TS guess. It never means
-barrierless: such a scan usually just climbs to its last point.
+A Candidate's stage when every scan it has, a shared one included, has
+finished and none gave a TS guess. It never means barrierless: such a scan
+usually just climbs to its last point.
 _Avoid_: barrierless, no barrier
 
 **Enumeration**:

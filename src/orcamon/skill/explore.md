@@ -163,23 +163,29 @@ ceiling counts, and says to run `--plan` for the docking, poses and scans.
 
 ## The plan
 
-`orcamon explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N]` runs
-CREST on a flexible partner, makes `reference.json`, re-marks the ceiling
-against it, docks each guest conformer with `xtb dock` under `dock/g<N>/`,
-and writes `plan.json`. It starts no ORCA job. The docking gives the **Start
-pool**; each Candidate scans from its
-`--starts` closest distinct poses of that pool. The plan shows the poses and
-each Candidate's planned scans:
+`orcamon explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N]
+[--conformers N]` runs CREST on a flexible partner, makes `reference.json`,
+re-marks the ceiling against it, docks both partners' chosen conformers with
+`xtb dock` under `dock/g<N>/` (guest) and `dock/h<N>/` (host), and writes
+`plan.json`. It starts no ORCA job. Each flexible partner's chosen conformers
+dock against the other partner's lowest: N from each side, with the two-lowest
+pair run once. `--conformers N` caps the conformers per partner at 10 by
+default and spreads them evenly through the energy-sorted list, first to last.
+The docking gives the **Start pool**; each Candidate scans from its
+`--starts` closest distinct poses of that pool, and the poses are taken from
+different docked conformers while another conformer has one left. The plan
+shows the poses and each Candidate's planned scans:
 
 - **one-bond scan**: xtb `$scan` of one changed bond from the pose's distance
   to its target, formed bonds to the covalent sum and broken bonds to 1.6
   times it. A breaking bond to hydrogen is not scanned. A pose and bond is
-  scanned once, whichever Candidates share it, and it answers to the first in
-  rank order that planned it.
+  scanned once; every Candidate whose own changed bonds include that bond
+  shares the scan, and it answers to the first in rank order that planned it.
 - **concerted scan**: xtb `$scan mode=concerted` over all of a charge-free
   Candidate's changed bonds at once, once per pose and distinct bond list. A
-  charged Candidate gets none unless `--charged-concerted` is given, and is
-  listed when skipped.
+  Candidate whose changed bond list is that list shares the scan. A charged
+  Candidate gets none unless `--charged-concerted` is given, and is listed
+  when skipped.
 
 The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
 no version; a docking killed by a signal names that requirement.
@@ -203,17 +209,23 @@ partners are at one end. `--no-irc` stops at the merge and marks its saddles
 A **verified** saddle has both IRC ends minimised and identified. `orcamon
 changes JOB --against SET` reads a job's bond graph against a set when the
 person asks. A **hit** is
-a verified saddle whose reaction is the set of the Candidate its scan answers
-to, up to symmetry. A
+a verified saddle whose reaction is the set of any Candidate whose guess is
+that saddle -- its scan's answer or a guess the merge folded into it -- up to
+symmetry. A
 saddle whose end loses a lone H atom is listed under `H atom lost` and left
 out of the reactions. A same-graph reaction is counted and marked.
+
+A Candidate whose scans all finished without a guess reads `no peak`; one
+waiting on a scan reads `scans waiting`; one whose guesses all died reads
+`job failed`, while a job still running reads `running`.
 
 Each tier skips finished work, so a cut exploration resumes where it stopped.
 A refused or failed job ends only its own guess. A failed IRC retries on the
 next `--ts`, and a stopped run's table shows what finished. Lowering
-`--starts` keeps a TS an earlier run found. A wider region or more `--starts`
-runs only the scans and guesses it does not already hold, and the plan's
-counts say so.
+`--starts`, lowering the ceiling or narrowing the region drops the planned
+scans that have not finished and are no longer wanted, and keeps what already
+found. A wider region or more `--starts` runs only the scans and guesses it
+does not already hold, and the plan's counts say so.
 
 ## Reading the table
 

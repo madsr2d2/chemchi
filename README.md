@@ -1264,7 +1264,7 @@ positional arguments:
                         distance, an angle or a dihedral, or move a group
     derive              write a new job from one of a job's geometries, optionally with
                         new keywords
-    dock                write an xtb docking job per guest conformer, or an ORCA-DOCKER
+    dock                write an xtb docking job per docked conformer, or an ORCA-DOCKER
                         job with --orca-docker (the xtb form needs xtb 6.7.0 or a build
                         containing PR #1089)
     new                 write a new job from a structure file or a SMILES, checked and
@@ -1917,12 +1917,13 @@ options:
 ```
 usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--host-atom I] [--guest-atom J]
-                    [--host-point N] [--guest-points N,...] [--method {gfn2,gfnff}]
-                    [--poses N] [--orca-docker] [--solvent NAME] [--no-topology-check]
-                    --draft DIR [--note TEXT] [--no-focus] [--json]
+                    [--host-point N] [--host-points N,...] [--guest-points N,...]
+                    [--add] [--method {gfn2,gfnff}] [--poses N] [--orca-docker]
+                    [--solvent NAME] [--no-topology-check] --draft DIR [--note TEXT]
+                    [--no-focus] [--json]
                     HOST GUEST
 
-write an xtb docking job per guest conformer, or an ORCA-DOCKER job with --orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)
+write an xtb docking job per docked conformer, or an ORCA-DOCKER job with --orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)
 
 example: orcamon dock host guest --guest-points 1,2,3 --draft dock
 
@@ -1946,8 +1947,12 @@ options:
   --guest-atom J        with --orca-docker: the picked guest atom, 0-based in GUEST's
                         own numbering; give it with --host-atom
   --host-point N        the host geometry to take: a path point as --point takes it
+  --host-points N,...   the host conformers to dock against the guest's lowest: comma-
+                        separated path points
   --guest-points N,...  the guest geometries to dock: path points as --point takes them,
                         comma-separated (default: GUEST's latest geometry)
+  --add                 add the jobs a docking folder does not hold yet, keeping the
+                        ones it does
   --method {gfn2,gfnff}
                         with --orca-docker: the docking method, gfn2 writing `! XTB` and
                         gfnff `! GFN-FF` (default: gfn2)
@@ -2267,8 +2272,8 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --ts) [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
-                       [--charged-concerted] [--no-irc] [--orca PATH] [--xtb PATH]
-                       [--crest PATH] [--cores N] [--json] [--max-lines N]
+                       [--conformers N] [--charged-concerted] [--no-irc] [--orca PATH]
+                       [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2305,6 +2310,8 @@ options:
                         TS search takes (default: 2), stored in candidates.json
   --poses N             with --plan: the docking's --nfinal, the poses each guest keeps
                         (default: 15)
+  --conformers N        with --plan or --ts: conformers docked per flexible partner,
+                        spread through its energy-sorted list (default: 10)
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified

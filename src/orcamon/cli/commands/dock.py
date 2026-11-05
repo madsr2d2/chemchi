@@ -18,7 +18,7 @@ from ._shared import (
 )
 
 NAME = "dock"
-HELP = ("write an xtb docking job per guest conformer, or an ORCA-DOCKER job with "
+HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job with "
         "--orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)")
 EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
 
@@ -43,9 +43,15 @@ def add_arguments(p) -> None:
                         "numbering; give it with --host-atom")
     p.add_argument("--host-point", type=int, metavar="N",
                    help="the host geometry to take: a path point as --point takes it")
+    p.add_argument("--host-points", metavar="N,...",
+                   help="the host conformers to dock against the guest's lowest: "
+                        "comma-separated path points")
     p.add_argument("--guest-points", metavar="N,...",
                    help="the guest geometries to dock: path points as --point takes them, "
                         "comma-separated (default: GUEST's latest geometry)")
+    p.add_argument("--add", action="store_true",
+                   help="add the jobs a docking folder does not hold yet, keeping "
+                        "the ones it does")
     p.add_argument("--method", choices=("gfn2", "gfnff"), default=None,
                    help="with --orca-docker: the docking method, gfn2 writing `! XTB` "
                         "and gfnff `! GFN-FF` (default: gfn2)")
@@ -77,7 +83,9 @@ class _Flags:
     host_atom: int | None
     guest_atom: int | None
     host_point: int | None
+    host_points: str | None
     guest_points: str | None
+    add: bool
     method: str | None
     poses: int
     orca_docker: bool
@@ -91,7 +99,8 @@ class _Flags:
 def _read(args) -> _Flags:
     return _Flags(host=args.host, guest=args.guest, host_atom=args.host_atom,
                   guest_atom=args.guest_atom, host_point=args.host_point,
-                  guest_points=args.guest_points, method=args.method,
+                  host_points=args.host_points, guest_points=args.guest_points,
+                  add=args.add, method=args.method,
                   poses=args.poses, orca_docker=args.orca_docker,
                   solvent=args.solvent, topology_check=not args.no_topology_check,
                   draft=args.draft, no_focus=args.no_focus,
@@ -154,47 +163,79 @@ def _guest_frames(flags: _Flags, guest):
     return numbers, frames
 
 
-def _write_xtb(flags: _Flags, host_atoms, host_comment: str, frames,
-               numbers, host_charge: int, host_mult: int,
+def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
+               guest_frames, guest_numbers, host_charge: int, host_mult: int,
                guest_charge: int, guest_mult: int) -> Result:
-    """Write one `xtb dock` job per guest geometry under `<draft>/g<N>/`, as a
-    command job so a person can also run or watch it. The whole flight is one
-    process's: the folder must not exist, and its parent must. Every job
-    carries `--gfn2`, `--nfinal` from `--poses`, the complex's charge and
+    """Write one `xtb dock` job per docked conformer, as a command job so a
+    person can also run or watch it. The guest's conformers go under
+    `<draft>/g<N>/`, each against the host's lowest; the host's conformers
+    above the lowest go under `<draft>/h<N>/`, each against the guest's
+    lowest, so the two-lowest pair runs once (#377). Every job carries
+    `--gfn2`, `--nfinal` from `--poses`, the complex's charge and
     multiplicity and `--alpb` when a solvent is given, and holds no
-    `$directed` and no `%DOCKER` block (#358)."""
+    `$directed` and no `%DOCKER` block (#358). `--add` writes only the jobs
+    the folder does not hold yet; without it the folder must not exist."""
     base = Path(flags.draft)
     if base.exists():
-        raise UsageError(f"{base} exists: a draft never goes into an existing directory")
-    if not base.parent.is_dir():
+        if not flags.add:
+            raise UsageError(f"{base} exists: a draft never goes into an existing "
+                             "directory")
+        if not base.is_dir():
+            raise UsageError(f"{base} is not a directory: a docking folder holds "
+                             "g<N> and h<N> jobs")
+    elif not base.parent.is_dir():
         raise UsageError(f"{base.parent} does not exist: a draft directory is made "
                          "in an existing one")
-    labels = (list(numbers) if len(numbers) == len(frames)
-              and all(n > 0 for n in numbers)
-              and len(set(numbers)) == len(numbers)
-              else list(range(1, len(frames) + 1)))
+    else:
+        base.mkdir()
     charge, mult = host_charge + guest_charge, max(1, host_mult + guest_mult - 1)
-    base.mkdir()
-    jobs = []
-    for number, atoms in zip(labels, frames):
-        job_dir = base / f"g{number}"
-        job_dir.mkdir()
-        (job_dir / "host.xyz").write_text(draft.xyz_text(host_atoms, host_comment))
+
+    def labels(numbers, frames) -> list:
+        if (len(numbers) == len(frames) and all(n > 0 for n in numbers)
+                and len(set(numbers)) == len(numbers)):
+            return list(numbers)
+        return list(range(1, len(frames) + 1))
+
+    def write(job_dir: Path, host_atoms, guest_atoms, label: str) -> bool:
+        if (job_dir / "job.xtb").is_file():
+            return False
+        job_dir.mkdir(exist_ok=True)
+        (job_dir / "host.xyz").write_text(
+            draft.xyz_text(host_atoms, host_comment))
         (job_dir / "guest.xyz").write_text(
-            draft.xyz_text(atoms, f"{guest_charge} {guest_mult}"))
+            draft.xyz_text(guest_atoms, f"{guest_charge} {guest_mult}"))
         command = ["xtb", "dock", "host.xyz", "guest.xyz", "--gfn2",
                    "--nfinal", str(flags.poses), "--chrg", str(charge),
                    "--uhf", str(mult - 1)]
         if flags.solvent is not None:
             command += ["--alpb", flags.solvent.strip()]
-        header = (f"# orcamon dock: guest {number} docked onto the host\n"
-                  f"# needs {XTB_DOCK_BUILD}\n")
+        header = f"# orcamon dock: {label}\n# needs {XTB_DOCK_BUILD}\n"
         (job_dir / "job.xtb").write_text(header + shlex.join(command) + "\n")
-        jobs.append(job_dir)
+        return True
+
+    lowest_host = host_frames[0]
+    guest_labels = labels(guest_numbers, guest_frames)
+    jobs = []
+    for number, atoms in zip(guest_labels, guest_frames):
+        job_dir = base / f"g{number}"
+        if write(job_dir, lowest_host, atoms,
+                 f"guest {number} docked onto the host"):
+            jobs.append(job_dir)
+    host_labels = labels(host_numbers, host_frames)
+    for number, atoms in zip(host_labels, host_frames):
+        if number == 1:
+            # The lowest host conformer is already in every guest job, so the
+            # two-lowest pair runs once (#377).
+            continue
+        job_dir = base / f"h{number}"
+        if write(job_dir, atoms, guest_frames[0],
+                 f"host {number} docked onto the guest"):
+            jobs.append(job_dir)
     return Result(doc={
-        "host": {"job": flags.host, "atoms": len(host_atoms),
-                 "charge": host_charge, "mult": host_mult},
-        "guest": {"points": labels, "charge": guest_charge, "mult": guest_mult},
+        "host": {"job": flags.host, "atoms": len(host_frames[0]),
+                 "points": host_labels, "charge": host_charge, "mult": host_mult},
+        "guest": {"job": flags.guest, "points": guest_labels,
+                  "charge": guest_charge, "mult": guest_mult},
         "poses": flags.poses, "charge": charge, "mult": mult,
         "draft": {"directory": str(base), "jobs": [str(job) for job in jobs]},
         "build": XTB_DOCK_BUILD,
@@ -228,9 +269,14 @@ def handler(args) -> Result:
                              "give --orca-docker for a DOCKER job")
         if flags.poses < 1:
             raise UsageError("--poses takes at least 1")
+        if flags.host_point is not None and flags.host_points is not None:
+            raise UsageError("--host-point and --host-points: give one, or neither")
     if flags.orca_docker and (flags.host_atom is None) != (flags.guest_atom is None):
         raise UsageError("--host-atom and --guest-atom: give both, for a docking biased "
                          "toward the pair, or neither for one with no bias")
+    if flags.orca_docker and (flags.add or flags.host_points is not None):
+        raise UsageError("--add and --host-points: the xtb docking's flags; "
+                         "--orca-docker writes one DOCKER job")
     if flags.solvent is not None:
         if not flags.solvent.strip():
             raise UsageError("--solvent: name a solvent, e.g. water")
@@ -248,14 +294,28 @@ def handler(args) -> Result:
         raise UsageError(f"{guest.label}: its charge and multiplicity are not known, so "
                          "the guest's comment lines cannot be written")
 
-    host_point = _host_point(flags, host)
     guest_points, frames = _guest_frames(flags, guest)
-    host_atoms = host_point.atoms
-    host_where = describe_point(host_point) or "latest"
     if not flags.orca_docker:
-        return _write_xtb(flags, host_atoms, f"{host.label} · {host_where}",
+        if flags.host_points is not None:
+            host_numbers = _points(flags.host_points)
+            host_frames, places = [], []
+            for number in host_numbers:
+                point = _requested_point(host, Address(point=number))
+                host_frames.append(point.atoms)
+                places.append(describe_point(point) or str(number))
+            host_where = ", ".join(places)
+        else:
+            host_point = _host_point(flags, host)
+            host_frames = [host_point.atoms]
+            host_numbers = [getattr(host_point, "index", 1)]
+            host_where = describe_point(host_point) or "latest"
+        return _write_xtb(flags, host_frames, host_numbers,
+                          f"{host.label} · {host_where}",
                           frames, guest_points, host_charge, host_mult,
                           guest_charge, guest_mult)
+    host_point = _host_point(flags, host)
+    host_atoms = host_point.atoms
+    host_where = describe_point(host_point) or "latest"
     n_host = len(host_atoms)
     if flags.host_atom is not None and not 0 <= flags.host_atom < n_host:
         raise UsageError(f"--host-atom {flags.host_atom} is out of range: {host.label}'s "

@@ -42,12 +42,18 @@ class Pose:
     energy_eh: float
     guest: int | None = None
     structure: int | None = None
+    side: str = "guest"
 
     @property
     def label(self) -> str:
         if self.guest is None:
             return f"structure {self.structure}"
-        return f"guest {self.guest} · structure {self.structure}"
+        return f"{self.side} {self.guest} · structure {self.structure}"
+
+    @property
+    def conformer(self) -> tuple:
+        """The docked conformer a pose came from: the side and its number."""
+        return (self.side, self.guest)
 
 
 @dataclass(frozen=True)
@@ -155,7 +161,11 @@ def shortlist(document: dict, poses, count: int = 2) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a
     pose the duplicate rule makes one of an earlier pose taking no place.
-    Poses the set does not map onto are not members of the pool."""
+    Poses the set does not map onto are not members of the pool.
+
+    The poses come from different docked conformers while another conformer
+    has a pose left: a conformer gives a second pose only after every other
+    conformer with a distinct pose has given its first (#377)."""
     scored = []
     for order, pose in enumerate(poses):
         found = resolve(document, pose.atoms)
@@ -168,4 +178,13 @@ def shortlist(document: dict, poses, count: int = 2) -> list:
         if any(duplicates(found, kept[4], energy, kept[1]) for kept in distinct):
             continue
         distinct.append((score_value, energy, _order, pose, found))
-    return [pose for _score, _energy, _order, pose, _found in distinct[:count]]
+    first, again, seen = [], [], set()
+    for item in distinct:
+        conformer = item[3].conformer
+        if conformer in seen:
+            again.append(item)
+        else:
+            seen.add(conformer)
+            first.append(item)
+    return [pose for _score, _energy, _order, pose, _found in
+            [*first, *again][:count]]

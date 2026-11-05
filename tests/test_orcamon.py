@@ -2183,12 +2183,12 @@ def _xtb_pool_atoms(z):
             ("O", 0.0, 0.0, z), ("O", 0.0, 0.0, z + 1.4)]
 
 
-def _xtb_dock_job(root, guest, frames):
-    """One finished `xtb dock` job under `<root>/g<guest>`: each frame is
-    `(energy_eh, atoms)`."""
+def _xtb_dock_job(root, guest, frames, side="g"):
+    """One finished `xtb dock` job under `<root>/<side><guest>`: each frame
+    is `(energy_eh, atoms)`."""
     from pathlib import Path
 
-    job = Path(root) / f"g{guest}"
+    job = Path(root) / f"{side}{guest}"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.xtb").write_text(
         "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 1\n")
@@ -22608,7 +22608,7 @@ def test_plan_starts_no_orca():
                 os.environ["ORCAMON_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 2, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 3, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -22956,9 +22956,10 @@ def test_plan_json_keys_are_stable():
                                   "--cores", "1")
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan's top-level keys are exactly these",
-              code == 0 and plan["schema"] == 2
+              code == 0 and plan["schema"] == 3
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
-                                 "poses", "scans", "charged_skipped"],
+                                 "poses", "scans", "charged_skipped",
+                                 "charged_concerted"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
@@ -23660,13 +23661,13 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 2, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 3, "solvent": None, "ceiling": 250.0, "starts": 2,
             "poses": [{"point": index + 1} for index in range(poses)],
             "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
                        "answer": 1, "atoms": [0, 5], "changes": [],
                        "set": []}
                       for _ in range(scans)],
-            "charged_skipped": []}
+            "charged_skipped": [], "charged_concerted": False}
 
 
 # --------------------------------------------------------------------------
@@ -24078,7 +24079,7 @@ def test_a_refused_or_missing_partner_is_a_usage_error():
 
 
 def test_plan_catches_a_stopped_step():
-    print("\n#358: --plan catches a stopped step and keeps its notes")
+    print("\n#358: --plan tells a person's stop from a wait that timed out")
     import tempfile
     from pathlib import Path
     from unittest import mock
@@ -24091,11 +24092,20 @@ def test_plan_catches_a_stopped_step():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
         xtb = _route_xtb(root)
         standins = _bench_arm_standins(root)
+        with mock.patch.object(
+                explore, "drive",
+                side_effect=explore.TimedOut("dock/g1: timed out")):
+            with _route_env(root, folder, root):
+                code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("a timed-out docking exits non-zero with no plan",
+              code == 2 and "timed out" in (out + err)
+              and not (folder / "plan.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
         with mock.patch.object(explore, "drive",
                                side_effect=explore.Stopped("dock/g1: stopped")):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
-        check("a stopped step exits as the other tiers do, with its note",
+        check("a person's stop exits as the other tiers do, with its note",
               code == 0 and "stopped" in out
               and not (folder / "plan.json").is_file(),
               f"{code} {(out + err)[-300:]}")
@@ -25695,6 +25705,1098 @@ def _route_plan_run(root, folder, standins, xtb, *extra):
                     "--cores", "1", *extra)
 
 
+# --------------------------------------------------------------------------
+# #377: dock across each partner's ensemble, and take a Candidate's poses from
+# different conformers.
+# --------------------------------------------------------------------------
+
+def _fake_conformer_plan(counts, conformers=10):
+    """A Plan whose drafts have `counts` conformers each and whose finished
+    CREST jobs hold that many frames, with no tree behind it."""
+    from orcamon.core import chain
+
+    class Draft:
+        rigid = False
+
+        def __init__(self, count):
+            self.count = count
+
+    class View:
+        tree = tempfile.gettempdir()
+
+        def finished(self, job):
+            return True
+
+        def scan(self, job):
+            return [{} for _ in range(counts[job.rsplit("/", 1)[1]])]
+
+    return chain.Plan({"solvent": None}, {}, {"A": Draft(counts["A"]),
+                                              "B": Draft(counts["B"])},
+                      View(), 1, conformers=conformers)
+
+
+def test_conformers_spread_through_the_ensemble():
+    print("\n#377: --conformers 4 from 20 picks 1, 7, 14 and 20; 3 picks all")
+    plan = _fake_conformer_plan({"A": 20, "B": 3}, conformers=4)
+    check("20 conformers at --conformers 4 dock 1, 7, 14 and 20",
+          plan.chosen_points("A") == [1, 7, 14, 20],
+          f"{plan.chosen_points('A')}")
+    check("3 conformers at --conformers 4 all dock",
+          plan.chosen_points("B") == [1, 2, 3],
+          f"{plan.chosen_points('B')}")
+
+
+def test_default_docks_at_most_ten_per_partner():
+    print("\n#377: 30 conformers with no flag dock 10, first and last included")
+    plan = _fake_conformer_plan({"A": 30, "B": 1})
+    points = plan.chosen_points("A")
+    check("30 conformers dock at most 10, spread to the last",
+          len(points) == 10 and points[0] == 1 and points[-1] == 30,
+          f"{points}")
+
+
+def test_both_flexible_partners_dock():
+    print("\n#377: N+N docking jobs, the two-lowest pair once, and a rigid "
+          "partner adds none")
+    with _Tree() as t:
+        _dock_guest(t.root / "host")
+        _dock_guest(t.root / "guest")
+        code, out, err = t.run("dock", "host", "guest",
+                               "--guest-points", "1,2,3",
+                               "--host-points", "2,3", "--no-focus",
+                               "--draft", str(t.root / "dock"))
+        names = sorted(path.name for path in (t.root / "dock").iterdir())
+        check("two flexible partners at three conformers write five jobs",
+              code == 0 and names == ["g1", "g2", "g3", "h2", "h3"],
+              f"{code} {names} {out}{err}")
+        for name in names:
+            check(f"{name} is a complete job",
+                  (t.root / "dock" / name / "job.xtb").is_file()
+                  and (t.root / "dock" / name / "host.xyz").is_file()
+                  and (t.root / "dock" / name / "guest.xyz").is_file(),
+                  name)
+    rigid = _fake_conformer_plan({"A": 4, "B": 1})
+    check("a rigid partner has no host points of its own",
+          rigid.host_points() == [], f"{rigid.host_points()}")
+
+
+def test_a_rerun_with_more_conformers_keeps_existing_poses():
+    print("\n#377: raising --conformers adds jobs and keeps the pinned poses")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        host = root / "host"
+        guest = root / "guest"
+        _dock_host(host)
+        _dock_guest(guest)
+        lines = (guest / "crest_conformers.xyz").read_text().splitlines(True)
+        count = int(lines[0])
+        frame = "".join(lines[:2 + count])
+        (guest / "crest_conformers.xyz").write_text(
+            (guest / "crest_conformers.xyz").read_text() + frame)
+
+        def dock(*extra):
+            return _orcamon(["--root", str(root), "dock", "host", "guest",
+                             "--no-focus", "--draft", str(root / "dock"),
+                             *extra])
+
+        code, out, err = dock("--guest-points", "1,2,3")
+        for number in (1, 2, 3):
+            _finish_dock_job(root / "dock" / f"g{number}", -41.0 - number / 100)
+        first = [(pose.index, pose.label)
+                 for pose in explore.dock_pool(root / "dock")]
+        code2, out2, err2 = dock("--guest-points", "1,2,3,4", "--add")
+        check("the rerun adds the fourth job", code2 == 0, f"{out2}{err2}")
+        _finish_dock_job(root / "dock" / "g4", -42.0)
+        second = [(pose.index, pose.label)
+                  for pose in explore.dock_pool(root / "dock")]
+        check("the rerun adds the fourth job and keeps the first three",
+              code == 0 and code2 == 0
+              and sorted(path.name for path in (root / "dock").iterdir()
+                         if path.is_dir())
+              == ["g1", "g2", "g3", "g4"],
+              f"{code} {code2} {out2}{err2}")
+        check("every existing pose keeps its number and label",
+              [item for item in second if item in first] == first,
+              f"{first} {second}")
+
+
+def _finish_dock_job(job, energy):
+    atoms = _xtb_pool_atoms(1.0)
+    (job / "job.out").write_text("normal termination of xtb\n")
+    (job / "final_structures.xyz").write_text(
+        f"{len(atoms)}\n{energy:.10f}\n"
+        + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                  for element, x, y, z in atoms))
+
+
+def test_a_candidates_poses_come_from_different_conformers():
+    print("\n#377: the closest two poses come from different conformers while "
+          "another has one left")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import bondset, pool
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _explore_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False)}], None)
+        document = bondset.read(folder / "c1" / "set.json")
+        poses = [pool.Pose(1, _bench_pair_at(2.0), -41.0, guest=1,
+                           structure=1),
+                 pool.Pose(2, _bench_pair_at(2.01), -41.1, guest=1,
+                           structure=2),
+                 pool.Pose(3, _bench_pair_at(2.2), -41.2, guest=2,
+                           structure=1)]
+        two = pool.shortlist(document, poses, 2)
+        three = pool.shortlist(document, poses, 3)
+        one = [pool.Pose(1, _bench_pair_at(2.0), -41.0, guest=1,
+                         structure=1),
+               pool.Pose(2, _bench_pair_at(2.01), -41.1, guest=1,
+                         structure=2)]
+        same = pool.shortlist(document, one, 2)
+        check("the second pick leaves the first conformer",
+              [pose.guest for pose in two] == [1, 2],
+              f"{[(p.index, p.guest) for p in two]}")
+        check("the third pick returns to the first conformer",
+              [pose.guest for pose in three] == [1, 2, 1],
+              f"{[(p.index, p.guest) for p in three]}")
+        check("with one conformer both picks come from it",
+              [pose.guest for pose in same] == [1, 1],
+              f"{[(p.index, p.guest) for p in same]}")
+
+
+def test_pool_labels_name_the_partner():
+    print("\n#377: the pool labels a guest and a host pose, and --point reads "
+          "both")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dock = root / "dock"
+        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
+        _xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
+        poses = explore.dock_pool(dock)
+        labels = [pose.label for pose in poses]
+        check("the pool names the guest and host conformers",
+              labels == ["guest 1 · structure 1", "host 2 · structure 1"],
+              f"{labels}")
+        host = next(pose for pose in poses if pose.side == "host")
+        code, doc, err = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "geom", str(dock), "--point", str(host.index), "--json"])
+        check("geom --point reads the host pose's own geometry",
+              code == 0 and doc is not None
+              and [tuple(atom) for atom in doc["atoms"]] == [
+                  tuple(atom) for atom in host.atoms],
+              f"{code} {doc and doc.get('atoms')} {host.atoms} {err}")
+        planned, _entries = _plan_folder(
+            root / "planned",
+            [{"rank": 1, "entry": _explore_entry(False),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        _xtb_dock_job(planned / "dock", 2,
+                      [(-45.0, _bench_pair_at(3.3))], side="h")
+        standins = _bench_arm_standins(root / "planned")
+        with _route_env(root / "planned", planned, root / "planned" / "prepared"):
+            code, plan_doc, err = _json([
+                "--root", str(root / "planned"), "--liveness", "mtime",
+                "--no-cache", "explore", str(planned), "--plan", "--json",
+                "--orca", str(standins["orca"]), "--xtb",
+                str(_route_xtb(root / "planned")), "--crest",
+                str(standins["crest"]), "--cores", "1"])
+        labels = (plan_doc or {}).get("pose_labels") or []
+        check("--plan --json names the guest and host poses",
+              code == 0 and "guest 1 · structure 1" in labels
+              and "host 2 · structure 1" in labels,
+              f"{code} {labels} {err[-200:]}")
+
+
+def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():
+    print("\n#377: the CREST setup stays GFN-FF dynamics, GFN2 and --quick")
+    from orcamon.core import chain
+
+    line = chain.crest_line("A", None, 4)
+    for piece in ("--crest imtd-gc", "--md-method gfnff",
+                  "--method gfn2", "--quick-mode quick"):
+        check(f"the CREST line carries {piece}", piece in line, line)
+
+
+# --------------------------------------------------------------------------
+# #379: the re-review's findings.
+# --------------------------------------------------------------------------
+
+def _procs_under(folder):
+    """Every process whose working directory is under `folder`: ours by
+    construction, since `folder` is a fresh temporary tree."""
+    from pathlib import Path
+
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cwd = os.readlink(entry / "cwd")
+            cmd = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+        except OSError:
+            continue
+        if cwd.startswith(str(folder)):
+            found.append((int(entry.name), cwd, cmd))
+    return found
+
+
+def _kill_under(folder):
+    for pid, _cwd, _cmd in _procs_under(folder):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _plan_slow_xtb(root, marker):
+    """The route's stand-in xtb, except that `dock` sleeps while `marker`
+    exists. It renames its process to `xtb`, as the ORCA stand-in does, so
+    `orcamon stop` finds it."""
+    path = root / "slow-xtb"
+    path.write_text(f"#!{sys.executable}\n"
+                    "import ctypes, os, sys, time\n"
+                    "ctypes.CDLL(None).prctl(15, b'xtb', 0, 0, 0)\n"
+                    "if 'dock' in sys.argv[1:] and os.path.exists("
+                    f"{str(marker)!r}):\n"
+                    "    print('   * xtb-docking algorithm 6.7.1 (fake, slow)', "
+                    "flush=True)\n"
+                    f"    open({str(root / 'docking')!r}, 'a').write('x')\n"
+                    "    time.sleep(120)\n"
+                    "    sys.exit(0)\n"
+                    + _ROUTE_SCAN_XTB)
+    path.chmod(0o755)
+    return path
+
+
+def _stop_a_route_job(signum):
+    """Start a route job that sleeps, stop the command with `signum`, and
+    return what the stop left behind."""
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        modes[name] = "interior"
+        prepared = _route_prepare(root, folder, plan, modes)
+        try:
+            with _route_env(root, folder, prepared, modes):
+                marker = root / "orca-sleep.marker"
+                env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                       "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
+                process = _start_route(root, folder, standins, xtb, env)
+                job = folder / "scans" / name / "ts-active" / "job.inp"
+                deadline = time.time() + 120
+                while time.time() < deadline and not (
+                        job.is_file() and marker.is_file()):
+                    time.sleep(0.2)
+                time.sleep(0.5)
+                if signum == signal.SIGINT:
+                    os.kill(process.pid, signal.SIGINT)
+                else:
+                    process.terminate()
+                out = process.communicate(timeout=40)[0]
+                time.sleep(3)
+                left = [p for p in _procs_under(folder) if "orca" in p[2]]
+                show = subprocess.run(
+                    [sys.executable, "-c",
+                     "import sys; from orcamon.cli import main; "
+                     "sys.exit(main(sys.argv[1:]))",
+                     "--root", str(root), "--liveness", "mtime",
+                     "--no-cache", "show",
+                     str(folder / "scans" / name / "ts-active")],
+                    capture_output=True, text=True)
+            with _route_env(root, folder, prepared, modes):
+                code, out2, err2 = _route_ts(root, folder, standins, xtb)
+            resumed = folder / "scans" / name / "ts-active" / "job.out"
+            return (process.returncode, out, left, show.stdout, code,
+                    resumed.read_text() if resumed.is_file() else "")
+        finally:
+            _kill_under(folder)
+
+
+def test_sigterm_leaves_the_orca_job_running():
+    print("\n#379: SIGTERM during a route job stops the job it started, and "
+          "the next --ts reruns it")
+    code, out, left, show, again, job_out = _stop_a_route_job(signal.SIGTERM)
+    check("the command ended 130", code == 130, f"{code}")
+    check("no ORCA job of the run is left running", not left, f"{left}")
+    check("show reads the stopped job", "stopped" in show or "running" in show,
+          show[:200])
+    check("the next --ts reruns the job",
+          again == 0 and "ORCA TERMINATED NORMALLY" in job_out,
+          f"{again} {job_out[-200:]}")
+
+
+def test_ctrl_c_stops_the_orca_job():
+    print("\n#379: Ctrl-C during a route job stops the job it started too")
+    code, out, left, show, again, job_out = _stop_a_route_job(signal.SIGINT)
+    check("the command ended 130", code == 130, f"{code}")
+    check("no ORCA job of the run is left running", not left, f"{left}")
+    check("the next --ts reruns the job",
+          again == 0 and "ORCA TERMINATED NORMALLY" in job_out,
+          f"{again} {job_out[-200:]}")
+
+
+def test_sigterm_during_plan_leaves_no_wait():
+    print("\n#379: SIGTERM during --plan stops the docking and its wait, and "
+    "rewrites the table")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        standins = _bench_arm_standins(root)
+        marker = root / "sleep"
+        marker.write_text("x")
+        slow = _plan_slow_xtb(root, marker)
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from orcamon.cli import main; "
+             "sys.exit(main(sys.argv[1:]))",
+             "--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--plan",
+             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "--crest", str(standins["crest"]), "--cores", "1"],
+            start_new_session=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 60
+            while time.time() < deadline and not (root / "docking").exists():
+                time.sleep(0.2)
+            time.sleep(2)
+            process.terminate()
+            out = process.communicate(timeout=40)[0]
+            time.sleep(2)
+            left = _procs_under(folder)
+            check("--plan ended on SIGTERM at 130",
+                  process.returncode == 130, f"{process.returncode} {out[-200:]}")
+            check("no process of the run is left", not left,
+                  "\n".join(str(item) for item in left))
+            check("the table is rewritten from what finished",
+                  (folder / "explore.md").is_file(), out[-200:])
+            check("no plan is invented", not (folder / "plan.json").is_file(),
+                  f"{(folder / 'plan.json').is_file()}")
+        finally:
+            _kill_under(folder)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_the_second_plan_after_a_sigterm_resumes():
+    print("\n#379: the next --plan after a SIGTERM resumes the unfinished "
+    "docking")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        standins = _bench_arm_standins(root)
+        marker = root / "sleep"
+        marker.write_text("x")
+        slow = _plan_slow_xtb(root, marker)
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from orcamon.cli import main; "
+             "sys.exit(main(sys.argv[1:]))",
+             "--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--plan",
+             "--orca", str(standins["orca"]), "--xtb", str(slow),
+             "--crest", str(standins["crest"]), "--cores", "1"],
+            start_new_session=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 60
+            while time.time() < deadline and not (root / "docking").exists():
+                time.sleep(0.2)
+            time.sleep(2)
+            process.terminate()
+            process.communicate(timeout=40)
+            marker.unlink()
+            with _route_env(root, folder, root / "prepared"):
+                code, out, err = _route_plan_run(root, folder, standins, slow)
+            check("the second --plan resumes and writes plan.json",
+                  code == 0 and (folder / "plan.json").is_file(),
+                  f"{code} {(out + err)[-400:]}")
+        finally:
+            _kill_under(folder)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_a_docking_that_times_out_is_not_a_clean_plan():
+    print("\n#379: a docking that times out exits non-zero with no new plan")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        standins = _bench_arm_standins(root)
+        slow = root / "slow-xtb"
+        slow.write_text(f"#!{sys.executable}\n"
+                        "import sys, time\n"
+                        "if 'dock' in sys.argv[1:]:\n"
+                        "    print('   * xtb-docking algorithm 6.7.1', "
+                        "flush=True)\n"
+                        "    time.sleep(60)\n"
+                        "    sys.exit(0)\n"
+                        + _ROUTE_SCAN_XTB)
+        slow.chmod(0o755)
+        try:
+            with mock.patch.object(explore, "STEP_TIMEOUT_S", 6):
+                code, out, err = _route_plan_run(root, folder, standins, slow)
+            check("a docking that outlives its wait exits non-zero",
+                  code == 2 and not (folder / "plan.json").is_file(),
+                  f"{code} {(out + err)[-400:]}")
+            with mock.patch.object(explore, "STEP_TIMEOUT_S", 6):
+                code, out, err = _route_ts(root, folder, standins, slow)
+            check("--ts on it exits non-zero", code == 2,
+                  f"{code} {(out + err)[-300:]}")
+        finally:
+            _kill_under(folder)
+
+
+def test_lowering_the_ceiling_narrows_the_plan():
+    print("\n#379: a lower ceiling before any scan plans fewer scans")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0), _bench_pair_at(2.3),
+                 _bench_pair_at(2.6)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            _route_plan_run(root, folder, standins, xtb, "--starts", "3")
+            big = json.loads((folder / "plan.json").read_text())
+            _route_plan_run(root, folder, standins, xtb, "--starts", "1")
+            small = json.loads((folder / "plan.json").read_text())
+            _route_plan_run(root, folder, standins, xtb, "--ceiling", "-500")
+            low = json.loads((folder / "plan.json").read_text())
+            document = json.loads((folder / "candidates.json").read_text())
+            kept = explore.chosen(document, -500.0, False,
+                                  explore.read_reference(folder))
+        check("--starts 1 before any scan plans fewer scans than --starts 3",
+              len(small["scans"]) < len(big["scans"]),
+              f"{len(big['scans'])} -> {len(small['scans'])}")
+        check("a ceiling no Candidate is under plans no scan",
+              not kept and not low["scans"],
+              f"kept {len(kept)}, scans still planned {len(low['scans'])}")
+
+
+def test_lower_starts_drops_unstarted_scans():
+    print("\n#379: --plan --starts 3 then --plan --starts 1 before any scan "
+    "gives the smaller count")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            _route_plan_run(root, folder, standins, xtb, "--starts", "3")
+            big = json.loads((folder / "plan.json").read_text())
+            _route_plan_run(root, folder, standins, xtb, "--starts", "1")
+            small = json.loads((folder / "plan.json").read_text())
+        check("the smaller --starts drops the unstarted scans",
+              len(small["scans"]) < len(big["scans"]),
+              f"{len(big['scans'])} -> {len(small['scans'])}")
+        check("the smaller plan holds only pose 1",
+              {scan["pose"] for scan in small["scans"]} == {1},
+              f"{sorted({scan['pose'] for scan in small['scans']})}")
+
+
+def test_a_scan_out_of_the_plan_takes_no_further_step():
+    print("\n#379: a finished scan left out by a lower --ts --starts starts "
+    "no OptTS, and its saddle stays in the table")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            _route_plan_run(root, folder, standins, xtb, "--starts", "3")
+        widened = json.loads((folder / "plan.json").read_text())
+        third = next(explore.scan_folder_name(scan)
+                     for scan in widened["scans"] if scan["pose"] == 3)
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in widened["scans"]}
+        modes[third] = "interior"
+        prepared = _route_prepare(root, folder, widened, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("the third pose's saddle is found",
+              code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
+              f"{code} {(out + err)[-300:]}")
+        dropped = [explore.scan_folder_name(scan)
+                   for scan in widened["scans"] if scan["pose"] != 1]
+        before = {path: path.stat().st_mtime_ns
+                  for path in (folder / "scans").rglob("job.out")
+                  if path.parent.parent.name in dropped}
+        with _route_env(root, folder, prepared, modes):
+            _route_plan_run(root, folder, standins, xtb, "--starts", "1")
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        after = {path: path.stat().st_mtime_ns
+                 for path in (folder / "scans").rglob("job.out")
+                 if path.parent.parent.name in dropped}
+        table = (folder / "explore.md").read_text()
+        check("the out-of-plan scans start no OptTS",
+              code == 0 and before == after, f"{code} {before} {after}")
+        check("what they found stays in the table",
+              f"scans/{third}/full" in table, table[:500])
+
+
+def test_a_narrower_region_drops_unstarted_scans():
+    print("\n#379: a narrower Candidate list before any scan drops the "
+    "scans it no longer wants")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _explore_entry(False)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            _route_plan_run(root, folder, standins, xtb)
+            big = json.loads((folder / "plan.json").read_text())
+            document = json.loads((folder / "candidates.json").read_text())
+            document["candidates"] = document["candidates"][:1]
+            (folder / "candidates.json").write_text(json.dumps(document,
+                                                              indent=1))
+            _route_plan_run(root, folder, standins, xtb)
+            small = json.loads((folder / "plan.json").read_text())
+        check("the narrower list plans fewer scans",
+              len(small["scans"]) < len(big["scans"]),
+              f"{len(big['scans'])} -> {len(small['scans'])}")
+        check("only the remaining Candidate's scans are planned",
+              {scan["answer"] for scan in small["scans"]} == {1},
+              f"{sorted({scan['answer'] for scan in small['scans']})}")
+
+
+def test_charged_concerted_is_remembered_by_a_later_plan():
+    print("\n#379: --charged-concerted holds for a later --plan")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": charged}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.2),
+                   _bench_pair_at(2.4)])
+        with _route_env(root, folder, root / "prepared"):
+            _route_plan_run(root, folder, standins, xtb, "--charged-concerted")
+            _route_plan_run(root, folder, standins, xtb, "--starts", "3")
+            later = json.loads((folder / "plan.json").read_text())
+        concerted = [scan for scan in later["scans"]
+                     if scan["kind"] == "concerted"]
+        check("the later plan keeps its concerted scans",
+              later["charged_concerted"] is True and concerted
+              and not later["charged_skipped"],
+              f"{later['charged_concerted']} {len(concerted)} "
+              f"{later['charged_skipped']}")
+        poses = {scan["pose"] for scan in later["scans"]}
+        cposes = {scan["pose"] for scan in concerted}
+        check("the wider plan gives the new pose its concerted scan too",
+              poses == cposes, f"poses {sorted(poses)}, concerted "
+              f"{sorted(cposes)}")
+
+
+def test_a_dead_crest_does_not_blame_the_xtb_build():
+    print("\n#379: a dead CREST is named, and the xtb build is not blamed")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
+            written = _new_smiles_job(folder, smiles, name)
+            assert written[0] == 0, (name, written)
+        proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
+                                      out="candidates.json")
+        assert proposed[0] == 0, proposed
+        screen = _screen_standin(root, {})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        assert code == 0, (out, err)
+        document = json.loads((folder / "candidates.json").read_text())
+        document["ceiling"] = 250.0
+        for candidate in document["candidates"]:
+            candidate["screen"]["above_ceiling"] = None
+            candidate["screen"]["product_energy_kj"] = -40.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        crest = root / "dying-crest"
+        crest.write_text("#!/bin/sh\n"
+                         'if [ "$1" = "--version" ]; then\n'
+                         "  echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
+                         "  echo '        Version 3.0.2'\n  exit 0\nfi\n"
+                         "echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
+                         "sleep 2\necho boom\nexit 1\n")
+        crest.chmod(0o755)
+        xtb = _route_xtb(root)
+        standins = _bench_arm_standins(root)
+        with _route_env(root, folder, root):
+            code, out, err = _explore(root, folder, "--plan",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(crest), "--cores", "1")
+        text = out + err
+        check("a dead CREST exits non-zero naming CREST",
+              code != 0 and "crest/a" in text.lower(), f"{code} {text[-400:]}")
+        check("a dead CREST does not read as a wrong xtb build",
+              "PR #1089" not in text, f"{code} {text[-400:]}")
+
+
+def test_poses_over_an_unfinished_docking():
+    print("\n#379: --plan --poses N rewrites an unfinished docking's jobs at N")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
+        standins = _bench_arm_standins(root)
+        marker = root / "die"
+        marker.write_text("x")
+        dying = _dying_xtb(root, marker)
+        _route_plan_run(root, folder, standins, dying)
+        marker.unlink()
+        xtb = _route_xtb(root)
+        with _route_env(root, folder, root):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--poses", "7")
+        line = (folder / "dock/g1/job.xtb").read_text().splitlines()[-1]
+        check("--poses 7 is honoured over an unfinished docking",
+              code == 0 and "--nfinal 7" in line,
+              f"{code}; {line}; {(out + err)[:200]!r}")
+
+
+def test_a_shared_scan_with_a_peak_is_not_no_peak():
+    print("\n#379: a Candidate sharing a scan that peaked does not read no "
+    "peak")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        for scan in plan["scans"]:
+            _finish_a_scan(folder, explore.scan_folder_name(scan))
+        (folder / "scans" / "p1-0-5" / "ts-active").mkdir()
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("c2 does not read no peak when a scan of its own bond gave a "
+              "guess", rows[2]["stage"] != "no peak",
+              f"c2 {rows[2]['stage']}, scans {rows[2]['scans']}, "
+              f"guesses {rows[2]['guesses']}")
+
+
+def _finish_a_scan(folder, name):
+    scan = folder / "scans" / name / "scan"
+    scan.mkdir(parents=True, exist_ok=True)
+    (scan / "job.out").write_text("normal termination of xtb\n")
+
+
+def test_a_shared_scan_still_waiting_is_scans_waiting():
+    print("\n#379: a Candidate sharing a scan that has not run reads scans "
+    "waiting")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        for scan in plan["scans"]:
+            if explore.scan_folder_name(scan) != "p1-0-5":
+                _finish_a_scan(folder, explore.scan_folder_name(scan))
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row["stage"]
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("c2 reads scans waiting while the shared scan has not run",
+              rows[2] == "scans waiting", f"{rows}")
+
+
+def test_a_charged_candidate_with_only_shared_scans_is_planned():
+    print("\n#379: a charged Candidate whose only scan is a lower rank's "
+    "reads no peak, not not planned")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": charged}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("c2 reads no peak on its shared finished bond",
+              code == 0 and rows[2]["stage"] == "no peak"
+              and rows[2]["scans"] > 0,
+              f"{code} c2 {rows[2]['stage']} scans {rows[2]['scans']}")
+
+
+def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
+    print("\n#379: a Candidate whose guess merged reads its saddle, not gate "
+          "failed")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        two = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+                   if scan["answer"] == 2)
+        one = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+                   if scan["answer"] == 1)
+        modes[one] = modes[two] = "interior"
+        full = {one: (-75.0, -460.0), two: (-75.0001, -460.5)}
+        prepared = _route_prepare(root, folder, plan, modes, full=full)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("both Candidates read the merged saddle",
+              code == 0 and rows[1]["saddles"] == 1
+              and rows[2]["saddles"] == 1,
+              f"{code} {[(r['rank'], r['stage'], r['saddles']) for r in rows.values()]}")
+        check("neither reads gate failed",
+              rows[1]["stage"] != "gate failed"
+              and rows[2]["stage"] != "gate failed",
+              f"{[(r['rank'], r['stage']) for r in rows.values()]}")
+
+
+def test_a_merged_candidates_set_can_be_the_hit():
+    print("\n#379: the IRC is c1's reaction on c2's scan, and it is a hit for c1")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        one = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+                   if scan["answer"] == 1)
+        two = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+                   if scan["answer"] == 2)
+        modes[one] = modes[two] = "interior"
+        full = {one: (-75.0, -460.5), two: (-75.0001, -460.0)}
+        prepared = _route_prepare(root, folder, plan, modes, full=full)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        saddles = explore.read_saddles(folder)
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row
+                for row in explore.read_status(folder, document)["candidates"]}
+        saddle = saddles[0] if saddles else {}
+        check("the record sits on c2's scan",
+              code == 0 and len(saddles) == 1 and saddle.get("scan") == two,
+              f"{code} len {len(saddles)} {[s.get('scan') for s in saddles]} "
+              f"of {one},{two}")
+        check("c1 reads a hit from its merged guess",
+              rows[1]["stage"] == "hit", f"{rows[1]}")
+
+
+def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
+    print("\n#379: a finished full OptTS that failed the gate reads gate "
+          "failed, though TS-active died")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        for item in plan["scans"]:
+            _finish_a_scan(folder, explore.scan_folder_name(item))
+        active = folder / "scans" / name / "ts-active"
+        full = folder / "scans" / name / "full"
+        active.mkdir(parents=True)
+        full.mkdir(parents=True)
+        (active / "job.out").write_text(
+            "ORCA finished by error termination in GEOM\n")
+        (full / "job.out").write_text("****ORCA TERMINATED NORMALLY****\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row["stage"]
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("a finished full OptTS that failed the gate reads gate failed",
+              rows[1] == "gate failed", f"{rows}")
+
+
+def test_a_running_optts_is_not_job_failed():
+    print("\n#379: an OptTS whose output is still growing reads running")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        for item in plan["scans"]:
+            _finish_a_scan(folder, explore.scan_folder_name(item))
+        active = folder / "scans" / name / "ts-active"
+        active.mkdir(parents=True)
+        (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row["stage"]
+                for row in explore.read_status(folder, document)["candidates"]}
+        check("an OptTS with output still growing reads running, not job "
+              "failed", rows[1] == "running", f"{rows}")
+
+
+def test_a_gone_candidate_is_not_answered_by_its_old_rank():
+    print("\n#379: a saddle whose set has left the document answers to no "
+          "Candidate and stays in the table")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entries = [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
+        folder, plan, standins, xtb = _route_folder(
+            root, entries, poses=[_bench_pair_at(2.0)])
+        scan = plan["scans"][0]
+        name = explore.scan_folder_name(scan)
+        document = json.loads((folder / "candidates.json").read_text())
+        recorded_set = document["candidates"][0]["changes"]
+        other = json.loads(json.dumps(document["candidates"][0]))
+        other["changes"] = [{"bond": [0, 1], "kind": "forming"}]
+        document["candidates"] = [other]
+        tree = folder / "scans" / name
+        tree.mkdir(parents=True, exist_ok=True)
+        (tree / "answer.json").write_text(json.dumps(
+            {"answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
+             "set": recorded_set}))
+        found = explore._answering_candidate(folder, document,
+                                             {"scan": name, "answer": 1})
+        rank = explore.scan_answer_rank(folder, document, scan)
+        check("a saddle whose set has gone answers to no Candidate",
+              found is None and rank is None,
+              f"{found} {rank}")
+        _route_saddle(folder, name, _bench_pair_atoms(2.10),
+                      _bench_pair_atoms(1.40))
+        (folder / "candidates.json").write_text(json.dumps(document))
+        table = explore.render_route_table(
+            document, plan, explore.read_saddles(folder), tree=folder)
+        check("its reaction stays in the table under no Candidate",
+              f"| scans/{name}/full | \u2014 |" in table, table[:800])
+
+
+def test_point_reads_the_pinned_numbers():
+    print("\n#379: geom --point reads the numbers dock_pool pinned")
+    import math
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    gap = lambda atoms: round(math.dist(atoms[0][1:4], atoms[5][1:4]), 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        explore.dock_pool(folder / "dock")
+        _xtb_dock_job(folder / "dock", 2,
+                      [(-45.0, _bench_pair_at(3.3))])
+        pool = {pose.index: gap(pose.atoms)
+                for pose in explore.dock_pool(folder / "dock")}
+        code, doc, err = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "geom", str(folder / "dock"), "--point", "1", "--json"])
+        check("geom dock --point 1 is the pool's pose 1",
+              code == 0 and doc is not None and gap(doc["atoms"]) == pool[1],
+              f"pool pose 1 C-C {pool[1]}, geom --point 1 "
+              f"{None if doc is None else gap(doc['atoms'])} {err}")
+
+
+def test_plan_json_carries_the_notes():
+    print("\n#379: --plan --json and a --ts --json from no plan carry the "
+          "plan's notes, crossed and skipped Candidates")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": charged}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, doc, err = _json([
+                "--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder), "--plan", "--json",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1"])
+        check("--plan --json carries notes, crossed and skipped",
+              code == 0 and set(("notes", "crossed_ceiling",
+                                 "charged_skipped")) <= set(doc or {})
+              and doc["charged_skipped"] == [1],
+              f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
+        (folder / "plan.json").unlink()
+        with _route_env(root, folder, root / "prepared"):
+            code, doc, err = _json([
+                "--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder), "--ts", "--json",
+                "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                "--crest", str(standins["crest"]), "--cores", "1"])
+        check("a --ts --json from no plan carries the same plan facts",
+              code == 0 and set(("notes", "crossed_ceiling",
+                                 "charged_skipped")) <= set(doc or {})
+              and doc["charged_skipped"] == [1],
+              f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
+
+
+def test_the_table_after_plan_says_no_scan_has_run():
+    print("\n#379: explore.md after --plan says no scan has run, not that no "
+          "reaction was found")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        table = (folder / "explore.md").read_text()
+        check("the table says no scan has run",
+              "No scan has run yet." in table,
+              table[:500])
+        check("and does not claim no reaction was found",
+              "No reaction was found." not in table, table[:500])
+
+
 def _route_stopped_folder(root):
     """A planned folder with one finished saddle, then a widened plan whose
     last new scan hangs in the stand-in. Returns what the stop tests need."""
@@ -26139,7 +27241,7 @@ def test_ts_plans_first():
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 2 and plan.get("scans"),
+              code == 0 and plan.get("schema") == 3 and plan.get("scans"),
               f"{code} {plan} {(out + err)[-400:]}")
 
 
@@ -40414,6 +41516,36 @@ TESTS = [
     "test_lowering_starts_keeps_a_found_ts",
     "test_plan_counts_equal_the_scans_ts_runs",
     "test_a_wider_region_runs_only_the_new_scans",
+    "test_conformers_spread_through_the_ensemble",
+    "test_default_docks_at_most_ten_per_partner",
+    "test_both_flexible_partners_dock",
+    "test_a_rerun_with_more_conformers_keeps_existing_poses",
+    "test_a_candidates_poses_come_from_different_conformers",
+    "test_pool_labels_name_the_partner",
+    "test_crest_runs_gfnff_dynamics_and_gfn2_optimisation",
+    "test_sigterm_leaves_the_orca_job_running",
+    "test_ctrl_c_stops_the_orca_job",
+    "test_sigterm_during_plan_leaves_no_wait",
+    "test_the_second_plan_after_a_sigterm_resumes",
+    "test_a_docking_that_times_out_is_not_a_clean_plan",
+    "test_lowering_the_ceiling_narrows_the_plan",
+    "test_lower_starts_drops_unstarted_scans",
+    "test_a_scan_out_of_the_plan_takes_no_further_step",
+    "test_a_narrower_region_drops_unstarted_scans",
+    "test_charged_concerted_is_remembered_by_a_later_plan",
+    "test_a_dead_crest_does_not_blame_the_xtb_build",
+    "test_poses_over_an_unfinished_docking",
+    "test_a_shared_scan_with_a_peak_is_not_no_peak",
+    "test_a_shared_scan_still_waiting_is_scans_waiting",
+    "test_a_charged_candidate_with_only_shared_scans_is_planned",
+    "test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed",
+    "test_a_merged_candidates_set_can_be_the_hit",
+    "test_ts_active_death_with_a_gate_failure_reads_gate_failed",
+    "test_a_running_optts_is_not_job_failed",
+    "test_a_gone_candidate_is_not_answered_by_its_old_rank",
+    "test_point_reads_the_pinned_numbers",
+    "test_plan_json_carries_the_notes",
+    "test_the_table_after_plan_says_no_scan_has_run",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_duplicate_rule_reads_a_high_start_number",

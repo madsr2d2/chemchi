@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,10 @@ def add_arguments(p) -> None:
     p.add_argument("--poses", type=int, metavar="N",
                    help="with --plan: the docking's --nfinal, the poses each guest "
                         "keeps (default: 15)")
+    p.add_argument("--conformers", type=int, metavar="N",
+                   help="with --plan or --ts: conformers docked per flexible "
+                        "partner, spread through its energy-sorted list "
+                        "(default: 10)")
     p.add_argument("--charged-concerted", action="store_true",
                    help="with --plan: give a charged Candidate a concerted scan too")
     p.add_argument("--no-irc", action="store_true",
@@ -132,6 +137,7 @@ class _Flags:
     ceiling: float | None
     starts: int | None
     poses: int | None
+    conformers: int | None
     orca: str | None
     xtb: str | None
     crest: str | None
@@ -145,6 +151,7 @@ def _read(args) -> _Flags:
                   no_irc=args.no_irc,
                   solvent=args.solvent, open_shell=args.open_shell,
                   ceiling=args.ceiling, starts=args.starts, poses=args.poses,
+                  conformers=args.conformers,
                   orca=args.orca, xtb=args.xtb, crest=args.crest,
                   cores=args.cores)
 
@@ -503,10 +510,11 @@ def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
     candidates.write(path, document)
 
 
-def _plan_crew(document: dict, view, cores: int) -> chain.Plan:
+def _plan_crew(document: dict, view, cores: int,
+               conformers: int = chain.DEFAULT_CONFORMERS) -> chain.Plan:
     """A chain plan for the folder's partner steps, dock and CREST: the CREST
-    lines and the docking's host, guest and guest points need no Candidate,
-    only the partners and the run."""
+    lines and the docking's host, guest and their chosen conformers need no
+    Candidate, only the partners and the run."""
     candidate = (document["candidates"][0] if document["candidates"]
                  else {"rank": 0, "changes": []})
     return chain.Plan(
@@ -515,7 +523,8 @@ def _plan_crew(document: dict, view, cores: int) -> chain.Plan:
         explore.drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=lambda name: str(explore.STEP_TIMEOUT_S),
         dock=explore.docking_name(document, candidate), set_path="set.json",
-        stage="push", jobs=explore.partner_jobs(document))
+        stage="push", jobs=explore.partner_jobs(document),
+        conformers=conformers)
 
 
 def _plan_crest_lines(plan: chain.Plan) -> list:
@@ -537,22 +546,36 @@ def _plan_crest_lines(plan: chain.Plan) -> list:
 
 
 def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
-    """The xtb docking jobs: one dock line when the folder holds no docking
-    job yet, then a run and a wait for each `g<N>` job that has not finished.
-    A folder with finished jobs docks nothing again."""
+    """The xtb docking jobs: a dock line for the chosen conformers the folder
+    does not hold yet, then a run and a wait for each `g<N>` or `h<N>` job
+    that has not finished. A finished job docks nothing again, and a raised
+    `--conformers` adds only the new ones (#377)."""
     folder = plan.tree
     base = folder / plan.dock
     lines = []
-    if not any(base.glob("g*/job.xtb")):
+    guest_points, host_points = plan.guest_points(), plan.host_points()
+    # The lowest pair always docks, even for a rigid guest; the other chosen
+    # conformers join it (#377).
+    wanted = ["g1"] + [f"g{point}" for point in guest_points if point != 1]
+    wanted += [f"h{point}" for point in host_points]
+    missing = [name for name in wanted
+               if not (base / name / "job.xtb").is_file()]
+    if missing:
         line = (f"orcamon dock {plan.dock_job(plan.host)} {plan.dock_job(plan.guest)}")
-        if plan.points:
-            line += f" --guest-points {plan.points}"
+        if guest_points and len(guest_points) > 1:
+            line += f" --guest-points {','.join(str(p) for p in guest_points)}"
+        if host_points:
+            line += f" --host-points {','.join(str(p) for p in host_points)}"
         if plan.solvent:
             line += f" --solvent {plan.solvent}"
         if poses is not None:
             line += f" --poses {poses}"
+        if base.exists():
+            line += " --add"
         lines.append(line + f" --no-focus --draft {plan.dock}")
-    for job in sorted(base.glob("g*")):
+    jobs = [job for pattern in ("g*", "h*")
+            for job in sorted(base.glob(pattern)) if job.is_dir()]
+    for job in jobs:
         if not (job / "job.xtb").is_file() or _xtb_dock_finished(job):
             continue
         name = str(job.relative_to(folder))
@@ -576,7 +599,8 @@ DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
 
 def _docked_nfinal(base: Path) -> int | None:
     """The `--nfinal` a finished docking's own job line asks for, or None."""
-    for job in sorted(base.glob("g*")):
+    for job in [job for pattern in ("g*", "h*")
+                for job in sorted(base.glob(pattern))]:
         if not (job / "job.xtb").is_file() or not _xtb_dock_finished(job):
             continue
         try:
@@ -604,6 +628,16 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
     return found
 
 
+def _plan_jobs(lines: list) -> set:
+    """The job folders a plan's lines start, so a stop can stop them too."""
+    return {chain._job_of(line) for line in lines
+            if line.startswith("orcamon run ") and chain._job_of(line)}
+
+
+def _plan_pose_count(held: dict, poses) -> int:
+    return len(held.get("poses") or []) if held else len(poses)
+
+
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
@@ -611,7 +645,9 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
 
     A stored `starts` is the plan's when no `--starts` is given, `--poses`
     cannot differ from a finished docking, and a docking that does not finish
-    stops the plan with a message and no `plan.json` (#358, gates 20-22)."""
+    stops the plan with a non-zero exit and no `plan.json` (#358, gates
+    20-22, 36 and 39). A person's stop still exits as a stop and rewrites
+    `explore.md` from what finished (finding 2)."""
     folder = path.parent
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
@@ -623,6 +659,11 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     starts = flags.starts if flags.starts is not None else int(
         document.get("starts") or 2)
     starts = max(1, starts)
+    conformers = (flags.conformers if flags.conformers is not None
+                  else chain.DEFAULT_CONFORMERS)
+    old_plan = explore.read_plan(folder) or {}
+    charged_concerted = bool(flags.charged_concerted
+                             or old_plan.get("charged_concerted"))
     dock = (explore.docking_name(document, document["candidates"][0])
             if document["candidates"] else "dock")
     docked = _docked_nfinal(folder / dock)
@@ -630,118 +671,178 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
         raise UsageError(f"explore --plan: --poses {flags.poses} differs from "
                          f"the finished docking's --nfinal {docked}; the "
                          "docking is not redone")
+    if flags.poses is not None and docked is None:
+        # Nothing finished is reused: the docking's jobs are rewritten at N
+        # (#358, gate 39).
+        base = folder / dock
+        if base.exists():
+            shutil.rmtree(base)
     merged, fresh, poses = [], 0, []
     kept, skipped, crossed = [], [], []
     ceiling, reference = None, None
     stopped = None
-    with explore.launcher() as launcher:
-        arm = _plan_arm(flags, binaries, launcher)
-        env = arm.check_env(folder)
-        job_env = {**env, "OMP_NUM_THREADS": str(cores),
-                   "MKL_NUM_THREADS": str(cores), "OMP_STACKSIZE": "1G"}
-        view = chain.View(chain.Reader(arm, folder))
-        try:
-            try:
-                plan = _plan_crew(document, view, cores)
-            except explore.ExploreError as exc:
-                raise UsageError(str(exc)) from None
-            preexisting = explore._preexisting(folder)
-            try:
-                lines = _plan_crest_lines(plan)
-                if lines:
-                    failure = explore.drive(arm, folder, job_env, view, lines,
-                                            preexisting, plan)
-                    if failure is not None:
-                        notes.append(f"crest: {failure.reason}")
-                old_reference = explore.read_reference(folder)
-                reference = old_reference
-                if reference is None:
+    plan_jobs: set = set()
+    try:
+        with explore.interrupt_signals():
+            with explore.launcher() as launcher:
+                arm = _plan_arm(flags, binaries, launcher)
+                env = arm.check_env(folder)
+                job_env = {**env, "OMP_NUM_THREADS": str(cores),
+                           "MKL_NUM_THREADS": str(cores),
+                           "OMP_STACKSIZE": "1G"}
+                view = chain.View(chain.Reader(arm, folder))
+                try:
                     try:
-                        reference = _make_reference(arm, folder, document,
-                                                    binaries, env)
-                    except _ReferenceNotReady as exc:
-                        notes.append(f"reference: "
-                                     f"{' '.join(str(exc).split())}")
-                mapped = explore.one_consent(document)
-                ceiling = None if mapped else (
-                    flags.ceiling if flags.ceiling is not None
-                    else (document["ceiling"]
-                          if document["ceiling"] is not None
-                          else DEFAULT_CEILING))
-                before = _above_ranks(document, ceiling, old_reference)
-                if ceiling is not None:
-                    explore.mark(document, ceiling, reference)
-                    candidates.write(path, document)
-                crossed = sorted(_above_ranks(document, ceiling, reference)
-                                 - before)
-                dock_failures = []
-                for _step in range(2):
-                    lines = _plan_dock_lines(plan, flags.poses)
-                    if not lines:
-                        break
-                    failure = explore.drive(arm, folder, job_env, view, lines,
-                                            preexisting, plan)
-                    if failure is not None:
-                        dock_failures.append(failure)
-                        notes.append(f"dock: {failure.reason}")
-                        break
-                jobs = [job for job in sorted((folder / plan.dock).glob("g*"))
-                        if (job / "job.xtb").is_file()]
-                unfinished = [job for job in jobs
-                              if not _xtb_dock_finished(job)]
-                if not jobs or unfinished:
-                    names = (", ".join(str(job.relative_to(folder))
-                                       for job in unfinished) or plan.dock)
-                    if not jobs or any(failure.kind == "killed"
-                                       for failure in dock_failures):
-                        notes.append(f"the docking needs {DOCK_BUILD}")
-                    detail = "; ".join(notes)
-                    raise UsageError(
-                        f"explore --plan: the docking did not finish ({names})"
-                        + (f": {detail}" if detail else ""))
-                kept = explore.chosen(document, ceiling,
-                                      bool(document["open_shell"]), reference)
-                sets = {}
-                for candidate in kept:
-                    failure = explore.write_set(arm, folder, env, view,
-                                                document, candidate)
-                    if failure:
-                        notes.append(f"c{candidate['rank']}: {failure}")
-                        continue
+                        plan = _plan_crew(document, view, cores, conformers)
+                    except explore.ExploreError as exc:
+                        raise UsageError(str(exc)) from None
+                    preexisting = explore._preexisting(folder)
                     try:
-                        sets[candidate["rank"]] = bondset.read(
-                            folder / f"c{candidate['rank']}" / "set.json")
-                    except (OSError, bondset.SetFileError) as exc:
-                        notes.append(f"c{candidate['rank']}: {exc}")
-                poses = explore.dock_pool(folder / plan.dock)
-                scans, skipped = explore.plan_scans(
-                    document, sets, poses, starts, flags.charged_concerted)
-                old = explore.read_plan(folder) or {"scans": []}
-                merged, fresh = explore.merged_scans(old["scans"], scans)
-                explore.write_plan(folder, {
-                    "schema": explore.PLAN_SCHEMA,
-                    "solvent": document["solvent"],
-                    "ceiling": ceiling,
-                    "starts": starts,
-                    "poses": explore.pose_entries(poses),
-                    "scans": merged,
-                    "charged_skipped": skipped,
-                })
-                _render_summary(arm, folder, document, cores, chosen=kept,
-                                reference=reference)
-            except explore.Stopped as stop:
-                # A stop keeps what earlier steps wrote: no plan is invented,
-                # and the table is rewritten from what finished (#373).
-                notes.append(str(stop))
-                stopped = str(stop)
-                _render_summary(arm, folder, document, cores, chosen=kept,
-                                reference=reference)
-        finally:
-            view.reader.close()
+                        lines = _plan_crest_lines(plan)
+                        if lines:
+                            plan_jobs |= _plan_jobs(lines)
+                            failure = explore.drive(arm, folder, job_env, view,
+                                                    lines, preexisting, plan)
+                            if failure is not None:
+                                notes.append(f"crest: {failure.reason}")
+                        unfinished = [
+                            f"crest/{name}" for name in ("A", "B")
+                            if not plan.drafts[name].rigid
+                            and not view.finished(f"crest/{name}")]
+                        if unfinished:
+                            detail = "; ".join(notes)
+                            raise UsageError(
+                                "explore --plan: CREST did not finish for "
+                                + ", ".join(unfinished)
+                                + (f": {detail}" if detail else ""))
+                        # The finished ensembles decide which partner is the
+                        # guest and which conformers dock (#377).
+                        plan.refresh_roles()
+                        old_reference = explore.read_reference(folder)
+                        reference = old_reference
+                        if reference is None:
+                            try:
+                                reference = _make_reference(
+                                    arm, folder, document, binaries, env)
+                            except _ReferenceNotReady as exc:
+                                notes.append(f"reference: "
+                                             f"{' '.join(str(exc).split())}")
+                        mapped = explore.one_consent(document)
+                        ceiling = None if mapped else (
+                            flags.ceiling if flags.ceiling is not None
+                            else (document["ceiling"]
+                                  if document["ceiling"] is not None
+                                  else DEFAULT_CEILING))
+                        before = _above_ranks(document, ceiling,
+                                              old_reference)
+                        if ceiling is not None:
+                            explore.mark(document, ceiling, reference)
+                            candidates.write(path, document)
+                        crossed = sorted(_above_ranks(
+                            document, ceiling, reference) - before)
+                        dock_failures = []
+                        for _step in range(2):
+                            lines = _plan_dock_lines(plan, flags.poses)
+                            if not lines:
+                                break
+                            plan_jobs |= _plan_jobs(lines)
+                            failure = explore.drive(
+                                arm, folder, job_env, view, lines, preexisting,
+                                plan)
+                            if failure is not None:
+                                dock_failures.append(failure)
+                                notes.append(f"dock: {failure.reason}")
+                                break
+                        jobs = [job for pattern in ("g*", "h*")
+                                for job in sorted((folder / plan.dock)
+                                                  .glob(pattern))
+                                if (job / "job.xtb").is_file()]
+                        unfinished = [job for job in jobs
+                                      if not _xtb_dock_finished(job)]
+                        if not jobs or unfinished:
+                            names = (", ".join(str(job.relative_to(folder))
+                                               for job in unfinished)
+                                     or plan.dock)
+                            if any(failure.kind == "killed"
+                                   for failure in dock_failures):
+                                notes.append(f"the docking needs {DOCK_BUILD}")
+                            detail = "; ".join(notes)
+                            raise UsageError(
+                                f"explore --plan: the docking did not finish "
+                                f"({names})" + (f": {detail}" if detail
+                                                else ""))
+                        kept = explore.chosen(document, ceiling,
+                                              bool(document["open_shell"]),
+                                              reference)
+                        sets = {}
+                        for candidate in kept:
+                            failure = explore.write_set(arm, folder, env, view,
+                                                        document, candidate)
+                            if failure:
+                                notes.append(f"c{candidate['rank']}: "
+                                             f"{failure}")
+                                continue
+                            try:
+                                sets[candidate["rank"]] = bondset.read(
+                                    folder / f"c{candidate['rank']}"
+                                    / "set.json")
+                            except (OSError, bondset.SetFileError) as exc:
+                                notes.append(f"c{candidate['rank']}: {exc}")
+                        poses = explore.dock_pool(folder / plan.dock)
+                        scans, skipped = explore.plan_scans(
+                            document, sets, poses, starts, charged_concerted)
+                        old = explore.read_plan(folder) or {"scans": []}
+                        merged, fresh = explore.merged_scans(old["scans"],
+                                                            scans)
+                        explore.write_plan(folder, {
+                            "schema": explore.PLAN_SCHEMA,
+                            "solvent": document["solvent"],
+                            "ceiling": ceiling,
+                            "starts": starts,
+                            "poses": explore.pose_entries(poses),
+                            "scans": merged,
+                            "charged_skipped": skipped,
+                            "charged_concerted": charged_concerted,
+                        })
+                        _render_summary(arm, folder, document, cores,
+                                        chosen=kept, reference=reference)
+                    except explore.Refused as stop:
+                        # A docking already running, or a run that refused its
+                        # input: an unfinished docking is an error (#358,
+                        # gate 36).
+                        raise UsageError(f"explore --plan: {stop}") from None
+                    except explore.TimedOut as stop:
+                        explore.stop_jobs(arm, folder, job_env, plan_jobs)
+                        raise UsageError(f"explore --plan: {stop}") from None
+                    except explore.Stopped as stop:
+                        # A stop keeps what earlier steps wrote: no plan is
+                        # invented, and the table is rewritten from what
+                        # finished (#373).
+                        notes.append(str(stop))
+                        stopped = str(stop)
+                        _render_summary(arm, folder, document, cores,
+                                        chosen=kept, reference=reference)
+                    except KeyboardInterrupt:
+                        explore.stop_jobs(arm, folder, job_env, plan_jobs)
+                        raise
+                finally:
+                    view.reader.close()
+    except KeyboardInterrupt:
+        with explore.launcher() as launcher:
+            arm = _plan_arm(flags, binaries, launcher)
+            _render_summary(arm, folder, document, cores, chosen=kept,
+                            reference=explore.read_reference(folder))
+        raise
+    kept_plan = explore.read_plan(folder) or {}
+    if stopped is not None:
+        merged = kept_plan.get("scans") or merged
+        fresh = 0
+        poses = kept_plan.get("poses") or poses
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = len(merged) - one_bond
     lines = [f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
-             f"concerted) \u00b7 {len(poses)} poses \u00b7 {len(kept)} Candidates",
+             f"concerted) \u00b7 {_plan_pose_count(kept_plan, poses)} poses "
+             f"\u00b7 {len(kept)} Candidates",
              f"new scans: {fresh}"]
     if skipped:
         lines.append("charged, no concerted scan: "
@@ -751,9 +852,14 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
         lines.append("crossed the ceiling with the reference: "
                      + ", ".join(f"c{rank}" for rank in crossed))
     lines += [f"note: {note}" for note in notes]
-    extra = {"ceiling": ceiling, "starts": starts, "poses": len(poses),
+    extra = {"ceiling": ceiling, "starts": starts,
+             "poses": _plan_pose_count(kept_plan, poses),
+             "pose_labels": [entry.get("label") for entry in
+                             (kept_plan.get("poses") or [])],
              "scans": merged, "new_scans": fresh,
-             "charged_skipped": skipped, "notes": notes}
+             "charged_skipped": skipped,
+             "charged_concerted": charged_concerted,
+             "crossed_ceiling": crossed, "notes": notes}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
@@ -922,8 +1028,9 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     plan = explore.read_plan(folder)
     replan = (plan is None or flags.starts is not None
               or flags.charged_concerted or flags.ceiling is not None
-              or flags.poses is not None)
+              or flags.poses is not None or flags.conformers is not None)
     plan_lines: list = []
+    plan_extra: dict = {}
     if replan:
         plan_lines, plan_extra = _run_plan(flags, document, path)
         if plan_extra.get("stopped"):
@@ -932,6 +1039,12 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
         if plan is None:
             raise UsageError("explore --ts: the plan could not be written")
     lines, extra = _run_route(flags, document, path, plan)
+    # A --ts from no plan carries the plan's notes, crossed Candidates and
+    # charged skips in its JSON (#358, finding 13).
+    extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
+    for key in ("crossed_ceiling", "charged_skipped", "charged_concerted"):
+        if key in plan_extra:
+            extra[key] = plan_extra[key]
     return [*plan_lines, *lines], extra
 
 
@@ -958,6 +1071,10 @@ def handler(args) -> Result:
         raise UsageError("--starts needs --plan or --ts")
     if flags.poses is not None and not (flags.plan or flags.ts):
         raise UsageError("--poses needs --plan or --ts")
+    if flags.conformers is not None and not (flags.plan or flags.ts):
+        raise UsageError("--conformers needs --plan or --ts")
+    if flags.conformers is not None and flags.conformers < 1:
+        raise UsageError("--conformers takes at least 1")
     if flags.starts is not None:
         _record_starts(flags, document, path)
     if flags.plan:
