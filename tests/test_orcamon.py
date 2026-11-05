@@ -27954,6 +27954,28 @@ def test_a_second_tier_changes_nothing_while_a_route_runs():
               f"changed: {changed}")
 
 
+def test_the_screen_retries_a_failed_embedding():
+    print("\n#359 item 1: a species whose first embedding fails is embedded "
+          "again from random coordinates")
+    from unittest import mock
+    from rdkit.Chem import AllChem
+    from orcamon.build import screen
+
+    real = AllChem.EmbedMultipleConfs
+    calls = []
+
+    def first_fails(mol, count, params, **kwargs):
+        calls.append(bool(getattr(params, "useRandomCoords", False)))
+        if len(calls) == 1:
+            return []
+        return real(mol, count, params, **kwargs)
+
+    with mock.patch.object(AllChem, "EmbedMultipleConfs", first_fails):
+        built = screen.species("CCO", 0, 0)
+    check("the retry runs from random coordinates and builds the species",
+          built is not None and calls == [False, True], f"{calls} {built}")
+
+
 def test_a_stopped_scan_does_not_read_running():
     from pathlib import Path
     print("\n#381: a scan with a partial output and no process reads stopped, "
@@ -43087,6 +43109,7 @@ TESTS = [
     "test_a_stale_rank_set_shares_no_scan",
     "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
     "test_a_stopped_scan_does_not_read_running",
+    "test_the_screen_retries_a_failed_embedding",
     "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_died_scan_reads_job_failed_while_the_route_runs_on",
     "test_an_xtb_scan_that_ended_in_error_reads_job_failed",

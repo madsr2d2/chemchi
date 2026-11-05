@@ -68,8 +68,10 @@ def species(smiles: str, charge: int, unpaired: int) -> Species | None:
         params.randomSeed = SEED
         ids = list(AllChem.EmbedMultipleConfs(mol, CONFORMERS, params))
         if not ids:
-            ids = list(AllChem.EmbedMultipleConfs(mol, CONFORMERS, params,
-                                                  useRandomCoords=True))
+            # RDKit takes the retry's random start on the params object; a
+            # keyword beside params is refused (#359's first item).
+            params.useRandomCoords = True
+            ids = list(AllChem.EmbedMultipleConfs(mol, CONFORMERS, params))
         if not ids:
             return None
         energies: list = []
