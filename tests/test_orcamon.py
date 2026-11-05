@@ -25201,8 +25201,8 @@ def _given_reaction_three_starts(root, propose):
     return document, prepared, standins
 
 
-def test_an_open_exploration_starts_at_one_start():
-    print("\n#354: open exploration stores one start, a known reaction three")
+def test_an_open_exploration_starts_at_two():
+    print("\n#369: open exploration stores two starts, as a known reaction does")
     import json
     import tempfile
     from pathlib import Path
@@ -25213,20 +25213,64 @@ def test_an_open_exploration_starts_at_one_start():
         code, out, err = _propose_enumerate(root)
         document = (json.loads((root / "candidates.json").read_text())
                     if code == 0 else None)
-        check("an open enumeration stores starts 1",
+        check("an open enumeration stores starts 2",
               failed is None and document is not None
               and document["source"] == {"kind": "enumerated"}
-              and document["starts"] == 1,
+              and document["starts"] == 2,
               f"{failed or ''} exit {code} "
               f"{document and document.get('starts')} {(out + err)[:300]}")
 
 
-def test_a_mapped_reaction_runs_three_starts():
-    print("\n#354: a mapped reaction and a given product search three starts by "
-          "default, one unbiased docking, and --starts 1 overrides both")
+def _given_reaction_route(root, propose):
+    """A mapped reaction or a given product, screened, with a three-pose xtb
+    pool and a `plan.json` written by `--plan`."""
+    import json
+
+    failed = _partner_drafts(root, [("A", "C"), ("B", "C")])
+    if failed:
+        raise AssertionError(failed)
+    code, out, err = propose(root)
+    if code != 0:
+        raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
+    document = json.loads((root / "candidates.json").read_text())
+    screen = _screen_standin(root, {
+        "C|0|0": {"energy": -10.0},
+        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
+        "[H][H]|0|0": {"energy": -1.0}})
+    with _screen_env(root):
+        code, out, err = _explore(root, root, "--screen", "--solvent", "none",
+                                  "--xtb", str(screen), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
+    document = json.loads((root / "candidates.json").read_text())
+    partners = sum(partner["energy_kj"] for partner in document["partners"])
+    (root / "reference.json").write_text(json.dumps({
+        "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
+    _xtb_dock_job(root / "dock", 1,
+                  [(-75.0 + 0.001 * number, _bench_pair_at(2.0 + 0.01 * number))
+                   for number in (1, 2, 3)])
+    standins = _bench_arm_standins(root)
+    xtb = _route_xtb(root)
+    prepared = root / "prepared"
+    prepared.mkdir(exist_ok=True)
+    with _route_env(root, root, prepared):
+        code, out, err = _explore(root, root, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"plan exited {code}: {(out + err)[:500]}")
+    return document, standins, xtb
+
+
+def test_a_mapped_reaction_runs_two_starts():
+    print("\n#369: a mapped reaction and a given product store two starts, and "
+          "the route plans and scans only those two poses")
     import json
     import tempfile
     from pathlib import Path
+    from orcamon.core import explore
 
     reaction = _BENCH_MAPPED_ETHANE_354
     for name, propose in (
@@ -25236,40 +25280,84 @@ def test_a_mapped_reaction_runs_three_starts():
                 folder, "--product", "CC.[H][H]"))):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            document, prepared, standins = _given_reaction_three_starts(
-                root, propose)
-            start = (f"# a {name} reaction stores the three-start default")
-            with _explore_chain_env(root, root, prepared):
+            document, standins, xtb = _given_reaction_route(root, propose)
+            plan = json.loads((root / "plan.json").read_text())
+            modes = {explore.scan_folder_name(scan): "last"
+                     for scan in plan["scans"]}
+            with _route_env(root, root, root / "prepared", modes):
                 code, out, err = _explore(root, root, "--ts",
-                                          *_explore_binaries(root, standins),
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
                                           "--cores", "1")
-            check(f"{start} and searches three starts",
-                  code == 0 and document["starts"] == 3
-                  and all((root / f"c1/ec-{number}/ts" / "job.inp").is_file()
-                          for number in (1, 2, 3)),
-                  f"exit {code} starts {document.get('starts')} "
-                  f"{(out + err)[:400]}")
-            dock = root / "dock" / "job.inp"
-            check(f"a {name} reaction has one unbiased dock/",
-                  dock.is_file() and "BIAS" not in dock.read_text(),
-                  dock.read_text()[:300] if dock.is_file() else "no dock/job.inp")
+            poses = {scan["pose"] for scan in plan["scans"]}
+            folders = sorted(path.name for path in (root / "scans").iterdir())
+            check(f"a {name} reaction stores two starts",
+                  document["starts"] == 2, f"{document.get('starts')}")
+            check(f"the {name} plan scans the two closest poses",
+                  plan["starts"] == 2 and poses == {1, 2},
+                  f"{plan['starts']} {sorted(poses)}")
+            check(f"the {name} route starts no scan for the third pose",
+                  code == 0 and folders and not any(
+                      folder.startswith("p3-") for folder in folders),
+                  f"{code} {folders} {(out + err)[:400]}")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            document, prepared, standins = _given_reaction_three_starts(
-                root, propose)
-            with _explore_chain_env(root, root, prepared):
-                code, out, err = _explore(root, root, "--ts", "--starts", "1",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-            document = json.loads((root / "candidates.json").read_text())
-            check(f"--starts 1 overrides a {name} reaction's default",
-                  code == 0 and document["starts"] == 1
-                  and (root / "c1/ec-1/ts/job.inp").is_file()
-                  and not (root / "c1/ec-2/ts").exists()
-                  and not (root / "c1/ec-3/ts").exists(),
-                  f"exit {code} starts {document.get('starts')} "
-                  f"{(out + err)[:400]}")
+
+def test_a_known_reaction_reports_its_hit():
+    print("\n#369: a saddle whose IRC is the mapped set's reaction reads as a "
+          "hit; another reaction beside it is in the table and isn't")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        document["source"] = {"kind": "mapped", "value": "a mapped reaction"}
+        document["ceiling"] = None
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                      _bench_pair_atoms(1.40), energy=-75.0)
+        other = list(_bench_pair_atoms(1.40))
+        other[1] = ("H", 1.40, 1.09, 0.0)
+        _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.80), other,
+                      energy=-75.0002)
+        groups = explore.route_groups(folder, document,
+                                      explore.read_saddles(folder))
+        text = explore.render_route_table(document, _route_plan(),
+                                          explore.read_saddles(folder), tree=folder)
+        hits = [group for group in groups["reactions"] if group["hit"]]
+        others = [group for group in groups["reactions"] if not group["hit"]]
+        check("the set's own reaction is a hit", len(hits) == 1, f"{groups}")
+        check("another reaction is in the table and is not a hit",
+              len(others) == 1 and "not the set's reaction" in text, text[:800])
+
+
+def test_a_mapped_reaction_has_no_ceiling_on_the_route():
+    print("\n#369: a mapped reaction has no ceiling on --plan and --ts; the "
+          "screen alone decides")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        document, standins, xtb = _given_reaction_route(
+            root, lambda folder: _propose_enumerate(
+                folder, "--mapped", _BENCH_MAPPED_ETHANE_354))
+        plan = json.loads((root / "plan.json").read_text())
+        modes = {"__none__": "last"}
+        with _route_env(root, root, root / "prepared", modes):
+            code, out, err = _explore(root, root, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        check("the mapped document stores no ceiling",
+              document["ceiling"] is None, f"{document.get('ceiling')}")
+        check("the plan's ceiling is null and the TS tier runs",
+              plan["ceiling"] is None and code == 0,
+              f"{plan['ceiling']} {code} {(out + err)[:400]}")
 
 
 def test_explore_job_failed_hands_over():
@@ -42070,7 +42158,7 @@ SLOW_TESTS = [
     "test_explore_ts_searches_the_chosen_start",
     "test_explore_more_starts_adds_to_the_folder",
     "test_explore_starts_above_three_grows_the_shortlist",
-    "test_a_mapped_reaction_runs_three_starts",
+    "test_a_mapped_reaction_runs_two_starts",
     "test_explore_job_failed_hands_over",
     "test_two_starts_at_one_aligned_ec_read_the_same",
     "test_an_unchosen_start_is_not_waiting",
@@ -42689,8 +42777,10 @@ TESTS = [
     "test_a_candidate_that_crosses_the_ceiling_says_so",
     "test_explore_more_starts_adds_to_the_folder",
     "test_explore_starts_above_three_grows_the_shortlist",
-    "test_an_open_exploration_starts_at_one_start",
-    "test_a_mapped_reaction_runs_three_starts",
+    "test_an_open_exploration_starts_at_two",
+    "test_a_mapped_reaction_runs_two_starts",
+    "test_a_known_reaction_reports_its_hit",
+    "test_a_mapped_reaction_has_no_ceiling_on_the_route",
     "test_explore_job_failed_hands_over",
     "test_two_starts_at_one_aligned_ec_read_the_same",
     "test_an_unchosen_start_is_not_waiting",

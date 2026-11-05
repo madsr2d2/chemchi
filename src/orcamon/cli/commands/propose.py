@@ -631,7 +631,7 @@ def _product_candidates(partners: list, flags: _Flags,
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
-        "starts": 3,
+        "starts": 2,
         "candidates": chosen,
     }
     return document, None
@@ -655,7 +655,7 @@ def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
-        "starts": 3,
+        "starts": 2,
         "candidates": [{"rank": 1, "changes": changes,
                         "products": enumeration.products_for(partners, changes),
                         "screen": None}],
@@ -751,7 +751,7 @@ def _enumerated(partners: list, flags: _Flags,
         "solvent": None,
         "open_shell": None,
         "ceiling": None,
-        "starts": 1,
+        "starts": 2,
         "candidates": chosen,
     }
     return document, without_region
