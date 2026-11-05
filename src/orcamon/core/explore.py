@@ -1273,7 +1273,9 @@ def _run_orca_job(arm, tree, env, job) -> str | None:
             # An output that ended without success is this guess's answer:
             # nothing starts it again in the same tier.
             return f"failed: {status or 'ended'}"
-        line = f"orcamon run {job} --no-focus"
+        # The route's own waits are short: the old chain's 3 s settle and
+        # 15 s poll were most of the 12.9 s it added between jobs (#368).
+        line = f"orcamon run {job} --no-focus --settle 1"
         done = chain.execute(arm, tree, env, line)
         if done is None:
             return "stopped"
@@ -1284,7 +1286,8 @@ def _run_orca_job(arm, tree, env, job) -> str | None:
             return f"failed: {text or 'failed'}"
         wait = chain.execute(
             arm, tree, env,
-            f"orcamon wait {job} --until done --timeout {STEP_TIMEOUT_S}")
+            f"orcamon wait {job} --until done --interval 1 "
+            f"--timeout {STEP_TIMEOUT_S}")
         if wait is None:
             return "stopped"
         status = view.status(str(job))

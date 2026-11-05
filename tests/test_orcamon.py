@@ -24010,6 +24010,93 @@ def test_explore_status_names_the_plan_and_saddles():
               f"{row}")
 
 
+def test_the_route_adds_little_between_jobs():
+    print("\n#368: 40 stand-in scans at --cores 2 leave a median gap under 2 s")
+    import statistics
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(20)]
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        # Every one of the 20 poses is a start: 40 scans, one worker at
+        # --cores 2.
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _explore(root, folder, "--plan", "--starts", "20",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "2")
+        plan = json.loads((folder / "plan.json").read_text())
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "2")
+        rows = sorted((json.loads(line) for line in
+                       (folder / "timings.jsonl").read_text().splitlines()),
+                      key=lambda row: row["start"])
+        scans = [row for row in rows if row["kind"] == "scan"]
+        gaps = [later["start"] - earlier["end"]
+                for earlier, later in zip(scans, scans[1:])]
+        median = statistics.median(gaps) if gaps else None
+        check("forty scans ran", code == 0 and len(scans) == 40,
+              f"{code} {len(scans)} {(out + err)[:300]}")
+        check("the median gap between them is under 2 s",
+              median is not None and median < 2.0, f"{median} {gaps[:10]}")
+
+
+def test_status_is_quick_on_a_large_route():
+    print("\n#368: --status on 200 saddles starts no more than five processes")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        for index in range(200):
+            scan = f"p1-{index}-{index + 1}"
+            path = folder / "scans" / scan / "saddle.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({
+                "scan": scan, "kind": "one-bond", "answer": 1,
+                "job": f"scans/{scan}/full", "energy_eh": -75.0 + index * 1e-4,
+                "imaginary": -400.0 - index, "imaginary_modes": [-400.0],
+                "height_kj": 40.0, "verified": True, "no_irc": False,
+                "reaction": {"formed": [], "broken": []},
+                "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
+                "barrier_kj": None}))
+        started = []
+        real = chain.subprocess.Popen
+
+        def counted(*args, **kwargs):
+            started.append(args[0] if args else kwargs.get("args"))
+            return real(*args, **kwargs)
+
+        with mock.patch.object(chain.subprocess, "Popen", counted):
+            code, status, err = _json([
+                "--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder), "--status"])
+        check("--status names the 200 saddles",
+              code == 0 and len(status.get("saddles") or []) == 200,
+              f"{code} {len(status.get('saddles') or [])} {err[-300:]}")
+        check("it starts no more than five processes itself",
+              len(started) <= 5, f"{len(started)} {started[:8]}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -42762,6 +42849,8 @@ TESTS = [
     "test_the_funnel_reads_the_route",
     "test_the_report_states_the_known_limits",
     "test_explore_status_names_the_plan_and_saddles",
+    "test_the_route_adds_little_between_jobs",
+    "test_status_is_quick_on_a_large_route",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",
