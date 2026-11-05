@@ -25917,6 +25917,57 @@ def test_pool_labels_name_the_partner():
               f"{code} {labels} {err[-200:]}")
 
 
+def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
+    print("\n#377: --plan --conformers 4 docks 1, 7, 14 and 20 from one "
+          "partner and the other's above-lowest conformers")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    def finished_crest(folder, name, frames):
+        job = _crest_job(folder, f"crest/{name}")
+        geometry = (folder / "partners" / name / "job.xyz").read_text()
+        (job / "crest_best.xyz").write_text(geometry)
+        (job / "crest_conformers.xyz").write_text(geometry * frames)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        for smiles, name in (("OCc1ccccc1", "partners/A"),
+                             ("OCCC", "partners/B")):
+            written = _new_smiles_job(folder, smiles, name)
+            assert written[0] == 0, (name, written)
+        proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
+                                      out="candidates.json")
+        assert proposed[0] == 0, proposed
+        screen = _screen_standin(root, {})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        assert code == 0, (out, err)
+        document = json.loads((folder / "candidates.json").read_text())
+        document["ceiling"] = 250.0
+        for candidate in document["candidates"]:
+            candidate["screen"]["above_ceiling"] = None
+            candidate["screen"]["product_energy_kj"] = -40.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        finished_crest(folder, "A", 20)
+        finished_crest(folder, "B", 3)
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--conformers", "4")
+        jobs = (sorted(path.name for path in (folder / "dock").iterdir()
+                       if path.is_dir())
+                if (folder / "dock").is_dir() else [])
+        check("the plan docks 1, 7, 14 and 20 and the host's 2 and 3",
+              code == 0 and jobs == ["g1", "g14", "g20", "g7", "h2", "h3"],
+              f"{code} {jobs} {(out + err)[-400:]}")
+
+
 def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():
     print("\n#377: the CREST setup stays GFN-FF dynamics, GFN2 and --quick")
     from orcamon.core import chain
@@ -41522,6 +41573,7 @@ TESTS = [
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
     "test_pool_labels_name_the_partner",
+    "test_the_plan_docks_both_ensembles_at_the_conformer_cap",
     "test_crest_runs_gfnff_dynamics_and_gfn2_optimisation",
     "test_sigterm_leaves_the_orca_job_running",
     "test_ctrl_c_stops_the_orca_job",
