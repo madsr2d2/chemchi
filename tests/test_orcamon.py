@@ -27640,6 +27640,149 @@ def _one_candidate(root):
         poses=[_bench_pair_at(2.0)])
 
 
+def _died_scans(folder, plan, text):
+    from orcamon.core import explore
+    for scan in plan["scans"]:
+        job = folder / "scans" / explore.scan_folder_name(scan) / "scan"
+        job.mkdir(parents=True, exist_ok=True)
+        (job / "job.out").write_text(text)
+
+
+def test_a_died_scan_reads_job_failed_while_the_route_runs_on():
+    """Every scan of the Candidate ended in an xtb error; the route is alive
+    (running other work). Gate 63 makes `running` the read of a scan with no
+    termination line; a scan that died is `job failed`, as at 1205a0a."""
+    from pathlib import Path
+    from orcamon.core import explore
+    print("\n#358 review 5: a died scan while the route lives")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _s, _x = _one_candidate(root)
+        # An error marker other than xtb's own end line, to keep this test on
+        # the route-owner branch alone (see the next test for xtb's line).
+        _died_scans(folder, plan, " x T B\n#ERROR! something\n"
+                    "aborting the run\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        gone = explore.read_status(folder, document)["candidates"][0]["stage"]
+        explore.write_route_pid(folder)   # this process stands in for a live route
+        alive = explore.read_status(folder, document)["candidates"][0]["stage"]
+        check("no route: the died scans read job failed (control)",
+              gone == "job failed", gone)
+        check("route alive: the died scans still read job failed",
+              alive == "job failed", alive)
+
+
+def test_an_xtb_scan_that_ended_in_error_reads_job_failed():
+    """Real xtb ends a failed run with `abnormal termination of xtb`. That
+    line contains `normal termination of xtb`, so `_job_died` returns False
+    and a failed scan never reads `job failed`."""
+    from pathlib import Path
+    from orcamon.core import explore
+    print("\n#358 review 5: an xtb scan that ended in error, no route")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _s, _x = _one_candidate(root)
+        _died_scans(folder, plan, " x T B\n#ERROR! something\n"
+                    "abnormal termination of xtb\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        stage = explore.read_status(folder, document)["candidates"][0]["stage"]
+        out = folder / "scans" / explore.scan_folder_name(plan["scans"][0]) \
+            / "scan" / "job.out"
+        check("_job_died sees xtb's abnormal end", explore._job_died(out),
+              str(explore._job_died(out)))
+        check("the Candidate reads job failed", stage == "job failed", stage)
+
+
+def test_a_scan_killed_in_a_run_that_was_not_stopped_is_not_stopped():
+    """A route that ended without a stop (no route.stopped) and whose xtb scan
+    was killed (OOM, signal: output with no termination and no error line).
+    Gate 63: `stopped` only if the route was stopped."""
+    from pathlib import Path
+    from orcamon.core import explore
+    print("\n#358 review 5: a killed scan after a route that ended normally")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _s, _x = _one_candidate(root)
+        _died_scans(folder, plan, " x T B\n CYCLE    1\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        stage = explore.read_status(folder, document)["candidates"][0]["stage"]
+        check("no route.stopped: the stage is not stopped",
+              stage != "stopped", stage)
+
+
+def test_a_crashed_route_leaves_unstarted_scans_waiting():
+    """The route was SIGKILLed: route.pid names a dead process, no marker.
+    A scan it never started has no job that died."""
+    from pathlib import Path
+    from orcamon.core import explore
+    print("\n#358 review 5: unstarted scans after a crashed route")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _s, _x = _one_candidate(root)
+        document = json.loads((folder / "candidates.json").read_text())
+        before = explore.read_status(folder, document)["candidates"][0]["stage"]
+        (folder / "route.pid").write_text("999999 %s 0\n"
+                                          % __import__("socket").gethostname())
+        after = explore.read_status(folder, document)["candidates"][0]["stage"]
+        check("control: no record reads scans waiting",
+              before == "scans waiting", before)
+        check("a dead route's unstarted scans do not read job failed",
+              after != "job failed", after)
+
+
+def test_a_second_ts_leaves_the_first_routes_record():
+    """One route owns a folder's jobs: a second --ts refuses, and the first's
+    route.pid survives (#358, review 5)."""
+    from pathlib import Path
+    from orcamon.core import explore
+    print("\n#358 review 5: a second --ts refuses while one runs")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _one_candidate(root)
+        explore.write_route_pid(folder)   # this process stands in for a live route
+        before = (folder / "route.pid").read_text()
+        code, out, err = _explore(root, folder, "--ts",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        check("the second --ts exits non-zero and names the running one",
+              code != 0 and "another --ts is running" in out + err,
+              f"{code} {(out + err)[-300:]}")
+        check("the first route's record is untouched",
+              (folder / "route.pid").read_text() == before
+              and not (folder / "route.stopped").exists(),
+              (folder / "route.pid").read_text())
+        explore.clear_route_pid(folder)
+
+
+def test_a_stop_marker_beats_a_fresh_file_under_mtime():
+    """A stopped xtb job with no log reads stopped under mtime even while its
+    files are fresh: file age isn't a live process (#358, gate 65, review 5)."""
+    from pathlib import Path
+    from orcamon.core import runner
+    print("\n#358 review 5: a stopped no-log job under mtime")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "xjob"
+        job.mkdir()
+        (job / "start.xyz").write_text("2\n\nH 0 0 0\nH 0 0 0.74\n")
+        (job / "job.xtb").write_text("xtb start.xyz --opt\n")
+        # The job file predates the run's files, so the fresh file below is
+        # this run's (D4), and mtime liveness reads it as running.
+        old = __import__("time").time() - 30
+        os.utime(job / "start.xyz", (old, old))
+        os.utime(job / "job.xtb", (old, old))
+        # A run's fixed-name files carry its stem as namespace (D2).
+        (job / "job.xtbrestart").write_text("restart\n")
+        runner.stopped_marker_path(job, "job").write_text("")
+        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "show", "xjob/job.xtb"])
+        status = (document or {}).get("job", {}).get("status")
+        check("the stopped job reads stopped under mtime",
+              status == "stopped", f"{status} {err[-200:]}")
+
+
 def test_a_stopped_scan_does_not_read_running():
     from pathlib import Path
     print("\n#381: a scan with a partial output and no process reads stopped, "
@@ -27660,8 +27803,10 @@ def test_a_stopped_scan_does_not_read_running():
             os.utime(job / "job.out", (1, 1))
         document = json.loads((folder / "candidates.json").read_text())
         row = explore.read_status(folder, document)["candidates"][0]
-        check("a stopped scan with no process reads stopped",
-              row["stage"] == "stopped", f"stage {row['stage']}")
+        # No route record and no stop: a killed scan died, as a guess in
+        # the same state reads (gate 63, review 5).
+        check("a killed scan with no process and no stop reads job failed",
+              row["stage"] == "job failed", f"stage {row['stage']}")
 
 
 def test_a_scan_the_run_stopped_does_not_read_running():
@@ -42769,6 +42914,12 @@ TESTS = [
     "test_a_stale_rank_set_shares_no_scan",
     "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
     "test_a_stopped_scan_does_not_read_running",
+    "test_a_died_scan_reads_job_failed_while_the_route_runs_on",
+    "test_an_xtb_scan_that_ended_in_error_reads_job_failed",
+    "test_a_scan_killed_in_a_run_that_was_not_stopped_is_not_stopped",
+    "test_a_crashed_route_leaves_unstarted_scans_waiting",
+    "test_a_second_ts_leaves_the_first_routes_record",
+    "test_a_stop_marker_beats_a_fresh_file_under_mtime",
     "test_a_scan_the_run_stopped_does_not_read_running",
     "test_a_guess_waiting_for_its_full_optts_is_not_gate_failed",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",

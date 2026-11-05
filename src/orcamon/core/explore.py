@@ -444,6 +444,14 @@ def write_route_pid(tree) -> None:
 
 
 def clear_route_pid(tree) -> None:
+    """Remove the route record, only when it is this process's: a second
+    `--ts` on the folder must not erase the first's (#358, review 5)."""
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        return
+    if fields and fields[0] != str(os.getpid()):
+        return
     try:
         route_pid_path(tree).unlink()
     except OSError:
@@ -3911,7 +3919,11 @@ def _job_died(path) -> bool:
         text = Path(path).read_text(errors="replace")
     except OSError:
         return False
-    if "ORCA TERMINATED NORMALLY" in text or "normal termination of xtb" in text:
+    # xtb's failed end, `abnormal termination of xtb`, holds its normal end
+    # as a substring, so the normal end is a whole line (#358, review 5).
+    if "ORCA TERMINATED NORMALLY" in text or any(
+            line.strip() == "normal termination of xtb"
+            for line in text.splitlines()):
         return False
     return any(marker in text for marker in _FAILURE_MARKERS)
 
@@ -4097,9 +4109,9 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
         stage = "not planned"
     elif not all(_scan_ended(tree, scan_folder_name(scan))
                  for scan in scans):
-        owner = _route_owner(tree)
-        stage = ("stopped" if owner == "stopped"
-                 else "job failed" if owner == "failed"
+        # A scan not yet ended never started or is in flight: no job died,
+        # so a crashed route's scans still wait (#358, review 5).
+        stage = ("stopped" if _route_owner(tree) == "stopped"
                  else "scans waiting")
     elif not guesses:
         unfinished = [scan for scan in scans
@@ -4108,18 +4120,19 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
         owner = _route_owner(tree)
         if not unfinished:
             stage = "no peak"
+        elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
+                           / "scan" / "job.out") for scan in unfinished):
+            # A scan that died reads so whoever owns the route, as a guess
+            # does (#358, gate 63, review 5).
+            stage = "job failed"
         elif owner == "running":
             stage = "running"
         elif owner == "stopped":
             stage = "stopped"
-        elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
-                           / "scan" / "job.out") for scan in unfinished):
-            stage = "job failed"
         else:
-            # No route is alive and no scan died with an error: the run that
-            # owned it ended (or was stopped), as `status` reads a killed job
-            # with no error line (#381, gate 63).
-            stage = "stopped"
+            # Killed with no error line in a run that wasn't stopped: it
+            # died, as `_guess_state` reads the same job (gate 63).
+            stage = "job failed"
     elif not mine:
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]

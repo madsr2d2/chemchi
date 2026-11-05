@@ -235,8 +235,11 @@ class Job:
                 # The marker counts only when no live or queued process is
                 # found: a job the person restarted some other way is running
                 # again (#381, gate 65).
-                if self.state.stopped_marker and self.status not in (
-                        Status.FINISHED, Status.RUNNING, Status.QUEUED):
+                # File age alone isn't a live process, so under `mtime` the
+                # marker still wins over a fresh file (#358, review 5).
+                if self.state.stopped_marker and not (
+                        self.status in (Status.FINISHED, Status.QUEUED)
+                        or (self.status is Status.RUNNING and liveness.alive)):
                     self.status = Status.STOPPED
             else:
                 self.status = compute_status(self.state, liveness, now, quiet_after)

@@ -1031,6 +1031,11 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
     A SIGTERM during the tier still writes `explore.md` from what finished,
     then the command exits through the interrupt (#367)."""
     folder = Path(flags.folder)
+    if explore._route_owner(folder) == "running":
+        # One route owns a folder's jobs at a time: a second would rewrite
+        # the first's record and stop markers (#358, review 5).
+        raise UsageError(f"explore --ts: another --ts is running on {folder}; "
+                         "wait for it, or stop it, before starting one")
     binaries = _binaries(flags)
     cores = _cores(flags)
     notes: list = []
