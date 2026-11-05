@@ -1462,6 +1462,46 @@ def _multi_guest_docker_job(root, *, structures=3, approach="independent",
     return root
 
 
+def _cumulative_docker_job(root):
+    """An ORCA-DOCKER job with two guests docked cumulatively: each section's
+    poses grow, because the next guest is docked onto the last complex. The
+    first section's file holds two 2-atom poses and the last section's two
+    3-atom poses, so a reader that mixes the sections lists complexes of
+    different sizes as one energy order."""
+    root.mkdir(parents=True)
+    (root / "job.inp").write_text(
+        "! XTB\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
+        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
+    (root / "host.xyz").write_text("1\nhost\nC 0.0 0.0 0.0\n")
+    (root / "guest.xyz").write_text("2\n0 1\nguest 1\nC 0.0 0.0 0.0\n"
+                                    "2\n0 1\nguest 2\nC 3.0 0.0 0.0\n")
+    (root / "job.docker.struc1.all.optimized.xyz").write_text(
+        "2\n1 Eopt=-40.0000000000 (Eh) Einter=-5.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
+        "2\n2 Eopt=-39.9900000000 (Eh) Einter=-4.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.6 0.0 0.0\n")
+    (root / "job.docker.struc2.all.optimized.xyz").write_text(
+        "3\n1 Eopt=-41.0000000000 (Eh) Einter=-6.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nO 0.0 0.0 10.0\n"
+        "3\n2 Eopt=-40.9900000000 (Eh) Einter=-5.000000 (kcal/mol)\n"
+        "C 0.0 0.0 0.0\nC 1.6 0.0 0.0\nO 0.0 0.0 11.0\n")
+    (root / "job.docker.xyz").write_text(
+        "3\n-41.0000000000\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nO 0.0 0.0 10.0\n")
+    (root / "job.out").write_text("\n".join([
+        "Number of structures read from file  2",
+        "Docking approach                     cumulative",
+        "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz",
+        "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz",
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 1)",
+        "All preoptimized structures saved to:      job.docker.struc2.all.preoptimized.xyz",
+        "All optimized structures saved to  :      job.docker.struc2.all.optimized.xyz",
+        "LOWEST INTERACTION ENERGY: -6.000000 kcal/mol (structure 1)",
+        "The lowest energy structure was 2, with energy -41.000000.",
+        "Docked structures saved to    job.docker.xyz",
+        _DONE, ""]))
+    return root
+
+
 def _one_guest_docker_job(root):
     """The one-guest reading, with the lines ORCA 6.1.1 prints for one guest
     structure too: a count of 1, an independent approach and a lowest
@@ -1563,21 +1603,26 @@ def test_a_one_guest_docker_job_numbers_poses_by_energy():
               out + err)
 
 
-def test_a_cumulative_docking_reads_every_pose_by_energy():
-    print("\nORCA-DOCKER: another docking approach reads every pose too")
+def test_cumulative_docking_keeps_its_last_section():
+    print("\nORCA-DOCKER: a cumulative docking reads only its last section, so "
+          "every pose is one complex size")
     with _Tree() as t:
-        _multi_guest_docker_job(t.root / "docker3", approach="cumulative")
+        _cumulative_docker_job(t.root / "docker")
 
-        code, doc, err = t.json("energies", "docker3")
+        code, doc, err = t.json("energies", "docker")
         rows = doc["rows"] if doc else []
-        check("every guest's pose file is listed, numbered by energy",
+        check("only the last section's two poses are listed, by energy",
               code == 0 and doc is not None and doc["mode"] == "docker"
-              and [r["point"] for r in rows] == [1, 2, 3, 4, 5, 6]
-              and [r["label"] for r in rows] == [
-                  "guest 3 · structure 2", "guest 3 · structure 1",
-                  "guest 1 · structure 2", "guest 1 · structure 1",
-                  "guest 2 · structure 2", "guest 2 · structure 1"],
+              and [r["point"] for r in rows] == [1, 2]
+              and [r["energy_eh"] for r in rows] == [-41.0, -40.99],
               f"{code} {doc} {err}")
+        sizes = []
+        for row in rows:
+            code, point, err = t.json("geom", "docker", "--point",
+                                      str(row["point"]))
+            sizes.append(len(point["atoms"]) if code == 0 and point else None)
+        check("every pose --point returns has the same atom count",
+              sizes == [3, 3], f"{sizes} {code} {err}")
 
 
 def test_a_multi_guest_docker_job_without_a_lowest_line():
@@ -20966,6 +21011,32 @@ def test_every_reader_refuses_a_schema_1_file():
                   f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
 
+def test_the_chain_refuses_a_schema_1_set_by_name():
+    print("\n#286: --status and --ts refuse a schema-1 set by name, not as "
+          "'not pushed'")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
+                                        "unpaired": 0}])
+        (folder / "c1").mkdir()
+        (folder / "c1" / "ec-1").mkdir()
+        for path in (folder / "c1" / "set.json",
+                     folder / "c1" / "ec-1" / "set.json"):
+            path.write_text(json.dumps({
+                "schema": 1, "partners": [], "changes": [],
+                "reacting_pair": 0,
+                "source": {"kind": "given"}, "resolved": None}))
+        for tier in ("--status", "--ts"):
+            code, out, err = _explore(root, folder, tier)
+            check(f"explore {tier} exits non-zero naming schema 1",
+                  code != 0 and "schema 1" in (out + err),
+                  f"exit {code} {(out + err).strip()[:300]}")
+
+
 def test_propose_prints_no_reacting_pair():
     print("\n#349: propose prints no Reacting pair mark, and keeps its order")
     import json
@@ -22306,6 +22377,39 @@ def test_explore_screen_prints_the_ceilings_and_push_estimate():
               and "candidates: 3 · stable: 3 · unstable: 0 · open-shell: 0" in out
               and "ceiling +125: 1 · +250: 2 · +375: 3" in out
               and "push: 2 Candidates, about 2 min" in out,
+              f"exit {code} {(out + err).strip()[:400]}")
+
+
+def test_the_screen_counts_read_the_reference():
+    print("\n#286: a repeated --screen counts its kept Candidates against "
+          "reference.json, as the funnel does")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0 + 10 / 2625.4996}]))
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        # Hand-worked: the product is +10 kJ/mol above the screen's partners,
+        # so it is kept at +125; a reference 200 kJ/mol lower makes it +210.
+        (folder / "reference.json").write_text(json.dumps({
+            "schema": 1, "energy_eh": (partners - 200) / 2625.4996,
+            "partners": []}))
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+        check("the repeated screen's ceiling line reads the reference",
+              code == 0 and "ceiling +125: 0" in out,
               f"exit {code} {(out + err).strip()[:400]}")
 
 
@@ -40412,7 +40516,7 @@ TESTS = [
     "test_a_docker_pool_reads_every_pose_by_energy",
     "test_show_and_ls_name_the_docked_guest_of_a_multi_guest_job",
     "test_a_one_guest_docker_job_numbers_poses_by_energy",
-    "test_a_cumulative_docking_reads_every_pose_by_energy",
+    "test_cumulative_docking_keeps_its_last_section",
     "test_a_multi_guest_docker_job_without_a_lowest_line",
     "test_a_running_multi_guest_docker_job_lists_the_poses_it_has",
     "test_a_running_docker_job_lists_its_poses_without_a_complete_section",
@@ -40767,6 +40871,7 @@ TESTS = [
     "test_propose_enumerate_takes_a_search_region",
     "test_the_candidates_file_keys_are_stable",
     "test_every_reader_refuses_a_schema_1_file",
+    "test_the_chain_refuses_a_schema_1_set_by_name",
     "test_propose_prints_no_reacting_pair",
     "test_reaction_energy_moves_onto_the_reference",
     "test_propose_pick_writes_candidate_n_as_a_set",
@@ -40807,6 +40912,7 @@ TESTS = [
     "test_explore_screen_records_stability_and_reaction_energy",
     "test_explore_screen_marks_an_open_shell_product",
     "test_explore_screen_prints_the_ceilings_and_push_estimate",
+    "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",
     "test_explore_push_runs_only_its_tier_and_prints_the_next_count",

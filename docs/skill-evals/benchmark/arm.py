@@ -18,12 +18,12 @@ from pathlib import Path
 from . import cgr, listing
 
 from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
-    CHILDREN, SEARCH_REWAITS, ArmError, Children, Draft, Drafts, Plan, View,
+    CHILDREN, ArmError, Children, Draft, Drafts, Plan, View,
     bond_limit, bond_pairs, clean, covalent_sum, crest_line, duplicate, execute,
     gate, geom_lines, graph_of, keywords, opt_geom, pal_keyword, pal_value,
     parse_xyz, passing_ts, physical_cores, render_plan, render_plan_full,
     reset_children, restore_unheld, run_env, run_key, set_elements, source_of,
-    status, stop_children, ts_geom,
+    stop_children, ts_geom,
 )
 
 

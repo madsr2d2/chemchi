@@ -512,7 +512,7 @@ class JobState:
     # guest `The lowest energy structure was G` names as the one the
     # docked-complex file holds. The fields above keep reading the LAST
     # section, which is the one-guest reading.
-    docker_structures_read: int | None = None
+    docker_guest_count: int | None = None
     docker_approach: str | None = None
     docker_guests: dict = field(default_factory=dict)
     docker_docked_guest: int | None = None
@@ -860,7 +860,7 @@ class JobState:
 
         m = _DOCKER_STRUCTURES_RE.search(line)
         if m:
-            self.docker_structures_read = int(m.group(1))
+            self.docker_guest_count = int(m.group(1))
 
         m = _DOCKER_APPROACH_RE.search(line)
         if m:

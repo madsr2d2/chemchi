@@ -23,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import candidates, chain, explore, runner
+from ...core import bondset, candidates, chain, explore, runner
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
@@ -36,9 +36,7 @@ HELP = "run one tier of a Reaction folder's exploration, or report where it stan
 EXAMPLE = "orcamon explore reaction --screen --solvent water"
 
 # The time estimate's defaults, from the measured TS-tools line (#285's gates):
-# the screen's 116 s on 8 cores over 4,427 species, and the benchmark's
-# 4 h 12 min over 59 entries for each later tier.
-SCREEN_CORE_SECONDS = 0.21
+# the benchmark's 4 h 12 min over 59 entries for each later tier.
 PUSH_MINUTES = 1.0
 # A chosen start's TS search: NEB-TS, its gate, the IRC, its two ends, the
 # fallback where one runs, and orcamon's own reads between them. Measured at
@@ -258,19 +256,20 @@ def _partner_species(item: dict, chemistry):
     return found
 
 
-def _kept(document: dict, ceiling: float, allow_open_shell: bool) -> list:
+def _kept(document: dict, ceiling: float, allow_open_shell: bool,
+          reference: dict | None = None) -> list:
     """The Candidates a ceiling keeps; the package's one rule."""
-    return explore.kept(document, ceiling, allow_open_shell)
+    return explore.kept(document, ceiling, allow_open_shell, reference)
 
 
-def _push_count(document: dict) -> int:
+def _push_count(document: dict, reference: dict | None = None) -> int:
     """The Candidates a push at the default ceiling would run; a mapped
     document's one Candidate runs whatever its energy."""
     return len(explore.chosen(document, DEFAULT_CEILING,
-                              bool(document["open_shell"])))
+                              bool(document["open_shell"]), reference))
 
 
-def _screen_lines(document: dict) -> list:
+def _screen_lines(document: dict, reference: dict | None = None) -> list:
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
     stable = sum(1 for result in results if result["stable"])
@@ -282,10 +281,10 @@ def _screen_lines(document: dict) -> list:
         lines.append("ceiling: none (the mapped reaction's Candidate)")
     else:
         counts = " \u00b7 ".join(f"+{ceiling}: "
-                                 f"{len(_kept(document, ceiling, True))}"
+                                 f"{len(_kept(document, ceiling, True, reference))}"
                                  for ceiling in CEILINGS)
         lines.append(f"ceiling {counts}")
-    pushed = _push_count(document)
+    pushed = _push_count(document, reference)
     starts = max(explore.pool.SHORTLIST, explore.starts_count(document))
     minutes = pushed * starts * PUSH_MINUTES / explore.DEFAULT_ECS
     lines.append(f"push: {pushed} Candidates, about {minutes:g} min")
@@ -909,6 +908,10 @@ def handler(args) -> Result:
     the TS search, or a report of where the folder stands."""
     flags = _read(args)
     document = _document(flags)
+    try:
+        explore.refuse_unknown_sets(flags.folder)
+    except bondset.SetFileError as exc:
+        raise UsageError(str(exc)) from None
     path = Path(flags.folder) / "candidates.json"
     if flags.starts is not None and not (flags.push or flags.ts):
         raise UsageError("--starts needs --push or --ts")
@@ -936,11 +939,11 @@ def handler(args) -> Result:
                            "ceiling": _ceiling_kj(document), **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     _run_screen(flags, document, path)
+    reference = explore.read_reference(path.parent)
     with explore.launcher() as launcher:
         arm = explore.Arm(launcher[0], launcher[1])
-        _render_summary(arm, path.parent, document, 1,
-                        reference=explore.read_reference(path.parent))
-    lines = _screen_lines(document)
+        _render_summary(arm, path.parent, document, 1, reference=reference)
+    lines = _screen_lines(document, reference)
     return Result(doc={"folder": str(Path(flags.folder)),
                        "tier": "screen",
                        "candidates": len(document["candidates"]),

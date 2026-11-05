@@ -7129,6 +7129,68 @@ def test_the_benchmark_resumes_a_chain_cut_mid_run():
               f"{tree / 'run.json'}")
 
 
+def test_the_benchmark_cleans_up_after_sigterm():
+    print("\n#257, #269: a benchmark stopped with SIGTERM and no --keep leaves "
+          "nothing under its root, and no orcamon wait outlives it")
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    standin = _BENCH_ARM_STANDIN.replace(
+        'if os.environ.get("ORCAMON_TEST_SLEEP"):',
+        'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
+        'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
+        'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
+    assert standin != _BENCH_ARM_STANDIN
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        standins = _bench_arm_standins(base)
+        standins["orca"].write_text(standin)
+        prepared = _bench_arm_prepare(base)
+        setfile = _bench_set(base, [_bench_arm_entry()])
+        outcomes = base / "outcomes.jsonl"
+        scratch = base / "scratch"
+        scratch.mkdir(parents=True, exist_ok=True)
+        env = _bench_arm_env(base, base / "calls.log", base / "unused", prepared)
+        env["ORCAMON_TEST_SLEEP_IN"] = "c1/ec-1/opt"
+        env["TMPDIR"] = str(scratch)
+        process = subprocess.Popen(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--arm", "procedure", "--entries", "S2",
+             "--set", str(setfile), "--orca", str(standins["orca"]),
+             "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
+             "--outcomes", str(outcomes), "--out", str(base / "record")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        tree = scratch / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        deadline = time.time() + 120
+        waited = False
+        while time.time() < deadline and not waited:
+            if (tree / "c1" / "ec-1" / "opt" / "job.inp").is_file():
+                waited = any(" wait c1/ec-1/opt " in line
+                             for _pid, line in _bench_processes_naming(scratch))
+            if not waited:
+                time.sleep(0.2)
+        check("the run reached an opt job and left an orcamon wait on it",
+              waited, f"{_bench_processes_naming(scratch)[:4]}")
+        process.send_signal(signal.SIGTERM)
+        try:
+            process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+        root = scratch / "orcamon-scenarios" / "benchmark"
+        left = [path for path in root.rglob("*")] if root.is_dir() else []
+        check("nothing is left under the benchmark's scratch root",
+              not left, f"{left[:8]}")
+        check("no process naming the scratch root outlives the runner",
+              _bench_processes_naming(scratch) == [],
+              f"{_bench_processes_naming(scratch)[:4]}")
+
+
 def _bench_processes_naming(path):
     """[(pid, command line)] of every running process whose command line
     names `path`."""
@@ -7537,6 +7599,7 @@ TESTS = [
     "test_the_benchmark_resumes_by_pair_and_cgr_class",
     "test_the_benchmark_cgr_tells_a_ring_from_two_rings",
     "test_the_benchmark_resumes_a_chain_cut_mid_run",
+    "test_the_benchmark_cleans_up_after_sigterm",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
     "test_the_benchmark_duplicates_use_passing_ts_only",
     "test_the_benchmark_arm_reads_the_ecs_own_elements",

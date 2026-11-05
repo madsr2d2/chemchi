@@ -484,9 +484,6 @@ ONE_DISTANCE = 0.02   # A, the duplicate's pair distance
 LOWEST_GUEST_POINTS = 3
 
 
-TOPOLOGY_ASIDE = "ec-topology"   # a docking job DOCKER's topology check emptied
-
-
 HARTREE_KJ = 2625.5
 
 
@@ -820,22 +817,6 @@ class View:
             if row.get("step") == step:
                 return row.get("coordinate")
         return None
-
-    def docker_structure(self, job: str = "ec"):
-        """The pose number `energies` names as the one `job.docker.xyz` holds:
-        the path's energy-order point, which is what `--point` takes."""
-        done = self.reader.command("energies", job)
-        found = re.search(r"(\S+)\s+is\s+pose\s+(\d+)", done.stdout or "")
-        return int(found.group(2)) if found else None
-
-    def docker_guest_point(self, job: str, guest: int):
-        """The pose number of `guest`'s lowest-energy pose: the first row of
-        the path whose label names that guest. None when no row does."""
-        for row in self.scan(job):
-            if str(row.get("label") or "").startswith(f"guest {guest} ·"):
-                return row.get("point")
-        return None
-
 
 def clean(line: str) -> str:
     return " ".join(line.split())
@@ -2060,80 +2041,6 @@ def restore_unheld(tree, job: str) -> bool:
     return True
 
 
-def status(arm, tree, env, job: str) -> str:
-    """A job's status, as `show` reports it. A `show` that cannot answer is
-    a status too, never an exception that ends the run."""
-    try:
-        shown = subprocess.run([str(arm.bin / "orcamon"), "show", job, "--json"],
-                               cwd=Path(tree), env=env, capture_output=True,
-                               text=True, timeout=30)
-        document = json.loads(shown.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return "unknown"
-    return ((document or {}).get("job") or {}).get("status") or "unknown"
-
-
-def stop_started(arm, tree, env, started: list) -> None:
-    """Stop every job the run started, so none outlives it."""
-    for job in list(dict.fromkeys(started)):
-        try:
-            subprocess.run([str(arm.bin / "orcamon"), "stop", job, "--grace", "2"],
-                           cwd=Path(tree), env=env, capture_output=True, text=True,
-                           timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-
-
-SEARCH_REWAITS = 3
-
-
-def _line_failure(line: str, done, shown: str) -> dict:
-    """What a line that exited non-zero printed, and the status `show` gave
-    right after: a failure that names its cause (#302)."""
-    return {"line": line, "exit": done.returncode,
-            "output": (done.stdout + done.stderr).strip()[-300:], "show": shown}
-
-
-def _failure_text(failure: dict) -> str:
-    return (f"`{failure['line']}` exited {failure['exit']}, then `show` says "
-            f"{failure['show']}: {failure['output']!r}")
-
-
-def _search_waited(job: str, line: str, done, wait, shown, over, log) -> tuple:
-    """What a conformer search's `wait` that exited non-zero means, as
-    (`finished`, `failed` or `limit`, the failure it records).
-
-    `show`, asked right after, has the word, not the exit code, as in the
-    chains: one `wait` poll can meet a job `stopped` that a later read calls
-    finished (#302). A job `show` calls finished goes on; one it calls
-    failed or stopped failed; one it calls still running is waited for
-    again, up to SEARCH_REWAITS times, before the deadline; anything else
-    failed, or reached the limit past the deadline. Each non-zero exit is
-    logged with what it printed and what `show` said. `wait()` runs the
-    line again and returns it with its result."""
-    for attempt in range(SEARCH_REWAITS + 1):
-        failure = _line_failure(line, done, shown())
-        log(f"#   {job}: {_failure_text(failure)}")
-        if failure["show"] == "finished":
-            return "finished", None
-        if failure["show"] in ("failed", "stopped"):
-            return "failed", failure
-        if failure["show"] not in ("running", "quiet", "queued") \
-                or attempt == SEARCH_REWAITS:
-            return ("limit" if over() else "failed"), failure
-        if over():
-            return "limit", failure
-        line, done = wait()
-        if done is None:
-            return "limit", failure
-        if done.returncode == 0:
-            return "finished", None
-
-
-def write_run_json(tree, document: dict) -> None:
-    (Path(tree) / "run.json").write_text(json.dumps(document) + "\n")
-
-
 # A chain that ended on a failed job: the job and the reason the table names.
 JOB_FAILED_FILE = "job.failed"
 # An EC whose NEB-TS failed: its next pass goes to the push fallback.
@@ -2314,15 +2221,4 @@ def _draft_of(line: str) -> str:
     return argv[position] if position < len(argv) else ""
 
 
-def _finish_run(arm, tree, env, active, state, only_if_needed=False) -> None:
-    if only_if_needed and not (state["failed"] or state["limit"]):
-        return
-    active["stop"].set()
-    stop_started(arm, tree, env, active["started"])
-    if state["limit"]:
-        write_run_json(tree, {"limit": state["limit"][0]})
-    elif state["failed"]:
-        document = {"failed_job": state["failed"][0]}
-        if state.get("failure"):
-            document["failure"] = state["failure"]
-        write_run_json(tree, document)
+

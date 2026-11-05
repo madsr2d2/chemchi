@@ -1995,6 +1995,19 @@ REFERENCE_SCHEMA = 1
 REFERENCE_LEVEL = "GFN2-xTB"
 
 
+def refuse_unknown_sets(tree) -> None:
+    """Refuse a `c<rank>/set.json` or `c<rank>/ec-<G>/set.json` this orcamon
+    does not read, naming its schema. The chain's raw reads and the
+    shortlist's read an unknown schema as `None`, which a tier would report
+    as `not pushed`; a folder written by another schema is refused before a
+    tier reads it (#286)."""
+    tree = Path(tree)
+    paths = [*sorted(tree.glob("c*/set.json")),
+             *sorted(tree.glob("c*/ec-*/set.json"))]
+    for path in paths:
+        bondset.read(path)
+
+
 def reference_path(tree):
     return Path(tree) / "reference.json"
 

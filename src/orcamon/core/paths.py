@@ -419,8 +419,8 @@ def _docker_per_guest(state) -> bool:
     independently: the shape whose summary names one docked guest. Every
     DOCKER job's poses are read pose by pose, whether it docked one guest or
     several."""
-    return (state.docker_structures_read is not None
-            and state.docker_structures_read > 1
+    return (state.docker_guest_count is not None
+            and state.docker_guest_count > 1
             and (state.docker_approach or "").lower() == "independent")
 
 
@@ -473,11 +473,19 @@ def docker_guest_charge(state, guest: int) -> tuple | None:
 def _docker_sources(state) -> list[tuple]:
     """Every `(guest, pose file)` a DOCKER job wrote, guest first: each
     section's own file, or the last file the output named when no section
-    did. A file named twice is read once."""
+    did. A file named twice is read once.
+
+    A cumulative docking is the exception: each section docked another guest
+    onto the last complex, so its pose files hold complexes of growing size.
+    Only the last section holds the whole complex, and mixing the sections
+    would list different complex sizes as one energy order."""
     sources = [(g, guest.poses_file) for g, guest in sorted(state.docker_guests.items())
                if guest.poses_file]
     if not sources and state.docker_poses_file:
         sources = [(None, state.docker_poses_file)]
+    if (len(sources) > 1 and state.docker_poses_file
+            and (state.docker_approach or "").lower() == "cumulative"):
+        return [(_last_docker_guest(state), state.docker_poses_file)]
     seen, unique = set(), []
     for guest, name in sources:
         if name in seen:
@@ -592,7 +600,7 @@ def path_summary(state) -> tuple[str, str] | None:
             return (f"DOCKER     guest {g} docked · interaction energy "
                     f"{docked.lowest_ie_kcal:.2f} kcal/mol", f"docked guest {g}")
         done = sum(1 for guest in state.docker_guests.values() if guest.lowest_pose is not None)
-        n = state.docker_structures_read
+        n = state.docker_guest_count
         return (f"DOCKER     {done} of {n} guests docked", f"{done}/{n} guests")
     if state.docker_lowest_structure is not None:
         n = state.docker_lowest_structure

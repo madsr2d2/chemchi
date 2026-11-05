@@ -87,7 +87,7 @@ MARKER_CASES = [
     ("LOWEST INTERACTION ENERGY:  -4.968825 kcal/mol (structure 3)",
      lambda s: s.docker_lowest_ie_kcal == -4.968825 and s.docker_lowest_structure == 3),
     ("Number of structures read from file  3",
-     lambda s: s.docker_structures_read == 3),
+     lambda s: s.docker_guest_count == 3),
     ("Docking approach                     independent",
      lambda s: s.docker_approach == "independent"),
     ("The lowest energy structure was 3, with energy -15.404034.",
