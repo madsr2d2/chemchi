@@ -4616,8 +4616,9 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                                shell=True, cwd=tree, env=env, capture_output=True,
                                text=True, timeout=120)
             refusal = subprocess.run(
-                "orcamon dock partners/A partners/B --host-atom 0 --guest-atom 0 "
-                "--guest-points 1,2,3 --no-focus --draft ec-2",
+                "orcamon dock --orca-docker partners/A partners/B "
+                "--host-atom 0 --guest-atom 0 --guest-points 1,2,3 "
+                "--no-focus --draft ec-2",
                 shell=True, cwd=tree, env=env, capture_output=True, text=True,
                 timeout=60)
         check("the check sees a handler's own refusal of the line's arguments",
