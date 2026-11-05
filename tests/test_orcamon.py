@@ -23657,6 +23657,359 @@ def test_timings_name_every_job():
               all(line["end"] >= line["start"] for line in lines), f"{lines}")
 
 
+def _route_table_folder(root, entry=None):
+    """A folder and Candidates document for the route report's own tests,
+    with the partners and one Candidate's set already written."""
+    folder, _entries = _explore_folder(
+        root, [{"rank": 1, "entry": entry or _explore_entry(False)}], None)
+    return folder, json.loads((folder / "candidates.json").read_text())
+
+
+def _route_end(tree, scan, side, atoms, energy=-20.0):
+    from orcamon.core import explore
+
+    path = tree / "scans" / scan / "irc" / f"end{side}.xyz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(explore.scan_xyz(atoms, f"energy: {energy:.10f}"))
+    return path
+
+
+def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
+                  verified=True):
+    from orcamon.core import chain, explore
+
+    _route_end(tree, scan, "F", rc)
+    _route_end(tree, scan, "B", pc)
+    reaction = explore.reaction_between(
+        [atom[0] for atom in rc], chain.bond_pairs(rc), chain.bond_pairs(pc))
+    record = {
+        "scan": scan, "kind": "one-bond", "answer": 1,
+        "job": f"scans/{scan}/full", "energy_eh": energy,
+        "imaginary": imaginary, "imaginary_modes": [imaginary],
+        "height_kj": 40.0, "verified": verified, "no_irc": False,
+        "reaction": None if reaction is None else {
+            "formed": reaction["changes"]["formed"],
+            "broken": reaction["changes"]["broken"]},
+        "ends": {"rc": f"scans/{scan}/irc/endF",
+                 "pc": f"scans/{scan}/irc/endB"},
+        "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": 30.0,
+    }
+    path = tree / "scans" / scan / "saddle.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    return record
+
+
+def _route_plan(scans=3, poses=2):
+    return {"schema": 1, "solvent": None, "ceiling": 250.0, "starts": 2,
+            "poses": [{"point": index + 1} for index in range(poses)],
+            "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
+                       "answer": 1, "atoms": [0, 5], "changes": []}
+                      for _ in range(scans)],
+            "charged_skipped": []}
+
+
+def test_an_unplanned_reaction_is_in_the_table():
+    print("\n#358: a saddle whose IRC is another reaction is in the table, "
+          "verified, and not a hit")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root, _explore_entry(True))
+        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                      _bench_pair_atoms(1.40))
+        saddles = explore.read_saddles(folder)
+        groups = explore.route_groups(folder, document, saddles)
+        text = explore.render_route_table(document, _route_plan(), saddles,
+                                          tree=folder)
+        check("the reaction is in the table and verified",
+              len(groups["reactions"]) == 1
+              and groups["reactions"][0]["saddles"][0]["verified"] is True,
+              f"{groups}")
+        check("it is not the plan's own reaction",
+              groups["reactions"][0]["hit"] is False
+              and "not the set's reaction" in text, text[:600])
+        check("the table lists the saddle and its reaction",
+              "scans/p1-0-5/full" in text and "forms C\u2013C" in text, text[:800])
+
+
+def test_first_steps_are_counted_apart():
+    print("\n#358: the partners at one end count as a first step; neither end does not")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        first = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                              _bench_pair_atoms(1.40), energy=-75.0)
+        later = _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.80),
+                              _bench_pair_atoms(1.30), energy=-75.0002)
+        checks = [explore.route_marks(folder, document, record)
+                  for record in (first, later)]
+        text = explore.render_route_table(document, _route_plan(), [first, later],
+                                          tree=folder)
+        check("the first saddle's partner end makes it a first step",
+              checks[0]["first_step"] is True, f"{checks[0]}")
+        check("the later saddle has neither end at the partners",
+              checks[1]["first_step"] is False, f"{checks[1]}")
+        check("the table counts them apart", "first step" in text
+              and text.count("first step") == 2, text[:800])
+
+
+def test_a_lone_h_end_reads_h_atom_lost():
+    print("\n#358: a saddle whose IRC end holds a lone H reads H atom lost and "
+          "is left out of the reactions")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        broken = list(_bench_pair_atoms(1.40))
+        broken[1] = ("H", 20.0, 0.0, 0.0)
+        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10), broken)
+        groups = explore.route_groups(folder, document, explore.read_saddles(folder))
+        text = explore.render_route_table(document, _route_plan(),
+                                          explore.read_saddles(folder), tree=folder)
+        check("the saddle reads H atom lost",
+              len(groups["h_lost"]) == 1 and not groups["reactions"],
+              f"{groups}")
+        check("it has its own section and is left out of the reactions",
+              "## H atom lost" in text and "## Reactions" in text,
+              text[:800])
+
+
+def test_a_same_graph_reaction_is_counted_and_marked():
+    print("\n#358: a same-graph reaction is counted and marked; a no-change "
+          "saddle is not a reaction")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        # C-O-C + O-C becomes C-O-C + O-C with the atoms swapped: the same
+        # multiset of molecules, different atoms bonded.
+        rc = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0),
+              ("C", 2.8, 0.0, 0.0), ("O", 0.0, 0.0, 10.0),
+              ("C", 0.0, 0.0, 11.4)]
+        pc = [("C", 0.0, 0.0, 0.0), ("O", 1.4, 0.0, 0.0),
+              ("C", 2.8, 0.0, 0.0), ("O", 0.0, 0.0, 10.0),
+              ("C", 0.0, 0.0, 11.4)]
+        # The swapped graph: C0-O3-C4 and O1-C2, all in the same atom indices.
+        pc = [("C", 0.0, 0.0, 0.0), ("O", 0.0, 0.0, 10.0),
+              ("C", 0.0, 0.0, 11.4), ("O", 1.4, 0.0, 0.0),
+              ("C", 2.8, 0.0, 0.0)]
+        _route_saddle(folder, "p1-0-5", rc, pc)
+        same = explore.route_marks(folder, document, explore.read_saddles(folder)[0])
+        check("the same-graph saddle is a reaction and is marked",
+              same["same_graph"] is True and same["no_change"] is False,
+              f"{same}")
+        # Ends with one graph and no change at all are no reaction.
+        _route_saddle(folder, "p2-0-5", rc, rc)
+        marks = [explore.route_marks(folder, document, record)
+                 for record in explore.read_saddles(folder)]
+        no_change = [mark for mark in marks if mark["no_change"]]
+        text = explore.render_route_table(document, _route_plan(),
+                                          explore.read_saddles(folder), tree=folder)
+        check("a saddle whose ends show no change is not a reaction",
+              len(no_change) == 1 and "## No change of bonds" in text,
+              f"{marks} {text[:600]}")
+
+
+def test_no_irc_reads_unverified():
+    print("\n#358: --no-irc runs both OptTS stages, skips the IRC, writes its "
+          "own section and marks the saddle unverified")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts", "--no-irc",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        record = json.loads((folder / "scans" / name / "saddle.json").read_text())
+        text = (folder / "explore.md").read_text()
+        code_status, status, err_status = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        check("both OptTS stages ran and no IRC did",
+              code == 0
+              and (folder / "scans" / name / "ts-active" / "job.out").is_file()
+              and (folder / "scans" / name / "full" / "job.out").is_file()
+              and not (folder / "scans" / name / "irc").exists(),
+              f"{code} {(out + err)[:400]}")
+        check("the saddle is unverified and in its own section",
+              record["verified"] is False and record["no_irc"] is True
+              and "## Unverified saddles (--no-irc)" in text,
+              f"{record} {text[:500]}")
+        check("--status --json marks it unverified and uses schema 4",
+              code_status == 0 and status.get("schema") == 4
+              and status["candidates"][0]["stage"] == "unverified",
+              f"{code_status} {status} {err_status[-200:]}")
+
+
+def test_no_peak_is_never_barrierless():
+    print("\n#358: a Candidate with no guess reads no peak; barrierless comes "
+          "only from a reacted pool pose")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        code_status, status, err_status = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        text = (folder / "explore.md").read_text()
+        check("the Candidate reads no peak, never barrierless",
+              code == 0 and code_status == 0
+              and status["candidates"][0]["stage"] == "no peak"
+              and "barrierless" not in text,
+              f"{code} {status} {err_status[-200:]}")
+        # A pose whose bond graph is the product is the route's barrierless.
+        reacted = folder / "dock" / "g1"
+        (reacted / "job.out").write_text("normal termination of xtb\n")
+        atoms = list(_bench_pair_atoms(1.30))
+        (reacted / "final_structures.xyz").write_text(
+            f"{len(atoms)}\n-41.0000000000\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms))
+        code2, status2, err2 = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        check("a reacted pose answers the Candidate as barrierless",
+              code2 == 0 and status2["candidates"][0]["stage"]
+              == "barrierless, product reached",
+              f"{code2} {status2} {err2[-300:]}")
+
+
+def test_the_funnel_reads_the_route():
+    print("\n#358: the funnel's text and counts are the route's records")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        # Hand-made records: four guesses, three gate passes, two saddles,
+        # one verified.
+        for name in names[:4]:
+            (folder / "scans" / name / "ts-active").mkdir(parents=True, exist_ok=True)
+        for name in names[:3]:
+            (folder / "scans" / name / "pass.json").write_text("{}\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        _route_saddle(folder, names[0], _bench_pair_atoms(2.10),
+                      _bench_pair_atoms(1.40))
+        _route_saddle(folder, names[1], _bench_pair_atoms(1.80),
+                      _bench_pair_atoms(1.30), verified=False)
+        funnel = explore.route_funnel(folder, document, plan)
+        text = explore.render_route_table(document, plan,
+                                          explore.read_saddles(folder),
+                                          tree=folder)
+        check("the counts are Candidates 1, stable 1, under the ceiling 1, "
+              "poses 2, scans 4, guesses 4, gate passed 3, saddles 2, verified 1",
+              funnel == {"candidates": 1, "stable": 1, "under_ceiling": 1,
+                         "poses": 2, "scans": 4, "guesses": 4,
+                         "gate_passed": 3, "saddles": 2, "verified": 1},
+              f"{funnel}")
+        check("the funnel's text is the route's",
+              "Candidates 1 \u2192 stable 1 \u2192 under the ceiling 1 \u2192 "
+              "poses 2 \u2192 scans 4 \u2192 TS guesses 4 \u2192 gate passed 3 "
+              "\u2192 distinct saddles 2 \u2192 verified 1" in text, text[:500])
+
+
+def test_the_report_states_the_known_limits():
+    print("\n#358: explore.md states each of the four known limits")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        text = explore.render_route_table(document, _route_plan(), [], tree=folder)
+        for phrase in ("three bonds", "+150 is an xtb height",
+                       "not found in this search", "Charged pairs have never"):
+            check(f"the report states {phrase!r}", phrase in text, text[:800])
+
+
+def test_explore_status_names_the_plan_and_saddles():
+    print("\n#358: --status --json is schema 4, names the plan, scans and "
+          "saddles, and pins the route row keys")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            _explore(root, folder, "--ts",
+                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                     "--crest", str(standins["crest"]), "--cores", "1")
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        row = (status or {}).get("candidates", [{}])[0]
+        check("the status is schema 4",
+              code == 0 and status.get("schema") == 4,
+              f"{code} {status and status.get('schema')} {err[-200:]}")
+        check("it names the plan, scans and saddles",
+              status.get("plan", {}).get("scans") == 2
+              and status.get("scans") == 2
+              and isinstance(status.get("saddles"), list)
+              and len(status["saddles"]) == 1,
+              f"{status}")
+        check("each Candidate row has the route's own keys",
+              list(row) == ["rank", "stage", "scans", "guesses", "saddles",
+                            "ts", "imaginary_modes"]
+              and row["scans"] == 2 and row["guesses"] == 1
+              and row["saddles"] == 1 and row["stage"] == "hit",
+              f"{row}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -26720,8 +27073,8 @@ def test_explore_status_lists_each_candidate_and_bumps_its_schema():
         check("its push peak is the profile in Hartree, in kJ/mol",
               abs((first.get("push_peaks") or {}).get("ec-1", 0.0) - peak) < 1e-3,
               f"{(first.get('push_peaks') or {}).get('ec-1')} wanted {peak}")
-        check("and its schema is 3, the kJ/mol schema",
-              doc is not None and doc.get("schema") == 3,
+        check("and its schema is 4, the route schema",
+              doc is not None and doc.get("schema") == 4,
               f"{doc and doc.get('schema')}")
 
 
@@ -42312,6 +42665,15 @@ TESTS = [
     "test_the_route_runs_jobs_at_the_core_budget",
     "test_a_charged_pair_carries_its_charge_through_the_route",
     "test_timings_name_every_job",
+    "test_an_unplanned_reaction_is_in_the_table",
+    "test_first_steps_are_counted_apart",
+    "test_a_lone_h_end_reads_h_atom_lost",
+    "test_a_same_graph_reaction_is_counted_and_marked",
+    "test_no_irc_reads_unverified",
+    "test_no_peak_is_never_barrierless",
+    "test_the_funnel_reads_the_route",
+    "test_the_report_states_the_known_limits",
+    "test_explore_status_names_the_plan_and_saddles",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",

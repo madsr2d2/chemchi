@@ -694,36 +694,255 @@ def _write_saddle(tree, scan: dict, record: dict) -> None:
     path.write_text(json.dumps(record, indent=1) + "\n")
 
 
-def render_route_table(document: dict, plan: dict, saddles: list,
-                       notes=None) -> str:
-    """`explore.md` for the route: the plan's counts, then each saddle with
-    its height, its modes and the reaction its IRC showed (#358)."""
-    lines = ["# The exploration route", "",
-             f"Candidates: {len(document['candidates'])} \u00b7 scans: "
-             f"{len(plan.get('scans') or [])} \u00b7 poses: "
-             f"{len(plan.get('poses') or [])} \u00b7 starts: "
-             f"{plan.get('starts')} \u00b7 ceiling: "
-             f"{_number(plan.get('ceiling'))}", "",
-             "Barriers are exploratory GFN2-xTB heights above the separated "
-             "partners.", "",
-             "## Saddles", "",
-             "| saddle | scan | height (kJ/mol) | imaginary (cm-1) | verified | reaction |",
-             "|---|---|---|---|---|---|"]
-    if not saddles:
-        lines += ["", "No saddle finished.", ""]
+def _saddle_end(tree, record: dict, side: str):
+    """One IRC end of a saddle: its elements, bond graph and species."""
+    ends = record.get("ends") or {}
+    name = ends.get(side)
+    if not name:
+        return None
+    try:
+        atoms = read_xyz(Path(tree) / f"{name}.xyz")
+    except (OSError, ValueError):
+        return None
+    if not atoms:
+        return None
+    elements = [atom[0] for atom in atoms]
+    bonds = chain.bond_pairs(atoms)
+    return {"elements": elements, "bonds": bonds,
+            "species": species_of(elements, bonds)}
+
+
+def _lone_h(species) -> bool:
+    if species is None:
+        return False
+    return any(len(labels) == 1 and labels[0] == "H"
+               for labels, _bonds in species.molecules)
+
+
+def _record_reaction(tree, record: dict):
+    rc, pc = _saddle_end(tree, record, "rc"), _saddle_end(tree, record, "pc")
+    if rc is None or pc is None:
+        return None, rc, pc
+    return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
+
+
+def _matches_a_candidate(document: dict, reaction) -> bool:
+    if reaction is None:
+        return False
+    for candidate in document["candidates"]:
+        graph = candidate_graph(document, candidate)
+        if graph_mapping(graph, reaction["graph"]) is not None:
+            return True
+        if reaction.get("reverse") is not None \
+                and graph_mapping(graph, reaction["reverse"]) is not None:
+            return True
+    return False
+
+
+def route_marks(tree, document: dict, record: dict) -> dict:
+    """What a saddle's ends say: whether the partners are at one end (a
+    first step), whether its two ends are one bond graph (a same-graph
+    reaction), whether an end lost a lone H, and whether it is the set's own
+    reaction (a hit)."""
+    reaction, rc, pc = _record_reaction(tree, record)
+    if reaction is None:
+        return {"reaction": None, "first_step": False, "same_graph": False,
+                "h_atom_lost": False, "no_change": True, "hit": False}
+    changes = reaction["changes"]
+    no_change = not changes["formed"] and not changes["broken"]
+    reactants = reactant_species(document)
+    first = ((rc is not None and same_species(rc["species"], reactants))
+             or (pc is not None and same_species(pc["species"], reactants)))
+    return {
+        "reaction": reaction,
+        "first_step": bool(first),
+        "same_graph": (not no_change and rc is not None and pc is not None
+                       and same_species(rc["species"], pc["species"])),
+        "h_atom_lost": (_lone_h(rc["species"] if rc else None)
+                        or _lone_h(pc["species"] if pc else None)),
+        "no_change": no_change,
+        "hit": _matches_a_candidate(document, reaction),
+    }
+
+
+def route_groups(tree, document: dict, saddles: list) -> dict:
+    """The saddles split as the table shows them: reactions grouped by their
+    condensed graph, unverified saddles, H atom lost, and no change."""
+    reactions, unverified, h_lost, no_change = [], [], [], []
     for record in saddles:
-        reaction = record.get("reaction") or {}
-        changed = []
-        for kind, word in (("formed", "forms"), ("broken", "breaks")):
-            for first, second in reaction.get(kind) or []:
-                changed.append(f"{word} {first}\u2013{second}")
+        if not record.get("verified") or record.get("reaction") is None:
+            unverified.append(record)
+            continue
+        marks = route_marks(tree, document, record)
+        if marks["h_atom_lost"]:
+            h_lost.append({**record, **marks})
+            continue
+        if marks["no_change"]:
+            no_change.append({**record, **marks})
+            continue
+        for group in reactions:
+            if cgr.mapping(group["reaction"]["graph"],
+                           marks["reaction"]["graph"]) is not None:
+                group["saddles"].append({**record, **marks})
+                group["first_step"] = group["first_step"] or marks["first_step"]
+                group["same_graph"] = group["same_graph"] or marks["same_graph"]
+                group["hit"] = group["hit"] or marks["hit"]
+                break
+        else:
+            reactions.append({
+                "reaction": marks["reaction"],
+                "saddles": [{**record, **marks}],
+                "first_step": marks["first_step"],
+                "same_graph": marks["same_graph"],
+                "hit": marks["hit"],
+            })
+    reactions.sort(key=lambda group: (
+        not group["first_step"],
+        min(record.get("height_kj") or float("inf")
+            for record in group["saddles"])))
+    return {"reactions": reactions, "unverified": unverified,
+            "h_lost": h_lost, "no_change": no_change}
+
+
+def route_funnel(tree, document: dict, plan: dict) -> dict:
+    """The route's funnel: Candidates, stable, under the ceiling, poses,
+    scans, TS guesses, gate passes, distinct saddles and verified saddles."""
+    reference = read_reference(tree)
+    screens = [candidate["screen"] for candidate in document["candidates"]
+               if candidate["screen"] is not None]
+    stable = sum(1 for screen in screens if screen["stable"])
+    ceiling = plan.get("ceiling")
+    under = len(chosen(document, ceiling, bool(document["open_shell"]),
+                       reference))
+    scans = len(plan.get("scans") or [])
+    guesses = len(list(Path(tree).glob("scans/*/ts-active")))
+    gates = len(list(Path(tree).glob("scans/*/pass.json")))
+    saddles = read_saddles(tree)
+    return {
+        "candidates": len(document["candidates"]),
+        "stable": stable,
+        "under_ceiling": under,
+        "poses": len(plan.get("poses") or []),
+        "scans": scans,
+        "guesses": guesses,
+        "gate_passed": gates,
+        "saddles": len(saddles),
+        "verified": sum(1 for record in saddles if record.get("verified")),
+    }
+
+
+def _changes_words(changes: dict) -> str:
+    words = []
+    for kind, word in (("formed", "forms"), ("broken", "breaks")):
+        for first, second in changes.get(kind) or []:
+            words.append(f"{word} {first}\u2013{second}")
+    return " \u00b7 ".join(words) or "no bonds change"
+
+
+def _saddle_rows(records: list) -> list:
+    lines = ["| saddle | candidate | height (kJ/mol) | IRC barrier (kJ/mol) | "
+             "E(RC) (Eh) | E(PC) (Eh) | imaginary (cm-1) | verified | reaction |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for record in records:
+        changes = (record.get("reaction") or {})
         modes = ", ".join(f"{mode:.2f}"
                           for mode in record.get("imaginary_modes") or [])
-        changed_text = " \u00b7 ".join(changed) or "\u2014"
+        marks = []
+        if record.get("first_step"):
+            marks.append("first step")
+        if record.get("same_graph"):
+            marks.append("same graph")
+        if record.get("hit"):
+            marks.append("hit")
+        reaction = _changes_words(changes)
+        if marks:
+            reaction += " (" + ", ".join(marks) + ")"
         lines.append(
-            f"| {record.get('job')} | {record.get('scan')} | "
-            f"{_number(record.get('height_kj'), '+')} | {modes} | "
-            f"{'yes' if record.get('verified') else 'no'} | {changed_text} |")
+            f"| {record.get('job')} | c{record.get('answer')} | "
+            f"{_number(record.get('height_kj'), '+')} | "
+            f"{_number(record.get('barrier_kj'), '+')} | "
+            f"{_number(record.get('rc_energy_eh'))} | "
+            f"{_number(record.get('pc_energy_eh'))} | {modes} | "
+            f"{'yes' if record.get('verified') else 'no'} | {reaction} |")
+    return lines
+
+
+ROUTE_LIMITS = (
+    "A reaction forming three bonds has no set. R76 and R82 are missed, at "
+    "unknown height. R80 and R81 are not found by this route either, and R101 "
+    "has a set but is not reached from the partners.",
+    "+150 is an xtb height for choosing what to look at, not a chemical "
+    "barrier.",
+    "A clean result means not found in this search, not ruled out.",
+    "Charged pairs have never been run on this route. All measurements are on "
+    "neutral singlets.",
+)
+
+
+def render_route_table(document: dict, plan: dict, saddles: list,
+                       notes=None, tree=None, docking=None) -> str:
+    """`explore.md` for the route: the funnel, every reaction its saddles'
+    IRCs show, the unverified, H-atom-lost and no-change saddles, and the
+    route's known limits (#358)."""
+    tree = Path(tree or ".")
+    groups = route_groups(tree, document, saddles)
+    funnel = route_funnel(tree, document, plan)
+    lines = ["# The exploration route", ""]
+    lines += [f"Candidates {funnel['candidates']} \u2192 stable "
+              f"{funnel['stable']} \u2192 under the ceiling "
+              f"{funnel['under_ceiling']} \u2192 poses {funnel['poses']} "
+              f"\u2192 scans {funnel['scans']} \u2192 TS guesses "
+              f"{funnel['guesses']} \u2192 gate passed "
+              f"{funnel['gate_passed']} \u2192 distinct saddles "
+              f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
+    lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) from the "
+              "xtb-minimised ends, and every height is E(TS) \u2212 E(separated "
+              "partners). \u0394G\u2021 appears only if an ORCA Opt Freq ran.",
+              "", "## Reactions", ""]
+    if not groups["reactions"]:
+        lines += ["No reaction was found.", ""]
+    for position, group in enumerate(groups["reactions"], 1):
+        height = min((record.get("height_kj") for record in group["saddles"]
+                      if record.get("height_kj") is not None), default=None)
+        heading = f"### {position}. {_changes_words(group['reaction']['changes'])}"
+        if height is not None:
+            heading += f" \u00b7 {_number(height, '+')} kJ/mol"
+        if group["first_step"]:
+            heading += " \u00b7 first step"
+        if group["same_graph"]:
+            heading += " \u00b7 same graph"
+        heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
+        lines += [heading, ""]
+        lines += _saddle_rows(group["saddles"])
+        lines.append("")
+    if groups["unverified"]:
+        lines += ["## Unverified saddles (--no-irc)", "",
+                  "These ran both OptTS stages and stopped at the merge; no "
+                  "IRC read their reactions.", ""]
+        lines += _saddle_rows(groups["unverified"])
+        lines.append("")
+    if groups["h_lost"]:
+        lines += ["## H atom lost", "",
+                  "These saddles' IRC ends hold a lone hydrogen, so they are "
+                  "left out of the reactions.", ""]
+        lines += _saddle_rows(groups["h_lost"])
+        lines.append("")
+    if groups["no_change"]:
+        lines += ["## No change of bonds", ""]
+        lines += _saddle_rows(groups["no_change"])
+        lines.append("")
+    if docking:
+        lines += ["## Reactions seen while docking", "",
+                  "These poses reacted before a scan: each is reported once, "
+                  "as barrierless.", ""]
+        for entry in docking:
+            poses = ", ".join(str(number) for number in entry["poses"])
+            lines.append(f"- pose{'' if len(entry['poses']) == 1 else 's'} "
+                         f"{poses}: {_changes_words(entry['changes'])} "
+                         "(barrierless)")
+        lines.append("")
+    lines += ["## Known limits", ""]
+    lines += [f"- {limit}" for limit in ROUTE_LIMITS]
     lines.append("")
     for note in notes or []:
         lines.append(f"Note: {note}")
@@ -739,11 +958,12 @@ def route_scan_entries(tree) -> list:
 
 
 def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
-              cores: int, progress=None) -> dict:
+              cores: int, progress=None, no_irc: bool = False) -> dict:
     """Run the route's jobs for a folder that holds `plan.json`: every
     planned scan, each guess's two OptTS stages, the gate, the merge and one
-    IRC per distinct saddle, with both ends minimised. Returns the saddles
-    and the notes; a refused or failed job ends only its own guess."""
+    IRC per distinct saddle, with both ends minimised. With `no_irc`, the
+    route stops at the merge and records unverified saddles. Returns the
+    saddles and the notes; a refused or failed job ends only its own guess."""
     from concurrent.futures import ThreadPoolExecutor
 
     tree = Path(tree)
@@ -871,11 +1091,13 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         if energy is None or not stiff:
             notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
             return
-        passes.append({"scan": name, "kind": scan["kind"],
+        pass_record = {"scan": name, "kind": scan["kind"],
                        "answer": scan["answer"],
                        "energy_eh": energy, "imaginary": stiff[0]["cm1"],
                        "imaginary_modes": [mode["cm1"] for mode in imaginary],
-                       "pairs": pairs})
+                       "pairs": pairs}
+        (folder / "pass.json").write_text(json.dumps(pass_record, indent=1) + "\n")
+        passes.append(pass_record)
 
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
         list(pool.map(run_stages, sorted(guesses)))
@@ -890,6 +1112,30 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                for known in kept):
             continue
         kept.append(candidate)
+
+    reference = read_reference(tree)
+
+    if no_irc:
+        for pass_record in kept:
+            scan = next(entry for entry in entries
+                        if entry["folder"] == pass_record["scan"])
+            record = {
+                "scan": pass_record["scan"], "kind": scan["kind"],
+                "answer": scan["answer"],
+                "job": f"scans/{pass_record['scan']}/full",
+                "energy_eh": pass_record["energy_eh"],
+                "imaginary": pass_record["imaginary"],
+                "imaginary_modes": pass_record["imaginary_modes"],
+                "height_kj": (None if reference is None else
+                              (pass_record["energy_eh"] - reference["energy_eh"])
+                              * EH_TO_KJ_PER_MOL),
+                "verified": False, "no_irc": True, "reaction": None,
+                "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
+                "barrier_kj": None,
+            }
+            _write_saddle(tree, scan, record)
+        return {"saddles": read_saddles(tree), "guesses": len(guesses),
+                "scans": len(entries), "notes": notes}
 
     def run_irc(pass_record: dict) -> None:
         name = pass_record["scan"]
@@ -944,20 +1190,26 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                 return
         reaction = reaction_between(ends["F"]["elements"],
                                     ends["F"]["bonds"], ends["B"]["bonds"])
-        reference = read_reference(tree)
         record = {
             "scan": name, "kind": scan["kind"], "answer": scan["answer"],
-            "job": f"{name}/full", "energy_eh": pass_record["energy_eh"],
+            "job": f"scans/{name}/full", "energy_eh": pass_record["energy_eh"],
             "imaginary": pass_record["imaginary"],
             "imaginary_modes": pass_record["imaginary_modes"],
             "height_kj": (None if reference is None else
                           (pass_record["energy_eh"] - reference["energy_eh"])
                           * EH_TO_KJ_PER_MOL),
             "verified": reaction is not None,
+            "no_irc": False,
             "reaction": None if reaction is None else {
                 "formed": reaction["changes"]["formed"],
                 "broken": reaction["changes"]["broken"]},
-            "ends": {"rc": f"{name}/irc/endF", "pc": f"{name}/irc/endB"},
+            "ends": {"rc": f"scans/{name}/irc/endF",
+                     "pc": f"scans/{name}/irc/endB"},
+            "rc_energy_eh": ends["F"]["energy_eh"],
+            "pc_energy_eh": ends["B"]["energy_eh"],
+            "barrier_kj": (None if ends["F"]["energy_eh"] is None else
+                           (pass_record["energy_eh"] - ends["F"]["energy_eh"])
+                           * EH_TO_KJ_PER_MOL),
         }
         _write_saddle(tree, scan, record)
 
@@ -3439,9 +3691,10 @@ def _ec_stages(reader, ecs: list) -> list:
     return found
 
 
-def _route_counts(tree, counts: dict) -> None:
-    """The route's plan, scan count and saddles on a status document. A
-    folder with no `plan.json` is the old route's and gains nothing."""
+def _route_counts(tree, document: dict, counts: dict) -> None:
+    """The route's plan, scans, saddles, funnel and reactions on a status
+    document. A folder with no `plan.json` is the old route's and gains
+    nothing."""
     plan = read_plan(tree)
     if plan is None:
         return
@@ -3454,6 +3707,67 @@ def _route_counts(tree, counts: dict) -> None:
     }
     counts["scans"] = counts["plan"]["scans"]
     counts["saddles"] = read_saddles(tree)
+    counts["funnel"] = route_funnel(tree, document, plan)
+    counts["reactions"] = len(route_groups(tree, document,
+                                           counts["saddles"])["reactions"])
+    counts["ts"] = len(counts["saddles"])
+    counts["searched"] = len({
+        scan["answer"] for scan in plan.get("scans") or []
+        if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
+
+
+def route_reacted_candidate(tree, document: dict, candidate: dict):
+    """The reaction a pool pose already shows for this Candidate's set: the
+    route's only source of `barrierless`."""
+    from types import SimpleNamespace
+
+    plan = SimpleNamespace(
+        tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
+        dock="dock", view=SimpleNamespace(tree=str(tree)))
+    try:
+        return docking_answer(plan)
+    except Exception:  # noqa: BLE001 -- a pool that cannot be read is no answer
+        return None
+
+
+def route_status_row(tree, document: dict, plan: dict, candidate: dict) -> dict:
+    """One Candidate's route row: its scans and guesses, its saddles and the
+    stage its own set's chemistry reads."""
+    rank = candidate["rank"]
+    scans = [scan for scan in plan.get("scans") or [] if scan["answer"] == rank]
+    guesses = [scan for scan in scans
+               if (Path(tree) / "scans" / scan_folder_name(scan)
+                   / "ts-active").is_dir()]
+    saddles = [record for record in read_saddles(tree)
+               if record.get("answer") == rank]
+    if not guesses:
+        stage = ("barrierless, product reached"
+                 if route_reacted_candidate(tree, document, candidate)
+                 is not None else "no peak")
+    elif not saddles:
+        stage = "gate failed"
+    else:
+        stages = []
+        for record in saddles:
+            marks = route_marks(tree, document, record)
+            if not record.get("verified"):
+                stages.append("unverified")
+            elif marks["h_atom_lost"]:
+                stages.append("H atom lost")
+            elif marks["no_change"]:
+                stages.append("no change")
+            elif marks["hit"]:
+                stages.append("hit")
+            else:
+                stages.append("another reaction")
+        stage = ("hit" if "hit" in stages else stages[0] if stages
+                 else "gate failed")
+    first = saddles[0] if saddles else {}
+    return {
+        "rank": rank, "stage": stage, "scans": len(scans),
+        "guesses": len(guesses), "saddles": len(saddles),
+        "ts": first.get("job"), "imaginary_modes": first.get("imaginary_modes"),
+    }
 
 
 def read_status(tree, document: dict, arm=None, cores: int = 1,
@@ -3500,7 +3814,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             neb += 1
     counts["pushed"] = len(pushed)
     counts["neb"] = neb
-    _route_counts(tree, counts)
+    _route_counts(tree, document, counts)
     if arm is None:
         counts["candidates"] = [rows[candidate["rank"]]
                                 for candidate in document["candidates"]]
@@ -3518,8 +3832,12 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         # not only a first push folder (#316).
         counts["pushed"] = sum(1 for state in states.values()
                                if state.get("peak") is not None)
+    route_plan = read_plan(tree)
     for candidate in document["candidates"]:
         rank = candidate["rank"]
+        if route_plan is not None:
+            rows[rank] = route_status_row(tree, document, route_plan, candidate)
+            continue
         row = rows[rank]
         row["reached"] = bool(states.get(rank, {}).get("reached"))
         row["push_peaks"] = states.get(rank, {}).get("peaks") or {}
@@ -3576,12 +3894,15 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                            found=found, document=document)
         row["stage"] = "not pushed" if stage == NOT_PUSHED else stage
     if records is None:
-        try:
-            records = ts_records(arm, tree, document, pushed, cores)
-        except Exception:  # noqa: BLE001 -- the same tree cannot be read
+        if route_plan is not None:
             records = []
+        else:
+            try:
+                records = ts_records(arm, tree, document, pushed, cores)
+            except Exception:  # noqa: BLE001 -- the same tree cannot be read
+                records = []
     counts.update(result_counts(tree, document["candidates"], records))
-    _route_counts(tree, counts)
+    _route_counts(tree, document, counts)
     counts["candidates"] = [rows[candidate["rank"]]
                             for candidate in document["candidates"]]
     return counts

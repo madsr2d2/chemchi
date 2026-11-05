@@ -55,8 +55,9 @@ SCREEN_TIMEOUT_S = 900.0
 
 # `explore --status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
-# energy, the ceiling and the push peaks, in kJ/mol.
-STATUS_SCHEMA = 3
+# energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
+# scans, saddles, funnel and reactions, and pins the route row keys.
+STATUS_SCHEMA = 4
 
 
 def add_arguments(p) -> None:
@@ -92,6 +93,9 @@ def add_arguments(p) -> None:
                         "the TS search takes (default: 2), stored in candidates.json")
     p.add_argument("--charged-concerted", action="store_true",
                    help="with --plan: give a charged Candidate a concerted scan too")
+    p.add_argument("--no-irc", action="store_true",
+                   help="with --ts: run both OptTS stages and stop at the merge, "
+                        "marking its saddles unverified")
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $ORCAMON_ORCA, or the env "
                         "file, else orca on PATH)")
@@ -118,6 +122,7 @@ class _Flags:
     push: bool
     ts: bool
     charged_concerted: bool
+    no_irc: bool
     solvent: str | None
     open_shell: bool
     ceiling: float | None
@@ -132,6 +137,7 @@ def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), folder=args.folder, screen=args.screen,
                   status=args.status, plan=args.plan, push=args.push, ts=args.ts,
                   charged_concerted=args.charged_concerted,
+                  no_irc=args.no_irc,
                   solvent=args.solvent, open_shell=args.open_shell,
                   ceiling=args.ceiling, starts=args.starts,
                   orca=args.orca, xtb=args.xtb, crest=args.crest,
@@ -315,7 +321,24 @@ def _status_lines(document: dict, counts: dict) -> list:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
-        lines.append(f"saddles: {len(counts.get('saddles') or [])}")
+        lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
+                     f"reactions: {counts.get('reactions', 0)}")
+        funnel = counts.get("funnel") or {}
+        if funnel:
+            lines.append(
+                f"Candidates {funnel['candidates']} \u2192 stable "
+                f"{funnel['stable']} \u2192 under the ceiling "
+                f"{funnel['under_ceiling']} \u2192 poses {funnel['poses']} "
+                f"\u2192 scans {funnel['scans']} \u2192 TS guesses "
+                f"{funnel['guesses']} \u2192 gate passed "
+                f"{funnel['gate_passed']} \u2192 distinct saddles "
+                f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
+        for row in counts["candidates"]:
+            lines.append(
+                f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
+                f"{row['guesses']} guesses  {row['saddles']} saddles  "
+                f"{_ts_text(row)}")
+        return lines
     if not counts["screened"]:
         lines.append("screen: not run")
     else:
@@ -1035,12 +1058,17 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
         arm = _arm(flags, binaries, launcher)
         env = arm.check_env(folder)
         result = explore.run_route(arm, folder, env, document, plan, binaries,
-                                   cores, progress=lambda text:
+                                   cores, no_irc=flags.no_irc, progress=lambda text:
                                    print(text, file=sys.stderr))
         saddles = explore.read_saddles(folder)
+        try:
+            docking = explore.docking_reactions(arm, folder, document)
+        except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
+            docking = []
         (folder / "explore.md").write_text(
             explore.render_route_table(document, plan, saddles,
-                                       notes=result["notes"]))
+                                       notes=result["notes"], tree=folder,
+                                       docking=docking))
     notes = result["notes"]
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {result['guesses']} TS guesses "
