@@ -68,6 +68,9 @@ def add_arguments(p) -> None:
                            "run's solvent and record what held")
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands and each Candidate's stage")
+    tier.add_argument("--plan", action="store_true",
+                      help="run CREST, the reference and the docking, then plan the "
+                           "scans; starts no ORCA job")
     tier.add_argument("--push", action="store_true",
                       help="dock the Start pool and push every Candidate under the "
                            "ceiling to its Target complex")
@@ -85,8 +88,10 @@ def add_arguments(p) -> None:
                    help="with --push or --ts: the Energy ceiling in kJ/mol (default: "
                         "250, or the ceiling candidates.json already holds)")
     p.add_argument("--starts", type=int, metavar="N",
-                   help="how many of a Candidate's push-chosen starts the TS search "
-                        "takes (default: 1), stored in candidates.json")
+                   help="how many of a Candidate's closest poses the plan scans and "
+                        "the TS search takes (default: 2), stored in candidates.json")
+    p.add_argument("--charged-concerted", action="store_true",
+                   help="with --plan: give a charged Candidate a concerted scan too")
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $ORCAMON_ORCA, or the env "
                         "file, else orca on PATH)")
@@ -109,8 +114,10 @@ class _Flags:
     folder: str
     screen: bool
     status: bool
+    plan: bool
     push: bool
     ts: bool
+    charged_concerted: bool
     solvent: str | None
     open_shell: bool
     ceiling: float | None
@@ -123,7 +130,8 @@ class _Flags:
 
 def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), folder=args.folder, screen=args.screen,
-                  status=args.status, push=args.push, ts=args.ts,
+                  status=args.status, plan=args.plan, push=args.push, ts=args.ts,
+                  charged_concerted=args.charged_concerted,
                   solvent=args.solvent, open_shell=args.open_shell,
                   ceiling=args.ceiling, starts=args.starts,
                   orca=args.orca, xtb=args.xtb, crest=args.crest,
@@ -401,6 +409,33 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
         candidates.write(path, document)
 
 
+def _plan_binaries(flags: _Flags) -> dict:
+    """The xtb and CREST a planning tier runs. It starts no ORCA job, so an
+    ORCA need not be installed for `--plan` (#358)."""
+    env_path, env = _root_environment(flags.opts)
+    try:
+        return {
+            "xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
+                                       env_file=env_path),
+            "CREST": runner.find_program("crest", explicit=flags.crest, env=env,
+                                         env_file=env_path),
+        }
+    except (runner.RunError, OSError) as exc:
+        raise UsageError(f"explore --plan needs xtb and CREST ({exc})") from None
+
+
+def _plan_arm(flags: _Flags, binaries: dict, launcher):
+    """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
+    since no ORCA job is started."""
+    bin_dir, env = launcher
+    env = dict(env)
+    env["ORCAMON_XTB"] = str(binaries["xtb"])
+    env["ORCAMON_CREST"] = str(binaries["CREST"])
+    _env_path, resolved = _root_environment(flags.opts)
+    env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
+    return explore.Arm(bin_dir, env)
+
+
 def _binaries(flags: _Flags) -> dict:
     """The ORCA, xtb and CREST a chain tier runs, by flag or by the person's
     own variables, as `run` resolves them."""
@@ -448,6 +483,188 @@ def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
         raise UsageError("--starts takes at least 1")
     document["starts"] = flags.starts
     candidates.write(path, document)
+
+
+def _plan_crew(document: dict, view, cores: int) -> chain.Plan:
+    """A chain plan for the folder's partner steps, dock and CREST: the CREST
+    lines and the docking's host, guest and guest points need no Candidate,
+    only the partners and the run."""
+    candidate = (document["candidates"][0] if document["candidates"]
+                 else {"rank": 0, "changes": []})
+    return chain.Plan(
+        explore.run_for(document, candidate),
+        explore.entry_for(document, candidate),
+        explore.drafts_for(view.reader.arm, view.reader.tree, document),
+        view, cores, timeout=lambda name: str(explore.STEP_TIMEOUT_S),
+        dock=explore.docking_name(document, candidate), set_path="set.json",
+        stage="push", jobs=explore.partner_jobs(document))
+
+
+def _plan_crest_lines(plan: chain.Plan) -> list:
+    """The conformer searches the plan has not run yet: a flexible partner's
+    CREST job, written, started and waited for. A finished search is left
+    alone."""
+    lines = []
+    for name in ("A", "B"):
+        if plan.drafts[name].rigid or plan.view.finished(f"crest/{name}"):
+            continue
+        lines.append("mkdir -p crest")
+        if not plan.view.exists(f"crest/{name}"):
+            lines.append(chain.crest_line(name, plan.solvent, plan.cores,
+                                          job=plan.job(name)))
+        lines.append(f"orcamon run crest/{name} --no-focus")
+        lines.append(f"orcamon wait crest/{name} --until done --timeout "
+                     f"{plan.timeout('CREST_TIMEOUT')}")
+    return lines
+
+
+def _plan_dock_lines(plan: chain.Plan) -> list:
+    """The xtb docking jobs: one dock line when the folder holds no docking
+    job yet, then a run and a wait for each `g<N>` job that has not finished.
+    A folder with finished jobs docks nothing again."""
+    folder = plan.tree
+    base = folder / plan.dock
+    lines = []
+    if not any(base.glob("g*/job.xtb")):
+        line = (f"orcamon dock {plan.dock_job(plan.host)} {plan.dock_job(plan.guest)}")
+        if plan.points:
+            line += f" --guest-points {plan.points}"
+        if plan.solvent:
+            line += f" --solvent {plan.solvent}"
+        lines.append(line + f" --no-focus --draft {plan.dock}")
+    for job in sorted(base.glob("g*")):
+        if not (job / "job.xtb").is_file() or _xtb_dock_finished(job):
+            continue
+        name = str(job.relative_to(folder))
+        lines.append(f"orcamon run {name} --no-focus")
+        lines.append(f"orcamon wait {name} --until done --timeout "
+                     f"{plan.timeout('DOCK_TIMEOUT')}")
+    return lines
+
+
+def _xtb_dock_finished(job: Path) -> bool:
+    try:
+        text = (job / "job.out").read_text(errors="replace")
+    except OSError:
+        return False
+    return any(line.strip() == "normal termination of xtb"
+               for line in text.splitlines())
+
+
+def _above_ranks(document: dict, ceiling, reference) -> set:
+    if ceiling is None:
+        return set()
+    found = set()
+    for candidate in document["candidates"]:
+        value = explore.candidate_reaction_energy(document, candidate,
+                                                  reference)
+        if value is not None and value > ceiling:
+            found.add(candidate["rank"])
+    return found
+
+
+def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
+    """The planning tier: CREST on the partners, the reference, the ceiling
+    re-marked with it, and the xtb docking, then each kept Candidate's scans.
+    It starts no ORCA job and writes `plan.json` (#358)."""
+    folder = path.parent
+    if not any(candidate["screen"] is not None
+               for candidate in document["candidates"]):
+        raise UsageError("explore --plan needs the product screen: run "
+                         "--screen --solvent NAME first")
+    binaries = _plan_binaries(flags)
+    cores = _cores(flags)
+    notes: list = []
+    with explore.launcher() as launcher:
+        arm = _plan_arm(flags, binaries, launcher)
+        env = arm.check_env(folder)
+        view = chain.View(chain.Reader(arm, folder))
+        plan = _plan_crew(document, view, cores)
+        preexisting = explore._preexisting(folder)
+        try:
+            lines = _plan_crest_lines(plan)
+            if lines:
+                failure = explore.drive(arm, folder, env, view, lines,
+                                        preexisting, plan)
+                if failure is not None:
+                    notes.append(f"crest: {failure.reason}")
+            old_reference = explore.read_reference(folder)
+            reference = old_reference
+            if reference is None:
+                try:
+                    reference = _make_reference(arm, folder, document,
+                                                binaries, env)
+                except _ReferenceNotReady as exc:
+                    notes.append(f"reference: {' '.join(str(exc).split())}")
+            mapped = explore.one_consent(document)
+            ceiling = None if mapped else (
+                flags.ceiling if flags.ceiling is not None
+                else (document["ceiling"] if document["ceiling"] is not None
+                      else DEFAULT_CEILING))
+            before = _above_ranks(document, ceiling, old_reference)
+            if ceiling is not None:
+                explore.mark(document, ceiling, reference)
+                candidates.write(path, document)
+            crossed = sorted(_above_ranks(document, ceiling, reference)
+                             - before)
+            for _step in range(2):
+                lines = _plan_dock_lines(plan)
+                if not lines:
+                    break
+                failure = explore.drive(arm, folder, env, view, lines,
+                                        preexisting, plan)
+                if failure is not None:
+                    notes.append(f"dock: {failure.reason}")
+                    break
+            kept = explore.chosen(document, ceiling,
+                                  bool(document["open_shell"]), reference)
+            sets = {}
+            for candidate in kept:
+                failure = explore.write_set(arm, folder, env, view, document,
+                                            candidate)
+                if failure:
+                    notes.append(f"c{candidate['rank']}: {failure}")
+                    continue
+                try:
+                    sets[candidate["rank"]] = bondset.read(
+                        folder / f"c{candidate['rank']}" / "set.json")
+                except (OSError, bondset.SetFileError) as exc:
+                    notes.append(f"c{candidate['rank']}: {exc}")
+            poses = explore.dock_pool(folder / plan.dock)
+            starts = flags.starts if flags.starts is not None else 2
+            scans, skipped = explore.plan_scans(
+                document, sets, poses, starts, flags.charged_concerted)
+            old = explore.read_plan(folder) or {"scans": []}
+            merged, fresh = explore.merged_scans(old["scans"], scans)
+            explore.write_plan(folder, {
+                "schema": explore.PLAN_SCHEMA,
+                "solvent": document["solvent"],
+                "ceiling": ceiling,
+                "starts": starts,
+                "poses": explore.pose_entries(poses),
+                "scans": merged,
+                "charged_skipped": skipped,
+            })
+            _render_summary(arm, folder, document, cores, chosen=kept,
+                            reference=reference)
+        finally:
+            view.reader.close()
+    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
+    concerted = len(merged) - one_bond
+    lines = [f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
+             f"concerted) \u00b7 {len(poses)} poses \u00b7 {len(kept)} Candidates",
+             f"new scans: {fresh}"]
+    if skipped:
+        lines.append("charged, no concerted scan: "
+                     + ", ".join(f"c{rank}" for rank in skipped)
+                     + " (--charged-concerted includes them)")
+    if crossed:
+        lines.append("crossed the ceiling with the reference: "
+                     + ", ".join(f"c{rank}" for rank in crossed))
+    lines += [f"note: {note}" for note in notes]
+    return lines, {"ceiling": ceiling, "starts": starts, "poses": len(poses),
+                   "scans": merged, "new_scans": fresh,
+                   "charged_skipped": skipped, "notes": notes}
 
 
 def _run_push(flags: _Flags, document: dict, path: Path) -> tuple:
@@ -913,10 +1130,16 @@ def handler(args) -> Result:
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     path = Path(flags.folder) / "candidates.json"
-    if flags.starts is not None and not (flags.push or flags.ts):
-        raise UsageError("--starts needs --push or --ts")
+    if flags.starts is not None and not (flags.plan or flags.push or flags.ts):
+        raise UsageError("--starts needs --plan, --push or --ts")
     if flags.starts is not None:
         _record_starts(flags, document, path)
+    if flags.plan:
+        lines, extra = _run_plan(flags, document, path)
+        return Result(doc={"folder": str(Path(flags.folder)), "tier": "plan",
+                           "candidates": len(document["candidates"]),
+                           "ceiling": _ceiling_kj(document), **extra},
+                      lines=lines, code=EXIT_OK, capped=False)
     if flags.status:
         with explore.launcher() as launcher:
             arm = explore.Arm(launcher[0], launcher[1])

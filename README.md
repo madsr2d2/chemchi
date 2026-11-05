@@ -2262,9 +2262,10 @@ options:
 ```
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       (--screen | --status | --push | --ts) [--solvent NAME]
-                       [--open-shell] [--ceiling KJ] [--starts N] [--orca PATH]
-                       [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
+                       (--screen | --status | --plan | --push | --ts) [--solvent NAME]
+                       [--open-shell] [--ceiling KJ] [--starts N] [--charged-concerted]
+                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
+                       [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2286,6 +2287,8 @@ options:
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
   --status              print where the folder stands and each Candidate's stage
+  --plan                run CREST, the reference and the docking, then plan the scans;
+                        starts no ORCA job
   --push                dock the Start pool and push every Candidate under the ceiling
                         to its Target complex
   --ts                  run NEB-TS, its gate, the IRC and the push fallback for every
@@ -2297,8 +2300,9 @@ options:
                         electrons run
   --ceiling KJ          with --push or --ts: the Energy ceiling in kJ/mol (default: 250,
                         or the ceiling candidates.json already holds)
-  --starts N            how many of a Candidate's push-chosen starts the TS search takes
-                        (default: 1), stored in candidates.json
+  --starts N            how many of a Candidate's closest poses the plan scans and the
+                        TS search takes (default: 2), stored in candidates.json
+  --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
                         orca on PATH)
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb

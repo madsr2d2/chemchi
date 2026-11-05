@@ -374,6 +374,110 @@ def pool_poses(plan) -> list:
     return poses
 
 
+PLAN_SCHEMA = 1
+PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "poses", "scans",
+             "charged_skipped")
+SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes")
+
+
+def plan_path(tree):
+    return Path(tree) / "plan.json"
+
+
+def read_plan(tree) -> dict | None:
+    """The folder's `plan.json`, or None when it holds none or it does not
+    read as this schema."""
+    try:
+        document = json.loads(plan_path(tree).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("schema") != PLAN_SCHEMA:
+        return None
+    return document
+
+
+def write_plan(tree, plan: dict) -> None:
+    plan_path(tree).write_text(json.dumps(plan, indent=1) + "\n")
+
+
+def pose_entries(poses) -> list:
+    """The pool's poses as `plan.json` names them: the point, the guest and
+    structure that label it, and its energy."""
+    return [{"point": pose.index, "label": pose.label, "guest": pose.guest,
+             "structure": pose.structure, "energy_eh": pose.energy_eh}
+            for pose in poses]
+
+
+def _scan_key(scan: dict) -> tuple:
+    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
+    return (scan["kind"], scan["pose"], bonds)
+
+
+def plan_scans(document: dict, sets: dict, poses: list, starts: int,
+               charged_concerted: bool = False) -> tuple[list, list]:
+    """The scans a run plans, and the Candidates skipped by the charge rule.
+
+    Every kept Candidate's shortlisted pose is mapped onto its set. A
+    one-bond scan is planned for each changed bond, except a breaking bond to
+    hydrogen; a concerted scan is planned for a charge-free Candidate, over
+    all its changed bonds. A pose and bond (or pose and bond list) is one
+    scan, whichever Candidates share it, and it answers to the first in rank
+    order that planned it. Its `atoms` are that Candidate's resolved atoms,
+    so the TS-active OptTS and the gate read one Candidate's set (#358)."""
+    scans, seen, skipped = [], set(), []
+    for candidate in document["candidates"]:
+        rank = candidate["rank"]
+        setdoc = sets.get(rank)
+        if setdoc is None:
+            continue
+        shortlist = pool.shortlist(setdoc, poses, starts)
+        if not shortlist:
+            continue
+        free = candidates.charge_free(document, candidate)
+        if not free and rank not in skipped:
+            skipped.append(rank)
+        for pose in shortlist:
+            found = pool.resolve(setdoc, pose.atoms)
+            if found is None:
+                continue
+            pairs = [tuple(sorted(pair)) for pair in found.changes]
+            changes = [{"bond": list(pair), "kind": change["kind"]}
+                       for pair, change in zip(pairs, setdoc["changes"])]
+            atoms = sorted({atom for pair in pairs for atom in pair})
+            for change in changes:
+                first, second = change["bond"]
+                if change["kind"] == cgr.BROKEN and "H" in (
+                        pose.atoms[first][0], pose.atoms[second][0]):
+                    continue
+                scan = {"kind": "one-bond", "pose": pose.index,
+                        "bonds": [change["bond"]], "answer": rank,
+                        "atoms": atoms, "changes": [change]}
+                key = _scan_key(scan)
+                if key in seen:
+                    continue
+                seen.add(key)
+                scans.append(scan)
+            if not free and not charged_concerted:
+                continue
+            scan = {"kind": "concerted", "pose": pose.index,
+                    "bonds": [list(pair) for pair in sorted(pairs)],
+                    "answer": rank, "atoms": atoms, "changes": changes}
+            key = _scan_key(scan)
+            if key in seen:
+                continue
+            seen.add(key)
+            scans.append(scan)
+    return scans, skipped
+
+
+def merged_scans(old: list, new: list) -> tuple[list, int]:
+    """`old`'s scans kept as they are, then the `new` ones it does not hold;
+    and how many of `new` are new."""
+    held = {_scan_key(scan) for scan in old}
+    fresh = [scan for scan in new if _scan_key(scan) not in held]
+    return [*old, *fresh], len(fresh)
+
+
 def shortlist_numbers(plan, count: int | None = None) -> list:
     """A Candidate's shortlisted pose numbers: the closest distinct poses of
     the Start pool, the shortlist grown to the run's `starts` when that is

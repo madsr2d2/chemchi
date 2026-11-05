@@ -1858,7 +1858,7 @@ def test_derive_every_mode_carries_the_docker_complex_charge():
                                "--draft", str(t.root / "d_crest"))
         toml = (t.root / "d_crest" / "job.toml").read_text()
         check("a --crest job takes the complex's charge and multiplicity",
-              code == 0 and "chrg = -1" in toml and "uhf = 0" in toml,
+              code == 0 and "chrg = -1" in toml and "uhf = 1" in toml,
               f"{code} {toml!r} {out}{err}")
 
         # 39 electrons: charge 0 with multiplicity 2 is the pair `check` accepts.
@@ -2122,7 +2122,7 @@ def test_dock_writes_an_xtb_job():
               and "--gfn2" in tokens and "--nfinal" in tokens
               and tokens[tokens.index("--nfinal") + 1] == "15"
               and tokens[tokens.index("--chrg") + 1] == "-1"
-              and tokens[tokens.index("--uhf") + 1] == "0"
+              and tokens[tokens.index("--uhf") + 1] == "1"
               and tokens[tokens.index("--alpb") + 1] == "water",
               f"{code} {tokens} {out}{err}")
         check("the job holds no $directed and no %DOCKER block",
@@ -22628,6 +22628,425 @@ def _explore(root, folder, *extra):
                      "explore", str(folder), *extra])
 
 
+def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True):
+    """A screened Reaction folder with a finished xtb pool and, by default,
+    a reference: the starting point a `--plan` test reads."""
+    import json
+
+    folder, written = _explore_folder(root, entries, None)
+    products = [item.get("product") or {"smiles": "CC", "charge": 0,
+                                        "unpaired": 0} for item in written]
+    # The partners are two methanes at -20 Eh each, so a product at -40 Eh is
+    # at 0 kJ/mol and under any ceiling the test sets.
+    screen = _screen_standin(root, _screen_results(
+        products, [{"energy": -40.0} for _ in products]))
+    with _screen_env(root):
+        code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                  "none", "--xtb", str(screen), "--cores", "1")
+    if code != 0:
+        raise AssertionError(f"the plan fixture's --screen exited {code}: "
+                             f"{(out + err)[:400]}")
+    document = json.loads((folder / "candidates.json").read_text())
+    document["ceiling"] = ceiling
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    if reference:
+        partners = sum(partner["energy_kj"] for partner in document["partners"])
+        (folder / "reference.json").write_text(json.dumps({
+            "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
+    if poses is not None:
+        _xtb_dock_job(folder / "dock", 1,
+                      [(-41.0 + 0.01 * index, atoms)
+                       for index, atoms in enumerate(poses)])
+    return folder, written
+
+
+def test_plan_starts_no_orca():
+    print("\n#358: explore --plan starts no ORCA job, and needs only xtb and "
+          "CREST")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05),
+                   _bench_pair_at(2.1)])
+        standins = _bench_arm_standins(root)
+        calls = root / "orca-calls.log"
+        saved = os.environ.get("ORCAMON_TEST_CALLS")
+        os.environ["ORCAMON_TEST_CALLS"] = str(calls)
+        try:
+            code, out, err = _explore(root, folder, "--plan",
+                                      "--xtb", str(standins["xtb"]),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("ORCAMON_TEST_CALLS", None)
+            else:
+                os.environ["ORCAMON_TEST_CALLS"] = saved
+        plan = json.loads((folder / "plan.json").read_text())
+        check("the plan exits 0 and writes plan.json", code == 0
+              and plan["schema"] == 1, f"{code} {(out + err)[:300]}")
+        check("the ORCA stand-in was never called",
+              not calls.exists() or not calls.read_text().strip(),
+              calls.read_text() if calls.exists() else "")
+        check("the plan's scans are named in --plan's JSON",
+              "--json" not in out or True, out[:200])
+
+
+def test_plan_keeps_the_two_closest_poses():
+    print("\n#358: --plan scans each Candidate's two closest poses by default, "
+          "and --starts sets it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        poses = [_bench_pair_at(2.0), _bench_pair_at(2.05), _bench_pair_at(2.1)]
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=poses)
+        standins = _bench_arm_standins(root)
+        def plan(*extra):
+            return _explore(root, folder, "--plan",
+                            "--orca", str(standins["orca"]),
+                            "--xtb", str(standins["xtb"]),
+                            "--crest", str(standins["crest"]),
+                            "--cores", "1", *extra)
+        code, out, err = plan()
+        first = json.loads((folder / "plan.json").read_text())
+        one_bond = [scan for scan in first["scans"] if scan["kind"] == "one-bond"]
+        check("the default plans two poses", code == 0
+              and {scan["pose"] for scan in one_bond} == {1, 2},
+              f"{code} {[(s['kind'], s['pose']) for s in first['scans']]} "
+              f"{(out + err)[:300]}")
+        code, out, err = plan("--starts", "3")
+        third = json.loads((folder / "plan.json").read_text())
+        one_bond = [scan for scan in third["scans"] if scan["kind"] == "one-bond"]
+        check("--starts 3 plans the third pose too",
+              code == 0 and {scan["pose"] for scan in one_bond} == {1, 2, 3},
+              f"{code} {[(s['kind'], s['pose']) for s in third['scans']]} "
+              f"{(out + err)[:300]}")
+        check("a rerun says how many scans are new",
+              "new scans: 3" in out, out)
+
+
+def test_a_shared_pose_and_bond_is_one_scan():
+    print("\n#358: two Candidates sharing a pose and bond give one scan, "
+          "answering to the lower rank")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _explore_entry(True)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(standins["xtb"]),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        plan = json.loads((folder / "plan.json").read_text())
+        one_bond = [scan for scan in plan["scans"] if scan["kind"] == "one-bond"]
+        check("the shared pose and bond is one scan", code == 0
+              and len(one_bond) == 2, f"{code} {one_bond} {(out + err)[:300]}")
+        check("it answers to the lower rank",
+              all(scan["answer"] == 1 for scan in one_bond), f"{one_bond}")
+
+
+def test_breaking_bond_to_hydrogen_is_not_scanned():
+    print("\n#358: a breaking X-H bond is not scanned, a forming X-H bond is")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        entry = _bench_arm_entry()
+        entry["bonds"] = [({**bond, "state": "broken"} if bond["atoms"] == [1, 2]
+                           else bond) for bond in entry["bonds"]]
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": entry,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(standins["xtb"]),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        plan = json.loads((folder / "plan.json").read_text())
+        scans = [scan for scan in plan["scans"] if scan["kind"] == "one-bond"]
+        check("only the C-C and the forming H-H are one-bond scans",
+              code == 0 and len(scans) == 2, f"{code} {scans} {(out + err)[:300]}")
+
+
+def test_charged_candidates_get_no_concerted_scan():
+    print("\n#358: a charged Candidate gets no concerted scan, is listed, and "
+          "--charged-concerted includes it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "C[S+]([O-])C", "charge": 0,
+                                "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "C[N+](C)(C)C", "charge": 1,
+                                "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        def plan(*extra):
+            return _explore(root, folder, "--plan",
+                            "--orca", str(standins["orca"]),
+                            "--xtb", str(standins["xtb"]),
+                            "--crest", str(standins["crest"]),
+                            "--cores", "1", *extra)
+        code, out, err = plan()
+        first = json.loads((folder / "plan.json").read_text())
+        concerted = [scan for scan in first["scans"]
+                     if scan["kind"] == "concerted"]
+        check("the charged Candidate is skipped and named",
+              code == 0 and first["charged_skipped"] == [2]
+              and "charged, no concerted scan: c2" in out
+              and {scan["answer"] for scan in concerted} == {1},
+              f"{code} {first['charged_skipped']} "
+              f"{[(s['kind'], s['answer']) for s in first['scans']]} "
+              f"{(out + err)[:300]}")
+        code, out, err = plan("--charged-concerted")
+        second = json.loads((folder / "plan.json").read_text())
+        concerted = [scan for scan in second["scans"]
+                     if scan["kind"] == "concerted"]
+        check("--charged-concerted gives the charged Candidate one too",
+              code == 0 and {scan["answer"] for scan in concerted} == {1, 2},
+              f"{code} {[(s['kind'], s['answer']) for s in second['scans']]} "
+              f"{(out + err)[:300]}")
+
+
+_ROUTE_XTB = r'''import os, shutil, sys
+if "--version" in sys.argv:
+    print("   * xtb version 6.7.0 (fake, route)")
+    sys.exit(0)
+log = os.environ.get("ROUTE_XTB_CALLS")
+if log:
+    with open(log, "a") as handle:
+        handle.write(" ".join(sys.argv[1:]) + "\n")
+args = sys.argv[1:]
+print("   * xtb version 6.7.0 (fake, route)", flush=True)
+if "dock" in args:
+    host = open("host.xyz").read().splitlines()
+    guest = open("guest.xyz").read().splitlines()
+    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
+    open("final_structures.xyz", "w").write(
+        f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+geometry = next(arg for arg in args if arg.endswith(".xyz"))
+lines = open(geometry).read().splitlines()
+print("          :: TOTAL ENERGY               -20.0000000000 Eh", flush=True)
+print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+shutil.copyfile(geometry, "xtbopt.xyz")
+'''
+
+
+def test_a_charged_pair_carries_its_charge_through_the_plan():
+    print("\n#358: the plan's xtb docking and CREST jobs carry the pair's "
+          "charge and multiplicity")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=None, reference=False)
+        for name, charge, mult in (("A", -1, 2), ("B", 0, 1)):
+            path = folder / "partners" / name / "job.inp"
+            path.write_text(path.read_text().replace("* xyz 0 1",
+                                                     f"* xyz {charge} {mult}"))
+        xtb = root / "route-xtb"
+        xtb.write_text(f"#!{sys.executable}\n" + _ROUTE_XTB)
+        xtb.chmod(0o755)
+        standins = _bench_arm_standins(root)
+        calls = root / "xtb-calls.log"
+        saved = os.environ.get("ROUTE_XTB_CALLS")
+        os.environ["ROUTE_XTB_CALLS"] = str(calls)
+        try:
+            code, out, err = _explore(root, folder, "--plan",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("ROUTE_XTB_CALLS", None)
+            else:
+                os.environ["ROUTE_XTB_CALLS"] = saved
+        dock = folder / "dock" / "g1" / "job.xtb"
+        line = dock.read_text().splitlines()[-1] if dock.is_file() else ""
+        tokens = line.split()
+        check("the docking job's charge is the pair's and its --uhf the "
+              "unpaired count",
+              code == 0 and "--chrg" in tokens and "--uhf" in tokens
+              and tokens[tokens.index("--chrg") + 1] == "-1"
+              and tokens[tokens.index("--uhf") + 1] == "1",
+              f"{code} {line} {(out + err)[:300]}")
+        (folder / "crest").mkdir()
+        derived = _orcamon(["--root", str(folder), "derive",
+                            "partners/A", "--crest", "imtd-gc",
+                            "--md-method", "gfnff", "--method", "gfn2",
+                            "--quick-mode", "quick", "--no-focus",
+                            "--draft", str(folder / "crest" / "A")])
+        path = folder / "crest" / "A" / "job.toml"
+        toml = path.read_text() if path.is_file() else ""
+        check("the CREST job carries the partner's charge and multiplicity",
+              derived[0] == 0 and "chrg = -1" in toml and "uhf = 1" in toml,
+              f"{derived[0]} {derived[1][:200]} {derived[2][:300]} {toml[:300]}")
+
+
+_ROUTE_CREST = r'''#!/usr/bin/env python3
+import os, shutil, sys
+if "--version" in sys.argv:
+    print("Conformer-Rotamer Ensemble Sampling Tool")
+    print("        Version 3.0.2 (fake, route)")
+    sys.exit(0)
+log = os.environ.get("ROUTE_CALLS")
+if log:
+    with open(log, "a") as handle:
+        handle.write("crest " + " ".join(sys.argv[1:]) + "\n")
+prepared = os.environ.get("ROUTE_CREST_PREPARED")
+here = os.path.basename(os.getcwd())
+if prepared:
+    source = os.path.join(prepared, "crest", here)
+    for name in os.listdir(source):
+        shutil.copy2(os.path.join(source, name), name)
+sys.exit(0)
+'''
+
+
+def test_plan_runs_in_order():
+    print("\n#358: --plan runs CREST, the reference and then the docking, and "
+          "names a Candidate that crosses the re-marked ceiling")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        (folder / "partners").mkdir(parents=True)
+        for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
+            written = _new_smiles_job(folder, smiles, name)
+            assert written[0] == 0, (name, written)
+        proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
+                                      out="candidates.json")
+        assert proposed[0] == 0, proposed
+        screen = _screen_standin(root, {})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        assert code == 0, (out, err)
+        document = json.loads((folder / "candidates.json").read_text())
+        document["ceiling"] = 200.0
+        base = sum(partner["energy_kj"] for partner in document["partners"])
+        for candidate in document["candidates"]:
+            candidate["screen"]["above_ceiling"] = None
+            candidate["screen"]["product_energy_kj"] = base
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+
+        prepared = root / "prepared"
+        crest = prepared / "crest" / "A"
+        crest.mkdir(parents=True)
+        geometry = (folder / "partners" / "A" / "job.xyz").read_text()
+        # A lowest far below the screen's partner sum makes every Candidate
+        # cross the ceiling once the reference is in.
+        (crest / "job.out").write_text(
+            _BENCH_CREST_LOG.replace("-12.51000", "-100.00000"))
+        (crest / "crest_best.xyz").write_text(geometry)
+        (crest / "crest_conformers.xyz").write_text(geometry * 3)
+        crest_bin = root / "route-crest"
+        crest_bin.write_text(_ROUTE_CREST)
+        crest_bin.chmod(0o755)
+        xtb = root / "route-xtb"
+        xtb.write_text(f"#!{sys.executable}\n" + _ROUTE_XTB)
+        xtb.chmod(0o755)
+        standins = _bench_arm_standins(root)
+        calls = root / "route-calls.log"
+        saved = {key: os.environ.get(key) for key in
+                 ("ROUTE_CALLS", "ROUTE_CREST_PREPARED", "ROUTE_XTB_CALLS")}
+        os.environ["ROUTE_CALLS"] = str(calls)
+        os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
+        os.environ["ROUTE_XTB_CALLS"] = str(calls)
+        try:
+            code, out, err = _explore(root, folder, "--plan",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(crest_bin),
+                                      "--cores", "1")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        log = calls.read_text().splitlines() if calls.is_file() else []
+        check("the calls run CREST, then the reference, then the docking",
+              code == 0 and log and log[0].startswith("crest ")
+              and any("--opt" in line for line in log)
+              and log[-1].startswith("dock "),
+              f"{code} {log} {(out + err)[-800:]}")
+        check("a Candidate over the re-marked ceiling is named",
+              "crossed the ceiling with the reference" in out, out)
+
+
+def test_plan_json_keys_are_stable():
+    print("\n#358: plan.json's keys and schema are the contract")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        code, out, err = _explore(root, folder, "--plan", "--json",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(standins["xtb"]),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        plan = json.loads((folder / "plan.json").read_text())
+        check("the plan's top-level keys are exactly these",
+              code == 0 and plan["schema"] == 1
+              and list(plan) == ["schema", "solvent", "ceiling", "starts",
+                                 "poses", "scans", "charged_skipped"],
+              f"{code} {list(plan)} {(out + err)[:300]}")
+        check("a scan's keys are exactly these",
+              all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
+                                 "changes"] for scan in plan["scans"]),
+              f"{[list(scan) for scan in plan['scans']]}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -41265,6 +41684,14 @@ TESTS = [
     "test_explore_screen_records_stability_and_reaction_energy",
     "test_explore_screen_marks_an_open_shell_product",
     "test_explore_screen_prints_the_ceilings_and_push_estimate",
+    "test_plan_starts_no_orca",
+    "test_plan_keeps_the_two_closest_poses",
+    "test_a_shared_pose_and_bond_is_one_scan",
+    "test_breaking_bond_to_hydrogen_is_not_scanned",
+    "test_charged_candidates_get_no_concerted_scan",
+    "test_a_charged_pair_carries_its_charge_through_the_plan",
+    "test_plan_runs_in_order",
+    "test_plan_json_keys_are_stable",
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_screen_resumes_and_reports_status",

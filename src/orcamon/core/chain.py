@@ -1471,7 +1471,7 @@ def _plan_prefix(plan: Plan) -> list:
                          + (f" --solvent {plan.solvent}" if plan.solvent else "")
                          + (" --no-topology-check"
                             if retry or exists(plan.aside) else "")
-                         + f" --no-focus --draft {plan.dock}")
+                         + f" --orca-docker --no-focus --draft {plan.dock}")
         lines.append(f"orcamon run {plan.dock} --no-focus")
         lines.append(f"orcamon wait {plan.dock} --until done --timeout {plan.timeout('DOCK_TIMEOUT')}")
     return lines
