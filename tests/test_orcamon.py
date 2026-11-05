@@ -27783,6 +27783,48 @@ def test_a_stop_marker_beats_a_fresh_file_under_mtime():
               status == "stopped", f"{status} {err[-200:]}")
 
 
+def _a_second_tier_leaves_the_folder(tier, *flags):
+    """Run a writing tier while this process stands in for a live route, and
+    return its exit, its output and the files it changed."""
+    import hashlib
+    from pathlib import Path
+    from orcamon.core import explore
+
+    def snapshot(folder):
+        return {str(path.relative_to(folder)): hashlib.sha1(path.read_bytes()).hexdigest()
+                for path in sorted(Path(folder).rglob("*")) if path.is_file()}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _one_candidate(root)
+        explore.write_route_pid(folder)
+        before = snapshot(folder)
+        code, out, err = _explore(root, folder, tier, *flags,
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        after = snapshot(folder)
+        explore.clear_route_pid(folder)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    return code, out + err, changed
+
+
+def test_a_second_tier_changes_nothing_while_a_route_runs():
+    """One route owns a folder: a second --ts that would replan, or a --plan,
+    refuses before it writes anything (#358, gate 71, review 6)."""
+    print("\n#358 review 6: a replanning tier refuses before writing")
+    for tier, flags in (("--ts", ("--starts", "1")), ("--ts", ("--starts", "4")),
+                        ("--ts", ("--ceiling", "40")), ("--plan", ())):
+        code, text, changed = _a_second_tier_leaves_the_folder(tier, *flags)
+        label = " ".join((tier,) + flags)
+        check(f"{label} refuses while a route runs",
+              code != 0 and "another --ts is running" in text,
+              f"{code} {text[-300:]}")
+        check(f"{label} changes nothing in the folder", not changed,
+              f"changed: {changed}")
+
+
 def test_a_stopped_scan_does_not_read_running():
     from pathlib import Path
     print("\n#381: a scan with a partial output and no process reads stopped, "
@@ -42914,6 +42956,7 @@ TESTS = [
     "test_a_stale_rank_set_shares_no_scan",
     "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
     "test_a_stopped_scan_does_not_read_running",
+    "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_died_scan_reads_job_failed_while_the_route_runs_on",
     "test_an_xtb_scan_that_ended_in_error_reads_job_failed",
     "test_a_scan_killed_in_a_run_that_was_not_stopped_is_not_stopped",

@@ -1125,6 +1125,13 @@ def handler(args) -> Result:
         raise UsageError("--conformers needs --plan or --ts")
     if flags.conformers is not None and flags.conformers < 1:
         raise UsageError("--conformers takes at least 1")
+    if not flags.status and explore._route_owner(path.parent) == "running":
+        # One route owns a folder's jobs at a time. A tier that writes is
+        # refused before it stores a flag or replans under the running
+        # route (#358, gate 71, review 6).
+        raise UsageError(f"explore: another --ts is running on {path.parent}; "
+                         "wait for it, or stop it, before running a tier "
+                         "that writes")
     if flags.starts is not None:
         _record_starts(flags, document, path)
     if flags.plan:
