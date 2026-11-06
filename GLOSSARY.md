@@ -345,14 +345,21 @@ _Avoid_: legacy search
 
 ## Reactions and barriers
 
+**Unimolecular reaction**:
+A reaction whose only reactant is one molecule (plainly, a one-molecule
+reaction) — a rearrangement, elimination, ring opening, sigmatropic shift or
+dissociation.
+_Avoid_: intramolecular reaction, self-reaction
+
 **Start pool**:
-The union of the final poses of the xtb docking jobs under `dock/g<N>/` and
-`dock/h<N>/`, numbered from 1 upward as they are first read and labelled
-`guest G · structure N` or `host G · structure N`. A Candidate scans from a
-shortlist of its closest distinct poses, taken from different docked
-conformers while another conformer has one left; the pool's duplicate rule
-counts two poses as one when their energies are within 0.4 kJ/mol and their
-sorted partner-to-partner heavy-atom distances agree within 0.15 Å.
+The starts a Candidate may begin from: the final poses of the xtb docking jobs
+under `dock/g<N>/` and `dock/h<N>/` for two partners, or the conformers under
+`crest/A` or `conf/` for one molecule, numbered from 1 upward as they are first
+read. A Candidate scans from a shortlist of its closest distinct starts, taken
+from different conformers while another conformer has one left; the pool's
+duplicate rule counts two starts as one when their energies are within
+0.4 kJ/mol and their sorted heavy-atom distances agree within 0.15 Å —
+partner-to-partner for two partners, every heavy-atom pair for one molecule.
 _Avoid_: docking pool, pose set, guest list
 
 **Reacting pair**:
@@ -368,9 +375,9 @@ the planned CGR.
 _Avoid_: coordinate, reaction template, bond-change list
 
 **Candidate**:
-A Bond-change set that enumeration proposes for a pair: a prompt for scans,
-not a prediction of a reaction. Each is one entry in a ranked list that the
-screen narrows and the route scans.
+A Bond-change set that enumeration proposes for one or two partners: a prompt
+for scans, not a prediction of a reaction. Each is one entry in a ranked list
+that the screen narrows and the route scans.
 _Avoid_: trial, guess, option
 
 **One-bond scan**:
@@ -425,8 +432,9 @@ _Avoid_: barrierless, no barrier
 
 **Enumeration**:
 Proposing every Bond-change set within a bound on how many bonds form and
-break, in which at least one bond forms between the partners, keeping those
-whose product is a valid molecule and counting symmetry-equivalent sets once.
+break — for two partners at least one bond forms between them, for one
+molecule a set may form none — keeping those whose products are valid
+molecules and counting symmetry-equivalent sets once.
 _Avoid_: template search, reaction prediction
 
 **Search region**:
@@ -446,11 +454,12 @@ _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
 The folder an exploration writes, named for the two partners or the one
-molecule, holding its ranked Candidates, the conformer searches, the xtb
-docking under `dock/`, `plan.json`, one scan folder per pose and bond under
-`scans/` (its scan, both OptTS stages, one IRC and both minimised ends), the
-reference every saddle is measured from, and `explore.md`, the table of
-reactions found, which the route rewrites from what the folder holds.
+molecule, holding its ranked Candidates, the conformer searches and, for two
+partners, the xtb docking under `dock/`, `plan.json`, one scan folder per
+start and bond under `scans/` (its scan, both OptTS stages, one IRC and both
+minimised ends), the reference every saddle is measured from, and
+`explore.md`, the table of reactions found, which the route rewrites from what
+the folder holds.
 _Avoid_: project folder, run folder
 
 **Seed set**:
