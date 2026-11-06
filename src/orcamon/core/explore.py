@@ -2163,30 +2163,6 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
     return drive(arm, tree, env, view, [line], _preexisting(tree))
 
 
-def dock(arm, tree, env, document: dict, candidate: dict, cores: int,
-         preexisting: set) -> str | None:
-    """The conformer searches and one docking for the Start pool, resumable
-    from the jobs. The docking's solvent is the run's. A docking DOCKER's
-    topology check emptied is docked once more without the check (#297)."""
-    plan = plan_for(arm, tree, document, candidate, cores, stage="push")
-    for attempt in range(2):
-        lines = chain._plan_prefix(plan)
-        if not lines:
-            return None
-        failure = drive(arm, tree, env, plan.view, lines, preexisting, plan)
-        if failure is None:
-            return None
-        retry = (attempt == 0
-                 and plan.view.flagged(plan.dock, "docker_topology"))
-        if not retry:
-            return failure
-    return None
-
-
-
-
-
-
 def starts_count(document: dict) -> int:
     """How many starts a Candidate's TS search takes, at least one (#351)."""
     return max(1, int(document.get("starts") or 1))
