@@ -355,11 +355,13 @@ _Avoid_: intramolecular reaction, self-reaction
 The starts a Candidate may begin from: the final poses of the xtb docking jobs
 under `dock/g<N>/` and `dock/h<N>/` for two partners, or the conformers under
 `crest/A` or `conf/` for one molecule, numbered from 1 upward as they are first
-read. A Candidate scans from a shortlist of the pool: a set that forms a bond
-takes the 3 lowest sums of its forming bonds' distances, ties by energy, and a
-set that forms no bond the 3 lowest energies; `--starts` overrides the count
-(3 for one molecule, 2 for two partners). The pool's duplicate rule counts two
-starts as one when their energies are within
+read. A Candidate scans from a shortlist of its closest distinct starts: a
+set that forms a bond takes the lowest sums of its forming bonds' distances,
+ties by energy, and a set that forms no bond the lowest energies, taken from
+different conformers while another conformer has one left. The shortlist holds
+2 starts for two partners and 3 for one molecule unless `--starts` says
+otherwise. The pool's duplicate rule counts two starts as one when their
+energies are within
 0.4 kJ/mol and their sorted heavy-atom distances agree within 0.15 Å —
 partner-to-partner for two partners, every heavy-atom pair inside the molecule
 for one.

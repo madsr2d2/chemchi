@@ -162,7 +162,10 @@ multilayer job's total layer); a job that states no charge is refused, naming
 it. Without a region, a run above 1,000 non-bond pairs is refused with the
 exact count and `--atoms`; this is a count guard, not a region limit, so a
 region of any size is allowed and every Candidate under the ceiling is
-searched. `--mapped` and `--product` stay two-partner: a one-molecule mapped
+searched. When the screen's time estimate is long, recommend a Search region
+around the atoms the person expects to react: a molecule of ten
+heavy atoms can hold tens of thousands of Candidates without one.
+`--mapped` and `--product` stay two-partner: a one-molecule mapped
 reaction is a follow-up.
 
 A Candidate is a valid molecule only when RDKit's bond-order assignment and
