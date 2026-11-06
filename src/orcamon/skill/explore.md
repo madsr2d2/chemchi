@@ -365,14 +365,21 @@ at its own starting geometry and follows the lowest eigenvector, so where a
 stage starts decides which saddle it reaches.
 
 - **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over
-  the answering Candidate's changed atoms. That sets up the internal
-  coordinates around those bonds, so the search begins along them and the
-  mode it follows is biased towards them. It is not a constraint and not a
-  gate: the stage can still settle on a softer motion elsewhere, which is
-  what happens when the bond is not the guess's lowest mode.
+  the answering Candidate's changed atoms. ORCA widens its bond detection for
+  those atoms and their neighbours, so a forming bond longer than a normal one
+  becomes an internal coordinate instead of a non-bonded contact; it costs
+  nothing and changes no energy. It does not restrict the search or choose the
+  mode: the stage can still settle on a softer motion elsewhere, which is what
+  happens when the bond is not the guess's lowest mode.
 - **full OptTS** starts from the TS-active stage's final geometry with no
   active-atom limit, so its saddle is a saddle of the whole molecule rather
   than of the chosen bonds. The gate and the IRC read this stage.
+
+Do not add `%freq Hybrid_Hess` to either stage. It optimises a modified
+surface (an Almloef model Hessian for the rest) and an in-job `Freq` beside it
+is silently skipped: measured on the ester attack's guess, the stage ran 300
+cycles without converging, ended at the product, and printed no
+`VIBRATIONAL FREQUENCIES` block at all.
 
 A full stage that refines a saddle the TS-active stage found elsewhere fails
 the gate (`gate failed`): that says no admissible saddle came from this
