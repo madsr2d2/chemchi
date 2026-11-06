@@ -619,8 +619,27 @@ def _plan_crew(document: dict, view, cores: int,
 
 def _crest_names(plan: chain.Plan) -> list[str]:
     """The partners whose search the plan decides: a rigid partner has no
-    CREST search at all."""
-    return [name for name in ("A", "B") if not plan.drafts[name].rigid]
+    CREST search at all, and a one-molecule plan has only A (#331)."""
+    return [name for name in ("A", "B")
+            if name in plan.drafts and not plan.drafts[name].rigid]
+
+
+class _OneCrestPlan:
+    """What a one-molecule plan gives the conformer search's decisions: its
+    one draft, its solvent, its cores and its partner job. The two-partner
+    plan's `chain.Plan` carries a B as well (#331)."""
+
+    def __init__(self, draft, solvent, cores: int, job: str = "partners/A"):
+        self.drafts = {"A": draft}
+        self.solvent = solvent
+        self.cores = cores
+        self.jobs = {"A": job}
+
+    def job(self, name: str) -> str:
+        return self.jobs[name]
+
+    def timeout(self, name: str) -> str:
+        return explore.plan_timeout(name)
 
 
 def _crest_identity(plan: chain.Plan, name: str) -> dict:
@@ -681,8 +700,11 @@ def _free_crest_archive(folder: Path, job: str) -> str:
     return f"{job}.{number}"
 
 
-def _crest_flag_names(values, flag: str) -> set:
-    """The A/B names a repeatable CREST flag covers; `all` covers both."""
+def _crest_flag_names(values, flag: str,
+                      allowed: tuple = ("A", "B")) -> set:
+    """The A/B names a repeatable CREST flag covers; `all` covers every name
+    the folder has. A name the folder has no search for is a usage error: a
+    one-molecule folder has only A (#331)."""
     names: set = set()
     for value in values or []:
         for part in str(value).split(","):
@@ -690,9 +712,14 @@ def _crest_flag_names(values, flag: str) -> set:
             if not part:
                 continue
             if part == "all":
-                names.update(("A", "B"))
+                names.update(allowed)
             elif part in ("a", "b"):
-                names.add(part.upper())
+                name = part.upper()
+                if name not in allowed:
+                    raise UsageError(
+                        f"explore --plan: {flag} {name} is not this folder's "
+                        f"search: it has only {', '.join(allowed)}")
+                names.add(name)
             else:
                 raise UsageError(f"explore --plan: {flag} {part!r} is not "
                                  "A, B or all")
@@ -735,8 +762,9 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
     decided. Returns `(command lines, report lines, plan.json records,
     searches to read after the wait, consents to write)`."""
     lines, reports, records, pending, consents = [], [], {}, [], []
-    refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest")
-    accepted = _crest_flag_names(flags.crest_ok, "--crest-ok")
+    allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
+    refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest", allowed)
+    accepted = _crest_flag_names(flags.crest_ok, "--crest-ok", allowed)
     for name in _crest_names(plan):
         job = f"crest/{name}"
         identity = _crest_identity(plan, name)
@@ -999,15 +1027,24 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
         json.dumps(identity, indent=1) + "\n")
 
 
+def _one_crest_flags(flags: _Flags) -> None:
+    """A one-molecule folder has one search, A: a B-named consent or refresh
+    is a usage error naming A (#331)."""
+    _crest_flag_names(flags.crest_ok, "--crest-ok", ("A",))
+    _crest_flag_names(flags.refresh_crest, "--refresh-crest", ("A",))
+
+
 def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     """A one-molecule plan: its Start pool is its conformers. A rigid
-    molecule's pool is the `conf/` ETKDG ensemble, and its reference is that
-    pool's lowest member; no docking and no CREST search run (ADR 0027)."""
+    molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
+    one `crest/A` search, read directly. The reference is that pool's lowest
+    member, and no docking runs (ADR 0027)."""
     folder = path.parent
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
         raise UsageError("explore --plan needs the product screen: run "
                          "--screen --solvent NAME first")
+    _one_crest_flags(flags)
     cores = _cores(flags)
     starts = pool.starts(document, flags.starts)
     charged_concerted = bool(flags.charged_concerted)
@@ -1015,6 +1052,9 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     kept: list = []
     skipped: list = []
     crossed: list = []
+    crest_reports: list = []
+    crest_records: dict = {}
+    pool_source = "conf"
     ceiling = None
     reference = None
     with explore.launcher() as launcher:
@@ -1028,21 +1068,23 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
             draft = drafts.get("A")
             if draft is None:
                 raise UsageError("explore --plan: the document names no partner A")
-            if not draft.rigid:
-                raise UsageError("explore --plan: a flexible one-molecule route "
-                                 "runs a CREST search, which this tier does not "
-                                 "plan yet")
-            binaries = _plan_binaries(flags, crest=False)
+            binaries = _plan_binaries(flags, crest=not draft.rigid)
             arm = _plan_arm(flags, binaries, launcher)
             env = arm.check_env(folder)
             job_env = {**env, "OMP_NUM_THREADS": str(cores),
                        "MKL_NUM_THREADS": str(cores), "OMP_STACKSIZE": "1G"}
-            _build_conf_pool(folder, draft, binaries, job_env,
-                             document.get("solvent"))
-            poses = explore.conf_pool(folder / "conf")
-            if not poses:
-                raise UsageError("explore --plan: the conf ensemble holds no "
-                                 "member whose optimisation kept its bonds")
+            if draft.rigid:
+                _build_conf_pool(folder, draft, binaries, job_env,
+                                 document.get("solvent"))
+                poses = explore.conf_pool(folder / "conf")
+                if not poses:
+                    raise UsageError("explore --plan: the conf ensemble holds no "
+                                     "member whose optimisation kept its bonds")
+            else:
+                poses = _one_crest_pool(flags, document, folder, read_view, arm,
+                                        job_env, draft, cores, notes,
+                                        crest_reports, crest_records)
+                pool_source = "crest/A"
             old_reference = explore.read_reference(folder)
             ceiling = (flags.ceiling if flags.ceiling is not None
                        else (document["ceiling"]
@@ -1052,8 +1094,12 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
             reference = old_reference
             if reference is None:
                 lowest = min(poses, key=lambda pose: pose.energy_eh)
+                if draft.rigid:
+                    job, source = "conf", "conf"
+                else:
+                    job, source = "crest/A", "crest"
                 reference = explore.write_reference(folder, document, [{
-                    "label": "A", "job": "conf", "source": "conf",
+                    "label": "A", "job": job, "source": source,
                     "energy_eh": lowest.energy_eh}])
             explore.mark(document, ceiling, reference)
             candidates.write(path, document)
@@ -1076,19 +1122,19 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
                 document, sets, poses, starts, charged_concerted, tree=folder)
             old = explore.read_plan(folder) or {"scans": []}
             merged, fresh = explore.merged_scans(old["scans"], scans)
-            record = explore.pool_record(folder, "conf")
+            record = explore.pool_record(folder, pool_source)
             explore.write_plan(folder, {
                 "schema": explore.PLAN_SCHEMA,
                 "solvent": document["solvent"],
                 "ceiling": ceiling,
                 "starts": starts,
-                "pool": {"source": "conf"},
+                "pool": {"source": pool_source},
                 "poses": explore.pose_entries(poses),
                 "scans": merged,
                 "charged_skipped": skipped,
                 "charged_concerted": charged_concerted,
                 "conformers": len(poses),
-                "crest": {},
+                "crest": crest_records,
             })
             _render_summary(arm, folder, document, cores, chosen=kept,
                             reference=reference)
@@ -1097,7 +1143,9 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     kept_plan = explore.read_plan(folder) or {}
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = len(merged) - one_bond
-    lines = [explore.pool_line(record),
+    pool_lines = (list(crest_reports) if pool_source == "crest/A"
+                  else [explore.pool_line(record)])
+    lines = [*pool_lines,
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted) · {_plan_pose_count(kept_plan, poses)} poses "
              f"· {len(kept)} Candidates",
@@ -1118,8 +1166,46 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
-             "pool": record, "crest": {}}
+             "pool": record, "crest": crest_records}
     return lines, extra
+
+
+def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
+                    job_env: dict, draft, cores: int, notes: list,
+                    reports: list, records: dict) -> list:
+    """A flexible one-molecule pool: run or reuse its one `crest/A` search
+    through #382's identity, consent and floor, then read its conformers
+    directly (#331)."""
+    one_plan = _OneCrestPlan(draft, document.get("solvent"), cores)
+    preexisting = explore._preexisting(folder)
+    old_plan = explore.read_plan(folder) or {}
+    (crest_lines, found_reports, found_records, pending,
+     consents) = _plan_crest(flags, one_plan, folder, view, preexisting,
+                             old_plan)
+    reports.extend(found_reports)
+    records.update(found_records)
+    for name, identity_digest in consents:
+        crestsearch.write_consent(folder, name, identity_digest)
+    if crest_lines:
+        try:
+            failure = explore.drive(arm, folder, job_env, view, crest_lines,
+                                    preexisting, chunked={"crest/A"},
+                                    on_chunk=_crest_progress)
+        except explore.Refused as stop:
+            raise UsageError(f"explore --plan: {stop}") from None
+        except explore.TimedOut as stop:
+            raise UsageError(f"explore --plan: {stop}") from None
+        if failure is not None:
+            notes.append(f"crest: {failure.reason}")
+    if not view.finished("crest/A"):
+        detail = "; ".join(notes)
+        raise UsageError("explore --plan: CREST did not finish for crest/A"
+                         + (f": {detail}" if detail else ""))
+    _finish_crest(pending, records, reports, folder, view)
+    poses = explore.crest_pool(folder / "crest" / "A")
+    if not poses:
+        raise UsageError("explore --plan: crest/A holds no conformer")
+    return poses
 
 
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:

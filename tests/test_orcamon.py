@@ -24771,6 +24771,173 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
               f"{status and status.get('schema')} {(err2 or '')[:200]}")
 
 
+def _one_molecule_flexible_folder(root, smiles="OCCC"):
+    """A screened one-molecule Reaction folder whose molecule is flexible:
+    propanol's rotatable bond makes `sites` call it flexible, and its broken
+    bond Candidate is the one the test's IRC ends break."""
+    return _one_molecule_rigid_folder(root, smiles=smiles)
+
+
+def _finished_one_crest(folder, conformers=3):
+    """A finished `crest/A` search whose own inputs match the folder's
+    flexible molecule, with `conformers` frames to read as the pool."""
+    source = (folder / "partners" / "A" / "job.xyz").read_text()
+    job = _crest_job(folder, "crest/A", conformers=conformers)
+    (job / "crest_best.xyz").write_text(source)
+    (job / "crest_conformers.xyz").write_text(
+        _ensemble_frames(source, conformers))
+    return job
+
+
+def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
+    print("\n#331: a flexible one-molecule folder plans from crest/A with no "
+          "dock/ or conf/, and its stand-in route reaches hit")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        _finished_one_crest(folder)
+        standins = _bench_arm_standins(root)
+        code, out, err = _one_molecule_plan(
+            root, folder, "--crest", str(standins["crest"]))
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the plan exits 0, reuses crest/A and writes its pool key",
+              code == 0 and "crest/A: reused" in out
+              and plan.get("pool") == {"source": "crest/A"},
+              f"{code} {out!r} {(err or '')[-500:]}")
+        check("it writes neither dock/ nor conf/",
+              not (folder / "dock").exists()
+              and not (folder / "conf").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        prepared, name = _one_molecule_route_prepared(root, folder, plan)
+        code, out, err = _one_molecule_ts(
+            root, folder, prepared, name, "--crest", str(standins["crest"]))
+        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "explore", str(folder),
+                                     "--status"])
+        check("the stand-in route exits 0 and writes a verified saddle",
+              code == 0 and "verified: 1" in out,
+              f"{code} {(out + err)[-600:]}")
+        check("--status reads the Candidate as hit",
+              code2 == 0 and status is not None
+              and status["candidates"][0]["stage"] == "hit",
+              f"{code2} {status and status['candidates'][0]} "
+              f"{(err2 or '')[:300]}")
+
+
+def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
+    print("\n#331: a flexible one-molecule plan stops without --crest-ok A, "
+          "then runs the search, prints its pool line and writes the one-entry "
+          "reference at crest/A's lowest")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        standins = _bench_arm_standins(root)
+        code, out, err = _one_molecule_plan(
+            root, folder, "--crest", str(standins["crest"]))
+        text = out + err
+        check("the first plan stops with #382's consent refusal",
+              code == 2 and "crest/A (" in text and "needs consent" in text
+              and "--crest-ok A" in text,
+              f"{code} {text[-500:]}")
+        check("the refused plan starts and writes nothing",
+              not (folder / "crest").exists()
+              and not (folder / "plan.json").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _one_molecule_plan(
+                root, folder, "--crest", str(crest), "--crest-ok", "A")
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("with consent the search runs and the plan says what it found",
+              code == 0 and "crest/A: ran · 2 conformers" in out
+              and plan.get("pool") == {"source": "crest/A"},
+              f"{code} {out!r} {(err or '')[-500:]}")
+        raw = (folder / "crest" / "A" /
+               "crest_conformers.xyz").read_text().splitlines()
+        energies, index = [], 0
+        while index < len(raw):
+            count = int(raw[index])
+            energies.append(float(raw[index + 1].split()[0]))
+            index += count + 2
+        lowest = min(energies)
+        reference = (json.loads((folder / "reference.json").read_text())
+                     if (folder / "reference.json").is_file() else {})
+        check("reference.json holds one entry at crest/A's lowest energy",
+              reference.get("partners") == [{
+                  "label": "A", "job": "crest/A", "source": "crest",
+                  "energy_eh": lowest}]
+              and reference.get("energy_eh") == lowest,
+              f"{reference}")
+        code2, text, err2 = _explore(root, folder, "--status")
+        check("--status prints the search's own line",
+              code2 == 0 and "crest/A: ran · 2 conformers" in text,
+              f"{code2} {text!r} {(err2 or '')[:200]}")
+        # A second plan reuses the search and its line says so.
+        code3, out3, err3 = _one_molecule_plan(
+            root, folder, "--crest", str(crest))
+        check("a second plan reuses crest/A and prints the reuse line",
+              code3 == 0 and "crest/A: reused · 2 conformers" in out3,
+              f"{code3} {out3!r} {(err3 or '')[-400:]}")
+
+
+def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
+    print("\n#331: a changed flexible molecule is refused with #382's mismatch "
+          "line, --refresh-crest A is accepted, and a B-named flag names A")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        _finished_one_crest(folder)
+        standins = _bench_arm_standins(root)
+        code, out, err = _one_molecule_plan(
+            root, folder, "--crest", str(standins["crest"]))
+        assert code == 0, (out, err)
+        geometry = folder / "partners" / "A" / "job.xyz"
+        lines = geometry.read_text().splitlines()
+        parts = lines[2].split()
+        parts[1] = f"{float(parts[1]) + 0.01:.8f}"
+        lines[2] = " ".join(parts)
+        geometry.write_text("\n".join(lines) + "\n")
+        code, out, err = _one_molecule_plan(
+            root, folder, "--crest", str(standins["crest"]))
+        text = out + err
+        check("the changed molecule is refused by #382's mismatch line",
+              code == 2 and "this plan would use" in text
+              and "--refresh-crest A" in text,
+              f"{code} {text[-500:]}")
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _one_molecule_plan(
+                root, folder, "--crest", str(crest),
+                "--refresh-crest", "A", "--crest-ok", "A")
+        check("--refresh-crest A archives the old search and runs a fresh one",
+              code == 0 and (folder / "crest" / "A.1").is_dir()
+              and "crest/A: ran · 2 conformers" in out,
+              f"{code} {sorted(path.name for path in (folder / 'crest').iterdir())} "
+              f"{(out + err)[-400:]}")
+        for flag in ("--crest-ok", "--refresh-crest"):
+            code, out, err = _one_molecule_plan(
+                root, folder, "--crest", str(crest), flag, "B")
+            text = out + err
+            check(f"{flag} B on a one-molecule folder is a usage error naming A",
+                  code == 2 and f"{flag} B" in text and "only A" in text,
+                  f"{code} {text[-400:]}")
+
+
 def test_the_route_runs_a_saddle_end_to_end():
     print("\n#358: --ts on a planned folder runs a scan, both OptTS stages, "
           "the gate, one IRC and both ends, and --status holds the saddle")
@@ -45084,6 +45251,9 @@ TESTS = [
     "test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest",
     "test_a_changed_bond_graph_member_leaves_the_rigid_pool",
     "test_a_rigid_molecules_plan_and_status_name_the_conf_pool",
+    "test_a_flexible_one_molecule_route_reaches_hit_from_crest_a",
+    "test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool",
+    "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
