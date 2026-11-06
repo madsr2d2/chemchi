@@ -294,11 +294,12 @@ def _probe(opts: Common) -> LivenessProbe:
 
 def _root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
-    `run` (ADR-0009): the root's `.orcamon.env`, merged UNDER the process
-    environment so the process still wins on a clash. Returns `(the file
-    looked for, the mapping)`. A malformed file is a `UsageError`, as it is
-    for `run`; a missing one is not an error."""
-    path = opts.root / envfile.ENV_FILE_NAME
+    `run` (ADR-0009): the nearest `.orcamon.env` at or above the root
+    (ADR-0025), merged UNDER the process environment so the process still
+    wins on a clash. Returns `(the file looked for, the mapping)`. A
+    malformed file is a `UsageError`, as it is for `run`; a missing one is
+    not an error."""
+    path = envfile.find(opts.root) or opts.root / envfile.ENV_FILE_NAME
     try:
         values = envfile.read(path)
     except envfile.EnvFileError as exc:
@@ -320,7 +321,7 @@ def _external_xtb(opts: Common, job: Job) -> dict | None:
     process = os.environ.get("XTBEXE")
     if process:
         return {"value": process, "source": "process"}
-    path = opts.root / envfile.ENV_FILE_NAME
+    path = envfile.find(opts.root) or opts.root / envfile.ENV_FILE_NAME
     try:
         values = envfile.read(path)
     except envfile.EnvFileError:

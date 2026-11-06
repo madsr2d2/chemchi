@@ -17734,6 +17734,50 @@ def test_the_env_file_also_resolves_the_binary():
                     os.environ[key] = value
 
 
+def test_the_env_file_is_found_above_the_root():
+    print("\n#332: the nearest .orcamon.env at or above the root is the one read")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli.commands._shared import Common, _root_environment
+    from orcamon.core import envfile
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_cli_env_above_") as tmp:
+        root = Path(tmp)
+        project = root / "project"
+        reaction = project / "reaction"
+        reaction.mkdir(parents=True)
+        check("no file anywhere above: find is None",
+              envfile.find(reaction) is None, f"{envfile.find(reaction)}")
+        (project / ".orcamon.env").write_text("XTBEXE=/project/xtb\n")
+        check("a file above the root is found (#332)",
+              envfile.find(reaction) == project / ".orcamon.env",
+              f"{envfile.find(reaction)}")
+        check("the commands that are not `run` read the same file",
+              _root_environment(Common(reaction, "process", 1800, False, None))[0]
+              == project / ".orcamon.env",
+              f"{_root_environment(Common(reaction, 'process', 1800, False, None))[0]}")
+        (reaction / ".orcamon.env").write_text("XTBEXE=/reaction/xtb\n")
+        check("the nearest file wins",
+              envfile.find(reaction) == reaction / ".orcamon.env",
+              f"{envfile.find(reaction)}")
+        (reaction / ".orcamon.env").unlink()
+
+        fake_orca = _fake_orca(root / "orca_bin")
+        job = reaction / "job"
+        job.mkdir()
+        (job / "job.inp").write_text(
+            "# FAKE_DONE\n! B97-3c Opt\n* xyz 0 1\n"
+            "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
+        code, out, err = _orcamon(["--root", str(reaction), "--liveness", "process",
+                                   "--no-cache", "run", "job", "--local",
+                                   "--settle", "0.5", "--no-focus",
+                                   "--orca", str(fake_orca), "--dry-run"])
+        check("a command run from inside the reaction folder reads the project's file",
+              code == 0 and f"env file: {project / '.orcamon.env'}" in out,
+              f"{code} {out!r} {err!r}")
+
+
 def test_check_and_show_report_the_external_xtb():
     print("\ncheck and show name the effective XTBEXE for a job that calls xtb")
     import tempfile
@@ -42897,6 +42941,7 @@ TESTS = [
     "test_run_starts_orca_only_when_it_should",
     "test_run_reads_a_per_root_environment",
     "test_the_env_file_also_resolves_the_binary",
+    "test_the_env_file_is_found_above_the_root",
     "test_check_and_show_report_the_external_xtb",
     "test_show_says_whether_the_run_had_xtbexe",
     "test_run_with_an_env_file_is_reported_by_show",

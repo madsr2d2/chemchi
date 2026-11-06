@@ -47,8 +47,8 @@ when the output carries ORCA's own line for it, `external xtb  this run used
 ORCA's own xtb` when the output shows xtb's banner without that line. On a job
 whose output cannot say — none yet, or one that has not reached the call —
 `check`, `run --dry-run` and `show` all name the binary a run started now
-would call: the process environment's `XTBEXE`, or the file's, with
-`<root>/.orcamon.env` as its source, or `XTBEXE unset`. It is information, not
+would call: the process environment's `XTBEXE`, or the file's, with the
+nearest `.orcamon.env` as its source, or `XTBEXE unset`. It is information, not
 an attention flag: it never marks the job needs-a-look.
 
 `orcamon snapshot JOB` renders the geometry as text for a person to look at

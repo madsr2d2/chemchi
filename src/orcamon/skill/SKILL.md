@@ -256,11 +256,11 @@ Before changing anything:
   ends the job's whole ORCA process tree on this machine — SIGTERM, then
   SIGKILL after `--grace` seconds — and nothing else; a job SLURM runs is
   stopped with `scancel`.
-- `orcamon run` gives the job the environment in `<root>/.orcamon.env`
-  (`--env-file FILE` for another file): plain `KEY=VALUE` lines, `#` comments,
-  no shell, the process environment winning on a clash, and a missing file is
-  fine. A project whose QM/XTB jobs need ORCA's `XTBEXE` wrapper puts it
-  there, so the job starts with it without the caller exporting anything.
+- `orcamon run` gives the job the environment in the nearest `.orcamon.env`
+  at or above the root (`--env-file FILE` for another file): `KEY=VALUE` lines,
+  `#` comments, no shell, the process environment winning on a clash, and a
+  missing file is fine. A project whose QM/XTB jobs need ORCA's `XTBEXE` wrapper
+  puts it there, so the job starts with it without the caller exporting anything.
   The same file may also name the binary — `ORCAMON_ORCA`, `ORCAMON_CREST`,
   `ORCAMON_XTB` — when the process environment does not, so a machine that
   keeps CREST off the `PATH` records it once instead of passing `--crest`
@@ -268,14 +268,14 @@ Before changing anything:
   `orcamon run JOB --dry-run` names the file and the keys it sets.
 - When the person names a wrapper for ORCA's xtb, or `orcamon run` reports a
   binary it cannot find, find the path once and then ask the person one
-  question that names the exact `KEY=VALUE` lines you would add to
-  `<root>/.orcamon.env` (`XTBEXE=/abs/path/wrapper`, or `ORCAMON_CREST=/abs/
-  path/crest`). Write them only on their yes. Use absolute paths: the file has
-  no shell expansion, so `~` and `$VAR` stay literal. An existing
-  `.orcamon.env` keeps its other lines: add yours beside them. The file
-  is this machine's; whether it is committed is the person's call. With it
-  recorded, start the job plainly with `orcamon run JOB`: the file gives it the
-  variable. Afterwards `orcamon show JOB` says whether the run had it.
+  question that names the exact `KEY=VALUE` lines you would add to the root's
+  `.orcamon.env` or the nearest one above it (`XTBEXE=/abs/path/wrapper`, or
+  `ORCAMON_CREST=/abs/path/crest`). Write them only on their yes. Use absolute
+  paths: the file has no shell expansion, so `~` and `$VAR` stay literal. An
+  existing `.orcamon.env` keeps its other lines: add yours beside them. The
+  file is this machine's; whether it is committed is the person's call. With
+  it recorded, start the job plainly with `orcamon run JOB`: the file gives it
+  the variable. Afterwards `orcamon show JOB` says whether the run had it.
 - To free space in a job's directory, run `orcamon clean JOB --scratch
   --dry-run` first, then the same with `--yes`. It removes only the job's own
   displaced-gradient, cosmo, gbw and tmp scratch files and keeps the input,

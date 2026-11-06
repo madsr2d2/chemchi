@@ -2790,7 +2790,8 @@ print the agent skill, or install it for Claude Code
 example: orcamon skill install --project .
 
 positional arguments:
-  install               write the skill to .claude/skills/orcamon/SKILL.md
+  install               write the skill to .claude/skills/orcamon/, dropping a topic
+                        this orcamon no longer ships
 
 options:
   -h, --help            show this help message and exit

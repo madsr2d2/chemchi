@@ -29,13 +29,15 @@ EXAMPLE = "orcamon run opt/ts"
 
 def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str] | None, dict]:
     """The environment `run` starts a job with (ADR-0005): the `--env-file`,
-    or `<root>/.orcamon.env`, merged UNDER the process environment, so a
-    one-off `XTBEXE=… orcamon run` wins on a clash. Returns `(the file looked
-    for, its keys in order, the child's environment)`; the keys are None when
-    the file does not exist, so the caller can say none was used. A malformed
-    file is a `UsageError`; a file that does not exist is not an error."""
+    or the nearest `.orcamon.env` at or above the root (ADR-0025), merged
+    UNDER the process environment, so a one-off `XTBEXE=… orcamon run` wins
+    on a clash. Returns `(the file looked for, its keys in order, the child's
+    environment)`; the keys are None when the file does not exist, so the
+    caller can say none was used. A malformed file is a `UsageError`; a file
+    that does not exist is not an error."""
     source = (Path(env_file).expanduser() if env_file
-              else opts.root / envfile.ENV_FILE_NAME)
+              else (envfile.find(opts.root)
+                    or opts.root / envfile.ENV_FILE_NAME))
     try:
         values = envfile.read(source)
     except envfile.EnvFileError as exc:

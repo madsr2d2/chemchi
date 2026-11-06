@@ -1,9 +1,10 @@
-"""A per-root environment file for the jobs `orcamon run` starts (ADR-0005).
+"""A per-project environment file for the jobs `orcamon run` starts (ADR-0005).
 
-`<root>/.orcamon.env` -- overridable with `run --env-file FILE` -- holds plain
-`KEY=VALUE` lines so a project can give ORCA something the caller's shell does
-not export, the sharpest case being ORCA's `XTBEXE` for a QM/XTB job. Blank
-lines, and lines whose first non-space character is `#`, are skipped; a value
+The nearest `.orcamon.env` at or above the root -- overridable with
+`run --env-file FILE` -- holds plain `KEY=VALUE` lines so a project can give
+ORCA something the caller's shell does not export, the sharpest case being
+ORCA's `XTBEXE` for a QM/XTB job. Blank lines, and lines whose first
+non-space character is `#`, are skipped; a value
 is taken verbatim, with no quoting and no `$VAR` expansion, because there is no
 shell here to evaluate them -- what the file shows is what the child gets. A
 line that is not `KEY=VALUE` (no `=`, or a key that is not a shell name) is
@@ -17,10 +18,11 @@ parses.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
-# The file `run` reads under the root unless `--env-file` names another.
+# The file `run` reads at the root or above it unless `--env-file` names another.
 ENV_FILE_NAME = ".orcamon.env"
 
 # A shell identifier: what a child environment can actually hold.
@@ -65,3 +67,19 @@ def read(path: Path | str) -> dict[str, str] | None:
     except OSError as exc:
         raise EnvFileError(f"cannot read {path}: {exc}") from None
     return parse(text)
+
+
+def find(start: Path | str) -> Path | None:
+    """The nearest `.orcamon.env` at `start` or in a directory above it.
+
+    A Reaction folder is its own root, so a search started in one has to see
+    the project file above it (#332). The walk is lexical (`abspath`, not
+    `resolve`) so the path named in a message is the one the person gave. The
+    nearest file wins, at `start` before any parent, so a project can override
+    a file further up. None when there is no such file."""
+    path = Path(os.path.abspath(Path(start).expanduser()))
+    for directory in (path, *path.parents):
+        candidate = directory / ENV_FILE_NAME
+        if candidate.is_file():
+            return candidate
+    return None

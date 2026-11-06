@@ -1,5 +1,7 @@
 # A per-root environment file for the jobs `run` starts
 
+Amended by ADR 0025: the file is the nearest `.orcamon.env` at or above the root, so a command run inside a subfolder finds the project's file.
+
 `orcamon run` starts ORCA, xtb and CREST with an environment resolved from a file at `<root>/.orcamon.env` (overridable with `--env-file FILE`), whose `KEY=VALUE` lines are merged into the child's environment with the process environment winning on a clash. The file is read without a shell: blank lines and whole-line `#` comments are skipped, surrounding space is trimmed, and the value is otherwise verbatim with no quoting or `$VAR` expansion; a line that is not `KEY=VALUE` is refused naming its number. A missing file is not an error.
 
 The sharpest case is ORCA's `XTBEXE` for a QM/XTB job: the wrapper is set by the project, not by the agent's shell, and `run` detaches the job from that shell, so without a file the agent must remember an `XTBEXE=…` prefix and the job fails with a QM2 error when it is forgotten. A file makes the wiring part of the root, read once and visible, instead of something each caller must carry. The process environment wins so a one-off `XTBEXE=… orcamon run` still overrides the file, which is what a person debugging the wrapper expects; and no shell evaluation keeps the file safe to read and predictable, at the cost of not supporting quoting or expansion, which a project that needs those can put in the wrapper the file points at.
