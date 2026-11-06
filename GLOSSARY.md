@@ -318,6 +318,30 @@ A geometry of a CREST search that is still running, drawn before the run's norma
 termination; it is never a result.
 _Avoid_: live result, partial ensemble
 
+**Conformer search**:
+The CREST job that finds a flexible partner's ensemble for an exploration, one
+per partner under `crest/<name>/`. Its identity is the inputs that determine
+what it finds — the partner, its geometry, charge and multiplicity, the
+solvent, the dynamics and optimisation levels, the runtype and the search
+options — and not the machine that ran it.
+_Avoid_: conformer run, ensemble job
+
+**Reused search**:
+A finished conformer search the plan takes as this run's ensemble because its
+identity matches what the plan would derive, and, when a floor is declared,
+because it holds enough conformers. No new CREST job is started for it.
+_Avoid_: cached search, warm start
+
+**Quality floor**:
+The fewest conformers a conformer search must hold to be reused. Declared with
+the plan; it never refuses a search that has just run.
+_Avoid_: minimum, threshold
+
+**Unverified search**:
+A search whose own record of what it was asked to do is missing, so the plan
+cannot tell whether it is the search it would derive. It is never reused.
+_Avoid_: legacy search
+
 ## Reactions and barriers
 
 **Start pool**:
