@@ -613,6 +613,13 @@ def _crest_settings(name: str, identity: dict) -> str:
             f"{identity.get('quick') or 'none'})")
 
 
+def _crest_consent(name: str, identity: dict) -> str:
+    """The one line a first search (or a refresh) waits behind: its settings
+    and the flag that accepts them. No wall-clock estimate is claimed."""
+    return (f"explore --plan: {_crest_settings(name, identity)} needs consent: "
+            f"pass --crest-ok {name} to run it")
+
+
 def _crest_mismatch(job: str, name: str, decision) -> str:
     """The one-line refusal a differing field makes: the field, the recorded
     value and the current one, and the flag that re-runs the search."""
@@ -669,14 +676,21 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
     read after the wait)`."""
     lines, reports, records, pending = [], [], {}, []
     refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest")
+    accepted = _crest_flag_names(flags.crest_ok, "--crest-ok")
     for name in _crest_names(plan):
         job = f"crest/{name}"
         identity = _crest_identity(plan, name)
+        identity_digest = crestsearch.digest(identity)
         exists = (folder / job).is_dir()
         if exists and name in refresh:
+            # A refresh asks again, however old the consent: the flag is the
+            # acceptance, and nothing moves without it.
+            if name not in accepted:
+                raise UsageError(_crest_consent(name, identity))
             archive = _free_crest_archive(folder, job)
             lines.append(f"mv {job} {archive}")
             reports.append(f"{job}: archived as {archive}")
+            crestsearch.write_consent(folder, name, identity_digest)
             # The draft this run's tree held is gone: the new derive must
             # write one, not be skipped as an interrupted draft.
             preexisting.discard(job)
@@ -695,12 +709,18 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
                 reports.append(explore.crest_line(name, record))
                 continue
             # The search is this one and has not finished: resume it, never
-            # derive it again.
+            # derive it again, and ask nothing new.
             lines += [f"orcamon run {job} --no-focus",
                       f"orcamon wait {job} --until done --timeout "
                       f"{plan.timeout('CREST_TIMEOUT')}"]
             pending.append((name, identity))
             continue
+        # A first derive asks; a consent recorded for this identity answers
+        # a resume that was cut between consent and the search folder.
+        if name not in accepted and not crestsearch.consent_matches(
+                folder, name, identity_digest):
+            raise UsageError(_crest_consent(name, identity))
+        crestsearch.write_consent(folder, name, identity_digest)
         lines += ["mkdir -p crest",
                   chain.crest_line(name, plan.solvent, plan.cores,
                                    job=plan.job(name)),

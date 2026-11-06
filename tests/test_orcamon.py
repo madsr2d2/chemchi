@@ -22977,6 +22977,7 @@ def test_plan_runs_in_order():
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
             code, out, err = _explore(root, folder, "--plan",
+                                      "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(crest_bin),
@@ -23345,7 +23346,8 @@ def test_refresh_crest_archives_and_derives_again():
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
             code, out, err = _crest_plan(root, folder, "--conformers", "2",
-                                         "--refresh-crest", "A", crest=crest)
+                                         "--refresh-crest", "A",
+                                         "--crest-ok", "A", crest=crest)
             archive = folder / "crest" / "A.1"
             check("the old search is intact at crest/A.1",
                   code == 0 and archive.is_dir()
@@ -23357,7 +23359,8 @@ def test_refresh_crest_archives_and_derives_again():
                   and "crest/A: ran · 2 conformers" in out,
                   out[-500:])
             code, out, err = _crest_plan(root, folder, "--conformers", "2",
-                                         "--refresh-crest", "A", crest=crest)
+                                         "--refresh-crest", "A",
+                                         "--crest-ok", "A", crest=crest)
             check("a second refresh moves it to crest/A.2",
                   code == 0 and (folder / "crest" / "A.2").is_dir(),
                   f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
@@ -23386,7 +23389,8 @@ def test_refresh_crest_all_covers_every_flexible_partner():
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
             code, out, err = _crest_plan(root, folder, "--conformers", "2",
-                                         "--refresh-crest", "all", crest=crest)
+                                         "--refresh-crest", "all",
+                                         "--crest-ok", "all", crest=crest)
         finally:
             if saved is None:
                 os.environ.pop("CREST_PREPARED", None)
@@ -23426,7 +23430,8 @@ def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
         os.environ["CREST_PREPARED"] = str(root / "prepared")
         try:
             code, out, err = _crest_plan(root, folder, "--conformers", "2",
-                                         "--refresh-crest", "A", crest=crest)
+                                         "--refresh-crest", "A",
+                                         "--crest-ok", "A", crest=crest)
         finally:
             if saved is None:
                 os.environ.pop("CREST_PREPARED", None)
@@ -23473,6 +23478,217 @@ def test_ts_passes_refresh_crest_and_replans():
         check("--refresh-crest forces a replan through --ts",
               code == 0 and "sentinel" not in after,
               f"{code} {'sentinel' in after} {(out + err)[-400:]}")
+
+
+# --------------------------------------------------------------------------
+# #385: a first conformer search asks for consent, recorded by its identity.
+# --------------------------------------------------------------------------
+
+def _plan_one_flexible(root, keep=True, solvent=None):
+    """A screened Reaction folder whose A is flexible (benzyl alcohol) and
+    whose B is a rigid methane, with no CREST search yet. With `keep=False`
+    the ceiling keeps no Candidate, so --ts has no scan to run."""
+    import json
+
+    folder = root / "reaction"
+    (folder / "partners").mkdir(parents=True)
+    for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
+        written = _new_smiles_job(folder, smiles, name)
+        assert written[0] == 0, (name, written)
+    proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
+                                  out="candidates.json")
+    assert proposed[0] == 0, proposed
+    screen = _screen_standin(root, {})
+    with _screen_env(root):
+        code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                  solvent or "none", "--xtb", str(screen),
+                                  "--cores", "1")
+    assert code == 0, (out, err)
+    document = json.loads((folder / "candidates.json").read_text())
+    document["ceiling"] = 250.0 if keep else -1000.0
+    for candidate in document["candidates"]:
+        candidate["screen"]["above_ceiling"] = None
+        candidate["screen"]["product_energy_kj"] = -40.0
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    return folder
+
+
+def _with_prepared_crest(root, prepare):
+    """`CREST_PREPARED` around a call, restored afterwards."""
+    import contextlib
+    import os
+
+    @contextlib.contextmanager
+    def scope():
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(prepare)
+        try:
+            yield
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+    return scope()
+
+
+def test_a_first_crest_search_without_consent_stops():
+    print("\n#385: a first derive without --crest-ok stops, names the flag "
+          "and its settings, and starts nothing")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        code, out, err = _crest_plan(root, folder)
+        text = out + err
+        check("the plan stops with one consent line naming --crest-ok A",
+              code == 2 and "--crest-ok A" in text
+              and "crest/A (16 atoms" in text and "gfn2/gfnff" in text
+              and "solvent none" in text and "needs consent" in text,
+              f"{code} {text[-400:]}")
+        check("nothing is derived, started or written",
+              not (folder / "crest").exists()
+              and not (folder / "dock").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_consent_is_recorded_for_the_searches_identity():
+    print("\n#385: --crest-ok A derives the search and writes its identity's "
+          "consent with a timestamp")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                         crest=crest)
+        consent = json.loads((folder / "crest" / "consent.json").read_text())
+        entry = consent.get("A") or {}
+        check("the search is derived and the plan finishes",
+              code == 0 and (folder / "crest" / "A" / "job.toml").is_file(),
+              f"{code} {(out + err)[-400:]}")
+        check("consent holds A's identity digest and when it was accepted",
+              len(entry.get("digest") or "") == 64
+              and isinstance(entry.get("accepted"), str)
+              and entry["accepted"].endswith("Z"),
+              f"{entry}")
+
+        # A resume asks nothing new: with the consent gone and the search
+        # unfinished, the plan must still continue without the flag.
+        (folder / "crest" / "consent.json").unlink()
+        _crest_job(folder, "crest/A", finished=False)
+        resume = _crest_resume_standin(root)
+        import os
+        calls = root / "resume-calls.log"
+        saved = os.environ.get("ROUTE_CREST_CALLS")
+        os.environ["ROUTE_CREST_CALLS"] = str(calls)
+        try:
+            code, out, err = _crest_plan(root, folder, crest=resume)
+        finally:
+            if saved is None:
+                os.environ.pop("ROUTE_CREST_CALLS", None)
+            else:
+                os.environ["ROUTE_CREST_CALLS"] = saved
+        check("a resume continues without asking",
+              code == 0 and "--crest-ok" not in (out + err)
+              and calls.is_file(),
+              f"{code} {(out + err)[-400:]}")
+
+
+def test_a_changed_partner_asks_again():
+    print("\n#385: a partner changed after consent asks again before a derive")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                         crest=crest)
+        shutil.rmtree(folder / "crest" / "A")
+        geometry = folder / "partners" / "A" / "job.xyz"
+        lines = geometry.read_text().splitlines()
+        parts = lines[2].split()
+        parts[1] = f"{float(parts[1]) + 0.01:.8f}"
+        lines[2] = " ".join(parts)
+        geometry.write_text("\n".join(lines) + "\n")
+        code, out, err = _crest_plan(root, folder)
+        text = out + err
+        check("the changed partner asks again and derives nothing",
+              code == 2 and "--crest-ok A" in text
+              and not (folder / "crest" / "A").exists(),
+              f"{code} {text[-400:]}")
+
+
+def test_refresh_crest_checks_consent_before_it_moves_anything():
+    print("\n#385: --refresh-crest without --crest-ok leaves the search where "
+          "it was, and with it goes ahead")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        before = (folder / "crest" / "A" / "job.toml").read_text()
+        code, out, err = _crest_plan(root, folder, "--refresh-crest", "A")
+        text = out + err
+        check("a refresh without consent stops with the consent line",
+              code == 2 and "--crest-ok A" in text
+              and (folder / "crest" / "A" / "job.toml").read_text() == before
+              and not (folder / "crest" / "A.1").exists(),
+              f"{code} {text[-400:]}")
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            code, out, err = _crest_plan(root, folder, "--refresh-crest", "A",
+                                         "--crest-ok", "A", crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+        check("the refresh goes ahead with consent",
+              code == 0 and (folder / "crest" / "A.1").is_dir(),
+              f"{code} {(out + err)[-400:]}")
+
+
+def test_ts_passes_crest_ok_to_its_replan():
+    print("\n#385: --ts with --crest-ok passes consent through its replan")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root, keep=False)
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _explore(
+                root, folder, "--ts", "--crest-ok", "A",
+                "--orca", str(_bench_arm_standins(root)["orca"]),
+                "--xtb", str(_route_xtb(root)),
+                "--crest", str(crest), "--cores", "1")
+        consent = json.loads((folder / "crest" / "consent.json").read_text())
+        check("the replan derived the search with the passed consent",
+              code == 0 and "A" in consent
+              and (folder / "plan.json").is_file(),
+              f"{code} {(out + err)[-500:]}")
+
 
 
 
@@ -24702,6 +24918,7 @@ def test_the_run_cores_reach_docking_and_crest():
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         try:
             code, out, err = _explore(root, folder, "--plan",
+                                      "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(crest_bin),
@@ -27130,6 +27347,7 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
         standins = _bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _explore(root, folder, "--plan",
+                                      "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(crest), "--cores", "1")
@@ -43672,6 +43890,11 @@ TESTS = [
     "test_refresh_crest_all_covers_every_flexible_partner",
     "test_refreshed_search_docks_the_new_ensemble_not_the_archive",
     "test_ts_passes_refresh_crest_and_replans",
+    "test_a_first_crest_search_without_consent_stops",
+    "test_consent_is_recorded_for_the_searches_identity",
+    "test_a_changed_partner_asks_again",
+    "test_refresh_crest_checks_consent_before_it_moves_anything",
+    "test_ts_passes_crest_ok_to_its_replan",
     "test_a_real_dock_log_reads_as_finished",
     "test_a_fast_first_guest_leaves_the_others_docked",
     "test_a_late_guest_does_not_renumber_planned_poses",
