@@ -33919,6 +33919,56 @@ def test_the_duplicate_rule_merges_swapped_symmetric_atoms():
                               one.energy_eh, hotter.energy_eh), "merged")
 
 
+def test_a_one_molecule_set_is_read_on_its_own_atoms():
+    print("\n#398: a one-molecule set resolves onto the atoms it names, never "
+          "onto a closer symmetry image of them")
+    import math
+
+    from orcamon.core import graph as graphs, pool
+
+    # Benzene: a six-fold graph symmetry, so the set's para pair (0, 3) has
+    # the image (1, 4), and an elliptical conformer puts that image closer.
+    elements = ["C"] * 6 + ["H"] * 6
+    bonds = [[i, (i + 1) % 6] for i in range(6)] + [[i, 6 + i] for i in range(6)]
+    document = {"schema": 2,
+                "partners": [{"label": "A", "job": "A", "smiles": "",
+                              "elements": elements, "bonds": bonds}],
+                "changes": [{"atoms": [["A", 0], ["A", 3]],
+                             "classes": [0, 3], "kind": "formed"}],
+                "source": {"kind": "given"}, "resolved": None}
+
+    def ring(radius_x, radius_y):
+        atoms = []
+        for number in range(6):
+            angle = math.radians(60 * number)
+            atoms.append(("C", radius_x * math.cos(angle),
+                          radius_y * math.sin(angle), 0.0))
+        for number in range(6):
+            angle = math.radians(60 * number)
+            x = radius_x * math.cos(angle)
+            y = radius_y * math.sin(angle)
+            length = math.hypot(x, y)
+            atoms.append(("H", x + 1.08 * x / length, y + 1.08 * y / length,
+                          0.0))
+        return atoms
+
+    pose = ring(1.45, 1.30)
+    named = math.dist(pose[0][1:], pose[3][1:])
+    image = math.dist(pose[1][1:], pose[4][1:])
+    found = pool.resolve(document, pose)
+    check("the closer image really is (1, 4)", image < named,
+          f"{image} !< {named}")
+    check("the set keeps the atoms it names",
+          found is not None and found.changes == ((0, 3),), f"{found}")
+    check("its score is that pair's distance, not the image's",
+          found is not None and abs(found.score - named) < 1e-9,
+          f"{found and found.score} vs {named}")
+    broken = graphs.graph(elements, [(i, j, "") for i, j in bonds[:-1]])
+    check("a pose whose graph differs is no member of the pool",
+          not graphs.identity_isomorphism(
+              graphs.graph(elements, [(i, j, "") for i, j in bonds]), broken))
+
+
 def test_the_shortlist_is_the_closest_forming_distances():
     print("\n#348: the shortlist is the closest distinct poses by every formed "
           "bond's distance, a bond inside a partner included")
@@ -45697,6 +45747,7 @@ TESTS = [
     "test_propose_resolve_follows_distance_not_list_order",
     "test_propose_resolve_keeps_each_partner_in_one_molecule",
     "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
+    "test_a_one_molecule_set_is_read_on_its_own_atoms",
     "test_the_shortlist_is_the_closest_forming_distances",
     "test_a_one_molecule_shortlist_is_three_lowest_energies_when_no_bond_forms",
     "test_a_one_molecule_shortlist_is_the_closest_forming_distances",

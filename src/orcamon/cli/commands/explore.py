@@ -1403,7 +1403,9 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
         wanted, [(i, j, "") for i, j in bonded_pairs(draft.atoms)])
     frame_graph = graphs.graph(
         observed, [(i, j, "") for i, j in bonded_pairs(atoms[0])])
-    mapping = next(iter(graphs.mappings(plan_graph, frame_graph)), None)
+    mapping = (list(range(len(plan_graph)))
+               if graphs.identity_isomorphism(plan_graph, frame_graph)
+               else next(iter(graphs.mappings(plan_graph, frame_graph)), None))
     if mapping is None:
         raise UsageError(
             f"explore --plan: {frames_path}: the search's bond graph is not "

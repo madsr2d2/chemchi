@@ -337,6 +337,14 @@ default is 3 for one molecule and 2 for two partners. Both go through the
 same scans; the Aligned stage does not exist for either, because the plan's
 scans are the start (ADR 0024).
 
+A one-molecule set is read on the atoms it names. Its pool is in the
+molecule's own atom order — its `crest/A`, its `conf/` ensemble, or a supplied
+search renumbered into that order — so the set's atoms are the pose's atoms of
+that number. Never a symmetry image: on a bond graph that cannot tell two
+equivalent ester arms apart, the closest image can be another bond, and the
+scans would measure that one (#398). For two partners the closest distinct
+pose's own symmetry is still what the mapping chooses.
+
 Two starts are one, and two Candidates are duplicates, at the same
 thresholds for one molecule and for two: energies within 0.4 kJ/mol and
 sorted heavy-atom distances agreeing within 0.15 Å. For two partners those

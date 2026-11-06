@@ -146,6 +146,13 @@ def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
     formed inside a partner as well as one between partners. None when the
     atoms are not the two partners' complex at all.
 
+    A one-molecule document is not ambiguous: its pool is built from its own
+    geometry -- its search, its `conf/` ensemble, or a supplied search
+    renumbered into its order -- so a pose atom is the document's atom of that
+    number. The set is then read on those atoms, never on a symmetry image: on
+    a graph that cannot tell two equivalent ester arms or a carbonyl from an
+    acetal, the closest image can be another bond altogether (#398).
+
     `bonds` is the pose's bond graph when the caller already has it; without
     it the edit bond rule reads one from the atoms. Scoring runs here, in
     process: every pose of the pool is mapped without a process per pose."""
@@ -153,12 +160,18 @@ def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
                 if bonds is not None else _pose_graph(atoms))
     plan = bondset.partner_graph(document)
     index, _labels = bondset.numbering(document)
+    if len(document.get("partners") or []) == 1:
+        if not graphs.identity_isomorphism(plan, observed):
+            return None
+        found_mappings = [list(range(len(plan)))]
+    else:
+        found_mappings = graphs.mappings(plan, observed)
 
     def distance(first: int, second: int) -> float:
         return math.dist(atoms[first][1:], atoms[second][1:])
 
     best = None
-    for found in graphs.mappings(plan, observed):
+    for found in found_mappings:
         chosen = [[found[index[tuple(atom)]] for atom in change["atoms"]]
                   for change in document["changes"]]
         total = sum(distance(*pair)
