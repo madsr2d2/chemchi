@@ -25627,12 +25627,26 @@ def test_the_route_adds_little_between_jobs():
             root, folder, plan, modes,
             full={name: (-75.0 - 1.0 * number / 2625.5, -460.0 - 10 * number)
                   for number, name in enumerate(firsts)})
-        with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "2")
+        # --cores 2 gives ORCA `%pal nprocs 2`, which `orcamon run` refuses
+        # with no mpirun on PATH, as on CI: a stand-in lets the jobs start.
+        (root / "bin").mkdir(exist_ok=True)
+        mpirun = root / "bin" / "mpirun"
+        mpirun.write_text("#!/bin/sh\n")
+        mpirun.chmod(0o755)
+        saved_path = os.environ.get("PATH")
+        os.environ["PATH"] = str(root / "bin") + os.pathsep + (saved_path or "")
+        try:
+            with _route_env(root, folder, prepared, modes):
+                code, out, err = _explore(root, folder, "--ts",
+                                          "--orca", str(standins["orca"]),
+                                          "--xtb", str(xtb),
+                                          "--crest", str(standins["crest"]),
+                                          "--cores", "2")
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
         rows = sorted((json.loads(line) for line in
                        (folder / "timings.jsonl").read_text().splitlines()),
                       key=lambda row: row["start"])
