@@ -39,15 +39,6 @@ NAME = "explore"
 HELP = "run one tier of a Reaction folder's exploration, or report where it stands"
 EXAMPLE = "orcamon explore reaction --screen --solvent water"
 
-# The time estimate's defaults, from the measured TS-tools line (#285's gates):
-# the benchmark's 4 h 12 min over 59 entries for each later tier.
-PUSH_MINUTES = 1.0
-# A chosen start's TS search: NEB-TS, its gate, the IRC, its two ends, the
-# fallback where one runs, and orcamon's own reads between them. Measured at
-# 3.6 minutes a start on 8 cores, 25 Candidates at one start each.
-# `measured_minutes` takes its default per `DEFAULT_ECS` starts.
-TS_MINUTES = 3.5 * explore.DEFAULT_ECS
-
 # The Energy ceiling's counts the screen prints, in kJ/mol, and its default:
 # `core.explore` holds both for the funnel too (#335, #337).
 CEILINGS = explore.CEILINGS

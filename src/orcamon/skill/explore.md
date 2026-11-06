@@ -124,7 +124,7 @@ writes Candidate N as a set file when the person asks to see one.
 
 ## The consent points
 
-The person's two approvals are:
+The person's three approvals are:
 
 1. **The bounds, the Search region and the solvent**, before the enumeration
    and the screen. Ask for the bounds and the region, then for the solvent:
@@ -134,7 +134,19 @@ The person's two approvals are:
    species, from the measured set; say how many species the Candidates hold
    and how long that is on the machine's cores. A species with an open
    stereocentre costs one optimisation per form.
-2. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
+2. **The conformer search**, before `--plan` derives and runs CREST on a
+   flexible partner. Name each flexible partner, its atom count, the levels
+   the search runs at (GFN2 optimisation on GFN-FF dynamics, quick mode) and
+   the solvent; say that a large partner's search takes hours, and claim no
+   wall-clock estimate. The plan itself prints the same settings when it
+   stops for consent: `--crest-ok A`, `--crest-ok B` or `--crest-ok all` is
+   the acceptance, recorded beside the plan, so a resume neither asks again
+   nor escalates to a more expensive search. A changed partner, solvent,
+   charge, multiplicity, runtype, level, quick flag or constraints file asks
+   again; a finished search with the same identity is reused and asks
+   nothing. `--refresh-crest A` re-runs a search on purpose, and
+   `--crest-floor N` declares the fewest conformers the person will accept.
+3. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
    scans and concerted scans the run will make, and how many are new. The
    person approves that count before any ORCA job starts. `--starts N`
    (default 2) sets how many of a Candidate's closest distinct poses it
@@ -167,10 +179,12 @@ ceiling counts, and says to run `--plan` for the docking, poses and scans.
 ## The plan
 
 `orcamon explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N]
-[--conformers N]` runs CREST on each flexible partner, makes `reference.json`,
-re-marks the ceiling against it, docks both partners' chosen conformers with
-`xtb dock --gfn2` in the run's solvent under `dock/g<N>/` (guest) and
-`dock/h<N>/` (host), and writes `plan.json`. It starts no ORCA job. Each flexible partner's chosen conformers
+[--conformers N] [--crest-ok A|B|all] [--crest-floor N]
+[--refresh-crest A|B|all]` runs CREST on each flexible partner, makes
+`reference.json`, re-marks the ceiling against it, docks both partners'
+chosen conformers with `xtb dock --gfn2` in the run's solvent under
+`dock/g<N>/` (guest) and `dock/h<N>/` (host), and writes `plan.json`. It
+starts no ORCA job. Each flexible partner's chosen conformers
 dock against the other partner's lowest: N from each side, with the two-lowest
 pair run once. `--conformers N` caps the conformers per partner at 10 by
 default and spreads them evenly through the energy-sorted list, first to last.
@@ -192,6 +206,24 @@ shows the poses and each Candidate's planned scans:
 
 The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
 no version; a docking killed by a signal names that requirement.
+
+A conformer search is reused only when the one in `crest/<name>` is the search
+this plan would derive now: the partner's own geometry, its charge and
+multiplicity, the runtype, both levels, the quick flag, the solvent and any
+constraints file all have to match. A matching finished search is left alone
+and the plan says what it found (`crest/A: reused · 7 conformers · lowest
+… Eh · spread … kJ/mol · CREST …`), which `--status` prints again later from
+the search's own files; a matching unfinished search is resumed, not derived
+again. When one field differs the plan stops before anything runs, in one
+line naming the field, the recorded value and the current one: a changed
+partner or setting needs `--refresh-crest A`, which moves the old search to
+`crest/A.1` and derives a fresh one. `--crest-floor N` declares the fewest
+conformers a search must hold: a reused search below it is refused, naming
+both numbers, while a search that has just finished below it is marked
+`crest/A: below floor · 7 conformers, floor 20` and the plan goes on, because
+the hours are already spent. CREST is then waited on in one-hour chunks with
+one progress line per chunk and no total cap, so a long search is never cut
+off: the plan ends the moment the process is gone.
 
 ## The scans and the saddle
 
@@ -282,6 +314,9 @@ once `--ts` starts a scan; and `explore.md`.
 - Charged pairs have never been run on this route. All measurements are on
   neutral singlets.
 - The conformer search takes hours on a large partner.
+- A reused ensemble is only what that search found: its conformer count and
+  energy window are the search's, not a promise about the whole
+  conformational space.
 - The 10-conformer default is chosen for cost, not proven.
 
 ## When the person already knows the reaction

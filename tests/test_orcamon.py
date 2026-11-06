@@ -19454,10 +19454,14 @@ def test_the_skill_explores_two_partners():
           and "orcamon explore" in text, "missing")
     consent = " ".join(text.split("## The consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
-    check("it names the two consent points: the bounds, region and solvent; "
-          "and the plan's counts",
+    check("it names the three consent points in order: the bounds, region and "
+          "solvent; the conformer search; and the plan's counts",
           "bounds" in consent and "region" in consent and "solvent" in consent
-          and "plan's counts" in consent and "--plan" in consent,
+          and "conformer search" in consent and "--crest-ok" in consent
+          and "--crest-floor" in consent and "--refresh-crest" in consent
+          and "plan's counts" in consent and "--plan" in consent
+          and consent.index("bounds") < consent.index("conformer search")
+          < consent.index("plan's counts"),
           consent[-300:])
     fenced = []
     in_block = False
@@ -26547,6 +26551,7 @@ def test_the_report_states_the_known_limits():
         for phrase in ("three bonds", "+150 is an xtb height",
                        "not found in this search", "Charged pairs have never",
                        "conformer search takes hours",
+                       "reused ensemble is only what that search found",
                        "10-conformer default is chosen for cost"):
             check(f"the report states {phrase!r}", phrase in text, text[:800])
 
@@ -27240,7 +27245,7 @@ def test_a_writing_tier_refuses_while_a_plan_docks():
             request_after = (folder / "dock" / "request.json").read_text() \
                 if (folder / "dock" / "request.json").is_file() else None
             check("a second --plan refuses while the first docks",
-                  code != 0 and "another --ts is running" in out + err,
+                  code != 0 and "a --plan is running" in out + err,
                   f"{code} {(out + err)[-300:]}")
             check("it changes nothing, the docking request included",
                   not changed and request_after == request,
@@ -29865,6 +29870,7 @@ def test_the_skill_states_the_niche():
                    "A clean result means not found in this search, not ruled out",
                    "Charged pairs have never been run on this route",
                    "conformer search takes hours",
+                   "A reused ensemble is only what that search found",
                    "10-conformer default is chosen for cost"):
         check(f"the skill states the limit: {phrase[:40]}", phrase in text,
               f"{phrase!r}")

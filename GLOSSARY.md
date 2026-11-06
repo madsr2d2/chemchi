@@ -338,8 +338,9 @@ the plan; it never refuses a search that has just run.
 _Avoid_: minimum, threshold
 
 **Unverified search**:
-A search whose own record of what it was asked to do is missing, so the plan
-cannot tell whether it is the search it would derive. It is never reused.
+A search whose own record of what it was asked to do is missing or unreadable,
+or names an input other than its own `job.xyz`, so the plan cannot tell whether
+it is the search it would derive. It is never reused.
 _Avoid_: legacy search
 
 ## Reactions and barriers
