@@ -26674,6 +26674,9 @@ def test_the_orca_inputs_are_the_measured_ones():
             f"  TS_Active_Atoms {{ {active} }} end\n"
             "  MaxIter 300\n"
             "end\n"
+            "%freq\n"
+            f"  Hybrid_Hess {{ {active} }} end\n"
+            "end\n"
             "* xyzfile 0 1 guess.xyz\n")
         expected_full = (
             "! XTB OptTS Freq\n"

@@ -972,7 +972,9 @@ def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
              guess: str, threads: int) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
     Freq`, `Calc_Hess true`, `MaxIter 300`, and -- for TS-active -- the
-    answering Candidate's atoms, 0-based."""
+    answering Candidate's atoms, 0-based, with the Hessian taken over those
+    atoms alone. The full stage passes no `active` and so takes the exact
+    Hessian of every atom; that is the stage the gate reads (#401)."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
@@ -984,6 +986,15 @@ def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
                      + " ".join(str(atom) for atom in active) + " } end")
     lines.append("  MaxIter 300")
     lines.append("end")
+    if active is not None:
+        # The first stage's curvature is the set's own: the host's soft modes
+        # never enter it, and the Hessian costs a fraction of a full one.  Its
+        # surface is modified, so it is a guess and not a saddle -- the full
+        # stage is the exact one (#401).
+        lines.append("%freq")
+        lines.append("  Hybrid_Hess { "
+                     + " ".join(str(atom) for atom in active) + " } end")
+        lines.append("end")
     lines.append(f"* xyzfile {charge} {mult} {guess}")
     return "\n".join(lines) + "\n"
 

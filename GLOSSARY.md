@@ -418,16 +418,19 @@ _Avoid_: transition-state candidate, peak geometry
 
 **TS-active OptTS**:
 The first OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with
-`TS_Active_Atoms` over the answering Candidate's atoms. The active set widens
-ORCA's bond detection around those atoms, so a long forming bond becomes an
-internal coordinate rather than a non-bonded contact; it costs nothing, changes
-no energy and does not constrain the search. It is not a gate.
+`TS_Active_Atoms` and `Hybrid_Hess` over the answering Candidate's atoms. The
+active set widens ORCA's bond detection around those atoms, so a long forming
+bond becomes an internal coordinate rather than a non-bonded contact, and the
+Hessian is taken over those atoms alone, so the host's soft modes never enter
+its curvature. Its surface is modified (a model Hessian for the rest) and its
+in-job `Freq` is skipped: it is a guess, not a saddle, and it is not a gate.
 _Avoid_: constrained OptTS, first OptTS
 
 **full OptTS**:
 The second OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with no
-active-atom limit, starting from the TS-active stage's geometry. The gate
-reads it.
+active-atom limit and the exact Hessian of every atom, starting from the
+TS-active stage's geometry. The gate reads it, and only its frequencies are
+quoted.
 _Avoid_: free OptTS, second OptTS
 
 **Verified**:
