@@ -41,10 +41,14 @@ SINGLE_STARTS = 3
 
 
 def starts(document: dict, asked: int | None = None) -> int:
-    """The run's starts: `asked` when given, else 3 for one molecule and 2
-    for two partners, never below one."""
+    """The run's starts: `asked` when given, else the value the document
+    stored, else 3 for one molecule and 2 for two partners, never below
+    one."""
     if asked is not None:
         return max(1, int(asked))
+    stored = document.get("starts")
+    if stored is not None:
+        return max(1, int(stored))
     return SINGLE_STARTS if len(document.get("partners") or []) == 1 else DEFAULT_STARTS
 @dataclass(frozen=True)
 class Pose:

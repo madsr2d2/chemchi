@@ -17,6 +17,7 @@ standard library at module level.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shlex
@@ -25,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...core import (
@@ -287,22 +288,30 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
                 "bonds": observed}
 
 
-def _molecule_form(flags: _Flags, item: dict, chemistry):
+def _molecule_form(flags: _Flags, item: dict, chemistry, folder: Path):
     """One molecule's own geometry, as the screen's provisional base: its job
     geometry at its job input's charge and multiplicity, never a guessed
-    SMILES (#331)."""
+    SMILES (#331). The job is resolved relative to the Reaction folder being
+    screened, not the current directory, so a screen started inside another
+    folder measures this folder's molecule (#396)."""
     from ...core.orca_input import read_input
 
-    job = _load(flags.opts, item["job"])
-    atoms = list(_requested_point(job, Address()).atoms)
+    job = _load(flags.opts, str(Path(folder) / item["job"]))
     document = read_input(job.inp_path) if job.inp_path.is_file() else None
-    charge, mult = 0, 1
-    if document is not None:
-        if document.multilayer and "total" in document.layers:
-            charge, mult = document.layers["total"]
-        else:
-            charge, mult = document.charge, document.mult
-    return chemistry.Species(smiles="", charge=int(charge or 0),
+    if document is None:
+        raise UsageError(f"explore --screen: {item['job']}: its input states "
+                         "no charge: the screen needs the molecule's own "
+                         "charge")
+    if document.multilayer and "total" in document.layers:
+        charge, mult = document.layers["total"]
+    else:
+        charge, mult = document.charge, document.mult
+    if charge is None:
+        raise UsageError(f"explore --screen: {item['job']}: its input states "
+                         "no charge: the screen needs the molecule's own "
+                         "charge")
+    atoms = list(_requested_point(job, Address()).atoms)
+    return chemistry.Species(smiles="", charge=int(charge),
                              unpaired=max(0, int(mult or 1) - 1),
                              atoms=atoms,
                              bonds=chemistry.geometry_bonds(atoms))
@@ -460,7 +469,8 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
         # One molecule's base is its own geometry: there is no partner SMILES
         # to embed, and before `reference.json` exists this optimisation is
         # what every reaction energy is measured from (#331).
-        partners = [[_molecule_form(flags, document["partners"][0], chemistry)]]
+        partners = [[_molecule_form(flags, document["partners"][0],
+                                    chemistry, path.parent)]]
     else:
         partners = [_partner_forms(item, chemistry) for item in document["partners"]]
     built: dict[str, list] = {}
@@ -993,16 +1003,21 @@ def _optimise_member(binary, member: Path, charge: int, mult: int,
 
 
 def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
-                     solvent: str | None) -> None:
+                     solvent: str | None, started: set | None = None) -> None:
     """Build a rigid molecule's `conf/` ensemble from its job geometry: ten
     ETKDG conformers in the job's atom order, each optimised at GFN2. A
-    changed molecule or solvent rebuilds it; an unchanged one is reused."""
+    changed molecule or solvent rebuilds it; an unchanged one is reused. The
+    molecule is its elements in order and its bond graph, as well as its
+    charge, multiplicity, solvent and count, so a same-size isomer rebuilds
+    the ensemble (#396)."""
     from ...build import ensemble
 
     if draft.charge is None or draft.mult is None:
         raise UsageError(f"explore --plan: partners/{draft.name}: the charge and "
                          "multiplicity are not known; the conf ensemble needs both")
     identity = {"schema": 1, "atoms": len(draft.atoms),
+                "elements": [atom[0] for atom in draft.atoms],
+                "bonds": [list(pair) for pair in draft.bonds],
                 "charge": int(draft.charge), "mult": int(draft.mult),
                 "solvent": solvent, "count": ensemble.CONFORMERS}
     directory = folder / "conf"
@@ -1027,6 +1042,8 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
         member.mkdir()
         _write_member_xyz(member / "job.xyz", atoms,
                           "the member's job geometry")
+        if started is not None:
+            started.add(str(member.relative_to(folder)))
         _optimise_member(binaries["xtb"], member, int(draft.charge),
                          int(draft.mult), solvent, run_env)
     (directory / "ensemble.json").write_text(
@@ -1038,6 +1055,76 @@ def _one_crest_flags(flags: _Flags) -> None:
     is a usage error naming A (#331)."""
     _crest_flag_names(flags.crest_ok, "--crest-ok", ("A",))
     _crest_flag_names(flags.refresh_crest, "--refresh-crest", ("A",))
+
+
+@dataclass
+class _PlanState:
+    """What a planning tier and its shared wrapper exchange: the launcher's
+    arm and environments, the view, the jobs this run started, and the
+    things the wrapper needs when a stop or an interrupt ends the tier
+    (#331, #396)."""
+    started: set = field(default_factory=set)
+    notes: list = field(default_factory=list)
+    kept: list = field(default_factory=list)
+    reference: dict | None = None
+    stopped: str | None = None
+    arm: object | None = None
+    env: dict | None = None
+    job_env: dict | None = None
+    view: object | None = None
+    binaries: dict | None = None
+    draft: object | None = None
+
+
+@contextlib.contextmanager
+def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
+                  prepare):
+    """The wrapper every `--plan` runs in (#331, #396): one launcher, one
+    view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
+    timeout, a person's stop and an interrupt are handled. `prepare(launcher,
+    state)` resolves the binaries the tier needs and may read the drafts to
+    decide them; `body` is the code between the `with`'s colon.
+
+    A stop is kept as a note and the table is rewritten from what finished
+    (#373); a timeout stops the jobs the run started and is a usage error; an
+    interrupt stops them and ends the command through `KeyboardInterrupt`,
+    so the caller sees 130 (#358, finding 2)."""
+    state = _PlanState()
+    with explore.interrupt_signals():
+        with explore.launcher() as launcher:
+            binaries = prepare(launcher, state)
+            state.binaries = binaries
+            state.arm = _plan_arm(flags, binaries, launcher)
+            state.env = state.arm.check_env(folder)
+            state.job_env = {**state.env, "OMP_NUM_THREADS": str(cores),
+                             "MKL_NUM_THREADS": str(cores),
+                             "OMP_STACKSIZE": "1G"}
+            state.view = chain.View(chain.Reader(state.arm, folder))
+            try:
+                try:
+                    yield state
+                finally:
+                    state.view.reader.close()
+                    state.view = None
+            except explore.Refused as stop:
+                raise UsageError(f"explore --plan: {stop}") from None
+            except explore.TimedOut as stop:
+                # The launcher is still here, so its `orcamon` can stop the
+                # jobs this run started (#396).
+                explore.stop_jobs(state.arm, folder, state.job_env or {},
+                                  state.started)
+                raise UsageError(f"explore --plan: {stop}") from None
+            except explore.Stopped as stop:
+                state.notes.append(str(stop))
+                state.stopped = str(stop)
+                _render_summary(state.arm, folder, document, cores,
+                                chosen=state.kept, reference=state.reference)
+            except KeyboardInterrupt:
+                explore.stop_jobs(state.arm, folder, state.job_env or {},
+                                  state.started)
+                _render_summary(state.arm, folder, document, cores,
+                                chosen=state.kept, reference=state.reference)
+                raise
 
 
 def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
@@ -1052,8 +1139,14 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
                          "--screen --solvent NAME first")
     _one_crest_flags(flags)
     cores = _cores(flags)
+    # The starts are the ones stored by an earlier plan when this call names
+    # none, as the two-partner plan keeps them (#351, #396).
     starts = pool.starts(document, flags.starts)
-    charged_concerted = bool(flags.charged_concerted)
+    old_plan = explore.read_plan(folder) or {}
+    # A replan keeps the charged-Candidate consent an earlier plan stored,
+    # as the two-partner plan does (#379, #396).
+    charged_concerted = bool(flags.charged_concerted
+                             or old_plan.get("charged_concerted"))
     notes: list = []
     kept: list = []
     skipped: list = []
@@ -1063,90 +1156,99 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     pool_source = "conf"
     ceiling = None
     reference = None
-    with explore.launcher() as launcher:
+    merged, fresh, poses = [], 0, []
+
+    def prepare(launcher, state):
         reader_arm = explore.Arm(launcher[0], launcher[1])
-        read_view = chain.View(chain.Reader(reader_arm, folder))
         try:
-            try:
-                drafts = explore.drafts_for(reader_arm, folder, document)
-            except explore.ExploreError as exc:
-                raise UsageError(str(exc)) from None
-            draft = drafts.get("A")
-            if draft is None:
-                raise UsageError("explore --plan: the document names no partner A")
-            binaries = _plan_binaries(flags, crest=not draft.rigid)
-            arm = _plan_arm(flags, binaries, launcher)
-            env = arm.check_env(folder)
-            job_env = {**env, "OMP_NUM_THREADS": str(cores),
-                       "MKL_NUM_THREADS": str(cores), "OMP_STACKSIZE": "1G"}
+            drafts = explore.drafts_for(reader_arm, folder, document)
+        except explore.ExploreError as exc:
+            raise UsageError(str(exc)) from None
+        draft = drafts.get("A")
+        if draft is None:
+            raise UsageError("explore --plan: the document names no partner A")
+        state.draft = draft
+        return _plan_binaries(flags, crest=not draft.rigid)
+
+    with _plan_session(flags, folder, cores, document, prepare) as state:
+        notes = state.notes
+        draft = state.draft
+        arm, env, job_env = state.arm, state.env, state.job_env
+        view = state.view
+        if draft.rigid:
+            _build_conf_pool(folder, draft, state.binaries, job_env,
+                             document.get("solvent"), state.started)
+            poses = explore.conf_pool(folder / "conf")
+            if not poses:
+                raise UsageError("explore --plan: the conf ensemble holds no "
+                                 "member whose optimisation kept its bonds")
+        else:
+            pool_source = "crest/A"
+            poses = _one_crest_pool(flags, document, folder, view, arm,
+                                    job_env, draft, cores, notes,
+                                    crest_reports, crest_records,
+                                    state.started)
+        old_reference = explore.read_reference(folder)
+        ceiling = (flags.ceiling if flags.ceiling is not None
+                   else (document["ceiling"]
+                         if document["ceiling"] is not None
+                         else DEFAULT_CEILING))
+        before = _above_ranks(document, ceiling, old_reference)
+        reference = old_reference
+        if reference is None:
+            lowest = min(poses, key=lambda pose: pose.energy_eh)
             if draft.rigid:
-                _build_conf_pool(folder, draft, binaries, job_env,
-                                 document.get("solvent"))
-                poses = explore.conf_pool(folder / "conf")
-                if not poses:
-                    raise UsageError("explore --plan: the conf ensemble holds no "
-                                     "member whose optimisation kept its bonds")
+                job, source = "conf", "conf"
             else:
-                poses = _one_crest_pool(flags, document, folder, read_view, arm,
-                                        job_env, draft, cores, notes,
-                                        crest_reports, crest_records)
-                pool_source = "crest/A"
-            old_reference = explore.read_reference(folder)
-            ceiling = (flags.ceiling if flags.ceiling is not None
-                       else (document["ceiling"]
-                             if document["ceiling"] is not None
-                             else DEFAULT_CEILING))
-            before = _above_ranks(document, ceiling, old_reference)
-            reference = old_reference
-            if reference is None:
-                lowest = min(poses, key=lambda pose: pose.energy_eh)
-                if draft.rigid:
-                    job, source = "conf", "conf"
-                else:
-                    job, source = "crest/A", "crest"
-                reference = explore.write_reference(folder, document, [{
-                    "label": "A", "job": job, "source": source,
-                    "energy_eh": lowest.energy_eh}])
-            explore.mark(document, ceiling, reference)
-            candidates.write(path, document)
-            crossed = sorted(_above_ranks(document, ceiling, reference) - before)
-            kept = explore.chosen(document, ceiling,
-                                  bool(document["open_shell"]), reference)
-            sets = {}
-            for candidate in kept:
-                failure = explore.write_set(reader_arm, folder, env, read_view,
-                                            document, candidate)
-                if failure:
-                    notes.append(f"c{candidate['rank']}: {failure}")
-                    continue
-                try:
-                    sets[candidate["rank"]] = bondset.read(
-                        folder / f"c{candidate['rank']}" / "set.json")
-                except (OSError, bondset.SetFileError) as exc:
-                    notes.append(f"c{candidate['rank']}: {exc}")
-            scans, skipped = explore.plan_scans(
-                document, sets, poses, starts, charged_concerted, tree=folder)
-            old = explore.read_plan(folder) or {"scans": []}
-            merged, fresh = explore.merged_scans(old["scans"], scans)
-            record = explore.pool_record(folder, pool_source)
-            explore.write_plan(folder, {
-                "schema": explore.PLAN_SCHEMA,
-                "solvent": document["solvent"],
-                "ceiling": ceiling,
-                "starts": starts,
-                "pool": {"source": pool_source},
-                "poses": explore.pose_entries(poses),
-                "scans": merged,
-                "charged_skipped": skipped,
-                "charged_concerted": charged_concerted,
-                "conformers": len(poses),
-                "crest": crest_records,
-            })
-            _render_summary(arm, folder, document, cores, chosen=kept,
-                            reference=reference)
-        finally:
-            read_view.reader.close()
+                job, source = "crest/A", "crest"
+            reference = explore.write_reference(folder, document, [{
+                "label": "A", "job": job, "source": source,
+                "energy_eh": lowest.energy_eh}])
+        state.reference = reference
+        explore.mark(document, ceiling, reference)
+        candidates.write(path, document)
+        crossed = sorted(_above_ranks(document, ceiling, reference) - before)
+        kept = explore.chosen(document, ceiling,
+                              bool(document["open_shell"]), reference)
+        state.kept = kept
+        sets = {}
+        for candidate in kept:
+            failure = explore.write_set(arm, folder, env, view,
+                                        document, candidate)
+            if failure:
+                notes.append(f"c{candidate['rank']}: {failure}")
+                continue
+            try:
+                sets[candidate["rank"]] = bondset.read(
+                    folder / f"c{candidate['rank']}" / "set.json")
+            except (OSError, bondset.SetFileError) as exc:
+                notes.append(f"c{candidate['rank']}: {exc}")
+        scans, skipped = explore.plan_scans(
+            document, sets, poses, starts, charged_concerted, tree=folder)
+        old = explore.read_plan(folder) or {"scans": []}
+        merged, fresh = explore.merged_scans(old["scans"], scans)
+        explore.write_plan(folder, {
+            "schema": explore.PLAN_SCHEMA,
+            "solvent": document["solvent"],
+            "ceiling": ceiling,
+            "starts": starts,
+            "pool": {"source": pool_source},
+            "poses": explore.pose_entries(poses),
+            "scans": merged,
+            "charged_skipped": skipped,
+            "charged_concerted": charged_concerted,
+            "conformers": len(poses),
+            "crest": crest_records,
+        })
+        _render_summary(arm, folder, document, cores, chosen=kept,
+                        reference=reference)
+    stopped = state.stopped
     kept_plan = explore.read_plan(folder) or {}
+    if stopped is not None:
+        merged = kept_plan.get("scans") or merged
+        fresh = 0
+        poses = kept_plan.get("poses") or poses
+    record = explore.pool_record(folder, pool_source)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = len(merged) - one_bond
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
@@ -1173,15 +1275,18 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
              "pool": record, "crest": crest_records}
+    if stopped is not None:
+        extra["stopped"] = stopped
     return lines, extra
 
 
 def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
                     job_env: dict, draft, cores: int, notes: list,
-                    reports: list, records: dict) -> list:
+                    reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
     through #382's identity, consent and floor, then read its conformers
-    directly (#331)."""
+    directly (#331). The jobs it starts go into `started`, so the shared plan
+    wrapper can stop them on a timeout or an interrupt (#396)."""
     one_plan = _OneCrestPlan(draft, document.get("solvent"), cores)
     preexisting = explore._preexisting(folder)
     old_plan = explore.read_plan(folder) or {}
@@ -1193,14 +1298,10 @@ def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
     for name, identity_digest in consents:
         crestsearch.write_consent(folder, name, identity_digest)
     if crest_lines:
-        try:
-            failure = explore.drive(arm, folder, job_env, view, crest_lines,
-                                    preexisting, chunked={"crest/A"},
-                                    on_chunk=_crest_progress)
-        except explore.Refused as stop:
-            raise UsageError(f"explore --plan: {stop}") from None
-        except explore.TimedOut as stop:
-            raise UsageError(f"explore --plan: {stop}") from None
+        failure = explore.drive(arm, folder, job_env, view, crest_lines,
+                                preexisting, on_start=started.add,
+                                chunked={"crest/A"},
+                                on_chunk=_crest_progress)
         if failure is not None:
             notes.append(f"crest: {failure.reason}")
     if not view.finished("crest/A"):
@@ -1286,188 +1387,156 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     merged, fresh, poses = [], 0, []
     kept, skipped, crossed = [], [], []
     ceiling, reference = None, None
-    stopped = None
-    started: set = set()
     crest_reports: list = []
     crest_records: dict = {}
-    try:
-        with explore.interrupt_signals():
-            with explore.launcher() as launcher:
-                arm = _plan_arm(flags, binaries, launcher)
-                env = arm.check_env(folder)
-                job_env = {**env, "OMP_NUM_THREADS": str(cores),
-                           "MKL_NUM_THREADS": str(cores),
-                           "OMP_STACKSIZE": "1G"}
-                view = chain.View(chain.Reader(arm, folder))
-                try:
-                    if rewrite_dock:
-                        running = _running_dock_jobs(
-                            folder, _dock_jobs(folder, dock))
-                        if running:
-                            raise UsageError(
-                                "explore --plan: the docking is running ("
-                                + ", ".join(running)
-                                + "); the docking is not redone")
-                    try:
-                        plan = _plan_crew(document, view, cores, conformers)
-                    except explore.ExploreError as exc:
-                        raise UsageError(str(exc)) from None
-                    # The request is the plan's first step, before CREST:
-                    # a plan stopped in the long search still resumes with
-                    # the cap it was asked for (#381, gate 66).
-                    preexisting = explore._preexisting(folder)
-                    try:
-                        (crest_lines, crest_reports, crest_records,
-                         crest_pending, crest_consents) = _plan_crest(
-                            flags, plan, folder, view, preexisting, old_plan)
-                        # Every search is decided: only now does the plan
-                        # write or delete anything (review finding 2).
-                        if rewrite_dock and (folder / dock).exists():
-                            shutil.rmtree(folder / dock)
-                        for name, identity_digest in crest_consents:
-                            crestsearch.write_consent(folder, name,
-                                                      identity_digest)
-                        explore.write_request(folder / plan.dock, conformers,
-                                              dock_poses, charged_concerted)
-                        if crest_lines:
-                            failure = explore.drive(arm, folder, job_env, view,
-                                                    crest_lines, preexisting, plan,
-                                                    on_start=started.add,
-                                                    chunked={f"crest/{name}"
-                                                             for name in
-                                                             _crest_names(plan)},
-                                                    on_chunk=_crest_progress)
-                            if failure is not None:
-                                notes.append(f"crest: {failure.reason}")
-                        unfinished = [
-                            f"crest/{name}" for name in ("A", "B")
-                            if not plan.drafts[name].rigid
-                            and not view.finished(f"crest/{name}")]
-                        if unfinished:
-                            detail = "; ".join(notes)
-                            raise UsageError(
-                                "explore --plan: CREST did not finish for "
-                                + ", ".join(unfinished)
-                                + (f": {detail}" if detail else ""))
-                        _finish_crest(crest_pending, crest_records,
-                                      crest_reports, folder, view)
-                        # The finished ensembles decide which partner is the
-                        # guest and which conformers dock (#377).
-                        plan.refresh_roles()
-                        old_reference = explore.read_reference(folder)
-                        reference = old_reference
-                        if reference is None:
-                            try:
-                                reference = _make_reference(
-                                    arm, folder, document, binaries, env)
-                            except _ReferenceNotReady as exc:
-                                notes.append(f"reference: "
-                                             f"{' '.join(str(exc).split())}")
-                        mapped = explore.one_consent(document)
-                        ceiling = None if mapped else (
-                            flags.ceiling if flags.ceiling is not None
-                            else (document["ceiling"]
-                                  if document["ceiling"] is not None
-                                  else DEFAULT_CEILING))
-                        before = _above_ranks(document, ceiling,
-                                              old_reference)
-                        if ceiling is not None:
-                            explore.mark(document, ceiling, reference)
-                            candidates.write(path, document)
-                        crossed = sorted(_above_ranks(
-                            document, ceiling, reference) - before)
-                        dock_failures = []
-                        for _step in range(2):
-                            lines = _plan_dock_lines(plan, dock_poses)
-                            if not lines:
-                                break
-                            failure = explore.drive(
-                                arm, folder, job_env, view, lines, preexisting,
-                                plan, on_start=started.add)
-                            if failure is not None:
-                                dock_failures.append(failure)
-                                notes.append(f"dock: {failure.reason}")
-                                break
-                        jobs = _dock_jobs(folder, plan.dock)
-                        unfinished = [job for job in jobs
-                                      if not _xtb_dock_finished(job)]
-                        if not jobs or unfinished:
-                            names = (", ".join(str(job.relative_to(folder))
-                                               for job in unfinished)
-                                     or plan.dock)
-                            if any(failure.kind == "killed"
-                                   for failure in dock_failures):
-                                notes.append(f"the docking needs {DOCK_BUILD}")
-                            detail = "; ".join(notes)
-                            raise UsageError(
-                                f"explore --plan: the docking did not finish "
-                                f"({names})" + (f": {detail}" if detail
-                                                else ""))
-                        kept = explore.chosen(document, ceiling,
-                                              bool(document["open_shell"]),
-                                              reference)
-                        sets = {}
-                        for candidate in kept:
-                            failure = explore.write_set(arm, folder, env, view,
-                                                        document, candidate)
-                            if failure:
-                                notes.append(f"c{candidate['rank']}: "
-                                             f"{failure}")
-                                continue
-                            try:
-                                sets[candidate["rank"]] = bondset.read(
-                                    folder / f"c{candidate['rank']}"
-                                    / "set.json")
-                            except (OSError, bondset.SetFileError) as exc:
-                                notes.append(f"c{candidate['rank']}: {exc}")
-                        poses = explore.dock_pool(folder / plan.dock)
-                        scans, skipped = explore.plan_scans(
-                            document, sets, poses, starts, charged_concerted)
-                        old = explore.read_plan(folder) or {"scans": []}
-                        merged, fresh = explore.merged_scans(old["scans"],
-                                                            scans)
-                        explore.write_plan(folder, {
-                            "schema": explore.PLAN_SCHEMA,
-                            "solvent": document["solvent"],
-                            "ceiling": ceiling,
-                            "starts": starts,
-                            "pool": {"source": "dock"},
-                            "poses": explore.pose_entries(poses),
-                            "scans": merged,
-                            "charged_skipped": skipped,
-                            "charged_concerted": charged_concerted,
-                            "conformers": conformers,
-                            "crest": crest_records,
-                        })
-                        _render_summary(arm, folder, document, cores,
-                                        chosen=kept, reference=reference)
-                    except explore.Refused as stop:
-                        # A docking already running, or a run that refused its
-                        # input: an unfinished docking is an error (#358,
-                        # gate 36).
-                        raise UsageError(f"explore --plan: {stop}") from None
-                    except explore.TimedOut as stop:
-                        explore.stop_jobs(arm, folder, job_env, started)
-                        raise UsageError(f"explore --plan: {stop}") from None
-                    except explore.Stopped as stop:
-                        # A stop keeps what earlier steps wrote: no plan is
-                        # invented, and the table is rewritten from what
-                        # finished (#373).
-                        notes.append(str(stop))
-                        stopped = str(stop)
-                        _render_summary(arm, folder, document, cores,
-                                        chosen=kept, reference=reference)
-                    except KeyboardInterrupt:
-                        explore.stop_jobs(arm, folder, job_env, started)
-                        raise
-                finally:
-                    view.reader.close()
-    except KeyboardInterrupt:
-        with explore.launcher() as launcher:
-            arm = _plan_arm(flags, binaries, launcher)
-            _render_summary(arm, folder, document, cores, chosen=kept,
-                            reference=explore.read_reference(folder))
-        raise
+    with _plan_session(flags, folder, cores, document,
+                       lambda launcher, state: binaries) as state:
+        arm, env, job_env = state.arm, state.env, state.job_env
+        view = state.view
+        notes = state.notes
+        started = state.started
+        if rewrite_dock:
+            running = _running_dock_jobs(
+                folder, _dock_jobs(folder, dock))
+            if running:
+                raise UsageError(
+                    "explore --plan: the docking is running ("
+                    + ", ".join(running)
+                    + "); the docking is not redone")
+        try:
+            plan = _plan_crew(document, view, cores, conformers)
+        except explore.ExploreError as exc:
+            raise UsageError(str(exc)) from None
+        # The request is the plan's first step, before CREST:
+        # a plan stopped in the long search still resumes with
+        # the cap it was asked for (#381, gate 66).
+        preexisting = explore._preexisting(folder)
+        (crest_lines, crest_reports, crest_records,
+         crest_pending, crest_consents) = _plan_crest(
+            flags, plan, folder, view, preexisting, old_plan)
+        # Every search is decided: only now does the plan
+        # write or delete anything (review finding 2).
+        if rewrite_dock and (folder / dock).exists():
+            shutil.rmtree(folder / dock)
+        for name, identity_digest in crest_consents:
+            crestsearch.write_consent(folder, name,
+                                      identity_digest)
+        explore.write_request(folder / plan.dock, conformers,
+                              dock_poses, charged_concerted)
+        if crest_lines:
+            failure = explore.drive(arm, folder, job_env, view,
+                                    crest_lines, preexisting, plan,
+                                    on_start=started.add,
+                                    chunked={f"crest/{name}"
+                                             for name in
+                                             _crest_names(plan)},
+                                    on_chunk=_crest_progress)
+            if failure is not None:
+                notes.append(f"crest: {failure.reason}")
+        unfinished = [
+            f"crest/{name}" for name in ("A", "B")
+            if not plan.drafts[name].rigid
+            and not view.finished(f"crest/{name}")]
+        if unfinished:
+            detail = "; ".join(notes)
+            raise UsageError(
+                "explore --plan: CREST did not finish for "
+                + ", ".join(unfinished)
+                + (f": {detail}" if detail else ""))
+        _finish_crest(crest_pending, crest_records,
+                      crest_reports, folder, view)
+        # The finished ensembles decide which partner is the
+        # guest and which conformers dock (#377).
+        plan.refresh_roles()
+        old_reference = explore.read_reference(folder)
+        reference = state.reference = old_reference
+        if reference is None:
+            try:
+                reference = _make_reference(
+                    arm, folder, document, binaries, env)
+            except _ReferenceNotReady as exc:
+                notes.append(f"reference: "
+                             f"{' '.join(str(exc).split())}")
+        state.reference = reference
+        mapped = explore.one_consent(document)
+        ceiling = None if mapped else (
+            flags.ceiling if flags.ceiling is not None
+            else (document["ceiling"]
+                  if document["ceiling"] is not None
+                  else DEFAULT_CEILING))
+        before = _above_ranks(document, ceiling,
+                              old_reference)
+        if ceiling is not None:
+            explore.mark(document, ceiling, reference)
+            candidates.write(path, document)
+        crossed = sorted(_above_ranks(
+            document, ceiling, reference) - before)
+        dock_failures = []
+        for _step in range(2):
+            lines = _plan_dock_lines(plan, dock_poses)
+            if not lines:
+                break
+            failure = explore.drive(
+                arm, folder, job_env, view, lines, preexisting,
+                plan, on_start=started.add)
+            if failure is not None:
+                dock_failures.append(failure)
+                notes.append(f"dock: {failure.reason}")
+                break
+        jobs = _dock_jobs(folder, plan.dock)
+        unfinished = [job for job in jobs
+                      if not _xtb_dock_finished(job)]
+        if not jobs or unfinished:
+            names = (", ".join(str(job.relative_to(folder))
+                               for job in unfinished)
+                     or plan.dock)
+            if any(failure.kind == "killed"
+                   for failure in dock_failures):
+                notes.append(f"the docking needs {DOCK_BUILD}")
+            detail = "; ".join(notes)
+            raise UsageError(
+                f"explore --plan: the docking did not finish "
+                f"({names})" + (f": {detail}" if detail
+                                else ""))
+        kept = state.kept = explore.chosen(
+            document, ceiling, bool(document["open_shell"]),
+            reference)
+        sets = {}
+        for candidate in kept:
+            failure = explore.write_set(arm, folder, env, view,
+                                        document, candidate)
+            if failure:
+                notes.append(f"c{candidate['rank']}: "
+                             f"{failure}")
+                continue
+            try:
+                sets[candidate["rank"]] = bondset.read(
+                    folder / f"c{candidate['rank']}"
+                    / "set.json")
+            except (OSError, bondset.SetFileError) as exc:
+                notes.append(f"c{candidate['rank']}: {exc}")
+        poses = explore.dock_pool(folder / plan.dock)
+        scans, skipped = explore.plan_scans(
+            document, sets, poses, starts, charged_concerted)
+        old = explore.read_plan(folder) or {"scans": []}
+        merged, fresh = explore.merged_scans(old["scans"],
+                                            scans)
+        explore.write_plan(folder, {
+            "schema": explore.PLAN_SCHEMA,
+            "solvent": document["solvent"],
+            "ceiling": ceiling,
+            "starts": starts,
+            "pool": {"source": "dock"},
+            "poses": explore.pose_entries(poses),
+            "scans": merged,
+            "charged_skipped": skipped,
+            "charged_concerted": charged_concerted,
+            "conformers": conformers,
+            "crest": crest_records,
+        })
+        _render_summary(arm, folder, document, cores,
+                        chosen=kept, reference=reference)
+    stopped = state.stopped
     kept_plan = explore.read_plan(folder) or {}
     if stopped is not None:
         merged = kept_plan.get("scans") or merged

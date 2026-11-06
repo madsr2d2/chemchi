@@ -24938,6 +24938,281 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
                   f"{code} {text[-400:]}")
 
 
+# --------------------------------------------------------------------------
+# #396: the one-molecule plan shares the pair plan's wrapper; the screen and
+# conf/ read the right molecule.
+# --------------------------------------------------------------------------
+
+# A screen stand-in that logs the atom count of every geometry it optimises,
+# so a test can see which molecule the provisional base measured.
+_COUNTING_SCREEN_XTB = r'''import json, os, shutil, sys
+if "--version" in sys.argv:
+    print("   * xtb version 6.7.1 (fake, counting screen)")
+    sys.exit(0)
+geometry = next(arg for arg in sys.argv[1:] if arg.endswith(".xyz"))
+lines = open(geometry).read().splitlines()
+count = int(lines[0])
+key = lines[1].strip()
+calls = os.environ.get("FAKE_XTB_CALLS")
+if calls:
+    with open(calls, "a") as handle:
+        handle.write(f"{count} {key}\n")
+results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
+answer = results.get(key, {"energy": -40.0})
+print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
+if answer.get("converged", True):
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+shutil.copyfile(geometry, "xtbopt.xyz")
+'''
+
+
+def _counting_screen_standin(root):
+    script = root / "counting-xtb"
+    script.write_text(f"#!{sys.executable}\n" + _COUNTING_SCREEN_XTB)
+    script.chmod(0o755)
+    (root / "results.json").write_text("{}")
+    return script
+
+
+def _one_molecule_proposed_folder(root, name, smiles):
+    """A one-molecule Reaction folder with a Candidates file and no screen:
+    the point the screen is tested from."""
+    folder = root / name
+    (folder / "partners").mkdir(parents=True)
+    made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
+                     "new", "--smiles", smiles,
+                     "--draft", str(folder / "partners" / "A"), "--no-focus"])
+    if made[0] != 0:
+        raise AssertionError(f"the fixture's new exited {made[0]}: "
+                             f"{(made[1] + made[2])[:300]}")
+    proposed = _orcamon(["--root", str(folder), "--liveness", "mtime",
+                         "--no-cache", "propose", "partners/A", "--enumerate",
+                         "--max-form", "0", "--max-break", "1",
+                         "--atoms", "a0", "a1", "a2",
+                         "--out", str(folder / "candidates.json")])
+    if proposed[0] != 0:
+        raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
+                             f"{(proposed[1] + proposed[2])[:300]}")
+    return folder
+
+
+def _screen_one_molecule(root, folder):
+    """Screen a one-molecule folder with the suite's stand-in xtb."""
+    screen = _screen_standin(root, {})
+    with _screen_env(root):
+        return _explore(root, folder, "--screen", "--solvent", "none",
+                        "--xtb", str(screen), "--cores", "1")
+
+
+def test_a_one_molecule_screen_measures_the_folder_being_screened():
+    print("\n#396: a screen run inside another one-molecule folder measures "
+          "the screened folder's molecule")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # Propanal has 10 atoms; ethylene oxide has 7. Both folders sit under
+        # one root, so an unqualified `partners/A` would be ambiguous.
+        _one_molecule_proposed_folder(root, "r1", "CCC=O")
+        r2 = _one_molecule_proposed_folder(root, "r2", "C1CO1")
+        xtb = _counting_screen_standin(root)
+        old = os.getcwd()
+        os.chdir(root / "r1")
+        try:
+            with _screen_env(root):
+                code, out, err = _explore(root, r2, "--screen", "--solvent",
+                                          "none", "--xtb", str(xtb),
+                                          "--cores", "1")
+        finally:
+            os.chdir(old)
+        calls = ((root / "calls.log").read_text().splitlines()
+                 if (root / "calls.log").is_file() else [])
+        base = [line for line in calls if line.endswith(" |0|0")]
+        check("the screen exits 0 and optimises the screened folder's 7-atom "
+              "base", code == 0 and base and base[0].split()[0] == "7",
+              f"{code} calls {calls} {(out + err)[-300:]}")
+
+
+def test_a_one_molecule_plan_keeps_the_starts_it_stored():
+    print("\n#396: a later one-molecule --plan uses the --starts candidates.json "
+          "stored")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        first, out1, err1 = _one_molecule_plan(root, folder, "--starts", "1")
+        plan1 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        document = json.loads((folder / "candidates.json").read_text())
+        second, out2, err2 = _one_molecule_plan(root, folder)
+        plan2 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        check("the first plan stores starts 1",
+              first == 0 and plan1.get("starts") == 1
+              and document.get("starts") == 1,
+              f"{first} {plan1.get('starts')} {document.get('starts')} "
+              f"{(err1 or '')[-300:]}")
+        check("the later plan uses the stored 1",
+              second == 0 and plan2.get("starts") == 1,
+              f"{second} {plan2.get('starts')} {(err2 or '')[-400:]}")
+
+
+def test_a_one_molecule_plan_keeps_charged_concerted():
+    print("\n#396: a one-molecule --plan keeps --charged-concerted across a "
+          "replan")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        first, out1, err1 = _one_molecule_plan(root, folder,
+                                               "--charged-concerted")
+        plan1 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        second, out2, err2 = _one_molecule_plan(root, folder, "--ceiling", "300")
+        plan2 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        check("the first plan records the consent",
+              first == 0 and plan1.get("charged_concerted") is True,
+              f"{first} {plan1.get('charged_concerted')} {(err1 or '')[-300:]}")
+        check("the replan keeps it and takes the new ceiling",
+              second == 0 and plan2.get("charged_concerted") is True
+              and plan2.get("ceiling") == 300.0,
+              f"{second} {plan2.get('charged_concerted')} "
+              f"{plan2.get('ceiling')} {(err2 or '')[-400:]}")
+
+
+def test_a_one_molecule_plan_catches_a_stopped_crest_step():
+    print("\n#396: a Stopped step in the one-molecule plan exits 0 with a note "
+          "and writes no plan")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        standins = _bench_arm_standins(root)
+        with mock.patch.object(explore, "drive",
+                               side_effect=explore.Stopped("crest/A: stopped")):
+            code, out, err = _one_molecule_plan(
+                root, folder, "--crest", str(standins["crest"]),
+                "--crest-ok", "A")
+        check("the stopped plan exits 0 with its note",
+              code == 0 and "stopped" in out,
+              f"{code} {(out + err)[-400:]}")
+        check("it writes no plan and leaves no route record",
+              not (folder / "plan.json").is_file()
+              and not (folder / "route.pid").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
+    print("\n#396: SIGTERM during a conf/ member's optimisation exits 130, "
+          "stops the stand-in, and leaves no route.pid")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        started = root / "started"
+        xtb = root / "slow-conf-xtb"
+        xtb.write_text(
+            f"#!{sys.executable}\n"
+            "import ctypes, os, sys, time\n"
+            "ctypes.CDLL(None).prctl(15, b'xtb', 0, 0, 0)\n"
+            "if '--version' in sys.argv:\n"
+            "    print('   * xtb version 6.7.0 (fake, slow conf)')\n"
+            "    sys.exit(0)\n"
+            "if '--opt' in sys.argv:\n"
+            f"    open({str(started)!r}, 'a').write('x')\n"
+            "    time.sleep(120)\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n")
+        xtb.chmod(0o755)
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from orcamon.cli import main; "
+             "sys.exit(main(sys.argv[1:]))",
+             "--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--plan", "--xtb", str(xtb),
+             "--cores", "1"],
+            start_new_session=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.time() + 60
+            while time.time() < deadline and not started.is_file():
+                time.sleep(0.2)
+            time.sleep(1)
+            process.terminate()
+            out = process.communicate(timeout=40)[0]
+            time.sleep(2)
+            left = _procs_under(folder)
+            check("the plan ended on SIGTERM at 130",
+                  process.returncode == 130,
+                  f"{process.returncode} {out[-300:]}")
+            check("no stand-in optimisation is left", not left,
+                  "\n".join(str(item) for item in left))
+            check("it leaves no route.pid",
+                  not (folder / "route.pid").is_file(),
+                  f"{sorted(path.name for path in folder.iterdir())}")
+        finally:
+            _kill_under(folder)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
+    print("\n#396: a same-size isomer rebuilds conf/ instead of reusing the "
+          "old ensemble")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root, smiles="C1CC1")
+        first, out1, err1 = _one_molecule_plan(root, folder)
+        before = (folder / "conf" / "1" / "job.xyz").read_text()
+        plan1 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        # The person remakes the same folder as propene and starts over,
+        # keeping the old conf/ and removing everything else.
+        shutil.rmtree(folder / "partners")
+        for name in ("candidates.json", "plan.json", "reference.json"):
+            (folder / name).unlink(missing_ok=True)
+        _one_molecule_proposed_folder(root, "reaction", "C=CC")
+        screened = _screen_one_molecule(root, folder)
+        second, out2, err2 = _one_molecule_plan(root, folder)
+        after = (folder / "conf" / "1" / "job.xyz").read_text()
+        plan2 = (json.loads((folder / "plan.json").read_text())
+                 if (folder / "plan.json").is_file() else {})
+        check("the first plan is a cyclopropane plan",
+              first == 0 and plan1.get("pool") == {"source": "conf"}
+              and len(plan1.get("scans") or []) > 0,
+              f"{first} {plan1.get('pool')} {(err1 or '')[-300:]}")
+        check("the propene screen runs and the second plan exits 0",
+              screened[0] == 0 and second == 0,
+              f"{screened[0]} {second} {(out2 + err2)[-400:]}")
+        check("conf/ is rebuilt with the new molecule's member geometry",
+              before != after, "conf/1/job.xyz is byte-for-byte unchanged")
+        check("the rebuilt pool plans the propene Candidate's scans",
+              len(plan2.get("scans") or []) > 0,
+              f"{plan2.get('scans')}")
+
+
 def test_the_route_runs_a_saddle_end_to_end():
     print("\n#358: --ts on a planned folder runs a scan, both OptTS stages, "
           "the gate, one IRC and both ends, and --status holds the saddle")
@@ -45254,6 +45529,12 @@ TESTS = [
     "test_a_flexible_one_molecule_route_reaches_hit_from_crest_a",
     "test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool",
     "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
+    "test_a_one_molecule_screen_measures_the_folder_being_screened",
+    "test_a_one_molecule_plan_keeps_the_starts_it_stored",
+    "test_a_one_molecule_plan_keeps_charged_concerted",
+    "test_a_one_molecule_plan_catches_a_stopped_crest_step",
+    "test_sigterm_during_a_one_molecule_conf_build_stops_the_member",
+    "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
