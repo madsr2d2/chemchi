@@ -1143,9 +1143,11 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     # none, as the two-partner plan keeps them (#351, #396).
     starts = pool.starts(document, flags.starts)
     old_plan = explore.read_plan(folder) or {}
-    # A replan keeps the charged-Candidate consent an earlier plan stored,
-    # as the two-partner plan does (#379, #396).
+    # A replan keeps the charged-Candidate consent an earlier plan or a
+    # stopped one stored, as the two-partner plan does (#379, #380, #396).
+    request = explore.read_request(folder)
     charged_concerted = bool(flags.charged_concerted
+                             or (request or {}).get("charged_concerted")
                              or old_plan.get("charged_concerted"))
     notes: list = []
     kept: list = []
@@ -1170,6 +1172,8 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         state.draft = draft
         return _plan_binaries(flags, crest=not draft.rigid)
 
+    # The request is the plan's first step, before any job (#380, #396).
+    explore.write_one_request(folder, charged_concerted)
     with _plan_session(flags, folder, cores, document, prepare) as state:
         notes = state.notes
         draft = state.draft

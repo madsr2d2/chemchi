@@ -25088,6 +25088,37 @@ def test_a_one_molecule_plan_keeps_charged_concerted():
               f"{plan2.get('ceiling')} {(err2 or '')[-400:]}")
 
 
+def test_a_stopped_one_molecule_plan_keeps_charged_concerted():
+    print("\n#396: a one-molecule --plan stopped before plan.json keeps "
+          "--charged-concerted for the next plan")
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        standins = _bench_arm_standins(root)
+        with mock.patch.object(explore, "drive",
+                               side_effect=explore.Stopped("crest/A: stopped")):
+            first, _, err1 = _one_molecule_plan(
+                root, folder, "--charged-concerted",
+                "--crest", str(standins["crest"]), "--crest-ok", "A")
+        stopped_early = not (folder / "plan.json").exists()
+        _finished_one_crest(folder)
+        second, _, err2 = _one_molecule_plan(
+            root, folder, "--crest", str(standins["crest"]), "--crest-ok", "A")
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the stopped plan wrote no plan.json",
+              first == 0 and stopped_early, f"{first} {(err1 or '')[-300:]}")
+        check("the next plan keeps the consent the stopped one was given",
+              second == 0 and plan.get("charged_concerted") is True,
+              f"{second} {plan.get('charged_concerted')} {(err2 or '')[-400:]}")
+
+
 def test_a_one_molecule_plan_catches_a_stopped_crest_step():
     print("\n#396: a Stopped step in the one-molecule plan exits 0 with a note "
           "and writes no plan")
@@ -45532,6 +45563,7 @@ TESTS = [
     "test_a_one_molecule_screen_measures_the_folder_being_screened",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_a_one_molecule_plan_keeps_charged_concerted",
+    "test_a_stopped_one_molecule_plan_keeps_charged_concerted",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
     "test_sigterm_during_a_one_molecule_conf_build_stops_the_member",
     "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",

@@ -673,10 +673,11 @@ def request_path(dock) -> Path:
 
 
 def read_request(dock) -> dict | None:
-    """A docking folder's `request.json`: the conformer cap, poses and
-    `--charged-concerted` it was asked for, written before its first job
-    (#380, gate 53). None when the folder holds none or it does not read as
-    this schema."""
+    """A docking folder's `request.json` (the conformer cap, poses and
+    `--charged-concerted` it was asked for), or a one-molecule Reaction
+    folder's (its `--charged-concerted` only), written before the first job
+    (#380, gate 53, #396). None when the folder holds none or it does not
+    read as this schema."""
     try:
         document = json.loads(request_path(dock).read_text())
     except (OSError, ValueError):
@@ -695,6 +696,18 @@ def write_request(dock, conformers: int, poses: int,
     path.write_text(json.dumps({
         "schema": REQUEST_SCHEMA, "conformers": int(conformers),
         "poses": int(poses), "charged_concerted": bool(charged_concerted),
+    }, indent=1) + "\n")
+
+
+def write_one_request(folder, charged_concerted: bool) -> None:
+    """Record a one-molecule plan's `--charged-concerted` in the Reaction
+    folder's `request.json` before its first job, as a pair's docking request
+    does, so a plan stopped before `plan.json` resumes as it was asked (#380,
+    #396). `read_request(folder)` reads it back."""
+    path = request_path(folder)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schema": REQUEST_SCHEMA, "charged_concerted": bool(charged_concerted),
     }, indent=1) + "\n")
 
 

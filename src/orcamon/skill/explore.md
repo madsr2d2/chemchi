@@ -404,7 +404,7 @@ each Candidate's `c<N>/set.json`; `scans/<name>/` (its scan, both OptTS
 stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
 once `--ts` starts a scan; and `explore.md`. A one-molecule folder has
 `partners/A`; a flexible one's search is `crest/A` and a rigid one's members
-are `conf/<N>/`, with no `dock/`.
+are `conf/<N>/`, with no `dock/`; its `request.json` sits in the folder.
 
 ## Known limits
 
