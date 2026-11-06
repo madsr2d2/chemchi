@@ -1246,8 +1246,8 @@
   },
   {
    "id": "R12",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "[BH3-][NH3+]"
    ],
@@ -3560,8 +3560,8 @@
   },
   {
    "id": "R31",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "CCOC(=O)C(F)(F)F"
    ],
@@ -3988,8 +3988,8 @@
   },
   {
    "id": "R33",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "CC=O"
    ],
@@ -4089,8 +4089,8 @@
   },
   {
    "id": "R34",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "CC"
    ],
@@ -4202,8 +4202,8 @@
   },
   {
    "id": "R36",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "FC(F)(F)[C@]1(F)OC1(F)F"
    ],
@@ -4346,8 +4346,8 @@
   },
   {
    "id": "R37",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "FC(F)(F)[C@]1(F)OC1(F)F"
    ],
@@ -4613,8 +4613,8 @@
   },
   {
    "id": "R39",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=O"
    ],
@@ -4924,8 +4924,8 @@
   },
   {
    "id": "R42",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -5097,8 +5097,8 @@
   },
   {
    "id": "R43",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -5270,8 +5270,8 @@
   },
   {
    "id": "R44",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -5443,8 +5443,8 @@
   },
   {
    "id": "R45",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -5623,8 +5623,8 @@
   },
   {
    "id": "R46",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -6015,8 +6015,8 @@
   },
   {
    "id": "R48",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -7064,8 +7064,8 @@
   },
   {
    "id": "R53",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=C(\\C)O"
    ],
@@ -8338,8 +8338,8 @@
   },
   {
    "id": "R62",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=N/C"
    ],
@@ -8487,8 +8487,8 @@
   },
   {
    "id": "R63",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=N/C"
    ],
@@ -8643,8 +8643,8 @@
   },
   {
    "id": "R64",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=N/C"
    ],
@@ -8792,8 +8792,8 @@
   },
   {
    "id": "R65",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=N/C"
    ],
@@ -9160,8 +9160,8 @@
   },
   {
    "id": "R67",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=CC"
    ],
@@ -9372,8 +9372,8 @@
   },
   {
    "id": "R70",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "O=S(=O)(Cl)Cl"
    ],
@@ -9449,8 +9449,8 @@
   },
   {
    "id": "R71",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=CO"
    ],
@@ -9550,8 +9550,8 @@
   },
   {
    "id": "R72",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C/C=N/C"
    ],
@@ -9906,8 +9906,8 @@
   },
   {
    "id": "R74",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C[C@H]1C=C[C@@H]1C"
    ],
@@ -12552,8 +12552,8 @@
   },
   {
    "id": "R86",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=CC=C"
    ],
@@ -14106,8 +14106,8 @@
   },
   {
    "id": "R97",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=CCOc1ccccc1"
    ],
@@ -14377,8 +14377,8 @@
   },
   {
    "id": "R98",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "C=CCOc1ccccc1"
    ],
@@ -14648,8 +14648,8 @@
   },
   {
    "id": "R99",
-   "scope": "out",
-   "reason": "one reactant",
+   "scope": "in",
+   "reason": null,
    "smiles": [
     "CC(=O)OO"
    ],

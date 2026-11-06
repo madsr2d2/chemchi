@@ -232,9 +232,11 @@ The set has one entry per reaction of TS-tools' file (R1 … R102, 86 of
 them), each with the partners' unmapped, implicit-hydrogen SMILES, the charge
 and multiplicity by TS-tools' own rule, the reactant-pair key, the reference
 reaction as a condensed graph, its intermolecular forming bonds, and its
-scope: in scope for a bimolecular reaction that forms a bond between the
-partners, out of scope with the reason "one reactant" for the 27
-unimolecular ones.
+scope: all 86 are in scope. The 59 bimolecular reactions form a bond between
+the partners; the 27 unimolecular ones have one partner and no such bond, and
+are explored from the molecule's own conformers. The mapped-set and
+given-product arms need two partners, so a one-molecule entry is recorded as
+not applicable to those arms rather than out of scope.
 
 The listing reads it without RDKit or any binary:
 
@@ -243,7 +245,7 @@ python3 docs/skill-evals/run.py --benchmark --list          # every entry and th
 python3 docs/skill-evals/run.py --benchmark --list --json   # the same as one document
 ```
 
-It prints 86 entries, 59 in scope and 27 out of scope, and 14 reactant
+It prints 86 entries, 86 in scope and 0 out of scope, and 29 reactant
 pairs. `--set FILE` points it at another set file.
 
 `benchmark/solution.json` is orcamon's own **solution-phase set** (#282), not
@@ -442,9 +444,11 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4,R
 python3 docs/skill-evals/run.py --benchmark --arm procedure --dry --entries R4 --tree /tmp/tree
 ```
 
-One run is planned per in-scope entry; entries of one reactant pair whose
-reference condensed graphs of reaction are isomorphic share a run, and a run
-serves exactly the entries it was planned for. The procedure arm is **given**
+One run is planned per two-partner in-scope entry; entries of one reactant
+pair whose reference condensed graphs of reaction are isomorphic share a run,
+and a run serves exactly the entries it was planned for. A one-molecule entry
+is not applicable to the procedure arms, which need two partners: it is
+planned by the exploration line instead. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
 `orcamon propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
 candidates.json`, as TS-tools is given the mapped reaction, then the three
@@ -495,11 +499,13 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
   --given product --entries R1
 ```
 
-`--given explore` runs the exploration line, which is given the two partners
-and nothing else: one run per reactant pair, at the entry's own solvent, with
+`--given explore` runs the exploration line, which is given the partners and
+nothing else: one run per reactant pair, at the entry's own solvent, with
 `orcamon propose partners/A partners/B --enumerate` at the default 2/2/5
 bounds and no Search region, then `orcamon explore --screen`, `--plan
---ceiling 250` and `--ts` (every Candidate under the ceiling). Each in-scope entry of the pair
+--ceiling 250` and `--ts` (every Candidate under the ceiling). A one-molecule
+pair is given one partner, `orcamon propose partners/A --enumerate`, and runs
+the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times plus the
 screen's. Its record section carries the funnel (Candidates, stable, under the

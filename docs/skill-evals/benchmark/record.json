@@ -155,7 +155,7 @@
     "a planned reference reaction": 0,
     "built": 0,
     "hit": 0,
-    "reactant pairs": 14
+    "reactant pairs": 29
    },
    "planned": [],
    "stages": {
@@ -169,7 +169,8 @@
     "limit": 0,
     "no barrier": 0,
     "no stable product": 0,
-    "not run": 14,
+    "not applicable": 0,
+    "not run": 29,
     "out of scope": 0
    }
   },
@@ -179,7 +180,7 @@
     "a stable Target complex": 59,
     "built": 59,
     "hit": 53,
-    "in scope": 59,
+    "in scope": 86,
     "the level's answer": 53,
     "the reference's products": 56
    },
@@ -195,10 +196,229 @@
     "limit": 0,
     "no barrier": 0,
     "no stable product": 0,
+    "not applicable": 27,
     "not run": 0,
-    "out of scope": 27
+    "out of scope": 0
    }
   }
+ },
+ "exploration": {
+  "funnel": {
+   "Candidates": 0,
+   "NEB-TS": 0,
+   "TS found": 0,
+   "pushed": 0,
+   "reached the product": 0,
+   "reference reached": 0,
+   "stable": 0,
+   "under the ceiling": 0
+  },
+  "label": "the exploration line: `propose --enumerate` and `orcamon explore`, no Search region, bounds 2/2/5, ceiling +250 and K = 10 per docking",
+  "pairs": [
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 6,
+    "hits": 0,
+    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 2,
+    "hits": 0,
+    "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "[BH3-][NH3+]"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 11,
+    "hits": 0,
+    "pair_key": "C=CO.C=O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 2,
+    "hits": 0,
+    "pair_key": "CCOC(=O)C(F)(F)F.N"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "CCOC(=O)C(F)(F)F"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "CC=O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "CC"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 2,
+    "hits": 0,
+    "pair_key": "FC(F)(F)[C@]1(F)OC1(F)F"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 3,
+    "hits": 0,
+    "pair_key": "C=O.N"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 7,
+    "hits": 0,
+    "pair_key": "C/C=C(\\C)O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 6,
+    "hits": 0,
+    "pair_key": "C/C=C(\\C)O.O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 6,
+    "hits": 0,
+    "pair_key": "C=O.CO"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 5,
+    "hits": 0,
+    "pair_key": "C/C=N/C"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=C.CPC"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=CC"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "[H][H].[SiH2]"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "O=S(=O)(Cl)Cl"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=CO"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=C(C)C.O"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C[C@H]1C=C[C@@H]1C"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 12,
+    "hits": 0,
+    "pair_key": "C=C.C=CC=C"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C=CC=C"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "C1CO1.CP(C)C"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 4,
+    "hits": 0,
+    "pair_key": "C/C=C/CO.O=S(Cl)Cl"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 2,
+    "hits": 0,
+    "pair_key": "C=CCOc1ccccc1"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 1,
+    "hits": 0,
+    "pair_key": "CC(=O)OO"
+   },
+   {
+    "candidates": 0,
+    "cpu_s": null,
+    "entries": 3,
+    "hits": 0,
+    "pair_key": "C/C=C\\C.CC(=O)OO"
+   }
+  ]
  },
  "gap": [],
  "gap_note": "the agent arm was not run, so there is no gap to show",
@@ -208,7 +428,7 @@
    "a stable Target complex": 0,
    "built": 0,
    "hit": 0,
-   "in scope": 59,
+   "in scope": 86,
    "the level's answer": 0,
    "the reference's products": 0
   },
@@ -224,8 +444,9 @@
    "limit": 0,
    "no barrier": 0,
    "no stable product": 0,
+   "not applicable": 27,
    "not run": 59,
-   "out of scope": 27
+   "out of scope": 0
   }
  },
  "header": {
@@ -234,124 +455,125 @@
   "cores": 8,
   "date": "2026-10-30",
   "driver and model": "the procedure arm (no model)",
+  "explore.md revision": "7c8caf9",
   "orcamon revision": "1d6c1da",
-  "reaction.md revision": "7c8caf9",
   "solvent": "none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the set's commit, and the reference reactions are gas-phase",
   "the set's commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc",
   "wall-clock limit per run": 12.0,
   "xtb": "6.7.1"
  },
  "licence": "outcomes, stages, counts, bond-change signatures and wall times only: no energy, geometry, frequency or ORCA output text",
- "out_of_scope": [
+ "not_applicable": [
   {
    "entry": "R12",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R31",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R33",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R34",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R36",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R37",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R39",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R42",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R43",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R44",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R45",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R46",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R48",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R53",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R62",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R63",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R64",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R65",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R67",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R70",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R71",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R72",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R74",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R86",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R97",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R98",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   },
   {
    "entry": "R99",
-   "reason": "one reactant"
+   "reason": "one molecule: the mapped-set and given-product arms need two partners"
   }
  ],
+ "out_of_scope": [],
  "pairs": [
   {
    "entries": 6,
@@ -366,6 +588,12 @@
    "runs": 2
   },
   {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "[BH3-][NH3+]",
+   "runs": 0
+  },
+  {
    "entries": 11,
    "hits": 9,
    "pair_key": "C=CO.C=O",
@@ -378,10 +606,46 @@
    "runs": 2
   },
   {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CCOC(=O)C(F)(F)F",
+   "runs": 0
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC=O",
+   "runs": 0
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC",
+   "runs": 0
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "pair_key": "FC(F)(F)[C@]1(F)OC1(F)F",
+   "runs": 0
+  },
+  {
    "entries": 3,
    "hits": 3,
    "pair_key": "C=O.N",
    "runs": 3
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=O",
+   "runs": 0
+  },
+  {
+   "entries": 7,
+   "hits": 0,
+   "pair_key": "C/C=C(\\C)O",
+   "runs": 0
   },
   {
    "entries": 6,
@@ -396,10 +660,22 @@
    "runs": 6
   },
   {
+   "entries": 5,
+   "hits": 0,
+   "pair_key": "C/C=N/C",
+   "runs": 0
+  },
+  {
    "entries": 1,
    "hits": 1,
    "pair_key": "C=C.CPC",
    "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=CC",
+   "runs": 0
   },
   {
    "entries": 1,
@@ -409,15 +685,39 @@
   },
   {
    "entries": 1,
+   "hits": 0,
+   "pair_key": "O=S(=O)(Cl)Cl",
+   "runs": 0
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=CO",
+   "runs": 0
+  },
+  {
+   "entries": 1,
    "hits": 1,
    "pair_key": "C=C(C)C.O",
    "runs": 1
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C[C@H]1C=C[C@@H]1C",
+   "runs": 0
   },
   {
    "entries": 12,
    "hits": 11,
    "pair_key": "C=C.C=CC=C",
    "runs": 10
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "C=CC=C",
+   "runs": 0
   },
   {
    "entries": 1,
@@ -430,6 +730,18 @@
    "hits": 4,
    "pair_key": "C/C=C/CO.O=S(Cl)Cl",
    "runs": 3
+  },
+  {
+   "entries": 2,
+   "hits": 0,
+   "pair_key": "C=CCOc1ccccc1",
+   "runs": 0
+  },
+  {
+   "entries": 1,
+   "hits": 0,
+   "pair_key": "CC(=O)OO",
+   "runs": 0
   },
   {
    "entries": 3,
@@ -445,7 +757,7 @@
    "given": "set",
    "hit": {
     "entry": "R1",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -461,7 +773,7 @@
    "given": "set",
    "hit": {
     "entry": "R2",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -477,7 +789,7 @@
    "given": "set",
    "hit": {
     "entry": "R3",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -493,7 +805,7 @@
    "given": "set",
    "hit": {
     "entry": "R4",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -509,7 +821,7 @@
    "given": "set",
    "hit": {
     "entry": "R5",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -525,7 +837,7 @@
    "given": "set",
    "hit": {
     "entry": "R7",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH2-]=[NH2+]",
@@ -554,7 +866,7 @@
    "given": "set",
    "hit": {
     "entry": "R13",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[BH2-]=[NH2+].[BH3-][NH3+]",
@@ -583,7 +895,7 @@
    "given": "set",
    "hit": {
     "entry": "R18",
-    "ts": "ec-1/push/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -599,7 +911,7 @@
    "given": "set",
    "hit": {
     "entry": "R19",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -615,7 +927,7 @@
    "given": "set",
    "hit": {
     "entry": "R21",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -631,7 +943,7 @@
    "given": "set",
    "hit": {
     "entry": "R23",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -647,7 +959,7 @@
    "given": "set",
    "hit": {
     "entry": "R24",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -663,7 +975,7 @@
    "given": "set",
    "hit": {
     "entry": "R25",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -679,7 +991,7 @@
    "given": "set",
    "hit": {
     "entry": "R26",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -695,7 +1007,7 @@
    "given": "set",
    "hit": {
     "entry": "R27",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -724,7 +1036,7 @@
    "given": "set",
    "hit": {
     "entry": "R29",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=CO.C=O",
@@ -753,7 +1065,7 @@
    "given": "set",
    "hit": {
     "entry": "R32",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "CCOC(=O)C(F)(F)F.N",
@@ -769,7 +1081,7 @@
    "given": "set",
    "hit": {
     "entry": "R38",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.N",
@@ -785,7 +1097,7 @@
    "given": "set",
    "hit": {
     "entry": "R40",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.N",
@@ -801,7 +1113,7 @@
    "given": "set",
    "hit": {
     "entry": "R41",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.N",
@@ -817,7 +1129,7 @@
    "given": "set",
    "hit": {
     "entry": "R47",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -833,7 +1145,7 @@
    "given": "set",
    "hit": {
     "entry": "R49",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -849,7 +1161,7 @@
    "given": "set",
    "hit": {
     "entry": "R50",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -865,7 +1177,7 @@
    "given": "set",
    "hit": {
     "entry": "R51",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -881,7 +1193,7 @@
    "given": "set",
    "hit": {
     "entry": "R52",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -897,7 +1209,7 @@
    "given": "set",
    "hit": {
     "entry": "R55",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C(\\C)O.O",
@@ -913,7 +1225,7 @@
    "given": "set",
    "hit": {
     "entry": "R56",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -929,7 +1241,7 @@
    "given": "set",
    "hit": {
     "entry": "R57",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -945,7 +1257,7 @@
    "given": "set",
    "hit": {
     "entry": "R58",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -961,7 +1273,7 @@
    "given": "set",
    "hit": {
     "entry": "R59",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -977,7 +1289,7 @@
    "given": "set",
    "hit": {
     "entry": "R60",
-    "ts": "ec-1/push/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -993,7 +1305,7 @@
    "given": "set",
    "hit": {
     "entry": "R61",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=O.CO",
@@ -1009,7 +1321,7 @@
    "given": "set",
    "hit": {
     "entry": "R66",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.CPC",
@@ -1025,7 +1337,7 @@
    "given": "set",
    "hit": {
     "entry": "R69",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "[H][H].[SiH2]",
@@ -1041,7 +1353,7 @@
    "given": "set",
    "hit": {
     "entry": "R73",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C(C)C.O",
@@ -1057,7 +1369,7 @@
    "given": "set",
    "hit": {
     "entry": "R75",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1073,7 +1385,7 @@
    "given": "set",
    "hit": {
     "entry": "R76",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1089,7 +1401,7 @@
    "given": "set",
    "hit": {
     "entry": "R77",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1105,7 +1417,7 @@
    "given": "set",
    "hit": {
     "entry": "R78",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1121,7 +1433,7 @@
    "given": "set",
    "hit": {
     "entry": "R79",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1137,7 +1449,7 @@
    "given": "set",
    "hit": {
     "entry": "R81",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1166,7 +1478,7 @@
    "given": "set",
    "hit": {
     "entry": "R87",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1182,7 +1494,7 @@
    "given": "set",
    "hit": {
     "entry": "R84",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1198,7 +1510,7 @@
    "given": "set",
    "hit": {
     "entry": "R85",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C=C.C=CC=C",
@@ -1214,7 +1526,7 @@
    "given": "set",
    "hit": {
     "entry": "R88",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C1CO1.CP(C)C",
@@ -1230,7 +1542,7 @@
    "given": "set",
    "hit": {
     "entry": "R89",
-    "ts": "ec-2/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C/CO.O=S(Cl)Cl",
@@ -1246,7 +1558,7 @@
    "given": "set",
    "hit": {
     "entry": "R91",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C/CO.O=S(Cl)Cl",
@@ -1262,7 +1574,7 @@
    "given": "set",
    "hit": {
     "entry": "R93",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C/CO.O=S(Cl)Cl",
@@ -1278,7 +1590,7 @@
    "given": "set",
    "hit": {
     "entry": "R100",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C\\C.CC(=O)OO",
@@ -1307,7 +1619,7 @@
    "given": "set",
    "hit": {
     "entry": "R102",
-    "ts": "ec-1/ts"
+    "ts": null
    },
    "option": null,
    "pair_key": "C/C=C\\C.CC(=O)OO",

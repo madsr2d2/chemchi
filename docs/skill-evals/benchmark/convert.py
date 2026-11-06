@@ -70,7 +70,6 @@ SOURCE = {
     ],
 }
 
-REASON_ONE_REACTANT = "one reactant"
 REASON_NO_FORMING_BOND = "no intermolecular forming bond"
 
 # The solution-phase set is orcamon's own data (#282): no TS-tools notice, no
@@ -181,7 +180,10 @@ def convert_reaction(reaction_id: str, reaction: str) -> dict:
         pair for pair in formed
         if len(fragments) > 1 and partner_of[pair[0]] != partner_of[pair[1]])
     if len(fragments) < 2:
-        scope, reason = "out", REASON_ONE_REACTANT
+        # A molecule on its own is explored as one molecule (#331, #394): its
+        # pool is its conformers, not a docking, and it has no inter-partner
+        # bond to form.
+        scope, reason = "in", None
     elif not forming_bonds:
         scope, reason = "out", REASON_NO_FORMING_BOND
     else:

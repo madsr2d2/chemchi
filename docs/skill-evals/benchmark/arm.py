@@ -148,10 +148,13 @@ def runs(document: dict, wanted=None, given: str = "set") -> list:
     run. A run carries its CGR class and the first served entry's mapped
     reaction. With `given` as `product`, it also carries the product side of
     the mapped reaction with its atom-map numbers removed: the `--product`
-    route's line."""
+    route's line. The mapped-set and given-product routes need two partners,
+    so a one-molecule entry is not one of their runs (#394)."""
     found, by_key = [], {}
     for entry in document["entries"]:
         if entry["scope"] != listing.IN_SCOPE:
+            continue
+        if given != "explore" and len(entry.get("smiles") or []) < 2:
             continue
         class_id = cgr_class(document, entry)
         key = (entry["pair_key"], class_id)
@@ -204,23 +207,27 @@ def exploration_runs(document: dict, wanted=None) -> list:
 def exploration_lines(run: dict, cores: int, tree: str = "TREE",
                       given: str = "explore") -> list:
     """The four commands one procedure run lines up: the enumeration, the
-    screen, the push and the TS tier. `given` says what the line is given:
+    screen, the plan and the TS tier. `given` says what the line is given:
     the mapped reaction as one Candidate (no ceiling, no top), the product
-    with the exploration's ceiling and K, or two partners alone."""
+    with the exploration's ceiling and K, or the partners alone. A
+    one-molecule run names one partner (#394)."""
     solvent = run.get("solvent") or "none"
     flags = f"--cores {cores}"
+    partners = ("partners/A"
+                if len(run.get("smiles") or []) < 2 else "partners/A partners/B")
     if given == "set":
-        propose = ("orcamon propose partners/A partners/B --enumerate --mapped "
+        propose = (f"orcamon propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
         plan = f"orcamon explore {tree} --plan {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     elif given == "product":
-        propose = ("orcamon propose partners/A partners/B --enumerate --product "
+        propose = (f"orcamon propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
         plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     else:
-        propose = "orcamon propose partners/A partners/B --enumerate --out candidates.json"
+        propose = (f"orcamon propose {partners} --enumerate "
+                   "--out candidates.json")
         plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
         ts = f"orcamon explore {tree} --ts {flags}"
     return [
@@ -275,15 +282,16 @@ def _job_wall_seconds(arm, tree, env) -> float:
 def _propose_line(given: str, run: dict) -> list:
     """The `propose` argv that writes a run's candidates.json: the mapped
     reaction as one Candidate, the product with the enumeration's bounds, or
-    the pair's whole enumeration."""
+    the run's whole enumeration. A one-molecule run names one partner."""
+    partners = (["partners/A"] if len(run.get("smiles") or []) < 2
+                else ["partners/A", "partners/B"])
     if given == "set":
-        return ["propose", "partners/A", "partners/B", "--enumerate", "--mapped",
+        return ["propose", *partners, "--enumerate", "--mapped",
                 run["mapped"], "--out", "candidates.json"]
     if given == "product":
-        return ["propose", "partners/A", "partners/B", "--enumerate", "--product",
+        return ["propose", *partners, "--enumerate", "--product",
                 run["product"], "--out", "candidates.json"]
-    return ["propose", "partners/A", "partners/B", "--enumerate",
-            "--out", "candidates.json"]
+    return ["propose", *partners, "--enumerate", "--out", "candidates.json"]
 
 
 def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,
@@ -331,7 +339,9 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
         (tree / "partners").mkdir(parents=True, exist_ok=True)
         drafts = Drafts(arm, arm.scratch)
         try:
-            for name in ("A", "B"):
+            names = (("A",) if len(run.get("smiles") or []) < 2
+                     else ("A", "B"))
+            for name in names:
                 drafts.ensure(tree, name, run["smiles"][0 if name == "A" else 1])
         except ArmError as exc:
             log(f"# {given} {run['number']}: built failed: {exc}")

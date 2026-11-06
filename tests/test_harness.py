@@ -668,15 +668,15 @@ def test_the_benchmark_set_lists():
     except ValueError:
         document = {}
     check("the listing exits 0", done.returncode == 0, (done.stdout + done.stderr)[-400:])
-    check("86 entries, 59 in scope, 27 out of scope, 14 reactant pairs",
-          document.get("summary") == {"entries": 86, "in_scope": 59,
-                                      "out_of_scope": 27, "reactant_pairs": 14},
+    check("86 entries, all in scope, 0 out of scope, 29 reactant pairs",
+          document.get("summary") == {"entries": 86, "in_scope": 86,
+                                      "out_of_scope": 0, "reactant_pairs": 29},
           f"{document.get('summary')}")
     entries = document.get("entries") or []
     out = [entry for entry in entries if entry["scope"] == "out"]
-    check("every out-of-scope entry says why",
-          len(out) == 27 and {entry["reason"] for entry in out} == {"one reactant"},
-          f"{collections.Counter((e['scope'], e['reason']) for e in entries)}")
+    check("no entry is out of scope",
+          out == [],
+          f"{len(out)} out of scope")
 
     def pair_key(one, other):
         return ".".join(sorted([one, other]))
@@ -694,15 +694,20 @@ def test_the_benchmark_set_lists():
         named = {number for bond in entry["bonds"] for number in bond["atoms"]}
         if not named <= atoms:
             problems.append(f"{entry['id']}: bonds name {sorted(named - atoms)}")
-        if entry["scope"] == "in" and len(entry["forming_bonds"]) != 2:
+        if (entry["scope"] == "in" and len(entry["smiles"]) > 1
+                and len(entry["forming_bonds"]) != 2):
             problems.append(f"{entry['id']}: {len(entry['forming_bonds'])} forming bonds")
+        if entry["scope"] == "in" and len(entry["smiles"]) == 1 \
+                and entry["forming_bonds"]:
+            problems.append(f"{entry['id']}: a one-molecule entry has forming bonds")
         for pair in entry["forming_bonds"]:
             if not set(pair) <= atoms:
                 problems.append(f"{entry['id']}: forming bond {pair} names no atom")
             elif any(bond["atoms"] == sorted(pair) and bond["state"] != "formed"
                      for bond in entry["bonds"]):
                 problems.append(f"{entry['id']}: forming bond {pair} is not formed")
-    check("every entry is balanced and every in-scope entry has two forming bonds",
+    check("every entry is balanced, every two-partner entry has two forming bonds, "
+          "and a one-molecule entry has none",
           not problems, f"{problems[:6]}")
 
     source = document.get("source") or {}
@@ -737,7 +742,7 @@ def test_the_benchmark_set_lists():
     lines = text.stdout.splitlines()
     check("the text listing says the counts first and names every entry",
           text.returncode == 0 and lines
-          and lines[0].startswith("86 entries: 59 in scope, 27 out of scope; 14 reactant pairs")
+          and lines[0].startswith("86 entries: 86 in scope, 0 out of scope; 29 reactant pairs")
           and sum(1 for line in lines if line[:1] == "R") == 86,
           f"{(text.stdout + text.stderr)[:300]}")
 
@@ -839,9 +844,9 @@ def test_the_benchmark_converter_converts_a_reactions_file():
               f"{bimolecular.get('charge')} {bimolecular.get('multiplicity')}")
         unimolecular = entries.get("U1") or {}
         states = {(tuple(bond["atoms"]), bond["state"]) for bond in unimolecular.get("bonds", [])}
-        check("the unimolecular entry is out of scope with the reason one reactant",
-              unimolecular.get("scope") == "out"
-              and unimolecular.get("reason") == "one reactant"
+        check("the unimolecular entry is in scope with no inter-partner forming bond",
+              unimolecular.get("scope") == "in"
+              and unimolecular.get("reason") is None
               and unimolecular.get("forming_bonds") == [], f"{unimolecular}")
         check("its only change is the broken O-O bond",
               states == {((1, 2), "kept"), ((3, 4), "kept"), ((2, 3), "broken")}, f"{states}")
@@ -1555,21 +1560,23 @@ def test_the_benchmark_reports_a_limit():
 
 
 def test_the_benchmark_scores_out_of_scope():
-    print("\n#260: a unimolecular entry is out of scope, with its reason, and no tree read")
+    print("\n#260: an explicitly out-of-scope entry is reported with its reason, "
+          "and no tree read")
     import tempfile
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     entry = _bench_entry("U1", [(1, "C", 0), (2, "H", 0)],
-                         [(1, 2, "kept")], smiles=("C",), scope="out",
-                         reason="one reactant")
+                         [(1, 2, "kept")], smiles=("C", "O"), scope="out",
+                         reason="no intermolecular forming bond")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         setfile = _bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(root / "nowhere"),
                           "--entry", "U1", "--set", str(setfile))
         check("the verdict is out of scope with its reason",
-              "U1  out of scope: one reactant" in done.stdout, done.stdout[-300:])
+              "U1  out of scope: no intermolecular forming bond" in done.stdout,
+              done.stdout[-300:])
         check("no tree is needed, so a missing one is not an error", done.returncode == 0,
               (done.stdout + done.stderr)[-300:])
 
@@ -1644,8 +1651,11 @@ def test_the_benchmark_scores_every_entry_from_bonds():
                                 f"{done.stderr[-150:]}")
                 continue
             # Move one formed bond's far end to an atom of another element
-            # that neither end is bonded to in the RC or the PC.
+            # that neither end is bonded to in the RC or the PC. A
+            # one-molecule entry has no inter-partner formed bond to move.
             formed = [bond for bond in entry["bonds"] if bond["state"] == "formed"]
+            if not formed:
+                continue
             adjacency = {}
             for one, other in rc + pc:
                 adjacency.setdefault(one, set()).add(other)
@@ -1935,17 +1945,20 @@ def test_the_benchmark_record_accounts_for_the_set():
               and (out / "record.md").is_file(), (done.stdout + done.stderr)[-300:])
         record = _bench_json_file(out / "record.json")
         counts = record["arms"]["procedure"]["stages"]
-        check("the stages account for all 86 entries, 27 of them out of scope",
-              sum(counts.values()) == 86 and counts["out of scope"] == 27,
-              f"{counts}")
-        check("the 27 unimolecular entries are listed with their reason",
-              len(record["out_of_scope"]) == 27
-              and {row["reason"] for row in record["out_of_scope"]} == {"one reactant"},
-              f"{record['out_of_scope'][:2]}")
-        check("the pair table has 14 rows",
-              len(record["pairs"]) == 14, f"{len(record['pairs'])}")
-        check("the procedure funnel starts at 59 in scope",
-              record["arms"]["procedure"]["funnel"]["in scope"] == 59,
+        check("the stages account for all 86 entries, 27 not applicable and none "
+              "out of scope",
+              sum(counts.values()) == 86 and counts["out of scope"] == 0
+              and counts["not applicable"] == 27, f"{counts}")
+        check("the 27 one-molecule entries are listed as not applicable",
+              len(record["not_applicable"]) == 27
+              and record["out_of_scope"] == []
+              and any(row["entry"] == "R33" and row["reason"]
+                      for row in record["not_applicable"]),
+              f"{record['not_applicable'][:2]}")
+        check("the pair table has 29 rows",
+              len(record["pairs"]) == 29, f"{len(record['pairs'])}")
+        check("the procedure funnel starts at 86 in scope",
+              record["arms"]["procedure"]["funnel"]["in scope"] == 86,
               f"{record['arms']['procedure']['funnel']}")
 
 
@@ -1964,13 +1977,14 @@ def test_the_benchmark_record_counts_the_new_stages():
     document = listing.load_set()
     in_scope = [entry for entry in document["entries"]
                 if entry["scope"] == listing.IN_SCOPE]
+    two_partner = [entry for entry in in_scope if len(entry["smiles"]) > 1]
     stages = list(scorer.STAGES)
     expected = {name: 0 for name in stages}
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         outcomes = base / "outcomes.jsonl"
         lines = []
-        for number, entry in enumerate(in_scope):
+        for number, entry in enumerate(two_partner):
             stage = stages[number % len(stages)]
             expected[stage] += 1
             lines.append({"arm": "procedure", "entry": entry["id"],
@@ -1990,8 +2004,9 @@ def test_the_benchmark_record_counts_the_new_stages():
         check("each stage's count is the synthetic store's",
               all(counts[name] == count for name, count in expected.items()),
               f"{counts} vs {expected}")
-        check("the stage table still accounts for all 86 entries, 27 out of scope",
-              sum(counts.values()) == 86 and counts["out of scope"] == 27, f"{counts}")
+        check("the stage table still accounts for all 86 entries, 27 not applicable",
+              sum(counts.values()) == 86 and counts["not applicable"] == 27,
+              f"{counts}")
         text = (out / "record.md").read_text()
         check("the record's prose does not call a barrierless verdict a miss",
               "`barrierless, product reached` or `no stable product`. A reaction "
@@ -2604,8 +2619,8 @@ def test_the_benchmark_scores_a_sibling_reaction():
 
 
 def test_the_benchmark_arm_lists_its_runs():
-    print("\n#276: --dry plans one run per entry, sharing a run only for "
-          "isomorphic reference CGRs")
+    print("\n#276: --dry plans one run per two-partner entry, sharing a run only "
+          "for isomorphic reference CGRs")
     import collections
     import sys
     from pathlib import Path
@@ -2616,7 +2631,7 @@ def test_the_benchmark_arm_lists_its_runs():
     check("the dry mode exits 0", done.returncode == 0,
           (done.stdout + done.stderr)[-500:])
     runs = _bench_runs(done.stdout)
-    check("the set's 59 in-scope entries make 56 runs",
+    check("the set's 59 two-partner in-scope entries make 56 runs",
           len(runs) == 56, f"{len(runs)}: {[run[1] for run in runs][:4]}")
     shared = sorted(tuple(entries) for _header, entries in runs if len(entries) > 1)
     check("exactly R80 R81, R83 R87 and R92 R93 share a run",
@@ -2628,17 +2643,87 @@ def test_the_benchmark_arm_lists_its_runs():
     served = collections.Counter(entry for _header, entries in runs for entry in entries)
     from benchmark import listing
     document = listing.load_set()
-    in_scope = {entry["id"] for entry in document["entries"]
-                if entry["scope"] == listing.IN_SCOPE}
-    check("every in-scope entry is served by exactly one run",
-          set(served) == in_scope and set(served.values()) == {1},
-          f"{sorted(in_scope - set(served))} {sorted(set(served) - in_scope)} "
+    two_partner = {entry["id"] for entry in document["entries"]
+                   if entry["scope"] == listing.IN_SCOPE
+                   and len(entry["smiles"]) > 1}
+    one_molecule = {entry["id"] for entry in document["entries"]
+                    if entry["scope"] == listing.IN_SCOPE
+                    and len(entry["smiles"]) == 1}
+    check("every two-partner in-scope entry is served by exactly one run, and no "
+          "one-molecule entry is",
+          set(served) == two_partner and set(served.values()) == {1}
+          and not (set(served) & one_molecule),
+          f"{sorted(two_partner - set(served))} {sorted(set(served) - two_partner)} "
           f"{collections.Counter(served.values())}")
     check("no entry fails to build",
           not any("built failed" in line for line in done.stdout.splitlines()),
           f"{[line for line in done.stdout.splitlines() if 'built failed' in line][:2]}")
 
 
+
+
+def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
+    print("\n#394: --given explore plans R33 with one partner and the "
+          "one-molecule route, never a mapped or product set")
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    done = _bench_arm(repo, "--given", "explore", "--entries", "R33")
+    text = done.stdout + done.stderr
+    check("one exploration run is planned for R33",
+          done.returncode == 0 and "# 1 exploration" in done.stdout
+          and "# explore 1: CC=O" in done.stdout, text[-500:])
+    check("the propose line names one partner",
+          "orcamon propose partners/A --enumerate --out candidates.json"
+          in done.stdout and "partners/B" not in done.stdout, text[-500:])
+    check("the mapped and product lines are not planned",
+          "--mapped" not in done.stdout and "--product" not in done.stdout,
+          f"{[line for line in done.stdout.splitlines() if '--mapped' in line or '--product' in line][:2]}")
+    check("the three explore tiers are planned beside it",
+          "--screen --solvent" in done.stdout
+          and "--plan --ceiling 250" in done.stdout
+          and "--ts --cores" in done.stdout, done.stdout[-600:])
+
+
+def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
+    print("\n#394: the mapped-set and given-product arms plan no run for a "
+          "one-molecule entry")
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    for given in ("set", "product"):
+        done = _bench_arm(repo, "--given", given, "--entries", "R33")
+        text = done.stdout + done.stderr
+        check(f"the {given} arm plans 0 runs for R33",
+              done.returncode == 0 and done.stdout.splitlines()[:1] == ["# 0 runs"]
+              and "R33" not in done.stdout, text[-400:])
+
+
+def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
+    print("\n#394: an R33 one-molecule folder plans from its conf pool, with "
+          "no dock/ folder and no dock line")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from test_orcamon import _one_molecule_plan, _one_molecule_rigid_folder
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root, smiles="CC=O")
+        code, out, err = _one_molecule_plan(root, folder)
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the plan exits 0 with the conf pool line",
+              code == 0 and any(line.startswith("pool: conf · ")
+                                for line in out.splitlines()),
+              f"{code} {out!r} {(err or '')[-400:]}")
+        check("it prints no dock line and writes no dock/ folder",
+              not any(line.startswith("dock") for line in out.splitlines())
+              and not (folder / "dock").exists(),
+              f"{out!r} {sorted(path.name for path in folder.iterdir())}")
+        check("plan.json names the conf pool",
+              plan.get("pool") == {"source": "conf"}, f"{plan.get('pool')}")
 
 
 def test_the_benchmark_arm_reads_bonds_like_connectivity():
@@ -4169,7 +4254,7 @@ def test_the_benchmark_record_counts_limits_and_failed_jobs():
               f"{stages}")
         check("the funnel counts only the stage the scorer saw: built 2, a "
               "stable Target complex 0, a passing TS 0",
-              funnel == {"in scope": 59, "built": 2, "a stable Target complex": 0,
+              funnel == {"in scope": 86, "built": 2, "a stable Target complex": 0,
                          "a passing TS": 0, "the reference's products": 0,
                          "hit": 0, "the level's answer": 0}, f"{funnel}")
         text = (out / "record.md").read_text()
@@ -4592,6 +4677,9 @@ TESTS = [
     "test_the_benchmark_record_shows_the_gap_between_the_arms",
     "test_the_benchmark_scores_a_sibling_reaction",
     "test_the_benchmark_arm_lists_its_runs",
+    "test_the_benchmark_explores_a_one_molecule_entry_as_one_partner",
+    "test_the_benchmark_mapped_arms_leave_r33_not_applicable",
+    "test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock",
     "test_the_benchmark_arm_reads_bonds_like_connectivity",
     "test_the_benchmark_given_product_dry_line",
     "test_the_benchmark_refuses_peak_guess",
