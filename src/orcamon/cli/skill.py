@@ -75,12 +75,17 @@ def reference(parser: argparse.ArgumentParser) -> str:
               "Generated from the installed orcamon's own parser; the flags below are the ones that exist.",
               "", "Global options (before or after the command):", ""]
     for action in parser._actions:
-        if action.option_strings and action.dest not in ("help", "version"):
+        if action.option_strings and action.dest not in ("help", "version") \
+                and action.help != argparse.SUPPRESS:
             lines.append(f"- `{_usage(action)}`: {_help(action)}")
     for name, sub in commands.items():
         lines += ["", f"### orcamon {name}", "", (sub.description or "").split("\n")[0], ""]
         for action in sub._actions:
             if action.dest in ("help", "root", "liveness", "quiet_after", "no_cache"):
+                continue
+            if action.help == argparse.SUPPRESS:
+                # A flag kept only to refuse it in the command's own words
+                # (`explore --push`): it is not an option the skill offers.
                 continue
             if isinstance(action, argparse._SubParsersAction):
                 for sub_name, subsub in action.choices.items():

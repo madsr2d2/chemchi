@@ -5,7 +5,6 @@
 - What this tool is
 - The workflow
 - Present the partners
-- Propose the Search region
 - Enumerate
 - The consent points
 - The screen
@@ -56,9 +55,10 @@ tiers, one command each, run from inside the Reaction folder:
   tier's steps first;
 - `--status` prints where the folder stands and starts no job.
 
-Every tier rewrites `explore.md` from what the folder holds. A later tier
-rewrites it, so a `--screen` or `--plan` run again in a folder holding saddles
-still lists them.
+Every tier that runs work rewrites `explore.md` from what the folder holds;
+`--status` reports without rewriting it, so a stale table stays stale until
+the next tier. A later tier rewrites it, so a `--screen` or `--plan` run
+again in a folder holding saddles still lists them.
 
 ## Present the partners
 
@@ -164,10 +164,10 @@ ceiling counts, and says to run `--plan` for the docking, poses and scans.
 ## The plan
 
 `orcamon explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N]
-[--conformers N]` runs CREST on a flexible partner, makes `reference.json`,
+[--conformers N]` runs CREST on each flexible partner, makes `reference.json`,
 re-marks the ceiling against it, docks both partners' chosen conformers with
-`xtb dock` under `dock/g<N>/` (guest) and `dock/h<N>/` (host), and writes
-`plan.json`. It starts no ORCA job. Each flexible partner's chosen conformers
+`xtb dock --gfn2` in the run's solvent under `dock/g<N>/` (guest) and
+`dock/h<N>/` (host), and writes `plan.json`. It starts no ORCA job. Each flexible partner's chosen conformers
 dock against the other partner's lowest: N from each side, with the two-lowest
 pair run once. `--conformers N` caps the conformers per partner at 10 by
 default and spreads them evenly through the energy-sorted list, first to last.
@@ -261,9 +261,13 @@ before any OptTS, and gate results before any IRC. Docking, CREST and the
 reference use all cores, one job at a time. `--cores N` caps the count.
 
 Every job is an ordinary folder the TUI shows, so the person can read the
-work. The Reaction folder holds `candidates.json`, `dock/g<N>/`, `plan.json`,
-`scans/<name>/` (its scan, both OptTS stages, one IRC and both minimised
-ends), `reference.json`, `timings.jsonl` and `explore.md`.
+work. The Reaction folder holds the partner jobs under `partners/`;
+`candidates.json`; `crest/A` and `crest/B`, a flexible partner's conformer
+search and the ensemble it found; `dock/`, with the guest's `g<N>` and the
+host's `h<N>` poses and the `request.json` the plan asked for; `plan.json`;
+each Candidate's `c<N>/set.json`; `scans/<name>/` (its scan, both OptTS
+stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
+once `--ts` starts a scan; and `explore.md`.
 
 ## Known limits
 

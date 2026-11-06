@@ -17,7 +17,8 @@ EXAMPLE = "orcamon skill install --project ."
 
 def add_arguments(p) -> None:
     p.add_argument("action", nargs="?", choices=("install",), metavar="install",
-                   help="write the skill to .claude/skills/orcamon/SKILL.md")
+                   help="write the skill to .claude/skills/orcamon/, dropping a topic this "
+                        "orcamon no longer ships")
     p.add_argument("--check", action="store_true",
                    help="exit 0 if the installed skill is current, 1 if stale or edited, 2 if absent")
     p.add_argument("--file", metavar="NAME",
@@ -33,6 +34,14 @@ def _front(text: str) -> str:
     return m.group(1) if m else ""
 
 
+def _stale(directory: Path, known: set[str]) -> list[Path]:
+    """The topics in the skill's folder that this orcamon no longer ships.
+    The folder is the skill's own, so a `.md` the package does not write is a
+    file an older install left: install removes it and `--check` reports it,
+    so an agent cannot read a removed topic (#333)."""
+    return sorted(path for path in directory.glob("*.md") if path.name not in known)
+
+
 def _install(path: Path, force: bool, parser) -> Result:
     if path.exists() and not force:
         try:
@@ -44,10 +53,16 @@ def _install(path: Path, force: bool, parser) -> Result:
                           error=f"{path} exists and was not written by orcamon skill install; "
                                 "--force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
-    for name, text in skill.all_files(parser).items():
+    shipped = skill.all_files(parser)
+    for name, text in shipped.items():
         (path.parent / name).write_text(skill.stamped(text) if name == "SKILL.md" else text,
                                         encoding="utf-8")
-    return Result(lines=[str(path)])
+    removed = _stale(path.parent, set(shipped))
+    for stale in removed:
+        stale.unlink()
+    return Result(lines=[str(path)]
+                        + [f"removed {stale.name}: this orcamon does not ship it"
+                           for stale in removed])
 
 
 def _check(path: Path, parser) -> Result:
@@ -64,7 +79,8 @@ def _check(path: Path, parser) -> Result:
     if m.group(1) != __version__:
         return Result(lines=[f"installed skill is {m.group(1)}, orcamon is {__version__}: "
                              "run `orcamon skill install`"], code=1)
-    for name, text in skill.all_files(parser).items():
+    shipped = skill.all_files(parser)
+    for name, text in shipped.items():
         file_path = path.parent / name
         expected = skill.stamped(text) if name == "SKILL.md" else text
         try:
@@ -76,6 +92,11 @@ def _check(path: Path, parser) -> Result:
         if current != expected:
             return Result(lines=[f"{file_path} differs from what orcamon {__version__} prints "
                                  "(edited, or a stale build): run `orcamon skill install`"], code=1)
+    stale = _stale(path.parent, set(shipped))
+    if stale:
+        return Result(lines=["not shipped by orcamon " + __version__ + ": "
+                             + ", ".join(item.name for item in stale)
+                             + ": run `orcamon skill install`"], code=1)
     return Result(lines=[f"{path} is current (orcamon {__version__})"])
 
 

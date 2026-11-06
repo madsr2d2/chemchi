@@ -19104,11 +19104,15 @@ def test_the_skill_reference_matches_the_parser():
     parser = build_parser()
     reference = skill.reference(parser)
     missing = []
+    hidden = []
     for name, sub in subcommands(parser).items():
         if f"### orcamon {name}" not in reference:
             missing.append(name)
         for action in sub._actions:
             if isinstance(action, argparse._HelpAction):
+                continue
+            if action.help == argparse.SUPPRESS:
+                hidden.extend(f"{name} {flag}" for flag in action.option_strings)
                 continue
             for flag in action.option_strings:
                 if flag not in reference:
@@ -19118,6 +19122,9 @@ def test_the_skill_reference_matches_the_parser():
             if flag not in ("-h", "--help", "--version") and flag not in reference:
                 missing.append(flag)
     check("nothing registered is missing from it", not missing, f"{missing}")
+    check("a suppressed flag is not offered by it",
+          bool(hidden) and not [flag for flag in hidden if flag in reference],
+          f"hidden {hidden}")
     check("and it ends with the exit codes", "### Exit codes" in reference and "`4`: wait timed out" in reference)
 
 
@@ -19180,6 +19187,16 @@ def test_skill_install_and_check():
               text.replace(f"metadata:\n  orcamon_version: {__version__}\n", "") == out, "")
         code, out, err = _orcamon(["skill", "--check", *where])
         check("current: --check exits 0", code == 0, out + err)
+        leftover = path.parent / "reaction.md"
+        leftover.write_text("# a topic this orcamon no longer ships\n")
+        code, out, err = _orcamon(["skill", "--check", *where])
+        check("a leftover topic: --check exits 1 and names it",
+              code == 1 and "reaction.md" in out, out + err)
+        code, out, err = _orcamon(["skill", "install", *where])
+        check("install removes it (#333)", code == 0 and not leftover.exists()
+              and "removed reaction.md" in out, out + err)
+        code, out, err = _orcamon(["skill", "--check", *where])
+        check("and the folder is current again", code == 0, out + err)
         reference = path.parent / "reference.md"
         check("install writes reference.md beside SKILL.md",
               reference.exists() and reference.read_text().startswith("# orcamon command reference"),
