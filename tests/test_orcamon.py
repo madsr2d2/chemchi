@@ -32886,6 +32886,110 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
               f"{err.strip()[:200]}")
 
 
+def _molecule_pool_document(change):
+    """One molecule's set on a three-carbon chain: C0-C1-C2."""
+    return {"schema": 2,
+            "partners": [{"label": "A", "job": "A", "smiles": "",
+                          "elements": ["C", "C", "C"],
+                          "bonds": [[0, 1], [1, 2]]}],
+            "changes": [{"atoms": [["A", change[0]], ["A", change[1]]],
+                         "classes": [0, 0], "kind": change[2]}],
+            "source": {"kind": "given"}, "resolved": None}
+
+
+def _molecule_pool_atoms(angle_degrees):
+    """The chain C0-C1-C2 with both bonds 1.54 A and the bend the test names."""
+    import math
+
+    radians = math.radians(angle_degrees)
+    return [("C", 0.0, 0.0, 0.0), ("C", 1.54, 0.0, 0.0),
+            ("C", 1.54 + 1.54 * math.cos(radians),
+             1.54 * math.sin(radians), 0.0)]
+
+
+def test_a_one_molecule_shortlist_is_three_lowest_energies_when_no_bond_forms():
+    print("\n#331: a one-molecule set that forms no bond shortlists the 3 lowest "
+          "energies, and the default is 3")
+    from orcamon.core import pool
+
+    document = _molecule_pool_document((1, 2, "broken"))
+    shape = [(1, 20.0, -10.000), (2, 40.0, -10.001), (3, 60.0, -10.002),
+             (4, 80.0, -10.003), (5, 100.0, -10.004)]
+    poses = [pool.Pose(index, tuple(_molecule_pool_atoms(angle)), energy,
+                       guest=index, structure=1)
+             for index, angle, energy in shape]
+    chosen = pool.shortlist(document, poses)
+    check("one molecule's default starts is 3",
+          pool.starts(document) == 3 and pool.starts(document, 5) == 5,
+          f"{pool.starts(document)} {pool.starts(document, 5)}")
+    check("the shortlist is the 3 lowest energies, in order",
+          [pose.index for pose in chosen] == [5, 4, 3],
+          [pose.index for pose in chosen])
+    two = {"partners": [{}, {}], "changes": []}
+    check("two partners keep the default 2",
+          pool.starts(two) == 2 and pool.starts(two, 4) == 4,
+          f"{pool.starts(two)} {pool.starts(two, 4)}")
+
+
+def test_a_one_molecule_shortlist_is_the_closest_forming_distances():
+    print("\n#331: a one-molecule set that forms a bond shortlists the closest "
+          "forming distances, ties to the lower energy")
+    from orcamon.core import pool
+
+    document = _molecule_pool_document((0, 2, "formed"))
+    # C0-C2 is the formed bond; the test computes its distance from the angle.
+    shape = [(1, 20.0, -10.000), (2, 40.0, -10.004), (3, 60.0, -10.002),
+             (4, 80.0, -10.001), (5, 80.0, -10.004)]
+    poses = [pool.Pose(index, tuple(_molecule_pool_atoms(angle)), energy,
+                       guest=index, structure=1)
+             for index, angle, energy in shape]
+    distances = {}
+    for index, angle, _energy in shape:
+        atoms = _molecule_pool_atoms(angle)
+        distances[index] = ((atoms[0][1] - atoms[2][1]) ** 2
+                            + (atoms[0][2] - atoms[2][2]) ** 2
+                            + (atoms[0][3] - atoms[2][3]) ** 2) ** 0.5
+    order = sorted(shape, key=lambda item: (distances[item[0]], item[2]))[:3]
+    chosen = pool.shortlist(document, poses)
+    check("the three closest forming distances win, the energy breaking a tie",
+          [pose.index for pose in chosen] == [item[0] for item in order]
+          and order[0][0] == 5 and order[1][0] == 4,
+          f"{distances} {[pose.index for pose in chosen]}")
+
+
+def test_a_one_molecule_duplicate_compares_every_internal_distance():
+    print("\n#331: one molecule's duplicate rule compares every internal heavy-atom "
+          "distance per element pair, so a different shape stays a separate member")
+    from orcamon.core import pool
+
+    document = _molecule_pool_document((1, 2, "broken"))
+    first = pool.Pose(1, tuple(_molecule_pool_atoms(20.0)), -10.0,
+                      guest=1, structure=1)
+    other_shape = pool.Pose(2, tuple(_molecule_pool_atoms(80.0)), -10.0,
+                            guest=2, structure=1)
+    same_shape = pool.Pose(3, tuple(_molecule_pool_atoms(20.0)), -10.0,
+                           guest=3, structure=1)
+    one = pool.resolve(document, first.atoms)
+    check("two members within the energy threshold but shaped differently are "
+          "kept apart",
+          one is not None
+          and not pool.duplicates(one, pool.resolve(document, other_shape.atoms),
+                                  first.energy_eh, other_shape.energy_eh),
+          f"{one} {pool.resolve(document, other_shape.atoms)}")
+    check("two members of the same shape and energy within the threshold are one",
+          pool.duplicates(one, pool.resolve(document, same_shape.atoms),
+                          first.energy_eh, same_shape.energy_eh),
+          "merged")
+    check("the shortlist keeps both differently shaped members",
+          [pose.index for pose in pool.shortlist(document, [first, other_shape], 2)]
+          == [1, 2],
+          [pose.index for pose in pool.shortlist(document, [first, other_shape], 2)])
+    check("and merges the same-shaped one",
+          [pose.index for pose in pool.shortlist(
+              document, [first, same_shape], 2)] == [1],
+          [pose.index for pose in pool.shortlist(document, [first, same_shape], 2)])
+
+
 def test_pool_scoring_starts_no_process():
     print("\n#348: scoring a pool runs in process, whatever the pool's size")
     import os
@@ -44488,6 +44592,9 @@ TESTS = [
     "test_propose_resolve_keeps_each_partner_in_one_molecule",
     "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
     "test_the_shortlist_is_the_closest_forming_distances",
+    "test_a_one_molecule_shortlist_is_three_lowest_energies_when_no_bond_forms",
+    "test_a_one_molecule_shortlist_is_the_closest_forming_distances",
+    "test_a_one_molecule_duplicate_compares_every_internal_distance",
     "test_propose_resolve_counts_a_bond_formed_inside_a_partner",
     "test_pool_scoring_starts_no_process",
     "test_propose_resolve_refuses_a_reacted_or_resolved_ec",

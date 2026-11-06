@@ -7,14 +7,16 @@ so the CLI and the chain read the pool the same way:
 
 * **The duplicate rule.** Two poses -- or two Aligned ECs -- are one when
   their energies are within `DUPLICATE_KJ` and their sorted heavy-atom
-  distances between the partners, per element pair, agree within
-  `DUPLICATE_ANGSTROM`.
+  distances, per element pair, agree within `DUPLICATE_ANGSTROM`. For two
+  partners those distances are between the partners; for one molecule they
+  are every distance inside it, since there is no partner-to-partner contact.
 * **The scoring function.** A pose's score is the sum of the distances of
   every bond the set forms, a bond inside a partner included, with the set
   mapped onto the pose's atoms by the symmetry choice `propose --resolve`
   makes: the mapping that puts the forming pairs closest.
 * **The shortlist.** The `count` closest distinct poses by that score, ties
-  to the lower energy. `count` is the run's starts, 2 by default.
+  to the lower energy. `count` is the run's starts: 2 by default for two
+  partners, 3 for one molecule (ADR 0027).
 
 The set document is `bondset`'s: its partners carry the atoms and the bonds
 the partner graph is built from, and every change names two partner atoms.
@@ -31,6 +33,19 @@ from .units import EH_TO_KJ_PER_MOL
 
 DUPLICATE_KJ = 0.4
 DUPLICATE_ANGSTROM = 0.15
+
+# How many starts a Candidate's search takes when the run names no `--starts`:
+# one molecule's shortlist is 3 (ADR 0027), two partners' is 2.
+DEFAULT_STARTS = 2
+SINGLE_STARTS = 3
+
+
+def starts(document: dict, asked: int | None = None) -> int:
+    """The run's starts: `asked` when given, else 3 for one molecule and 2
+    for two partners, never below one."""
+    if asked is not None:
+        return max(1, int(asked))
+    return SINGLE_STARTS if len(document.get("partners") or []) == 1 else DEFAULT_STARTS
 @dataclass(frozen=True)
 class Pose:
     """One pool pose as the rules need it: the number it is read under, its
@@ -75,15 +90,37 @@ def _pose_graph(atoms) -> "graphs.Graph":
                         [(i, j, "") for i, j in bonded_pairs(atoms)])
 
 
+def _internal_contacts(atoms, mapped: list) -> tuple:
+    """Every heavy-atom distance inside a mapped one-molecule pose, sorted
+    within each element pair. With no second partner there is no
+    partner-to-partner contact, so the molecule's own shape is what the
+    duplicate rule compares (#331)."""
+    by_pair: dict = {}
+    for position, first in enumerate(mapped):
+        if atoms[first][0] == "H":
+            continue
+        for second in mapped[position + 1:]:
+            if atoms[second][0] == "H":
+                continue
+            key = tuple(sorted((atoms[first][0], atoms[second][0])))
+            by_pair.setdefault(key, []).append(
+                math.dist(atoms[first][1:], atoms[second][1:]))
+    return tuple(sorted((key, tuple(sorted(values))) for key, values in by_pair.items()))
+
+
 def _contacts(document: dict, atoms, found: list) -> tuple:
-    """The partner-to-partner heavy-atom distances of a mapped pose, sorted
-    within each element pair. The mapping says which pose atom is which
-    partner atom, so a pose whose atoms came guest-first is read the same."""
+    """The heavy-atom distances the duplicate rule compares, sorted within
+    each element pair. With two partners they are partner-to-partner
+    distances; the mapping says which pose atom is which partner atom, so a
+    pose whose atoms came guest-first is read the same. With one molecule
+    they are every distance inside it (#331)."""
     index, _labels = bondset.numbering(document)
     mapped = []
     for item in document["partners"]:
         mapped.append([found[index[(item["label"], position)]]
                        for position in range(len(item["elements"]))])
+    if len(document["partners"]) == 1:
+        return _internal_contacts(atoms, mapped[0])
     by_pair: dict = {}
     for first in range(len(document["partners"])):
         for second in range(first + 1, len(document["partners"])):
@@ -157,7 +194,7 @@ def score(document: dict, atoms, bonds=None) -> float | None:
     return None if found is None else found.score
 
 
-def shortlist(document: dict, poses, count: int = 2) -> list:
+def shortlist(document: dict, poses, count: int | None = None) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a
     pose the duplicate rule makes one of an earlier pose taking no place.
@@ -172,6 +209,7 @@ def shortlist(document: dict, poses, count: int = 2) -> list:
         if found is None:
             continue
         scored.append((found.score, pose.energy_eh, order, pose, found))
+    wanted = starts(document, count)
     scored.sort(key=lambda item: (item[0], item[1], item[2]))
     distinct = []
     for score_value, energy, _order, pose, found in scored:
@@ -187,4 +225,4 @@ def shortlist(document: dict, poses, count: int = 2) -> list:
             seen.add(conformer)
             first.append(item)
     return [pose for _score, _energy, _order, pose, _found in
-            [*first, *again][:count]]
+            [*first, *again][:wanted]]
