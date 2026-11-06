@@ -299,9 +299,11 @@ The plan shows the poses and each Candidate's planned scans:
   shares the scan, and it answers to the first in rank order that planned it.
 - **concerted scan**: xtb `$scan mode=concerted` over all of a charge-free
   Candidate's changed bonds at once, once per pose and distinct bond list. A
-  Candidate whose changed bond list is that list shares the scan. A charged
-  Candidate gets none unless `--charged-concerted` is given, and is listed
-  when skipped.
+  Candidate is charge-free when its product adds no formal charge beyond the
+  molecule's own, so an anion that keeps its −1 still qualifies and a neutral
+  molecule whose product is a zwitterion does not. A Candidate whose changed
+  bond list is that list shares the scan. A charged Candidate gets none
+  unless `--charged-concerted` is given, and is listed when skipped.
 
 The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
 no version; a docking killed by a signal names that requirement.

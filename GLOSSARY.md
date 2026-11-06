@@ -401,9 +401,13 @@ _Avoid_: single-bond scan, relaxed scan
 
 **Concerted scan**:
 An xtb `$scan` with `mode=concerted` over all of a charge-free Candidate's
-changed bonds at once, once per pose and distinct bond list. Every Candidate
-whose changed bond list is that list shares it. A charged Candidate gets none
-unless `--charged-concerted` is given, and is listed when skipped.
+changed bonds at once, once per pose and distinct bond list. A Candidate is
+charge-free when its product adds no formal charge beyond the molecule's own,
+counted from the product's SMILES and the molecule's job input: an anion that
+keeps its −1 still qualifies, while a neutral molecule whose product is a
+zwitterion or an ion pair does not. Every Candidate whose changed bond list is
+that list shares it. A charged Candidate gets none unless
+`--charged-concerted` is given, and is listed when skipped.
 _Avoid_: all-bond scan, simultaneous scan
 
 **TS guess**:
