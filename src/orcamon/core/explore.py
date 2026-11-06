@@ -546,7 +546,7 @@ def pool_line(record: dict) -> str:
                  else "— conformers")
         origin = record.get("from")
         name = Path(str(origin)).name if origin else "—"
-        runtype = record.get("runtype") if record.get("verified") else None
+        runtype = record.get("runtype")
         return (f"pool: supplied · {count} · "
                 f"{_pool_energy(record.get('lowest_eh'))} · from {name} "
                 f"({runtype or 'identity unreadable'}, not this plan's search)")

@@ -31,7 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...core import (
-    bondset, candidates, chain, crestsearch, explore, liveness, pool, runner,
+    bondset, candidates, chain, crestsearch, cresttoml, explore, liveness,
+    pool, runner,
 )
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
@@ -1428,6 +1429,10 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
     copied.parent.mkdir(parents=True, exist_ok=True)
     copied.write_text(copied_text)
     identity, reason = crestsearch.recorded(source)
+    # A search whose whole identity cannot be read still says what `job.toml`
+    # names for its runtype and constraints: the line claims that much, and
+    # the record says the identity itself was unreadable (#397).
+    document = cresttoml.read(source / "job.toml") or {}
     record = {
         "schema": 1,
         "source": str(source),
@@ -1438,10 +1443,13 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
         "renumbered": mapping != list(range(len(mapping))),
         "identity": "read" if identity is not None else "unreadable",
         "identity_reason": reason,
-        "runtype": (identity or {}).get("runtype"),
-        "levels": (identity or {}).get("levels"),
+        "runtype": (identity or {}).get("runtype") or (
+            cresttoml.runtype(document) if document else None),
+        "levels": (identity or {}).get("levels") or (
+            cresttoml.levels(document) or None),
         "quick": (identity or {}).get("quick"),
-        "constraints": (identity or {}).get("constraints"),
+        "constraints": (identity or {}).get("constraints") or (
+            document.get("constraints") if document else None),
         "crest_version": crestsearch.version(source),
         "note": "supplied; not the plan's own search",
     }

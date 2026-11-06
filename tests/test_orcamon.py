@@ -25096,6 +25096,34 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
               copied == wanted, f"{copied} != {wanted}")
 
 
+def test_a_supplied_pool_names_the_runtype_its_toml_states():
+    print("\n#397: a search whose whole identity cannot be read still names "
+          "the runtype its job.toml states, and the record says why")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        source = _finished_supplied_search(root, folder, conformers=2)
+        toml = (source / "job.toml").read_text().replace(
+            'input = "job.xyz"', 'input = "start.xyz"')
+        (source / "job.toml").write_text(toml)
+        code, out, err = _one_molecule_plan(root, folder, "--pool", str(source))
+        record = json.loads(
+            (folder / "pool" / "provenance.json").read_text()) if (
+                folder / "pool" / "provenance.json").is_file() else {}
+        text = out + err
+        check("the line still names nci-mtd, from the folder's own job.toml",
+              code == 0 and "(nci-mtd, not this plan's search)" in text,
+              f"{code} {text[-500:]}")
+        check("the record says the identity itself could not be read",
+              record.get("identity") == "unreadable"
+              and "does not read job.xyz" in str(record.get("identity_reason")),
+              f"{record}")
+
+
 def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
     print("\n#397: a supplied pool of another molecule, of no frames, and "
           "beside a conformer-search flag is refused and writes nothing")
@@ -45782,6 +45810,7 @@ TESTS = [
     "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
     "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
     "test_a_supplied_pool_is_renumbered_into_the_molecules_order",
+    "test_a_supplied_pool_names_the_runtype_its_toml_states",
     "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
     "test_a_supplied_pool_is_refused_for_two_partners",
     "test_a_one_molecule_screen_measures_the_folder_being_screened",
