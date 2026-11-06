@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Amends ADR 0023 and ADR 0024 for one molecule.
+Accepted. Amends ADR 0023 for one molecule; ADR 0022's reference and ADR
+0024's scans apply unchanged.
 
 ## Context
 
