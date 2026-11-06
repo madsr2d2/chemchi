@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import shlex
@@ -79,7 +80,7 @@ def add_arguments(p) -> None:
                       help="run the conformer search, the reference and, for two "
                            "partners, the docking, then plan the scans; a "
                            "one-molecule plan uses its conformers as the Start "
-                           "pool; starts no ORCA job")
+                           "pool, or the search --pool names; starts no ORCA job")
     tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
     tier.add_argument("--ts", action="store_true",
                       help="run the planned scans, both OptTS stages, the gate, "
@@ -106,6 +107,11 @@ def add_arguments(p) -> None:
                    help="with --plan or --ts for two partners: conformers docked "
                         "per flexible partner, spread through its energy-sorted list "
                         "(default: 10); a one-molecule plan reads its pool directly")
+    p.add_argument("--pool", metavar="DIR",
+                   help="with --plan for one molecule: use a finished conformer "
+                        "search's conformers as the Start pool instead of running "
+                        "one; the search is copied in and named as supplied, so no "
+                        "--crest-ok is asked and no CREST is needed")
     p.add_argument("--crest-ok", action="append", metavar="A|B|all",
                    help="with --plan or --ts: consent to run this conformer "
                         "search (repeatable): A, B or all; a one-molecule folder "
@@ -155,6 +161,7 @@ class _Flags:
     starts: int | None
     poses: int | None
     conformers: int | None
+    pool: str | None
     crest_ok: list | None
     crest_floor: int | None
     refresh_crest: list | None
@@ -171,7 +178,7 @@ def _read(args) -> _Flags:
                   no_irc=args.no_irc,
                   solvent=args.solvent, open_shell=args.open_shell,
                   ceiling=args.ceiling, starts=args.starts, poses=args.poses,
-                  conformers=args.conformers,
+                  conformers=args.conformers, pool=args.pool,
                   crest_ok=args.crest_ok, crest_floor=args.crest_floor,
                   refresh_crest=args.refresh_crest,
                   orca=args.orca, xtb=args.xtb, crest=args.crest,
@@ -399,7 +406,7 @@ def _status_lines(document: dict, counts: dict) -> list:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
-        if (counts.get("pool") or {}).get("source") == "conf":
+        if (counts.get("pool") or {}).get("source") in ("conf", "supplied"):
             lines.append(explore.pool_line(counts["pool"]))
         for name, record in (counts.get("crest") or {}).items():
             lines.append(explore.crest_line(name, record))
@@ -1132,8 +1139,9 @@ def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
 def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     """A one-molecule plan: its Start pool is its conformers. A rigid
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
-    one `crest/A` search, read directly. The reference is that pool's lowest
-    member, and no docking runs (ADR 0027)."""
+    one `crest/A` search, read directly; a run given `--pool` uses the
+    finished search it names, copied in as a supplied pool. The reference is
+    that pool's lowest member, and no docking runs (ADR 0027, #397)."""
     folder = path.parent
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
@@ -1145,6 +1153,17 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     # none, as the two-partner plan keeps them (#351, #396).
     starts = pool.starts(document, flags.starts)
     old_plan = explore.read_plan(folder) or {}
+    # A supplied pool is this call's when it names one, and the folder's when
+    # an earlier plan copied one in (#397).
+    supplied = bool(
+        flags.pool is not None
+        or ((old_plan.get("pool") or {}).get("source") == "supplied"
+            and (folder / "pool" / "conformers.xyz").is_file()))
+    if supplied and (flags.crest_ok or flags.refresh_crest
+                     or flags.crest_floor is not None):
+        raise UsageError("explore --plan: a supplied pool runs no conformer "
+                         "search, so --crest-ok, --crest-floor and "
+                         "--refresh-crest name nothing")
     # A replan keeps the charged-Candidate consent an earlier plan or a
     # stopped one stored, as the two-partner plan does (#379, #380, #396).
     request = explore.read_request(folder)
@@ -1172,7 +1191,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         if draft is None:
             raise UsageError("explore --plan: the document names no partner A")
         state.draft = draft
-        return _plan_binaries(flags, crest=not draft.rigid)
+        return _plan_binaries(flags, crest=not draft.rigid and not supplied)
 
     # The request is the plan's first step, before any job (#380, #396).
     explore.write_one_request(folder, charged_concerted)
@@ -1181,7 +1200,16 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         draft = state.draft
         arm, env, job_env = state.arm, state.env, state.job_env
         view = state.view
-        if draft.rigid:
+        changed_pool = False
+        if supplied:
+            if flags.pool is not None:
+                changed_pool = _write_supplied_pool(flags, folder, draft)
+            pool_source = "supplied"
+            poses = explore.supplied_pool(folder / "pool")
+            if not poses:
+                raise UsageError("explore --plan: the supplied pool holds no "
+                                 "frame that states an energy")
+        elif draft.rigid:
             _build_conf_pool(folder, draft, state.binaries, job_env,
                              document.get("solvent"), state.started)
             poses = explore.conf_pool(folder / "conf")
@@ -1195,6 +1223,10 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
                                     crest_reports, crest_records,
                                     state.started)
         old_reference = explore.read_reference(folder)
+        if changed_pool:
+            # A different supplied pool is a different zero: the reference is
+            # rewritten from it, as a first plan writes it (#397).
+            old_reference = None
         ceiling = (flags.ceiling if flags.ceiling is not None
                    else (document["ceiling"]
                          if document["ceiling"] is not None
@@ -1203,7 +1235,9 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         reference = old_reference
         if reference is None:
             lowest = min(poses, key=lambda pose: pose.energy_eh)
-            if draft.rigid:
+            if pool_source == "supplied":
+                job, source = "pool", "supplied"
+            elif draft.rigid:
                 job, source = "conf", "conf"
             else:
                 job, source = "crest/A", "crest"
@@ -1286,6 +1320,136 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     return lines, extra
 
 
+def _composition(elements) -> str:
+    """A molecule's formula, as `C70H63O1`: the elements in first-seen order
+    with their counts, for the refusal that names two different molecules."""
+    counts: dict = {}
+    for element in elements:
+        counts[element] = counts.get(element, 0) + 1
+    return "".join(f"{element}{count}" for element, count in counts.items())
+
+
+def _xyz_frames(text: str) -> list:
+    """A concatenated xyz file's frames, each its comment and its atom rows in
+    the file's own order, so a supplied pool keeps every row it was given
+    (#397)."""
+    lines = text.splitlines()
+    frames, index = [], 0
+    while index < len(lines):
+        if not lines[index].strip():
+            index += 1
+            continue
+        try:
+            count = int(lines[index].strip())
+        except ValueError:
+            raise ValueError(f"line {index + 1} is not an atom count") from None
+        comment = lines[index + 1] if index + 1 < len(lines) else ""
+        rows = lines[index + 2:index + 2 + count]
+        if len(rows) != count:
+            raise ValueError(f"frame {len(frames) + 1} is short of {count} "
+                             "atoms")
+        frames.append((comment, rows))
+        index += 2 + count
+    return frames
+
+
+def _row_atoms(rows) -> list:
+    atoms = []
+    for row in rows:
+        parts = row.split()
+        atoms.append((parts[0], float(parts[1]), float(parts[2]),
+                      float(parts[3])))
+    return atoms
+
+
+def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
+    """Copy the finished search `--pool` names into `pool/` as the folder's
+    supplied pool, and record where it came from in `pool/provenance.json`:
+    the search's path, frame count, lowest energy, the file's digest, the
+    identity its own inputs carry (or the reason they cannot be read) and the
+    note that it is not the plan's own search. The frames are renumbered into
+    the molecule's own atom order when the search wrote another one; a search
+    of another molecule is refused. Returns whether the copied pool differs
+    from the one the folder held (#397)."""
+    from ...core import graph as graphs
+    from ...core.edit import bonded_pairs
+
+    source = Path(flags.pool).expanduser()
+    if not source.is_absolute():
+        source = Path.cwd() / source
+    frames_path = source / "crest_conformers.xyz"
+    if not frames_path.is_file():
+        raise UsageError(f"explore --plan: {source} holds no crest_conformers.xyz: "
+                         "--pool takes a finished conformer search")
+    try:
+        raw = frames_path.read_text()
+        frames = _xyz_frames(raw)
+        atoms = [_row_atoms(rows) for _comment, rows in frames]
+    except (OSError, ValueError, IndexError) as exc:
+        raise UsageError(f"explore --plan: {frames_path} cannot be read "
+                         f"({exc})") from None
+    if not frames:
+        raise UsageError(f"explore --plan: {frames_path} holds no conformer")
+    wanted = [atom[0] for atom in draft.atoms]
+    observed = [atom[0] for atom in atoms[0]]
+    if sorted(observed) != sorted(wanted):
+        raise UsageError(
+            f"explore --plan: {frames_path}: the search is of another "
+            f"molecule: its frame holds {len(observed)} atoms "
+            f"({_composition(observed)}) and this molecule holds "
+            f"{len(wanted)} atoms ({_composition(wanted)})")
+    plan_graph = graphs.graph(
+        wanted, [(i, j, "") for i, j in bonded_pairs(draft.atoms)])
+    frame_graph = graphs.graph(
+        observed, [(i, j, "") for i, j in bonded_pairs(atoms[0])])
+    mapping = next(iter(graphs.mappings(plan_graph, frame_graph)), None)
+    if mapping is None:
+        raise UsageError(
+            f"explore --plan: {frames_path}: the search's bond graph is not "
+            "this molecule's, so its conformers cannot start a scan")
+    energies = []
+    for comment, _rows in frames:
+        try:
+            energies.append(float(str(comment).split()[0]))
+        except (ValueError, IndexError):
+            continue
+    if not energies:
+        raise UsageError(f"explore --plan: {frames_path}: no frame states an "
+                         "energy")
+    written = []
+    for comment, rows in frames:
+        order = rows if mapping == list(range(len(mapping))) else [
+            rows[mapping[index]] for index in range(len(mapping))]
+        written.append(f"{len(order)}\n{comment}\n" + "\n".join(order) + "\n")
+    copied_text = "".join(written)
+    copied = folder / "pool" / "conformers.xyz"
+    digest = hashlib.sha256(copied_text.encode()).hexdigest()
+    previous = explore.pool_provenance(folder / "pool").get("sha256")
+    copied.parent.mkdir(parents=True, exist_ok=True)
+    copied.write_text(copied_text)
+    identity, reason = crestsearch.recorded(source)
+    record = {
+        "schema": 1,
+        "source": str(source),
+        "given": str(flags.pool),
+        "conformers": len(energies),
+        "lowest_eh": min(energies),
+        "sha256": digest,
+        "renumbered": mapping != list(range(len(mapping))),
+        "identity": "read" if identity is not None else "unreadable",
+        "identity_reason": reason,
+        "runtype": (identity or {}).get("runtype"),
+        "levels": (identity or {}).get("levels"),
+        "quick": (identity or {}).get("quick"),
+        "constraints": (identity or {}).get("constraints"),
+        "crest_version": crestsearch.version(source),
+        "note": "supplied; not the plan's own search",
+    }
+    (folder / "pool" / "provenance.json").write_text(
+        json.dumps(record, indent=1) + "\n")
+    return previous != digest
+
+
 def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
@@ -1345,6 +1509,9 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     folder = path.parent
     if len(document["partners"]) == 1:
         return _plan_one(flags, document, path)
+    if flags.pool is not None:
+        raise UsageError("explore --plan: --pool supplies one molecule's Start "
+                         "pool; a two-partner run starts from its docking")
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
         raise UsageError("explore --plan needs the product screen: run "

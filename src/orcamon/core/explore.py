@@ -462,37 +462,94 @@ def crest_pool(directory) -> list:
     return found
 
 
+def supplied_pool(directory) -> list:
+    """The members a supplied pool holds: the frames of `pool/conformers.xyz`,
+    copied from a finished search the plan did not derive, numbered from 1 in
+    the order that search wrote. A frame with no energy in its comment is not
+    a member (#397)."""
+    directory = Path(directory)
+    from .geometry import read_xyz_frames
+
+    frames = read_xyz_frames(directory / "conformers.xyz")
+    found = []
+    for number, (comment, atoms) in enumerate(frames, 1):
+        try:
+            energy = float(str(comment).split()[0])
+        except (ValueError, IndexError):
+            continue
+        found.append(pool.Pose(number, tuple(atoms), energy,
+                               structure=number, side="supplied"))
+    return found
+
+
+def pool_provenance(directory) -> dict:
+    """A supplied pool's record: the finished search it was copied from, the
+    identity that search carried and the note it is not the plan's own search.
+    `{}` when the folder holds no readable record (#397)."""
+    try:
+        record = json.loads((Path(directory) / "provenance.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
 def source_poses(tree, source: str) -> list:
     """The Start pool a plan's `pool.source` names: `dock` for two partners,
-    `conf` for a rigid one molecule and `crest/A` for a flexible one."""
+    `conf` for a rigid one molecule, `crest/A` for a flexible one and
+    `supplied` for conformers copied from a finished search (#397)."""
     tree = Path(tree)
     if source == "conf":
         return conf_pool(tree / "conf")
     if source == "crest/A":
         return crest_pool(tree / "crest" / "A")
+    if source == "supplied":
+        return supplied_pool(tree / "pool")
     return dock_pool(tree / "dock", pin=False)
 
 
-def pool_record(tree, source: str) -> dict:
+def pool_record(tree, source: str, poses=None) -> dict:
     """A plan's pool as display reads it from the source now: its source, the
-    members kept and the lowest energy."""
-    poses = source_poses(tree, source)
+    members kept and the lowest energy. `poses`, when the caller already read
+    them, is the pool read once (#397). A supplied pool also names the search
+    it was copied from, that search's runtype and whether an identity could be
+    read from it."""
+    if poses is None:
+        poses = source_poses(tree, source)
     lowest = min((pose.energy_eh for pose in poses), default=None)
-    return {"source": source, "members": len(poses), "lowest_eh": lowest}
+    record = {"source": source, "members": len(poses), "lowest_eh": lowest}
+    if source == "supplied":
+        provenance = pool_provenance(Path(tree) / "pool")
+        record["from"] = provenance.get("source")
+        record["runtype"] = provenance.get("runtype")
+        record["verified"] = provenance.get("identity") == "read"
+    return record
+
+
+def _pool_energy(lowest) -> str:
+    return (f"lowest {lowest:.5f} Eh"
+            if isinstance(lowest, (int, float)) else "lowest — Eh")
 
 
 def pool_line(record: dict) -> str:
     """The one pool line a one-molecule plan and status print: a rigid
-    molecule's `conf` ensemble, or a flexible molecule's CREST reuse line
-    (#331)."""
+    molecule's `conf` ensemble, a flexible molecule's CREST reuse line, or the
+    supplied search a supplied pool was copied from, which never claims to be
+    this plan's own search (#331, #397)."""
     source = record.get("source")
     if source == "conf":
         members = record.get("members")
-        lowest = record.get("lowest_eh")
         count = f"{members} members" if members is not None else "— members"
-        energy = (f"lowest {lowest:.5f} Eh"
-                  if isinstance(lowest, (int, float)) else "lowest — Eh")
-        return f"pool: conf · {count} · {energy}"
+        return f"pool: conf · {count} · {_pool_energy(record.get('lowest_eh'))}"
+    if source == "supplied":
+        members = record.get("members")
+        count = (f"{members} conformers" if members is not None
+                 else "— conformers")
+        origin = record.get("from")
+        name = Path(str(origin)).name if origin else "—"
+        runtype = record.get("runtype") if record.get("verified") else None
+        return (f"pool: supplied · {count} · "
+                f"{_pool_energy(record.get('lowest_eh'))} · from {name} "
+                f"({runtype or 'identity unreadable'}, not this plan's search)")
     return "pool: " + str(source)
 
 
@@ -4502,11 +4559,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
              for record in saddles}
     _route_counts(tree, document, counts, saddles=saddles, marks=marks)
     counts["crest"] = _status_crest(tree, plan, arm, reader)
-    counts["pool"] = {
-        "source": source, "members": len(pool_poses_list),
-        "lowest_eh": min((pose.energy_eh for pose in pool_poses_list),
-                         default=None),
-    }
+    counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,

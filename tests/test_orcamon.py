@@ -24939,6 +24939,223 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
 
 
 # --------------------------------------------------------------------------
+# #397: a finished conformer search supplies a one-molecule pool, and every
+# line says it is not the plan's own search.
+# --------------------------------------------------------------------------
+
+def _finished_supplied_search(root, folder, conformers=4, lowest=-12.51,
+                              runtype="nci-mtd", constraints=True,
+                              molecule=None):
+    """A finished search outside the Reaction folder, of the folder's
+    molecule: its own `job.toml`, `job.xyz`, `job.out` and its conformers. Its
+    recipe is the plan's own unless `runtype` or `constraints` say otherwise,
+    which is what a person's older run carries (#397)."""
+    from pathlib import Path
+
+    source = Path(root) / "old" / "2_crest_rc"
+    source.mkdir(parents=True, exist_ok=True)
+    base = Path(molecule) if molecule is not None else (
+        Path(folder) / "partners" / "A")
+    geometry = (base / "job.xyz").read_text()
+    (source / "job.xyz").write_text(geometry)
+    lines = ["# orcamon crest flags: --quick", 'input = "job.xyz"',
+             f'runtype = "{runtype}"']
+    if constraints:
+        lines.append('constraints = "job.xcontrol"')
+    lines += ["threads = 1", "", "[calculation]", "",
+              "[[calculation.level]]", 'method = "gfn2"', "chrg = 0",
+              "uhf = 0", "", "[[calculation.level]]", 'method = "gfnff"',
+              "chrg = 0", "uhf = 0"]
+    (source / "job.toml").write_text("\n".join(lines) + "\n")
+    if constraints:
+        (source / "job.xcontrol").write_text("$constrain\n$end\n")
+    (source / "job.out").write_text(
+        _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}"))
+    (source / "crest_conformers.xyz").write_text(
+        _ensemble_frames(geometry, conformers, lowest=lowest))
+    return source
+
+
+def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
+    print("\n#397: a one-molecule plan takes a finished search's conformers as "
+          "a supplied pool, runs no CREST, copies them in and says where they "
+          "came from")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        source = _finished_supplied_search(root, folder, conformers=4)
+        missing = root / "no-such-crest"
+        code, out, err = _one_molecule_plan(
+            root, folder, "--pool", str(source), "--crest", str(missing))
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        text = out + err
+        line = ("pool: supplied · 4 conformers · lowest -12.51000 Eh · from "
+                "2_crest_rc (nci-mtd, not this plan's search)")
+        check("the plan exits 0 with no CREST on the path and writes the "
+              "supplied source", code == 0
+              and plan.get("pool") == {"source": "supplied"},
+              f"{code} {text[-600:]}")
+        check("it prints one supplied line naming the search, not itself",
+              line in text, f"{text[-700:]}")
+        copied = folder / "pool" / "conformers.xyz"
+        check("the conformers are copied in byte for byte",
+              copied.is_file()
+              and copied.read_bytes()
+              == (source / "crest_conformers.xyz").read_bytes(),
+              f"{sorted(path.name for path in (folder / 'pool').iterdir())}")
+        record = json.loads((folder / "pool" / "provenance.json").read_text())
+        check("the provenance names the source, its recipe and its digest",
+              record.get("source") == str(source)
+              and record.get("conformers") == 4
+              and record.get("lowest_eh") == -12.51
+              and record.get("runtype") == "nci-mtd"
+              and record.get("identity") == "read"
+              and len(record.get("sha256") or "") == 64,
+              f"{record}")
+        check("it runs no search and writes no crest/ folder",
+              not (folder / "crest").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        reference = json.loads((folder / "reference.json").read_text())
+        check("the reference is the supplied pool's lowest, named pool",
+              reference.get("partners") == [{
+                  "label": "A", "job": "pool", "source": "supplied",
+                  "energy_eh": -12.51}]
+              and reference.get("energy_eh") == -12.51,
+              f"{reference}")
+        code2, status_text, err2 = _explore(root, folder, "--status")
+        check("--status prints the same supplied line",
+              code2 == 0 and line in status_text,
+              f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
+        code3, status, err3 = _json(["--root", str(root), "--liveness",
+                                     "mtime", "--no-cache", "explore",
+                                     str(folder), "--status"])
+        check("--status --json carries the record's source and runtype",
+              code3 == 0 and status is not None
+              and status["pool"]["source"] == "supplied"
+              and status["pool"]["from"] == str(source)
+              and status["pool"]["runtype"] == "nci-mtd"
+              and status["pool"]["verified"] is True,
+              f"{code3} {status and status.get('pool')} {(err3 or '')[:200]}")
+        prepared, name = _one_molecule_route_prepared(root, folder, plan)
+        code4, out4, err4 = _one_molecule_ts(
+            root, folder, prepared, name, "--crest", str(missing))
+        check("the stand-in route reaches a verified saddle from it",
+              code4 == 0 and "verified: 1" in out4,
+              f"{code4} {(out4 + err4)[-600:]}")
+        code5, out5, err5 = _one_molecule_plan(
+            root, folder, "--crest", str(missing))
+        kept = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("a second plan without --pool keeps the supplied pool",
+              code5 == 0 and kept.get("pool") == {"source": "supplied"}
+              and line in out5,
+              f"{code5} {out5[-500:]} {(err5 or '')[-300:]}")
+
+
+def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
+    print("\n#397: a search written in another atom order is renumbered into "
+          "the molecule's own order, and its record says so")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        source = _finished_supplied_search(root, folder, conformers=2)
+        raw = (source / "crest_conformers.xyz").read_text().splitlines()
+        reversed_text, index = "", 0
+        while index < len(raw):
+            count = int(raw[index])
+            rows = raw[index + 2:index + 2 + count]
+            reversed_text += (f"{count}\n{raw[index + 1]}\n"
+                              + "\n".join(reversed(rows)) + "\n")
+            index += count + 2
+        (source / "crest_conformers.xyz").write_text(reversed_text)
+        code, out, err = _one_molecule_plan(root, folder, "--pool", str(source))
+        record = json.loads(
+            (folder / "pool" / "provenance.json").read_text()) if (
+                folder / "pool" / "provenance.json").is_file() else {}
+        wanted = [line.split()[0] for line in
+                  (folder / "partners" / "A" / "job.xyz").read_text(
+                  ).splitlines()[2:]]
+        copied = []
+        lines = (folder / "pool" / "conformers.xyz").read_text().splitlines()
+        count = int(lines[0])
+        for line in lines[2:2 + count]:
+            copied.append(line.split()[0])
+        check("the plan accepts a search written in another atom order",
+              code == 0 and record.get("renumbered") is True,
+              f"{code} {record} {(out + err)[-400:]}")
+        check("the copied pool is in the molecule's own order",
+              copied == wanted, f"{copied} != {wanted}")
+
+
+def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
+    print("\n#397: a supplied pool of another molecule, of no frames, and "
+          "beside a conformer-search flag is refused and writes nothing")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_flexible_folder(root)
+        other = _one_molecule_rigid_folder(root / "other", smiles="C1CC1")
+        wrong = _finished_supplied_search(root, folder, conformers=2,
+                                          molecule=other / "partners" / "A")
+        code, out, err = _one_molecule_plan(root, folder, "--pool", str(wrong))
+        text = out + err
+        check("a search of another molecule is refused, naming both formulae",
+              code == 2 and "the search is of another molecule" in text
+              and "(C3H6)" in text and "(O1C3H8)" in text,
+              f"{code} {text[-500:]}")
+        check("the refused plan copies nothing in",
+              not (folder / "pool").exists()
+              and not (folder / "plan.json").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+        empty = _finished_supplied_search(root, folder, conformers=1)
+        (empty / "crest_conformers.xyz").write_text("")
+        code, out, err = _one_molecule_plan(root, folder, "--pool", str(empty))
+        text = out + err
+        check("a search with no frame is refused",
+              code == 2 and "holds no conformer" in text, f"{code} {text[-400:]}")
+        good = _finished_supplied_search(root, folder, conformers=2)
+        code, out, err = _one_molecule_plan(
+            root, folder, "--pool", str(good), "--crest-ok", "A")
+        text = out + err
+        check("a search flag beside --pool is refused, naming the flags",
+              code == 2 and "--crest-ok" in text and "name nothing" in text,
+              f"{code} {text[-500:]}")
+        check("it writes nothing either",
+              not (folder / "plan.json").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_a_supplied_pool_is_refused_for_two_partners():
+    print("\n#397: --pool on a two-partner plan is refused: a pair starts from "
+          "its docking")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        source = _finished_supplied_search(root, folder, conformers=2)
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--xtb", str(_route_xtb(root)),
+                                  "--cores", "1", "--pool", str(source))
+        text = out + err
+        check("the two-partner plan refuses --pool and says why",
+              code == 2 and "--pool supplies one molecule's Start pool" in text,
+              f"{code} {text[-500:]}")
+
+
+# --------------------------------------------------------------------------
 # #396: the one-molecule plan shares the pair plan's wrapper; the screen and
 # conf/ read the right molecule.
 # --------------------------------------------------------------------------
@@ -45563,6 +45780,10 @@ TESTS = [
     "test_a_flexible_one_molecule_route_reaches_hit_from_crest_a",
     "test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool",
     "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
+    "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
+    "test_a_supplied_pool_is_renumbered_into_the_molecules_order",
+    "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
+    "test_a_supplied_pool_is_refused_for_two_partners",
     "test_a_one_molecule_screen_measures_the_folder_being_screened",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_a_one_molecule_plan_keeps_charged_concerted",
