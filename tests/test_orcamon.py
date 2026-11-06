@@ -23690,6 +23690,97 @@ def test_ts_passes_crest_ok_to_its_replan():
               f"{code} {(out + err)[-500:]}")
 
 
+# --------------------------------------------------------------------------
+# #386: a declared quality floor refuses a thin reused search.
+# --------------------------------------------------------------------------
+
+def test_a_thin_reused_search_is_refused_by_the_floor():
+    print("\n#386: --crest-floor 20 refuses a reused search holding 7, "
+          "naming both and starting nothing")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        code, out, err = _crest_plan(root, folder, "--crest-floor", "20")
+        text = out + err
+        check("the reused search below the floor is refused",
+              code == 2 and "7 conformers" in text
+              and "floor 20" in text and "--refresh-crest A" in text,
+              f"{code} {text[-400:]}")
+        check("the refusal starts nothing",
+              not (folder / "dock").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on():
+    print("\n#386: a search the plan runs with 7 under a floor of 20 is "
+          "marked, recorded, and the plan continues")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        _prepare_crest(root, "A", conformers=7)
+        crest = _crest_copies_prepared(root)
+        with _with_prepared_crest(root, root / "prepared"):
+            code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                         "--crest-floor", "20", crest=crest)
+        plan = json.loads((folder / "plan.json").read_text())
+        record = (plan.get("crest") or {}).get("A") or {}
+        check("the below-floor line names the count and the floor",
+              code == 0 and "crest/A: below floor · 7 conformers, floor 20"
+              in out,
+              f"{code} {(out + err)[-500:]}")
+        check("plan.json records below_floor and the declared floor",
+              record.get("state") == "below_floor"
+              and record.get("floor") == 20,
+              f"{record}")
+        check("the plan goes on to the docking",
+              (folder / "dock").is_dir(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+        # No flag now: the floor recorded in plan.json still holds.
+        code, out, err = _crest_plan(root, folder)
+        text = out + err
+        check("a resume with no flag applies the recorded floor",
+              code == 2 and "7 conformers" in text and "floor 20" in text,
+              f"{code} {text[-400:]}")
+
+
+def test_ts_passes_crest_floor_and_replans():
+    print("\n#386: --ts carries --crest-floor and replans before the route")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        from orcamon.core import explore
+
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        before = json.loads((folder / "plan.json").read_text())
+        before["sentinel"] = 1
+        (folder / "plan.json").write_text(json.dumps(before))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--crest-floor", "20")
+        after = json.loads((folder / "plan.json").read_text())
+        check("--crest-floor forces a replan through --ts",
+              code == 0 and "sentinel" not in after,
+              f"{code} {'sentinel' in after} {(out + err)[-400:]}")
+
+
+
 
 
 
@@ -43895,6 +43986,9 @@ TESTS = [
     "test_a_changed_partner_asks_again",
     "test_refresh_crest_checks_consent_before_it_moves_anything",
     "test_ts_passes_crest_ok_to_its_replan",
+    "test_a_thin_reused_search_is_refused_by_the_floor",
+    "test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on",
+    "test_ts_passes_crest_floor_and_replans",
     "test_a_real_dock_log_reads_as_finished",
     "test_a_fast_first_guest_leaves_the_others_docked",
     "test_a_late_guest_does_not_renumber_planned_poses",

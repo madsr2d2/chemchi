@@ -661,8 +661,27 @@ def _crest_flag_names(values, flag: str) -> set:
     return names
 
 
+def _crest_floor(old_plan: dict, name: str, flag: int | None) -> int | None:
+    """The floor a search is held to now: the flag when given, else the floor
+    its `plan.json` entry recorded, so a resume applies the same standard."""
+    if flag is not None:
+        return flag
+    entry = (old_plan.get("crest") or {}).get(name)
+    floor = entry.get("floor") if isinstance(entry, dict) else None
+    return floor if isinstance(floor, int) else None
+
+
+def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
+    """The one-line refusal a reused search below the declared floor makes:
+    what it found, the floor, and the flag that re-runs it."""
+    found = (f"{conformers} conformers" if conformers is not None
+             else "no conformer count")
+    return (f"explore --plan: {job} holds {found}, below the declared floor "
+            f"{floor} (--refresh-crest {name} runs it again)")
+
+
 def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
-                preexisting: set) -> tuple:
+                preexisting: set, old_plan: dict) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
 
     A search absent from the tree is derived, run and waited for. One whose
@@ -681,6 +700,7 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
         job = f"crest/{name}"
         identity = _crest_identity(plan, name)
         identity_digest = crestsearch.digest(identity)
+        floor = _crest_floor(old_plan, name, flags.crest_floor)
         exists = (folder / job).is_dir()
         if exists and name in refresh:
             # A refresh asks again, however old the consent: the flag is the
@@ -704,7 +724,12 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
                 raise UsageError(_crest_mismatch(job, name, decision))
             if view.finished(job):
                 record = explore.crest_record(name, identity, view.reader,
-                                              folder, "reused", None)
+                                              folder, "reused", floor)
+                if floor is not None and (
+                        record["conformers"] is None
+                        or record["conformers"] < floor):
+                    raise UsageError(_crest_floor_refusal(
+                        job, name, record["conformers"], floor))
                 records[name] = record
                 reports.append(explore.crest_line(name, record))
                 continue
@@ -713,7 +738,7 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
             lines += [f"orcamon run {job} --no-focus",
                       f"orcamon wait {job} --until done --timeout "
                       f"{plan.timeout('CREST_TIMEOUT')}"]
-            pending.append((name, identity))
+            pending.append((name, identity, floor))
             continue
         # A first derive asks; a consent recorded for this identity answers
         # a resume that was cut between consent and the search folder.
@@ -727,7 +752,7 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
                   f"orcamon run {job} --no-focus",
                   f"orcamon wait {job} --until done --timeout "
                   f"{plan.timeout('CREST_TIMEOUT')}"]
-        pending.append((name, identity))
+        pending.append((name, identity, floor))
     return lines, reports, records, pending
 
 
@@ -735,13 +760,17 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
                   view) -> None:
     """Read each search the plan ran or resumed once it has finished: its
     conformer count, lowest energy, spread and version go into the plan's
-    record and the reuse line's shape."""
-    for name, identity in pending:
+    record and the reuse line's shape. A search below its declared floor is
+    marked and the plan goes on: the hours are already spent."""
+    for name, identity, floor in pending:
         job = f"crest/{name}"
         if not view.finished(job):
             continue
         record = explore.crest_record(name, identity, view.reader, folder,
-                                      "ran", None)
+                                      "ran", floor)
+        if floor is not None and (record["conformers"] is None
+                                  or record["conformers"] < floor):
+            record["state"] = "below_floor"
         records[name] = record
         reports.append(explore.crest_line(name, record))
 
@@ -960,7 +989,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                     preexisting = explore._preexisting(folder)
                     try:
                         crest_lines, crest_reports, crest_records, crest_pending = (
-                            _plan_crest(flags, plan, folder, view, preexisting))
+                            _plan_crest(flags, plan, folder, view, preexisting,
+                                        old_plan))
                         explore.write_request(folder / plan.dock, conformers,
                                               dock_poses, charged_concerted)
                         if crest_lines:
@@ -1354,6 +1384,8 @@ def handler(args) -> Result:
         raise UsageError("--conformers needs --plan or --ts")
     if flags.conformers is not None and flags.conformers < 1:
         raise UsageError("--conformers takes at least 1")
+    if flags.crest_floor is not None and flags.crest_floor < 1:
+        raise UsageError("--crest-floor takes at least 1")
     if flags.refresh_crest is not None and not (flags.plan or flags.ts):
         raise UsageError("--refresh-crest needs --plan or --ts")
     if flags.crest_floor is not None and not (flags.plan or flags.ts):
