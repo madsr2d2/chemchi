@@ -377,7 +377,9 @@ def _screen_lines(document: dict, reference: dict | None = None) -> list:
                                  f"{len(_kept(document, ceiling, True, reference))}"
                                  for ceiling in CEILINGS)
         lines.append(f"ceiling {counts}")
-    lines.append("plan: run --plan for the docking, poses and scan counts")
+    stage = ("the pool" if len(document["partners"]) == 1
+             else "the docking")
+    lines.append(f"plan: run --plan for {stage}, poses and scan counts")
     return lines
 
 

@@ -31079,6 +31079,9 @@ def test_the_screen_runs_on_one_molecule_from_its_geometry():
                       - expected) < 1e-6,
               f"{one and explore.candidate_reaction_energy(screened, one)} "
               f"expected {expected}")
+        check("its next-step line names the pool, not a docking",
+              "docking" not in out and "--plan for the pool" in out,
+              out.strip()[-200:])
 
 
 def test_the_reference_replaces_a_one_molecules_provisional_base():
