@@ -1,8 +1,10 @@
-"""The Bond-change sets a pair of partners could undergo: the enumeration
+"""The Bond-change sets one or two partners could undergo: the enumeration
 behind `orcamon propose --enumerate`.
 
 Every combination of formed and broken bonds within the person's bounds is
-generated, with at least one bond formed between the partners. A combination
+generated. Two partners must form at least one bond between them; one partner
+forms or breaks bonds inside the molecule, so a set that forms no bond is a
+ring opening or a dissociation. A combination
 is pruned as it goes by each atom's bond count (H at most 1, C at most 4, ...),
 which needs no RDKit, and the survivors are kept only when RDKit assigns the
 product valid bond orders and sanitises it. Two sets that are the same under
@@ -202,8 +204,13 @@ def products_for(partners, changes) -> list:
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None):
-    """Every distinct Bond-change set the pair may undergo within the bounds,
-    ranked fewest changes first and then by symmetry class.
+    """Every distinct Bond-change set the partners may undergo within the
+    bounds, ranked fewest changes first and then by symmetry class.
+
+    One partner (#331): the between-partners rule does not apply, a set may
+    form no bond (a ring opening or a dissociation), and the writer puts the
+    first formed heavy-atom bond first, or the first broken bond when none
+    forms.
 
     Each Candidate is `{rank, changes, products}`: the set's changes in the
     set file's form, the change the writer puts first at the front, and the
@@ -214,6 +221,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     bonds, never one per set (#340).
     """
     labels, side_of, before, number = _side(partners)
+    single = len(partners) == 1
     n = len(labels)
     allowed = _region(partners, region)
     charge = total_charge(partners) if charge is None else charge
@@ -224,6 +232,13 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     nonbonds = [(first, second) for first in range(n) for second in range(first + 1, n)
                 if (first, second) not in before]
     existing = sorted(before)
+    if allowed is not None:
+        # A region's pairs are generated first: only a pair inside it can
+        # change, so the whole molecule's non-bonds are never listed (#331).
+        nonbonds = [pair for pair in nonbonds
+                    if pair[0] in allowed and pair[1] in allowed]
+        existing = [pair for pair in existing
+                    if pair[0] in allowed and pair[1] in allowed]
     orbits = _orbits(partners)
     names = {position: atom for atom, position in number.items()}
 
@@ -235,18 +250,21 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                 "kind": kind}
 
     found: dict = {}
-    for formed_count in range(1, max_form + 1):
+    for formed_count in range(0 if single else 1, max_form + 1):
         if progress is not None:
             progress(f"enumerate: forming up to {formed_count} "
                      f"bond{'' if formed_count == 1 else 's'}")
         for formed in itertools.combinations(nonbonds, formed_count):
-            if not any(side_of[first] != side_of[second] for first, second in formed):
+            if not single and not any(side_of[first] != side_of[second]
+                                      for first, second in formed):
                 continue
             if allowed is not None and any(not (first in allowed and second in allowed)
                                            for first, second in formed):
                 continue
             for broken_count in range(0, max_break + 1):
                 if formed_count + broken_count > max_changes:
+                    continue
+                if single and formed_count + broken_count == 0:
                     continue
                 for broken in itertools.combinations(existing, broken_count):
                     if allowed is not None and any(
@@ -289,9 +307,25 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         "source": {"kind": "enumeration", "value": ""},
                         "resolved": None,
                     }
-                    chosen = bondset.chosen_change(provisional)
-                    changes = (found_changes[chosen:chosen + 1] + found_changes[:chosen]
-                               + found_changes[chosen + 1:] + broken_changes)
+                    if single:
+                        # No bond is between partners, so `chosen_change`'s
+                        # rule cannot apply. The writer's first change is the
+                        # first formed bond that is not to hydrogen, or the
+                        # first broken bond when none forms (#331).
+                        heavy = [item for item in found_changes
+                                 if "H" not in (item["atoms"][0][0],
+                                                item["atoms"][1][0])]
+                        if found_changes:
+                            chosen = found_changes.index((heavy or found_changes)[0])
+                            changes = (found_changes[chosen:] + found_changes[:chosen]
+                                       + broken_changes)
+                        else:
+                            changes = list(broken_changes)
+                    else:
+                        chosen = bondset.chosen_change(provisional)
+                        changes = (found_changes[chosen:chosen + 1]
+                                   + found_changes[:chosen]
+                                   + found_changes[chosen + 1:] + broken_changes)
                     found[key] = {"changes": changes, "products": products}
 
     ranked = sorted(found.items(),

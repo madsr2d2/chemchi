@@ -22129,6 +22129,261 @@ def test_propose_enumerate_takes_a_search_region():
               region["region"] == [["A", 0], ["B", 0]], f"{region.get('region')}")
 
 
+def _propose_enumerate_one(root, *extra, out="candidates.json"):
+    """`orcamon propose partners/A --enumerate` in `root`, writing `root/out`."""
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "propose", "partners/A", "--enumerate",
+                     "--out", str(root / out), *extra])
+
+
+def _one_partner_draft(root, smiles):
+    """One partner draft from SMILES, as a one-molecule run writes it."""
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "new", "--smiles", smiles,
+                     "--draft", str(root / "partners" / "A"), "--no-focus"])
+
+
+def _one_atom_shape(document, candidate):
+    """One Candidate's changes as `(kind, (element, index), (element, index))`
+    in the document's own order."""
+    return [(change["kind"],
+             tuple((_set_element(document, atom), atom[1]) for atom in change["atoms"]))
+            for change in candidate["changes"]]
+
+
+def test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift():
+    print("\n#331: one molecule enumerates its own reactions, and acetaldehyde's "
+          "keto-enol shift is among them")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Acetaldehyde's SMILES CC=O numbers C0 (methyl), C1 (carbonyl), O2, then
+    # the methyl hydrogens H3-H5 and the aldehyde hydrogen H6. The keto-enol
+    # shift breaks one methyl C-H and forms O-H with that same hydrogen.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "CC=O")
+        code, out, err = _propose_enumerate_one(root)
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        check("the one-partner run exits 0 and writes candidates.json",
+              failed[0] == 0 and code == 0 and document is not None,
+              f"{failed} exit {code} {(out + err).strip()[:300]}")
+        if document is None:
+            return
+        shifts = []
+        for candidate in document["candidates"]:
+            changes = _one_atom_shape(document, candidate)
+            if len(changes) != 2:
+                continue
+            broken = [atoms for kind, atoms in changes if kind == "broken"]
+            formed = [atoms for kind, atoms in changes if kind == "formed"]
+            if (len(broken) == 1 and len(formed) == 1
+                    and sorted(broken[0]) == [("C", 0), ("H", 3)]
+                    and sorted(formed[0]) == [("H", 3), ("O", 2)]):
+                shifts.append(candidate)
+        check("one Candidate breaks a methyl C-H and forms O-H with the same H",
+              len(shifts) == 1,
+              f"{[(_one_atom_shape(document, c)) for c in document['candidates']]}")
+        check("its product is the enol, C=C-OH",
+              bool(shifts) and [product["smiles"] for product in shifts[0]["products"]]
+              == ["[H]OC([H])=C([H])[H]"],
+              f"{shifts[0]['products'] if shifts else None}")
+
+
+def test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening():
+    print("\n#331: cyclobutene's ring opening is enumerated with --max-form 0")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Cyclobutene's SMILES C1=CCC1 numbers the ring C0=C1-C2-C3-C0. The
+    # sigma bond the ring opens is C2-C3 (1-based C3-C4).
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "C1=CCC1")
+        code, out, err = _propose_enumerate_one(root, "--max-form", "0")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        opened = []
+        for candidate in document["candidates"] if document else []:
+            shapes = _one_atom_shape(document, candidate)
+            if (len(shapes) == 1 and shapes[0][0] == "broken"
+                    and set(shapes[0][1]) == {("C", 2), ("C", 3)}):
+                opened.append(candidate)
+        check("the set that breaks the ring's C2-C3 sigma bond is one Candidate",
+              failed[0] == 0 and code == 0 and len(opened) == 1,
+              f"{failed} exit {code} "
+              f"{[(_one_atom_shape(document, c)) for c in (document or {}).get('candidates', [])][:8]}")
+        check("its product is the open butadiene",
+              bool(opened)
+              and [product["smiles"] for product in opened[0]["products"]]
+              == ["[H]C([H])=C([H])C([H])=C([H])[H]"],
+              f"{opened[0]['products'] if opened else None}")
+
+
+def test_a_saturated_molecule_forms_no_bond():
+    print("\n#331: with no bond broken, every atom of methane is at its valence, "
+          "so no Candidate forms a bond")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "C")
+        code, out, err = _propose_enumerate_one(root, "--max-form", "1",
+                                                "--max-break", "0")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        formed = [candidate for candidate in (document or {}).get("candidates", [])
+                  if any(change["kind"] == "formed"
+                         for change in candidate["changes"])]
+        check("no Candidate forms a bond", failed[0] == 0 and code == 0
+              and document is not None and formed == [],
+              f"{failed} exit {code} {formed}")
+
+
+def test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound():
+    print("\n#331: a regionless one-molecule run above 1,000 non-bonds is refused "
+          "with the exact count and --atoms; below it enumerates")
+    import tempfile
+    from pathlib import Path
+
+    # C30H62 has 92 atoms and 91 bonds, so 92*91/2 - 91 = 4095 non-bonds.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "C" * 30)
+        code, out, err = _propose_enumerate_one(root)
+        check("the big molecule's regionless run exits 2 with its exact count",
+              failed[0] == 0 and code == 2 and "4095 non-bonds" in (out + err)
+              and "--atoms" in (out + err),
+              f"{failed} exit {code} {(out + err).strip()[:300]}")
+        check("it writes no Candidates file", not (root / "candidates.json").exists(),
+              "candidates.json was written")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "CCO")
+        code, out, err = _propose_enumerate_one(root)
+        path = root / "candidates.json"
+        check("a molecule below the bound enumerates",
+              failed[0] == 0 and code == 0 and path.is_file(),
+              f"{failed} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_a_one_molecule_run_refuses_a_job_that_states_no_charge():
+    print("\n#331: a one-molecule run refuses a job whose input states no charge, "
+          "naming it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "partners" / "A"
+        job.mkdir(parents=True)
+        geometry = ("3\n\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n")
+        (job / "job.xyz").write_text(geometry)
+        (job / "xtbopt.xyz").write_text(geometry)
+        (job / "job.xtb").write_text("$chrg 0\n$uhf 0\n")
+        code, out, err = _propose_enumerate_one(root, "--atoms", "a0")
+        check("exit 2 names the job and the missing charge",
+              code == 2 and "partners/A" in (out + err)
+              and "no charge" in (out + err),
+              f"exit {code} {(out + err).strip()[:300]}")
+
+
+def test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge():
+    print("\n#331: a multilayer job's charge is its total layer's")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "[O-]C=O")
+        inp = root / "partners" / "A" / "job.inp"
+        text = inp.read_text()
+        # The high-level region is neutral; the whole system is the formate
+        # anion. The enumeration must read the total layer's -1.
+        inp.write_text("%qmmm\n  Charge_Total -1\n  Mult_Total 1\nend\n"
+                       + text.replace("* xyz -1 1", "* xyz 0 1"))
+        code, out, err = _propose_enumerate_one(root, "--atoms", "a0", "a1", "a2")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        charges = ({sum(product["charge"] for product in candidate["products"])
+                    for candidate in (document or {}).get("candidates", [])})
+        check("the run enumerates at the total layer's charge",
+              failed[0] == 0 and code == 0 and document is not None
+              and charges == {-1},
+              f"{failed} exit {code} {charges} {(out + err).strip()[:300]}")
+
+
+def test_one_partner_refuses_mapped_and_product():
+    print("\n#331: --mapped and --product stay reactions of two partners")
+    import tempfile
+    from pathlib import Path
+
+    reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "O")
+        base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                "propose", "partners/A"]
+        mapped = _orcamon([*base, "--mapped", reaction])
+        product = _orcamon([*base, "--product", "OCO"])
+        check("--mapped with one partner exits 2 naming the two partners",
+              failed[0] == 0 and mapped[0] == 2 and "two partners" in (mapped[1] + mapped[2]),
+              f"{failed} {mapped}")
+        check("--product with one partner exits 2 naming the two partners",
+              product[0] == 2 and "two partners" in (product[1] + product[2]),
+              f"{product}")
+
+
+def test_a_one_molecule_charge_free_candidate_gets_a_concerted_scan():
+    print("\n#331: a one-molecule product that keeps the molecule's charge is "
+          "charge-free, read from the job when there is no SMILES")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore, pool
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "partners" / "A"
+        job.mkdir(parents=True)
+        (job / "job.inp").write_text(
+            "! XTB Opt\n* xyz -1 1\nC 0 0 0\nO 1.20 0 0\nO -1.20 0 0\n"
+            "H 0 1.09 0\n*\n")
+        partner = {"label": "A", "job": "partners/A", "smiles": "",
+                   "elements": ["C", "O", "O", "H"],
+                   "bonds": [[0, 1], [0, 2], [0, 3]]}
+        changes = [{"atoms": [["A", 0], ["A", 1]], "classes": [0, 0],
+                    "kind": "broken"}]
+        document = {"schema": 2, "partners": [partner],
+                    "bounds": {"max_form": 2, "max_break": 3, "max_changes": 5},
+                    "region": None, "source": {"kind": "enumerated"},
+                    "solvent": None, "open_shell": False, "ceiling": None,
+                    "starts": 3,
+                    "candidates": [{"rank": 1, "changes": changes,
+                                    "products": [{"smiles": "[O-]C=O",
+                                                  "charge": -1, "unpaired": 0}],
+                                    "screen": None}]}
+        setdoc = {"schema": 2, "partners": [partner], "changes": changes,
+                  "source": {"kind": "given"}, "resolved": None}
+        pose = pool.Pose(1, (("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0),
+                             ("O", -1.2, 0.0, 0.0), ("H", 0.0, 1.09, 0.0)), -20.0)
+        scans, skipped = explore.plan_scans(document, {1: setdoc}, [pose], 3,
+                                            False, tree=root)
+        check("the Candidate is not in the charged-skipped list", skipped == [],
+              f"{skipped}")
+        check("it gets a concerted scan",
+              any(scan["kind"] == "concerted" for scan in scans),
+              f"{[(scan['kind'], scan['bonds']) for scan in scans]}")
+
+
 def test_propose_enumerates_three_breaking_bonds_by_default():
     print("\n#358: --max-break defaults to 3, so a set that breaks three bonds "
           "is enumerated by default and absent at 2")
@@ -44208,6 +44463,14 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift",
+    "test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening",
+    "test_a_saturated_molecule_forms_no_bond",
+    "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
+    "test_a_one_molecule_run_refuses_a_job_that_states_no_charge",
+    "test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge",
+    "test_one_partner_refuses_mapped_and_product",
+    "test_a_one_molecule_charge_free_candidate_gets_a_concerted_scan",
     "test_propose_enumerates_three_breaking_bonds_by_default",
     "test_propose_region_prints_no_total",
     "test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge",

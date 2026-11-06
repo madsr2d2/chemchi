@@ -599,7 +599,7 @@ def _scan_key(scan: dict) -> tuple:
 
 
 def plan_scans(document: dict, sets: dict, poses: list, starts: int,
-               charged_concerted: bool = False) -> tuple[list, list]:
+               charged_concerted: bool = False, tree=None) -> tuple[list, list]:
     """The scans a run plans, and the Candidates skipped by the charge rule.
 
     Every kept Candidate's shortlisted pose is mapped onto its set. A
@@ -619,7 +619,7 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
         shortlist = pool.shortlist(setdoc, poses, starts)
         if not shortlist:
             continue
-        free = candidates.charge_free(document, candidate)
+        free = candidates.charge_free(document, candidate, tree)
         if not free and not charged_concerted and rank not in skipped:
             skipped.append(rank)
         for pose in shortlist:

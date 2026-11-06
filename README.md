@@ -2229,7 +2229,8 @@ write a reaction's Bond-change set
 example: orcamon propose partners/A partners/B --mapped '[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'
 
 positional arguments:
-  PARTNER               the two partner jobs, A then B
+  PARTNER               the two partner jobs, A then B; one partner with --enumerate
+                        runs the molecule's own reactions
 
 options:
   -h, --help            show this help message and exit

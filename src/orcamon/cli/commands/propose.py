@@ -40,7 +40,8 @@ _ATOM_TOKEN_RE = re.compile(r"([A-Za-z])(\d+)")
 
 def add_arguments(p) -> None:
     p.add_argument("partners", nargs="*", metavar="PARTNER",
-                   help="the two partner jobs, A then B")
+                   help="the two partner jobs, A then B; one partner with "
+                        "--enumerate runs the molecule's own reactions")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--mapped", metavar="REACTION",
                         help="an atom-mapped reaction SMILES: the reactant molecules, "
@@ -122,6 +123,20 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
         "elements": [atom[0] for atom in atoms],
         "bonds": [list(pair) for pair in bonded_pairs(atoms)],
     }
+
+
+def _input_charge(job) -> int | None:
+    """The whole system's charge in the job's ORCA input, or None. A
+    multilayer input states its high-level region on the `*` line and the
+    whole system in `%qmmm`, so the total layer wins (#331)."""
+    from ...core.orca_input import read_input
+
+    document = read_input(job.inp_path)
+    if document is None:
+        return None
+    if document.multilayer and "total" in document.layers:
+        return document.layers["total"][0]
+    return document.charge
 
 
 def _partner_graph(partner: dict):
@@ -704,7 +719,8 @@ def _search_region(partners: list, tokens) -> tuple | None:
                                  "letter and a 0-based number, a3 b5")
             label = match.group(1).upper()
             if label not in elements:
-                raise UsageError(f"--atoms {piece!r}: the partners are A and B")
+                names = "A and B" if len(elements) == 2 else "A"
+                raise UsageError(f"--atoms {piece!r}: the partner is {names}")
             index = int(match.group(2))
             count = len(elements[label])
             if not 0 <= index < count:
@@ -717,30 +733,53 @@ def _search_region(partners: list, tokens) -> tuple | None:
     return tuple(atoms)
 
 
-def _bounds(flags: _Flags) -> dict:
-    """The enumeration's bounds, refused when a count cannot mean anything."""
-    if flags.max_form < 1 or flags.max_break < 0 or flags.max_changes < 1:
-        raise UsageError("--max-form takes at least 1, --max-break 0 or more, and "
-                         "--max-changes at least 1: a set forms a bond between the "
-                         "partners")
+def _bounds(flags: _Flags, single: bool = False) -> dict:
+    """The enumeration's bounds, refused when a count cannot mean anything.
+    With one partner a set need form no bond, so `--max-form 0` is allowed
+    (#331)."""
+    least = 0 if single else 1
+    if flags.max_form < least or flags.max_break < 0 or flags.max_changes < 1:
+        raise UsageError(f"--max-form takes at least {least}, --max-break 0 or "
+                         "more, and --max-changes at least 1")
     return {"max_form": flags.max_form, "max_break": flags.max_break,
             "max_changes": flags.max_changes}
 
 
+# The most non-bonds a one-molecule run enumerates with no Search region: above
+# it the count is refused, with the exact number, and `--atoms` named (#331).
+REGIONLESS_NONBONDS = 1000
+
+
+def _nonbond_count(partners: list) -> int:
+    """The whole molecule's non-bond pairs: n(n-1)/2 less its bonds."""
+    atoms = sum(len(item["elements"]) for item in partners)
+    bonds = sum(len(item["bonds"]) for item in partners)
+    return atoms * (atoms - 1) // 2 - bonds
+
+
 def _enumerated(partners: list, flags: _Flags,
-                progress=None) -> tuple[dict, int | None]:
-    """The Candidates document the pair enumerates. A run with a Search
+                progress=None, charge=None) -> tuple[dict, int | None]:
+    """The Candidates document the partners enumerate. A run with a Search
     region enumerates only that region, once: the whole space's count is
-    neither computed nor printed (#358)."""
+    neither computed nor printed (#358). A one-partner run with no region is
+    refused above REGIONLESS_NONBONDS, printing the exact count (#331)."""
     from ...build import enumeration
 
     region = _search_region(partners, flags.atoms)
-    bounds = _bounds(flags)
+    bounds = _bounds(flags, single=len(partners) == 1)
+    if len(partners) == 1 and region is None:
+        count = _nonbond_count(partners)
+        if count > REGIONLESS_NONBONDS:
+            raise UsageError(
+                f"--enumerate: {count} non-bonds without a Search region, above "
+                f"the {REGIONLESS_NONBONDS:,} bound: pass --atoms to name the "
+                "atoms whose bonds may change")
+    extra = {"charge": charge} if charge is not None else {}
     chosen = (enumeration.enumerate_sets(partners, region=region,
-                                         progress=progress, **bounds)
+                                         progress=progress, **extra, **bounds)
               if region is not None
               else enumeration.enumerate_sets(partners, progress=progress,
-                                              **bounds))
+                                              **extra, **bounds))
     without_region = None
     document = {
         "schema": candidates.SCHEMA,
@@ -930,13 +969,25 @@ def handler(args) -> Result:
                 f"{_resolved_out_example(flags.resolve)})")
         document = _resolved(opts, flags.set, flags.resolve)
     else:
-        if len(flags.partners) != 2:
-            raise UsageError("propose needs two partner jobs, A then B: "
-                             "give PARTNER_A PARTNER_B")
+        single = len(flags.partners) == 1
+        if len(flags.partners) not in (1, 2):
+            raise UsageError("propose needs one partner (with --enumerate) or two "
+                             "partner jobs, A then B")
+        if single and not flags.enumerate:
+            raise UsageError("propose takes one partner only with --enumerate: "
+                             "--mapped, --product and --resolve name a reaction of "
+                             "two partners")
+        if single and flags.mapped is not None:
+            raise UsageError("--mapped is a reaction of two partners: give both "
+                             "PARTNER_A PARTNER_B")
+        if single and flags.product is not None:
+            raise UsageError("--product explains a reaction of two partners: give "
+                             "both PARTNER_A PARTNER_B")
         jobs = [_load(opts, argument) for argument in flags.partners]
         warnings: list = []
+        labels = ("A",) if single else ("A", "B")
         partners = [_partner_document(argument, job, label, opts, warnings)
-                    for argument, job, label in zip(flags.partners, jobs, ("A", "B"))]
+                    for argument, job, label in zip(flags.partners, jobs, labels)]
         if flags.enumerate:
             def progress(text):
                 print(text, file=sys.stderr)
@@ -949,7 +1000,17 @@ def handler(args) -> Result:
                 document, without_region = _product_candidates(partners, flags,
                                                                progress)
             else:
-                document, without_region = _enumerated(partners, flags, progress)
+                charge = None
+                if single:
+                    charge = _input_charge(jobs[0])
+                    if charge is None:
+                        raise UsageError(
+                            f"{flags.partners[0]}: its input states no charge: a "
+                            "one-molecule enumeration needs the molecule's own "
+                            "charge")
+                document, without_region = _enumerated(partners, flags, progress,
+                                                       charge=charge)
+            document["starts"] = 3 if single else 2
             replaced = candidates.write(out, document)
             lines = _enumerate_lines(document, without_region)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")

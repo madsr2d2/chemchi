@@ -147,15 +147,35 @@ def _absolute_charge(smiles: str) -> int:
     return total - 2 * dative
 
 
-def charge_free(document: dict, candidate: dict) -> bool:
+def _job_charge(tree, partner: dict) -> int | None:
+    """The whole system's charge in a partner job's ORCA input, or None when
+    the job states none. A multilayer input states the whole system in its
+    total layer (#331)."""
+    if tree is None:
+        return None
+    from .orca_input import read_input
+
+    document = read_input(Path(tree) / partner.get("job", "") / "job.inp")
+    if document is None:
+        return None
+    if document.multilayer and "total" in document.layers:
+        return document.layers["total"][0]
+    return document.charge
+
+
+def charge_free(document: dict, candidate: dict, tree=None) -> bool:
     """Whether a Candidate's product holds no more absolute formal charge
-    than the partners, an adjacent `[S+]`-`[O-]` pair counting as none. Read
-    from the document's own SMILES, so the core needs no chemistry toolkit
-    (#358)."""
+    than the molecule, an adjacent `[S+]`-`[O-]` pair counting as none. The
+    charge is read from the document's own SMILES, so the core needs no
+    chemistry toolkit (#358); a one-molecule partner with no SMILES reads it
+    from its job input (#331)."""
     products = sum(_absolute_charge(product.get("smiles") or "")
                    for product in candidate.get("products") or [])
-    partners = sum(_absolute_charge(partner.get("smiles") or "")
-                   for partner in document.get("partners") or [])
+    partners = 0
+    for partner in document.get("partners") or []:
+        smiles = partner.get("smiles") or ""
+        charge = _absolute_charge(smiles) if smiles else _job_charge(tree, partner)
+        partners += abs(charge or 0)
     return products <= partners
 
 
