@@ -25653,14 +25653,24 @@ def test_the_route_adds_little_between_jobs():
         scans = [row for row in rows if row["kind"] == "scan"]
         check("forty scans ran", code == 0 and len(scans) == 40,
               f"{code} {len(scans)} {(out + err)[:300]}")
+        # The gap is what orcamon adds before a job starts: from the latest
+        # end of a job that finished before it to its own start, whatever
+        # that job's kind (#368: "between one job's end and the next job's
+        # start on the same slot"). Comparing only same-kind neighbours
+        # would count the other stage's job in between as a gap.
         for kind in ("scan", "ts-active", "full", "irc"):
-            kind_rows = [row for row in rows if row["kind"] == kind]
-            gaps = [later["start"] - earlier["end"]
-                    for earlier, later in zip(kind_rows, kind_rows[1:])]
+            gaps = []
+            for row in rows:
+                if row["kind"] != kind:
+                    continue
+                ended = [other["end"] for other in rows
+                         if other is not row and other["end"] <= row["start"]]
+                if ended:
+                    gaps.append(row["start"] - max(ended))
             median = statistics.median(gaps) if gaps else 0.0
-            check(f"the median gap between {kind} jobs is under 2 s",
-                  len(kind_rows) >= 2 and median < 2.0,
-                  f"{len(kind_rows)} rows, median {median} {gaps[:10]}")
+            check(f"the median gap before a {kind} job is under 2 s",
+                  len(gaps) >= 2 and median < 2.0,
+                  f"{len(gaps)} gaps, median {median} {gaps[:10]}")
 
 
 def test_status_is_quick_on_a_large_route():
