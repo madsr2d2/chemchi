@@ -23279,7 +23279,7 @@ def test_plan_json_keys_are_stable():
         check("the plan's top-level keys are exactly these",
               code == 0 and plan["schema"] == 4
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
-                                 "poses", "scans", "charged_skipped",
+                                 "pool", "poses", "scans", "charged_skipped",
                                  "charged_concerted", "conformers", "crest"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
@@ -24506,6 +24506,269 @@ def _route_prepare(root, folder, plan, modes, full=None):
                     handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                                  "0 seconds 0 msec\n")
     return prepared
+
+
+def _one_molecule_rigid_folder(root, smiles="C1CC1"):
+    """A screened one-molecule Reaction folder whose molecule is rigid: its
+    own ring-opening Candidate, with the screen's stand-in energies."""
+    folder = root / "reaction"
+    (folder / "partners").mkdir(parents=True)
+    made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
+                     "new", "--smiles", smiles,
+                     "--draft", str(folder / "partners" / "A"), "--no-focus"])
+    if made[0] != 0:
+        raise AssertionError(f"the fixture's new exited {made[0]}: "
+                             f"{(made[1] + made[2])[:300]}")
+    proposed = _orcamon(["--root", str(folder), "--liveness", "mtime",
+                         "--no-cache", "propose", "partners/A", "--enumerate",
+                         "--max-form", "0", "--max-break", "1",
+                         "--atoms", "a0", "a1", "a2",
+                         "--out", str(folder / "candidates.json")])
+    if proposed[0] != 0:
+        raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
+                             f"{(proposed[1] + proposed[2])[:300]}")
+    screen = _screen_standin(root, {})
+    with _screen_env(root):
+        screened = _explore(root, folder, "--screen", "--solvent", "none",
+                            "--xtb", str(screen), "--cores", "1")
+    if screened[0] != 0:
+        raise AssertionError(f"the fixture's screen exited {screened[0]}: "
+                             f"{(screened[1] + screened[2])[:300]}")
+    return folder
+
+
+def _one_molecule_irc_ends(atoms):
+    """The test's reactant and product geometries for a ring opening: the
+    product turns carbon 0 and its hydrogens about carbon 2 by 90 degrees,
+    which breaks the C0-C1 bond and keeps C0-C2 and C1-C2."""
+    import math
+
+    from orcamon.core.edit import bonded_pairs
+
+    pairs = bonded_pairs(atoms)
+    hydrogens = sorted({j for i, j in pairs
+                        if i == 0 and atoms[j][0] == "H"}
+                       | {i for i, j in pairs if j == 0 and atoms[i][0] == "H"})
+    centre = atoms[2]
+    angle = math.radians(90.0)
+
+    def turn(atom):
+        element, x, y, z = atom
+        dx, dy = x - centre[1], y - centre[2]
+        return (element, centre[1] + dx * math.cos(angle) - dy * math.sin(angle),
+                centre[2] + dx * math.sin(angle) + dy * math.cos(angle), z)
+
+    product = list(atoms)
+    for index in [0, *hydrogens]:
+        product[index] = turn(product[index])
+    middle = [tuple([one[0]] + [(one[axis] + two[axis]) / 2
+                               for axis in (1, 2, 3)])
+              for one, two in zip(atoms, product)]
+    return atoms, product, middle
+
+
+def _one_molecule_route_prepared(root, folder, plan):
+    """The ORCA and xtb outputs one one-molecule scan needs: both OptTS
+    stages, the gate's mode, an IRC and both minimised ends."""
+    from orcamon.core import explore
+    from orcamon.core.geometry import read_xyz
+
+    scan = plan["scans"][0]
+    name = explore.scan_folder_name(scan)
+    reactant = read_xyz(folder / "partners" / "A" / "job.xyz")
+    rc, pc, middle = _one_molecule_irc_ends(reactant)
+    amplitudes = {6: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]
+                  + [0.1] * (3 * len(rc) - 6)}
+    prepared = root / "prepared"
+    prepared.mkdir(exist_ok=True)
+    _bench_ts(prepared, f"scans/{name}/ts-active", middle,
+              imaginary=(-150.0,), amplitudes=amplitudes)
+    (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
+        "$hessian\n$end\n")
+    _bench_ts(prepared, f"scans/{name}/full", middle, imaginary=(-460.0,),
+              amplitudes=amplitudes, energy=-75.0)
+    (prepared / "scans" / name / "full" / "job.hess").write_text(
+        "$hessian\n$end\n")
+    irc = prepared / "scans" / name / "irc"
+    irc.mkdir(parents=True, exist_ok=True)
+    (irc / "job.out").write_text(_BENCH_IRC_OUT)
+    (irc / "job_IRC_F_trj.xyz").write_text(
+        _bench_frame(middle, "IRC forward")
+        + _bench_frame(pc, "IRC forward"))
+    (irc / "job_IRC_B_trj.xyz").write_text(
+        _bench_frame(middle, "IRC backward")
+        + _bench_frame(rc, "IRC backward"))
+    (irc / "start.xyz").write_text(_bench_frame(middle, "the TS geometry"))
+    return prepared, name
+
+
+def _one_molecule_plan(root, folder, *extra, xtb=None):
+    return _explore(root, folder, "--plan",
+                    "--xtb", str(xtb or _route_xtb(root)),
+                    "--cores", "1", *extra)
+
+
+def _one_molecule_ts(root, folder, prepared, name, *extra):
+    standins = _bench_arm_standins(root)
+    with _route_env(root, folder, prepared,
+                    {name: "interior"}):
+        return _explore(root, folder, "--ts",
+                        "--orca", str(standins["orca"]),
+                        "--xtb", str(_route_xtb(root)),
+                        "--cores", "1", *extra)
+
+
+def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
+    print("\n#331: a rigid one-molecule folder plans from conf/, runs no dock "
+          "and needs no CREST, and its stand-in route reaches hit")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        missing = root / "no-such-crest"
+        saved_path = os.environ.get("PATH")
+        os.environ["PATH"] = str(root / "empty-bin")
+        try:
+            code, out, err = _one_molecule_plan(root, folder,
+                                                "--crest", str(missing))
+        finally:
+            if saved_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = saved_path
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the plan exits 0 with no CREST on the path and no --crest-ok",
+              code == 0 and plan.get("pool") == {"source": "conf"},
+              f"{code} {(out + err)[-500:]}")
+        check("it writes no dock/ folder", not (folder / "dock").exists(),
+              f"{folder / 'dock'} exists")
+        prepared, name = _one_molecule_route_prepared(root, folder, plan)
+        code, out, err = _one_molecule_ts(
+            root, folder, prepared, name, "--crest", str(missing))
+        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "explore", str(folder),
+                                     "--status"])
+        check("the stand-in route exits 0 and writes a verified saddle",
+              code == 0 and "verified: 1" in out,
+              f"{code} {(out + err)[-600:]}")
+        check("--status reads the Candidate as hit",
+              code2 == 0 and status is not None
+              and status["candidates"][0]["stage"] == "hit",
+              f"{code2} {status and status['candidates'][0]} "
+              f"{(err2 or '')[:300]}")
+
+
+_RIGID_CHANGED_XTB = r'''#!/usr/bin/env python3
+"""A stand-in xtb that changes member 2's bond graph: its first hydrogen is
+moved 5 A away from its carbon."""
+import os, sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("   * xtb version 6.7.0 (fake, rigid)")
+    sys.exit(0)
+if "--opt" in args:
+    geometry = args[0]
+    namespace = "xtbopt"
+    if "--namespace" in args:
+        namespace = args[args.index("--namespace") + 1]
+    lines = open(geometry).read().splitlines()
+    count = int(lines[0])
+    atoms = [line.split() for line in lines[2:2 + count]]
+    if os.path.basename(os.getcwd()) == "2":
+        atoms[3][1] = str(float(atoms[3][1]) + 5.0)
+    open(f"{namespace}.xtbopt.xyz", "w").write(
+        f"{count}\nenergy: -20.0000000000 gnorm: 0.001\n"
+        + "\n".join(" ".join(atom) for atom in atoms) + "\n")
+    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
+    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
+    print("normal termination of xtb", flush=True)
+    sys.exit(0)
+print("normal termination of xtb", flush=True)
+'''
+
+
+def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
+    print("\n#331: a conf/ member whose optimisation changes the bond graph is "
+          "not a pool member, and the count and line say so")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        xtb = root / "changed-xtb"
+        xtb.write_text(_RIGID_CHANGED_XTB)
+        xtb.chmod(0o755)
+        code, out, err = _one_molecule_plan(root, folder, xtb=xtb)
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the plan exits 0 with 9 kept members",
+              code == 0 and "pool: conf · 9 members" in out
+              and len(plan.get("poses") or []) == 9,
+              f"{code} {out!r} {(err or '')[-400:]}")
+        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "explore", str(folder),
+                                     "--status"])
+        check("--status reads the same 9 members",
+              code2 == 0 and status is not None
+              and status["pool"]["members"] == 9,
+              f"{code2} {status and status.get('pool')} {(err2 or '')[:200]}")
+
+
+def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
+    print("\n#331: plan.json's pool key, the plan and status pool lines, the one "
+          "reference entry and --status --json's additive pool key")
+    import json
+    import re
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_rigid_folder(root)
+        code, out, err = _one_molecule_plan(root, folder)
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        energies = []
+        members = [path for path in (folder / "conf").iterdir()
+                   if path.is_dir() and path.name.isdigit()]
+        for member in members:
+            text = (member / "job.out").read_text(errors="replace")
+            values = [float(match.group(1)) for match in
+                      re.finditer(r"TOTAL ENERGY\s+(-?\d+\.\d+) Eh", text)]
+            if values:
+                energies.append(values[-1])
+        lowest = min(energies) if energies else None
+        line = (f"pool: conf · {len(members)} members · "
+                f"lowest {lowest:.5f} Eh")
+        check("the plan exits 0 and prints the pool line from conf/",
+              code == 0 and line in out and plan.get("pool") == {"source": "conf"},
+              f"{code} {out!r} {(err or '')[-400:]}")
+        reference = (json.loads((folder / "reference.json").read_text())
+                     if (folder / "reference.json").is_file() else {})
+        check("reference.json holds one entry, label A, at conf/'s lowest",
+              reference.get("partners") == [{
+                  "label": "A", "job": "conf", "source": "conf",
+                  "energy_eh": lowest}]
+              and reference.get("energy_eh") == lowest,
+              f"{reference}")
+        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+                                     "--no-cache", "explore", str(folder),
+                                     "--status"])
+        code3, text, err3 = _explore(root, folder, "--status")
+        check("the status text carries the pool line",
+              code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
+        check("--status --json's pool is additive and STATUS_SCHEMA is unchanged",
+              code2 == 0 and status is not None and status["schema"] == 4
+              and status["pool"] == {"source": "conf", "members": len(members),
+                                     "lowest_eh": lowest},
+              f"{code2} {status and status.get('pool')} "
+              f"{status and status.get('schema')} {(err2 or '')[:200]}")
 
 
 def test_the_route_runs_a_saddle_end_to_end():
@@ -44818,6 +45081,9 @@ TESTS = [
     "test_a_crash_in_one_guess_ends_only_it",
     "test_timings_hold_only_jobs_started",
     "test_orcamon_overhead_on_an_orca_job",
+    "test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest",
+    "test_a_changed_bond_graph_member_leaves_the_rigid_pool",
+    "test_a_rigid_molecules_plan_and_status_name_the_conf_pool",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",

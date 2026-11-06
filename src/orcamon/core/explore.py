@@ -306,13 +306,13 @@ def partner_jobs(document: dict) -> dict:
 
 
 def drafts_for(arm, tree, document: dict) -> dict:
-    """The two partner drafts the chain's docking and mapping read, taken
-    from the jobs the Reaction folder already holds."""
+    """The partner drafts the chain's docking and mapping read, taken from
+    the jobs the Reaction folder already holds: A and B for two partners, A
+    alone for one molecule."""
     reader = chain.Reader(arm, tree)
     jobs = partner_jobs(document)
     found = {}
-    for name in ("A", "B"):
-        partner = document["partners"][0 if name == "A" else 1]
+    for name, partner in zip(("A", "B"), document["partners"]):
         job = jobs[name]
         shown = reader.json("geom", job, "--json") or {}
         atoms = [(atom[0], atom[1], atom[2], atom[3])
@@ -382,6 +382,119 @@ def dock_pool(directory, pin: bool = True) -> list:
             for point, side, number, structure, energy, atoms, _source in found]
 
 
+def _text_energy(text: str) -> float | None:
+    """The last `TOTAL ENERGY ... Eh` line's Hartree value, or None."""
+    found = None
+    for line in text.splitlines():
+        if "TOTAL ENERGY" in line and "Eh" in line:
+            parts = line.split()
+            try:
+                found = float(parts[3])
+            except (IndexError, ValueError):
+                continue
+    return found
+
+
+def conf_pool(directory) -> list:
+    """The members a rigid molecule's `conf/` folder holds: one `Pose` per
+    `<N>/` whose GFN2 optimisation finished and kept the member's bond graph,
+    numbered from 1 as first read. A changed bond graph is not a member
+    (ADR 0027)."""
+    from ..build import screen as chemistry
+
+    directory = Path(directory)
+    found = []
+    try:
+        entries = sorted((path for path in directory.iterdir() if path.is_dir()),
+                         key=lambda path: (not path.name.isdigit(),
+                                           int(path.name) if path.name.isdigit() else 0))
+    except OSError:
+        return []
+    for path in entries:
+        if not path.name.isdigit():
+            continue
+        final, start = path / "xtbopt.xyz", path / "job.xyz"
+        if not final.is_file():
+            matches = sorted(path.glob("*.xtbopt.xyz"))
+            final = matches[0] if matches else final
+        try:
+            atoms = read_xyz(final)
+            before = read_xyz(start)
+            energy = _text_energy((path / "job.out").read_text(errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if energy is None:
+            # A member's own final geometry may carry its energy in the
+            # comment, as xtb writes it; a stand-in that prints no TOTAL
+            # ENERGY line is read the same.
+            match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)",
+                              final.read_text(errors="replace").splitlines()[1]
+                              if len(final.read_text(errors="replace").splitlines()) > 1
+                              else "")
+            energy = float(match.group(1)) if match else None
+        if not atoms or not before or energy is None:
+            continue
+        if chemistry.geometry_bonds(atoms) != chemistry.geometry_bonds(before):
+            continue
+        found.append(pool.Pose(int(path.name), tuple(atoms), energy,
+                               structure=int(path.name), side="conf"))
+    return found
+
+
+def crest_pool(directory) -> list:
+    """The members a flexible molecule's finished `crest/A` folder holds: its
+    own conformers, read directly and not re-optimised, numbered from 1 in
+    the energy-sorted order the search wrote. A search with no frames holds
+    no member (#331)."""
+    directory = Path(directory)
+    from .geometry import read_xyz_frames
+
+    frames = read_xyz_frames(directory / "crest_conformers.xyz")
+    found = []
+    for number, (comment, atoms) in enumerate(frames, 1):
+        try:
+            energy = float(str(comment).split()[0])
+        except (ValueError, IndexError):
+            continue
+        found.append(pool.Pose(number, tuple(atoms), energy,
+                               structure=number, side="crest/A"))
+    return found
+
+
+def source_poses(tree, source: str) -> list:
+    """The Start pool a plan's `pool.source` names: `dock` for two partners,
+    `conf` for a rigid one molecule and `crest/A` for a flexible one."""
+    tree = Path(tree)
+    if source == "conf":
+        return conf_pool(tree / "conf")
+    if source == "crest/A":
+        return crest_pool(tree / "crest" / "A")
+    return dock_pool(tree / "dock", pin=False)
+
+
+def pool_record(tree, source: str) -> dict:
+    """A plan's pool as display reads it from the source now: its source, the
+    members kept and the lowest energy."""
+    poses = source_poses(tree, source)
+    lowest = min((pose.energy_eh for pose in poses), default=None)
+    return {"source": source, "members": len(poses), "lowest_eh": lowest}
+
+
+def pool_line(record: dict) -> str:
+    """The one pool line a one-molecule plan and status print: a rigid
+    molecule's `conf` ensemble, or a flexible molecule's CREST reuse line
+    (#331)."""
+    source = record.get("source")
+    if source == "conf":
+        members = record.get("members")
+        lowest = record.get("lowest_eh")
+        count = f"{members} members" if members is not None else "— members"
+        energy = (f"lowest {lowest:.5f} Eh"
+                  if isinstance(lowest, (int, float)) else "lowest — Eh")
+        return f"pool: conf · {count} · {energy}"
+    return "pool: " + str(source)
+
+
 def pool_poses(plan) -> list:
     """Every pose of the docking folder's Start pool, numbered and read as
     the path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
@@ -413,7 +526,7 @@ def pool_poses(plan) -> list:
 
 
 PLAN_SCHEMA = 4
-PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "poses", "scans",
+PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "pool", "poses", "scans",
              "charged_skipped", "charged_concerted", "conformers", "crest")
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 
@@ -1481,8 +1594,8 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
     clear_route_stopped(tree)
     write_route_pid(tree)
     try:
-        poses = {pose.index: pose for pose in dock_pool(tree / "dock",
-                                                        pin=False)}
+        source = ((plan.get("pool") or {}).get("source")) or "dock"
+        poses = {pose.index: pose for pose in source_poses(tree, source)}
         entries = route_scan_entries(tree)
         notes = []
         scans = {}
@@ -1789,10 +1902,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
 
 
 def pair_charge_mult(arm, tree, document: dict) -> tuple:
-    """The pair's whole-system charge and multiplicity, from each partner
-    job's own input, as the docking combines them."""
+    """The system's charge and multiplicity, from each partner job's own
+    input: two partners' combined as the docking combines them, one
+    molecule's own (#331)."""
     reader = chain.Reader(arm, tree)
     try:
+        if len(document["partners"]) == 1:
+            found = reader.json("input", partner_jobs(document)["A"],
+                                "--json") or {}
+            data = found.get("input") or {}
+            return int(data.get("charge") or 0), max(1, int(data.get("mult") or 1))
         charge, mult = 0, 1
         for name, job in sorted(partner_jobs(document).items()):
             found = reader.json("input", job, "--json") or {}
@@ -4357,7 +4476,9 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         sets[candidate["rank"]] = setdoc
         if setdoc is not None and setdoc.get("changes") == changes:
             set_keys[candidate["rank"]] = json.dumps(changes, sort_keys=True)
-    poses = {pose.index: pose for pose in dock_pool(tree / "dock", pin=False)}
+    source = ((plan.get("pool") or {}).get("source")) or "dock"
+    pool_poses_list = source_poses(tree, source)
+    poses = {pose.index: pose for pose in pool_poses_list}
     bonds: dict = {}
     passes = _pass_records(tree)
     members = saddle_members(tree, document, saddles, answers, passes=passes)
@@ -4367,6 +4488,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
              for record in saddles}
     _route_counts(tree, document, counts, saddles=saddles, marks=marks)
     counts["crest"] = _status_crest(tree, plan, arm, reader)
+    counts["pool"] = {
+        "source": source, "members": len(pool_poses_list),
+        "lowest_eh": min((pose.energy_eh for pose in pool_poses_list),
+                         default=None),
+    }
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,

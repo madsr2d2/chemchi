@@ -17,6 +17,7 @@ standard library at module level.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import shutil
@@ -27,7 +28,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, chain, crestsearch, explore, liveness, runner
+from ...core import (
+    bondset, candidates, chain, crestsearch, explore, liveness, pool, runner,
+)
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
@@ -379,6 +382,8 @@ def _status_lines(document: dict, counts: dict) -> list:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
+        if (counts.get("pool") or {}).get("source") == "conf":
+            lines.append(explore.pool_line(counts["pool"]))
         for name, record in (counts.get("crest") or {}).items():
             lines.append(explore.crest_line(name, record))
         skipped = plan.get("charged_skipped") or []
@@ -511,19 +516,22 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
     candidates.write(path, document)
 
 
-def _plan_binaries(flags: _Flags) -> dict:
-    """The xtb and CREST a planning tier runs. It starts no ORCA job, so an
-    ORCA need not be installed for `--plan` (#358)."""
+def _plan_binaries(flags: _Flags, crest: bool = True) -> dict:
+    """The xtb and, when the plan runs a search, CREST a planning tier runs.
+    It starts no ORCA job, so an ORCA need not be installed for `--plan`
+    (#358); a rigid molecule resolves xtb only, so a host without CREST can
+    plan it (#331)."""
     env_path, env = _root_environment(flags.opts)
     try:
-        return {
-            "xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
-                                       env_file=env_path),
-            "CREST": runner.find_program("crest", explicit=flags.crest, env=env,
-                                         env_file=env_path),
-        }
+        found = {"xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
+                                            env_file=env_path)}
+        found["CREST"] = (runner.find_program("crest", explicit=flags.crest,
+                                              env=env, env_file=env_path)
+                          if crest else None)
+        return found
     except (runner.RunError, OSError) as exc:
-        raise UsageError(f"explore --plan needs xtb and CREST ({exc})") from None
+        wanted = "xtb and CREST" if crest else "xtb"
+        raise UsageError(f"explore --plan needs {wanted} ({exc})") from None
 
 
 def _plan_arm(flags: _Flags, binaries: dict, launcher):
@@ -532,27 +540,31 @@ def _plan_arm(flags: _Flags, binaries: dict, launcher):
     bin_dir, env = launcher
     env = dict(env)
     env["ORCAMON_XTB"] = str(binaries["xtb"])
-    env["ORCAMON_CREST"] = str(binaries["CREST"])
+    if binaries.get("CREST") is not None:
+        env["ORCAMON_CREST"] = str(binaries["CREST"])
     _env_path, resolved = _root_environment(flags.opts)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
     return explore.Arm(bin_dir, env)
 
 
-def _binaries(flags: _Flags) -> dict:
-    """The ORCA, xtb and CREST a chain tier runs, by flag or by the person's
-    own variables, as `run` resolves them."""
+def _binaries(flags: _Flags, crest: bool = True) -> dict:
+    """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
+    runs, by flag or by the person's own variables, as `run` resolves them. A
+    one-molecule route starts no search, so it needs no CREST (#331)."""
     env_path, env = _root_environment(flags.opts)
     try:
-        return {
+        found = {
             "ORCA": runner.find_orca(flags.orca, env=env, env_file=env_path),
             "xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
                                        env_file=env_path),
-            "CREST": runner.find_program("crest", explicit=flags.crest, env=env,
-                                         env_file=env_path),
         }
+        found["CREST"] = (runner.find_program("crest", explicit=flags.crest,
+                                              env=env, env_file=env_path)
+                          if crest else None)
+        return found
     except (runner.RunError, OSError) as exc:
-        raise UsageError(f"an exploration's chain needs ORCA, xtb and CREST "
-                         f"({exc})") from None
+        wanted = "ORCA, xtb and CREST" if crest else "ORCA and xtb"
+        raise UsageError(f"an exploration's chain needs {wanted} ({exc})") from None
 
 
 def _arm(flags: _Flags, binaries: dict, launcher):
@@ -564,7 +576,8 @@ def _arm(flags: _Flags, binaries: dict, launcher):
     env = dict(env)
     env["ORCAMON_ORCA"] = str(binaries["ORCA"])
     env["ORCAMON_XTB"] = str(binaries["xtb"])
-    env["ORCAMON_CREST"] = str(binaries["CREST"])
+    if binaries.get("CREST") is not None:
+        env["ORCAMON_CREST"] = str(binaries["CREST"])
     _env_path, resolved = _root_environment(flags.opts)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
     return explore.Arm(bin_dir, env)
@@ -921,6 +934,194 @@ def _running_dock_jobs(folder: Path, jobs: list) -> list:
     return running
 
 
+def _write_member_xyz(path: Path, atoms, comment: str) -> None:
+    path.write_text(explore.scan_xyz(atoms, comment))
+
+
+def _optimise_member(binary, member: Path, charge: int, mult: int,
+                     solvent: str | None, env: dict) -> None:
+    """One rigid-pool member's GFN2 optimisation in its own folder, leaving
+    `job.xtb`, `job.out` and xtb's `xtbopt.xyz`."""
+    command = [str(binary), "job.xyz", "--gfn", "2", "--opt",
+               "--namespace", "job",
+               "--chrg", str(charge), "--uhf", str(max(0, mult - 1))]
+    if solvent:
+        command += ["--alpb", solvent]
+    (member / "job.xtb").write_text(" ".join(command) + "\n")
+    try:
+        done = subprocess.run(command, cwd=member, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True,
+                              timeout=SCREEN_TIMEOUT_S, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UsageError(f"explore --plan: {member.relative_to(member.parents[1])}: "
+                         f"the member could not be optimised ({exc})") from None
+    (member / "job.out").write_text(done.stdout + done.stderr)
+
+
+def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
+                     solvent: str | None) -> None:
+    """Build a rigid molecule's `conf/` ensemble from its job geometry: ten
+    ETKDG conformers in the job's atom order, each optimised at GFN2. A
+    changed molecule or solvent rebuilds it; an unchanged one is reused."""
+    from ...build import ensemble
+
+    if draft.charge is None or draft.mult is None:
+        raise UsageError(f"explore --plan: partners/{draft.name}: the charge and "
+                         "multiplicity are not known; the conf ensemble needs both")
+    identity = {"schema": 1, "atoms": len(draft.atoms),
+                "charge": int(draft.charge), "mult": int(draft.mult),
+                "solvent": solvent, "count": ensemble.CONFORMERS}
+    directory = folder / "conf"
+    if directory.is_dir():
+        try:
+            held = json.loads((directory / "ensemble.json").read_text())
+        except (OSError, ValueError):
+            held = None
+        members = [path for path in directory.iterdir()
+                   if path.is_dir() and path.name.isdigit()]
+        if held == identity and len(members) == ensemble.CONFORMERS:
+            return
+        shutil.rmtree(directory)
+    directory.mkdir()
+    frames = ensemble.conformers(draft.atoms, draft.bonds,
+                                 charge=int(draft.charge),
+                                 count=ensemble.CONFORMERS)
+    run_env = {**env, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
+               "OMP_STACKSIZE": "1G"}
+    for number, atoms in enumerate(frames, 1):
+        member = directory / str(number)
+        member.mkdir()
+        _write_member_xyz(member / "job.xyz", atoms,
+                          "the member's job geometry")
+        _optimise_member(binaries["xtb"], member, int(draft.charge),
+                         int(draft.mult), solvent, run_env)
+    (directory / "ensemble.json").write_text(
+        json.dumps(identity, indent=1) + "\n")
+
+
+def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
+    """A one-molecule plan: its Start pool is its conformers. A rigid
+    molecule's pool is the `conf/` ETKDG ensemble, and its reference is that
+    pool's lowest member; no docking and no CREST search run (ADR 0027)."""
+    folder = path.parent
+    if not any(candidate["screen"] is not None
+               for candidate in document["candidates"]):
+        raise UsageError("explore --plan needs the product screen: run "
+                         "--screen --solvent NAME first")
+    cores = _cores(flags)
+    starts = pool.starts(document, flags.starts)
+    charged_concerted = bool(flags.charged_concerted)
+    notes: list = []
+    kept: list = []
+    skipped: list = []
+    crossed: list = []
+    ceiling = None
+    reference = None
+    with explore.launcher() as launcher:
+        reader_arm = explore.Arm(launcher[0], launcher[1])
+        read_view = chain.View(chain.Reader(reader_arm, folder))
+        try:
+            try:
+                drafts = explore.drafts_for(reader_arm, folder, document)
+            except explore.ExploreError as exc:
+                raise UsageError(str(exc)) from None
+            draft = drafts.get("A")
+            if draft is None:
+                raise UsageError("explore --plan: the document names no partner A")
+            if not draft.rigid:
+                raise UsageError("explore --plan: a flexible one-molecule route "
+                                 "runs a CREST search, which this tier does not "
+                                 "plan yet")
+            binaries = _plan_binaries(flags, crest=False)
+            arm = _plan_arm(flags, binaries, launcher)
+            env = arm.check_env(folder)
+            job_env = {**env, "OMP_NUM_THREADS": str(cores),
+                       "MKL_NUM_THREADS": str(cores), "OMP_STACKSIZE": "1G"}
+            _build_conf_pool(folder, draft, binaries, job_env,
+                             document.get("solvent"))
+            poses = explore.conf_pool(folder / "conf")
+            if not poses:
+                raise UsageError("explore --plan: the conf ensemble holds no "
+                                 "member whose optimisation kept its bonds")
+            old_reference = explore.read_reference(folder)
+            ceiling = (flags.ceiling if flags.ceiling is not None
+                       else (document["ceiling"]
+                             if document["ceiling"] is not None
+                             else DEFAULT_CEILING))
+            before = _above_ranks(document, ceiling, old_reference)
+            reference = old_reference
+            if reference is None:
+                lowest = min(poses, key=lambda pose: pose.energy_eh)
+                reference = explore.write_reference(folder, document, [{
+                    "label": "A", "job": "conf", "source": "conf",
+                    "energy_eh": lowest.energy_eh}])
+            explore.mark(document, ceiling, reference)
+            candidates.write(path, document)
+            crossed = sorted(_above_ranks(document, ceiling, reference) - before)
+            kept = explore.chosen(document, ceiling,
+                                  bool(document["open_shell"]), reference)
+            sets = {}
+            for candidate in kept:
+                failure = explore.write_set(reader_arm, folder, env, read_view,
+                                            document, candidate)
+                if failure:
+                    notes.append(f"c{candidate['rank']}: {failure}")
+                    continue
+                try:
+                    sets[candidate["rank"]] = bondset.read(
+                        folder / f"c{candidate['rank']}" / "set.json")
+                except (OSError, bondset.SetFileError) as exc:
+                    notes.append(f"c{candidate['rank']}: {exc}")
+            scans, skipped = explore.plan_scans(
+                document, sets, poses, starts, charged_concerted, tree=folder)
+            old = explore.read_plan(folder) or {"scans": []}
+            merged, fresh = explore.merged_scans(old["scans"], scans)
+            record = explore.pool_record(folder, "conf")
+            explore.write_plan(folder, {
+                "schema": explore.PLAN_SCHEMA,
+                "solvent": document["solvent"],
+                "ceiling": ceiling,
+                "starts": starts,
+                "pool": {"source": "conf"},
+                "poses": explore.pose_entries(poses),
+                "scans": merged,
+                "charged_skipped": skipped,
+                "charged_concerted": charged_concerted,
+                "conformers": len(poses),
+                "crest": {},
+            })
+            _render_summary(arm, folder, document, cores, chosen=kept,
+                            reference=reference)
+        finally:
+            read_view.reader.close()
+    kept_plan = explore.read_plan(folder) or {}
+    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
+    concerted = len(merged) - one_bond
+    lines = [explore.pool_line(record),
+             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
+             f"concerted) · {_plan_pose_count(kept_plan, poses)} poses "
+             f"· {len(kept)} Candidates",
+             f"new scans: {fresh}"]
+    if skipped:
+        lines.append("charged, no concerted scan: "
+                     + ", ".join(f"c{rank}" for rank in skipped)
+                     + " (--charged-concerted includes them)")
+    if crossed:
+        lines.append("crossed the ceiling with the reference: "
+                     + ", ".join(f"c{rank}" for rank in crossed))
+    lines += [f"note: {note}" for note in notes]
+    extra = {"ceiling": ceiling, "starts": starts,
+             "poses": _plan_pose_count(kept_plan, poses),
+             "pose_labels": [entry.get("label") for entry in
+                             (kept_plan.get("poses") or [])],
+             "scans": merged, "new_scans": fresh,
+             "charged_skipped": skipped,
+             "charged_concerted": charged_concerted,
+             "crossed_ceiling": crossed, "notes": notes,
+             "pool": record, "crest": {}}
+    return lines, extra
+
+
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too (#358,
@@ -943,6 +1144,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     20-22, 36 and 39). A person's stop still exits as a stop and rewrites
     `explore.md` from what finished (finding 2)."""
     folder = path.parent
+    if len(document["partners"]) == 1:
+        return _plan_one(flags, document, path)
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
         raise UsageError("explore --plan needs the product screen: run "
@@ -1136,6 +1339,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                             "solvent": document["solvent"],
                             "ceiling": ceiling,
                             "starts": starts,
+                            "pool": {"source": "dock"},
                             "poses": explore.pose_entries(poses),
                             "scans": merged,
                             "charged_skipped": skipped,
@@ -1315,12 +1519,17 @@ def _write_route_table(folder: Path, document: dict, plan: dict,
     A table is always written from finished saddle records, never from a
     job that had not finished (#367)."""
     saddles = explore.read_saddles(folder)
-    try:
-        docking = explore.docking_reactions(
-            arm or explore.Arm(Path(folder), dict(os.environ)), folder,
-            document)
-    except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
+    if len(document["partners"]) == 1:
+        # A one-molecule pool is not an xtb docking: there is no docking
+        # reaction to report (#331).
         docking = []
+    else:
+        try:
+            docking = explore.docking_reactions(
+                arm or explore.Arm(Path(folder), dict(os.environ)), folder,
+                document)
+        except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
+            docking = []
     (folder / "explore.md").write_text(
         explore.render_route_table(document, plan, saddles, notes=notes,
                                    tree=folder, docking=docking))
@@ -1341,7 +1550,7 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
         who = "a --plan" if owner == "plan" else "another --ts"
         raise UsageError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
-    binaries = _binaries(flags)
+    binaries = _binaries(flags, crest=len(document["partners"]) > 1)
     cores = _cores(flags)
     notes: list = []
     interrupted = False
