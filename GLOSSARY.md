@@ -418,7 +418,9 @@ _Avoid_: transition-state candidate, peak geometry
 
 **TS-active OptTS**:
 The first OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with
-`TS_Active_Atoms` over the answering Candidate's atoms. It is not a gate.
+`TS_Active_Atoms` over the answering Candidate's atoms. The active set sets up
+the internal coordinates around those bonds, a bias and not a constraint, so
+the stage can still settle on a softer motion elsewhere. It is not a gate.
 _Avoid_: constrained OptTS, first OptTS
 
 **full OptTS**:

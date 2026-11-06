@@ -359,16 +359,31 @@ shaped conformer is kept even at the same energy.
 `orcamon explore FOLDER --ts [--no-irc]` runs every planned scan. A scan's
 highest frame is a **TS guess** when it is neither the first nor the last
 point; a profile highest at either end gives none, and a Candidate with none
-reads `no peak`, never barrierless. A guess runs **TS-active OptTS** and then
-**full OptTS** (both `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`); the full
-stage has no active-atom limit. `chain.gate` reads the full stage: exactly one
-imaginary mode of 50 cm⁻¹ or more, softer ones allowed, and it moves the set.
-Saddles within 0.4 kJ/mol and 5 cm⁻¹ across the pair are one. Each distinct
-saddle gets one IRC (`MaxIter 50`, both directions, the TS Hessian,
-`DE_Init_Displ 0.1`), and both ends are minimised with `xtb --opt tight`
-before their bond graphs are read. That reaction is a **first step** when the
-partners are at one end. `--no-irc` stops at the merge and marks its saddles
-**unverified**.
+reads `no peak`, never barrierless. Each guess runs two OptTS stages, both
+`OptTS Freq`, `Calc_Hess true`, `MaxIter 300`. Each computes an exact Hessian
+at its own starting geometry and follows the lowest eigenvector, so where a
+stage starts decides which saddle it reaches.
+
+- **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over
+  the answering Candidate's changed atoms. That sets up the internal
+  coordinates around those bonds, so the search begins along them and the
+  mode it follows is biased towards them. It is not a constraint and not a
+  gate: the stage can still settle on a softer motion elsewhere, which is
+  what happens when the bond is not the guess's lowest mode.
+- **full OptTS** starts from the TS-active stage's final geometry with no
+  active-atom limit, so its saddle is a saddle of the whole molecule rather
+  than of the chosen bonds. The gate and the IRC read this stage.
+
+A full stage that refines a saddle the TS-active stage found elsewhere fails
+the gate (`gate failed`): that says no admissible saddle came from this
+guess, not that the reaction has no barrier. `chain.gate` reads the full
+stage: exactly one imaginary mode of 50 cm⁻¹ or more, softer ones allowed,
+and it moves the set. Saddles within 0.4 kJ/mol and 5 cm⁻¹ across the pair
+are one. Each distinct saddle gets one IRC (`MaxIter 50`, both directions,
+the TS Hessian, `DE_Init_Displ 0.1`), and both ends are minimised with
+`xtb --opt tight` before their bond graphs are read. That reaction is a
+**first step** when the partners are at one end. `--no-irc` stops at the
+merge and marks its saddles **unverified**.
 
 A **verified** saddle has both IRC ends minimised and identified. `orcamon
 changes JOB --against SET` reads a job's bond graph against a set when the
