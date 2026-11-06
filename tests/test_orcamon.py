@@ -30274,6 +30274,128 @@ def test_ts_plans_first():
               f"{code} {plan} {(out + err)[-400:]}")
 
 
+def _one_molecule_geometry_folder(root, smiles="CC=O"):
+    """A one-molecule Reaction folder whose partner came from a structure
+    file, so its lineage has no `new: smiles`, with its Candidates from the
+    molecule's own enumeration."""
+    source = root / "source"
+    made = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "new", "--smiles", smiles, "--draft", str(source),
+                     "--no-focus"])
+    if made[0] != 0:
+        raise AssertionError(f"the fixture's new --smiles exited {made[0]}: "
+                             f"{(made[1] + made[2])[:300]}")
+    geometry = root / "molecule.xyz"
+    geometry.write_text((source / "job.xyz").read_text())
+    (root / "partners").mkdir(parents=True, exist_ok=True)
+    written = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+                        "new", str(geometry), "--charge", "0", "--mult", "1",
+                        "--draft", str(root / "partners" / "A"), "--no-focus"])
+    if written[0] != 0:
+        raise AssertionError(f"the fixture's new FILE exited {written[0]}: "
+                             f"{(written[1] + written[2])[:300]}")
+    proposed = _propose_enumerate_one(root, "--atoms", "a0", "a1", "a2")
+    if proposed[0] != 0:
+        raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
+                             f"{(proposed[1] + proposed[2])[:300]}")
+    return root
+
+
+def test_the_screen_runs_on_one_molecule_from_its_geometry():
+    print("\n#331: a one-molecule document with no new: smiles screens against "
+          "the molecule's own geometry as its provisional base")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_geometry_folder(root)
+        document = json.loads((folder / "candidates.json").read_text())
+        check("the partner has no SMILES on its lineage",
+              not any(partner.get("smiles")
+                      for partner in document["partners"]),
+              f"{[partner.get('smiles') for partner in document['partners']]}")
+        # The molecule's provisional base is its own geometry, at -30 Eh; every
+        # product's stand-in energy is -40 Eh.
+        screen = _screen_standin(root, {"|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        screened = json.loads((folder / "candidates.json").read_text())
+        one = next((candidate for candidate in screened["candidates"]
+                    if len(candidate["products"]) == 1
+                    and candidate["screen"] and candidate["screen"]["stable"]), None)
+        base = -30.0 * EH_TO_KJ_PER_MOL
+        expected = (-40.0 - -30.0) * EH_TO_KJ_PER_MOL
+        check("the screen exits 0 and saves the molecule's provisional energy",
+              code == 0 and screened["partners"][0].get("energy_kj") is not None
+              and abs(screened["partners"][0]["energy_kj"] - base) < 1e-6,
+              f"{code} {screened['partners'][0].get('energy_kj')} "
+              f"{(out + err).strip()[:300]}")
+        check("its reaction energy is the products' energy minus the molecule's",
+              one is not None
+              and abs(explore.candidate_reaction_energy(screened, one)
+                      - expected) < 1e-6,
+              f"{one and explore.candidate_reaction_energy(screened, one)} "
+              f"expected {expected}")
+
+
+def test_the_reference_replaces_a_one_molecules_provisional_base():
+    print("\n#331: once reference.json exists, a one-molecule screen's reaction "
+          "energies and counts are read from it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_geometry_folder(root)
+        screen = _screen_standin(root, {"|0|0": {"energy": -30.0}})
+        with _screen_env(root):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(screen),
+                                      "--cores", "1")
+        document = json.loads((folder / "candidates.json").read_text())
+        document["ceiling"] = -40000.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        code, before, err = _json(["--root", str(folder), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        (folder / "reference.json").write_text(json.dumps({
+            "schema": 1, "energy_eh": -20.0,
+            "partners": [{"label": "A", "job": "partners/A",
+                          "source": "xtb", "energy_eh": -20.0}]}))
+        code2, after, err2 = _json(["--root", str(folder), "--liveness", "mtime",
+                                    "--no-cache", "explore", str(folder),
+                                    "--status"])
+        reference = explore.read_reference(folder)
+        one = next((candidate for candidate in document["candidates"]
+                    if len(candidate["products"]) == 1
+                    and candidate["screen"] and candidate["screen"]["stable"]), None)
+        expected = (-40.0 - -20.0) * EH_TO_KJ_PER_MOL
+        check("some Candidates are over the ceiling on the provisional base",
+              code == 0 and before is not None and before["kept"] > 0,
+              f"{code} {before and before.get('kept')} {(err or '')[:200]}")
+        check("the reference replaces it, so more Candidates are kept",
+              code2 == 0 and after is not None and after["kept"] > before["kept"],
+              f"{code2} {before and before.get('kept')} -> "
+              f"{after and after.get('kept')} {(err2 or '')[:200]}")
+        check("and the reaction energy is the products' minus the reference",
+              one is not None and reference is not None
+              and abs(explore.candidate_reaction_energy(document, one, reference)
+                      - expected) < 1e-6,
+              f"{one and explore.candidate_reaction_energy(document, one, reference)} "
+              f"expected {expected}")
+
+
 def test_explore_screen_records_stability_and_reaction_energy():
     print("\n#307: explore --screen marks a product that rearranges unstable, "
           "and computes the reaction energy from the stand-in's energies")
@@ -44620,6 +44742,8 @@ TESTS = [
     "test_propose_enumerate_refuses_a_product_past_max_changes",
     "test_propose_enumerate_given_product_ranks_fewest_changes_first",
     "test_propose_enumerate_mapped_gives_one_candidate",
+    "test_the_screen_runs_on_one_molecule_from_its_geometry",
+    "test_the_reference_replaces_a_one_molecules_provisional_base",
     "test_explore_screen_records_stability_and_reaction_energy",
     "test_explore_screen_marks_an_open_shell_product",
     "test_plan_starts_no_orca",

@@ -32,7 +32,8 @@ from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
 from ._shared import (
-    Command, Result, UsageError, _root_environment, output, read_common,
+    Address, Command, Result, UsageError, _load, _requested_point,
+    _root_environment, output, read_common,
 )
 
 NAME = "explore"
@@ -277,6 +278,27 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
                 "bonds": observed}
 
 
+def _molecule_form(flags: _Flags, item: dict, chemistry):
+    """One molecule's own geometry, as the screen's provisional base: its job
+    geometry at its job input's charge and multiplicity, never a guessed
+    SMILES (#331)."""
+    from ...core.orca_input import read_input
+
+    job = _load(flags.opts, item["job"])
+    atoms = list(_requested_point(job, Address()).atoms)
+    document = read_input(job.inp_path) if job.inp_path.is_file() else None
+    charge, mult = 0, 1
+    if document is not None:
+        if document.multilayer and "total" in document.layers:
+            charge, mult = document.layers["total"]
+        else:
+            charge, mult = document.charge, document.mult
+    return chemistry.Species(smiles="", charge=int(charge or 0),
+                             unpaired=max(0, int(mult or 1) - 1),
+                             atoms=atoms,
+                             bonds=chemistry.geometry_bonds(atoms))
+
+
 def _partner_forms(item: dict, chemistry) -> list:
     """A partner's stereoisomers, embedded: its SMILES may leave a centre
     open, and the partner's energy is measured from the lowest that holds."""
@@ -423,7 +445,13 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
 
     binary = _xtb(flags)
     _env_path, env = _root_environment(flags.opts)
-    partners = [_partner_forms(item, chemistry) for item in document["partners"]]
+    if len(document["partners"]) == 1:
+        # One molecule's base is its own geometry: there is no partner SMILES
+        # to embed, and before `reference.json` exists this optimisation is
+        # what every reaction energy is measured from (#331).
+        partners = [[_molecule_form(flags, document["partners"][0], chemistry)]]
+    else:
+        partners = [_partner_forms(item, chemistry) for item in document["partners"]]
     built: dict[str, list] = {}
     wanted: dict[str, list] = {}
     for candidate in pending:
