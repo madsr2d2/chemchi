@@ -69,6 +69,12 @@ def rank(stage: str) -> int:
 # so every `wait` gets one number it can pass to the binary.
 STEP_TIMEOUT_S = 6 * 3600
 
+# A conformer search is the one step that can run for a day, so it is waited
+# on in chunks of an hour: each `wait` gets this limit, the plan prints one
+# progress line per chunk it outlives, and there is no total cap (#382,
+# gate 12). `plan_timeout` is the one place that reads it.
+CREST_CHUNK_S = 60 * 60
+
 # The exit status a step's own `orcamon` returns when Ctrl-C interrupted it
 # (the CLI's `EXIT_INTERRUPTED`): not a job failure (#321).
 INTERRUPTED = 130
@@ -77,6 +83,18 @@ INTERRUPTED = 130
 # (the CLI's `EXIT_USAGE`), as `run` does for an input with errors: the job
 # never started, so no failure and no output (#322).
 USAGE = 2
+
+# The exit status a step's own `orcamon` returns when a `wait` reached its
+# `--timeout` with the job still running (the CLI's `EXIT_TIMEOUT`). The plan
+# repeats that wait for a chunked conformer search (#382, gate 12).
+TIMEOUT = 4
+
+
+def plan_timeout(name: str) -> str:
+    """A step's wait limit as the plan writes it into a `--timeout`: a
+    conformer search gets one chunk, every other step `STEP_TIMEOUT_S`
+    (#382, gate 12)."""
+    return str(CREST_CHUNK_S if name == "CREST_TIMEOUT" else STEP_TIMEOUT_S)
 
 
 class ExploreError(Exception):
@@ -475,7 +493,20 @@ def write_route_stopped(tree) -> None:
 def folder_owned(tree) -> bool:
     """Whether a live plan or route holds the folder, so a second writing
     tier must refuse (#358, gates 73 and 74)."""
-    return _route_owner(tree, plans=True) == "running"
+    return folder_owner(tree) is not None
+
+
+def folder_owner(tree) -> str | None:
+    """The kind of writing tier holding the folder: `plan` or `route` while
+    its record names a live process, else None. A refusal names the tier it
+    found, so a second tier is told what is running (#382, gate 10)."""
+    if _route_owner(tree, plans=True) != "running":
+        return None
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        return None
+    return fields[3] if len(fields) > 3 else "route"
 
 
 def _route_owner(tree, plans: bool = False) -> str | None:
@@ -2032,7 +2063,7 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
 
 def drive(arm, tree, env, view, lines: list, preexisting: set,
           plan: chain.Plan | None = None, progress=None,
-          on_start=None) -> Failure | None:
+          on_start=None, chunked=None, on_chunk=None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
     line whose job ended badly as a `Failure`, or None when every line ran. A
     cut wait and a wait that timed out with its job still running raise
@@ -2041,7 +2072,10 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
     (#321, #323). A draft's `%geom` block is added once `derive` has written
     it (#316). `progress`, when given, is told each job as it starts (#340);
     `on_start`, when given, is told each job this call starts, and never one
-    that was already running (#380, gate 49)."""
+    that was already running (#380, gate 49). A job in `chunked` waits in
+    chunks: a `wait` that times out while the job lives is run again, with
+    `on_chunk` told once per chunk it outlived, and a job that has gone ends
+    the loop (#382, gate 12)."""
     running_at_start = ({path.resolve()
                          for path, entry in liveness.ProcessProbe()
                          .snapshot().items() if entry.alive}
@@ -2091,6 +2125,18 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
         else:
             draft = ""
         done = chain.execute(arm, tree, env, line)
+        if verb == "wait" and job in (chunked or ()):
+            chunks = 0
+            while done is not None and done.returncode == TIMEOUT \
+                    and chain.job_end(view, job).kind == "running":
+                # The search outlived this chunk and is still alive: one
+                # progress line, then the same wait again. No total cap
+                # (#382, gate 12).
+                chunks += 1
+                if on_chunk is not None:
+                    on_chunk(f"{job}: still running · chunk {chunks} · "
+                             "waiting again")
+                done = chain.execute(arm, tree, env, line)
         if done is None:
             raise Stopped(f"{job or line}: the run was stopped")
         if done.returncode < 0 or done.returncode == INTERRUPTED:

@@ -23803,6 +23803,162 @@ def test_ts_passes_crest_floor_and_replans():
               f"{code} {'sentinel' in after} {(out + err)[-400:]}")
 
 
+# --------------------------------------------------------------------------
+# #387: the plan waits on a conformer search in one-hour chunks while it lives.
+# --------------------------------------------------------------------------
+
+def _long_crest(root, seconds, die=False, name="chunked-crest"):
+    """A CREST stand-in that outlives the plan's settle window; then either
+    copies the prepared finished search into its folder (its log's normal
+    termination included) or dies without that line."""
+    finish = (("print('CREST aborted', flush=True)\n"
+               "sys.exit(1)\n") if die else
+              ("source = os.path.join(os.environ['CREST_PREPARED'], 'crest',\n"
+               "                      os.path.basename(os.getcwd()))\n"
+               "sys.stdout.write(open(os.path.join(source, 'job.out')).read())\n"
+               "for item in os.listdir(source):\n"
+               "    if item != 'job.out':\n"
+               "        shutil.copy2(os.path.join(source, item), item)\n"
+               "sys.exit(0)\n"))
+    path = root / name
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import os, shutil, sys, time\n"
+        "if '--version' in sys.argv:\n"
+        "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
+        "    print('        Version 3.0.2')\n"
+        "    sys.exit(0)\n"
+        "print('Conformer-Rotamer Ensemble Sampling Tool', flush=True)\n"
+        "print('        Version 3.0.2', flush=True)\n"
+        "print('sampling', flush=True)\n"
+        f"time.sleep({seconds})\n" + finish)
+    path.chmod(0o755)
+    return path
+
+
+def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
+    print("\n#387: a search that outlives one chunk is waited on again in the "
+          "same plan call, one progress line per chunk, and the plan goes on")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        _prepare_crest(root, "A", conformers=2)
+        crest = _long_crest(root, 6)
+        saved = explore.CREST_CHUNK_S
+        explore.CREST_CHUNK_S = 0.5
+        begin = time.monotonic()
+        try:
+            with _with_prepared_crest(root, root / "prepared"):
+                code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                             crest=crest)
+        finally:
+            explore.CREST_CHUNK_S = saved
+        elapsed = time.monotonic() - begin
+        text = out + err
+        progress = [line for line in out.splitlines() if "still running" in line]
+        check("a search outliving a chunk is waited on again",
+              code == 0 and len(progress) >= 2,
+              f"{code} {elapsed:.1f}s {text[-600:]}")
+        check("each progress line names the search and its chunk",
+              all(line.startswith("crest/A: still running")
+                  and "chunk " in line for line in progress),
+              f"{progress}")
+        check("the plan goes on once the search finishes",
+              code == 0 and "crest/A: ran · 2 conformers" in out
+              and (folder / "plan.json").is_file(),
+              f"{code} {text[-600:]}")
+
+
+def test_a_crest_search_that_dies_in_a_chunk_ends_the_wait():
+    print("\n#387: a search that dies without normal termination ends the "
+          "wait at once, with no further chunk, and the plan names it")
+    import tempfile
+    import time
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        crest = _long_crest(root, 4, die=True, name="dying-chunk-crest")
+        saved = explore.CREST_CHUNK_S
+        explore.CREST_CHUNK_S = 2.0
+        begin = time.monotonic()
+        try:
+            code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                         crest=crest)
+        finally:
+            explore.CREST_CHUNK_S = saved
+        elapsed = time.monotonic() - begin
+        text = out + err
+        progress = [line for line in out.splitlines() if "still running" in line]
+        check("the dead search ends the plan, named as CREST did not finish",
+              code != 0 and "CREST did not finish" in text
+              and "crest/a" in text.lower(),
+              f"{code} {text[-600:]}")
+        check("no chunk starts after the search died",
+              progress == [] and elapsed < 30,
+              f"{elapsed:.1f}s {progress} {text[-600:]}")
+        check("no plan is invented for the dead search",
+              not (folder / "plan.json").is_file(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
+    print("\n#387: a second writing tier on a folder whose plan waits in "
+          "CREST is told a plan owns it")
+    import os
+    import signal
+    import subprocess
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        _prepare_crest(root, "A", conformers=2)
+        crest = _long_crest(root, 120, name="sleeping-crest")
+        standins = _bench_arm_standins(root)
+        xtb = _route_xtb(root)
+        process = None
+        try:
+            with _with_prepared_crest(root, root / "prepared"):
+                process = subprocess.Popen(
+                    [sys.executable, "-c",
+                     "import sys; from orcamon.cli import main; "
+                     "sys.exit(main(sys.argv[1:]))",
+                     "--root", str(root), "--liveness", "mtime", "--no-cache",
+                     "explore", str(folder), "--plan", "--crest-ok", "A",
+                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
+                     "--crest", str(crest), "--cores", "1"],
+                    start_new_session=True, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True)
+                deadline = time.time() + 60
+                job_out = folder / "crest" / "A" / "job.out"
+                while time.time() < deadline and not job_out.is_file():
+                    time.sleep(0.2)
+                time.sleep(0.5)
+                code, out, err = _crest_plan(root, folder)
+            text = out + err
+            check("the second tier is refused while the plan waits in CREST",
+                  code == 2 and "a --plan is running" in text
+                  and "another --ts" not in text,
+                  f"{code} {text[-400:]}")
+        finally:
+            if process is not None and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except OSError:
+                    pass
+                process.communicate(timeout=60)
+            _kill_under(folder)
 
 
 
@@ -44013,6 +44169,9 @@ TESTS = [
     "test_a_thin_reused_search_is_refused_by_the_floor",
     "test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on",
     "test_ts_passes_crest_floor_and_replans",
+    "test_a_crest_search_outliving_a_chunk_is_waited_on_again",
+    "test_a_crest_search_that_dies_in_a_chunk_ends_the_wait",
+    "test_a_second_tier_is_refused_while_a_plan_waits_in_crest",
     "test_a_real_dock_log_reads_as_finished",
     "test_a_fast_first_guest_leaves_the_others_docked",
     "test_a_late_guest_does_not_renumber_planned_poses",

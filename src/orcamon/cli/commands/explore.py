@@ -579,7 +579,7 @@ def _plan_crew(document: dict, view, cores: int,
         explore.run_for(document, candidate),
         explore.entry_for(document, candidate),
         explore.drafts_for(view.reader.arm, view.reader.tree, document),
-        view, cores, timeout=lambda name: str(explore.STEP_TIMEOUT_S),
+        view, cores, timeout=explore.plan_timeout,
         dock=explore.docking_name(document, candidate), set_path="set.json",
         stage="push", jobs=explore.partner_jobs(document),
         conformers=conformers)
@@ -993,10 +993,16 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                                         old_plan))
                         explore.write_request(folder / plan.dock, conformers,
                                               dock_poses, charged_concerted)
+                        crest_progress: list = []
                         if crest_lines:
                             failure = explore.drive(arm, folder, job_env, view,
                                                     crest_lines, preexisting, plan,
-                                                    on_start=started.add)
+                                                    on_start=started.add,
+                                                    chunked={f"crest/{name}"
+                                                             for name in
+                                                             _crest_names(plan)},
+                                                    on_chunk=crest_progress.append)
+                            crest_reports[:0] = crest_progress
                             if failure is not None:
                                 notes.append(f"crest: {failure.reason}")
                         unfinished = [
@@ -1288,10 +1294,13 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
     A SIGTERM during the tier still writes `explore.md` from what finished,
     then the command exits through the interrupt (#367)."""
     folder = Path(flags.folder)
-    if explore.folder_owned(folder):
+    owner = explore.folder_owner(folder)
+    if owner is not None:
         # One route owns a folder's jobs at a time: a second would rewrite
-        # the first's record and stop markers (#358, review 5).
-        raise UsageError(f"explore --ts: another --ts is running on {folder}; "
+        # the first's record and stop markers (#358, review 5), and the line
+        # names the tier it found (#382, gate 10).
+        who = "a --plan" if owner == "plan" else "another --ts"
+        raise UsageError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
     binaries = _binaries(flags)
     cores = _cores(flags)
@@ -1392,11 +1401,14 @@ def handler(args) -> Result:
         raise UsageError("--crest-floor needs --plan or --ts")
     if flags.crest_ok is not None and not (flags.plan or flags.ts):
         raise UsageError("--crest-ok needs --plan or --ts")
-    if not flags.status and explore.folder_owned(path.parent):
+    owner = explore.folder_owner(path.parent)
+    if not flags.status and owner is not None:
         # One route owns a folder's jobs at a time. A tier that writes is
         # refused before it stores a flag or replans under the running
-        # route (#358, gate 71, review 6).
-        raise UsageError(f"explore: another --ts is running on {path.parent}; "
+        # route (#358, gate 71, review 6), naming what holds it (#382,
+        # gate 10).
+        who = "a --plan" if owner == "plan" else "another --ts"
+        raise UsageError(f"explore: {who} is running on {path.parent}; "
                          "wait for it, or stop it, before running a tier "
                          "that writes")
     if flags.starts is not None:
