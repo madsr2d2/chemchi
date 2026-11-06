@@ -23114,6 +23114,17 @@ def test_plan_reuses_a_matching_crest_search():
               and "crest/B: reused · 3 conformers · lowest -12.51000 Eh · "
                   "spread 5.3 kJ/mol · CREST 3.0.2" in status,
               f"{code} {(status + err)[:600]}")
+        # The summary is read, not stored: change what the search found and
+        # --status says the new values while plan.json keeps the plan's.
+        (folder / "crest" / "A" / "job.out").write_text(
+            _BENCH_CREST_LOG.replace("-12.51000", "-13.00000").replace(
+                "COUNT", "9"))
+        code, status, err = _explore(root, folder, "--status")
+        check("--status reads what the search holds now, not plan.json's copy",
+              code == 0 and "crest/A: reused · 9 conformers · lowest "
+                            "-13.00000 Eh" in status
+              and plan["crest"]["A"]["conformers"] == 7,
+              f"{code} {(status + err)[:600]}")
 
 
 def test_plan_refuses_each_changed_crest_field():

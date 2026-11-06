@@ -3373,6 +3373,36 @@ def crest_line(name: str, record: dict) -> str:
     return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
 
 
+def _status_crest(tree, plan: dict, arm, reader) -> dict:
+    """The plan's crest records, read again from each search's own files when
+    a reader can answer: `--status` audits what is there now, not a stored
+    summary. A reader that is already open is reused; a folder whose arm is
+    not known keeps the plan's record."""
+    records = plan.get("crest") or {}
+    if not records or (arm is None and reader is None):
+        return records
+    own = reader is None
+    if own:
+        reader = chain.Reader(arm, tree, no_cache=True)
+    try:
+        fresh = {}
+        for name, record in records.items():
+            identity = {
+                "elements": [""] * int(record.get("atoms") or 0),
+                "levels": [{"method": method,
+                            "solvent": record.get("solvent")}
+                           for method in record.get("levels") or []],
+            }
+            fresh[name] = crest_record(name, identity, reader, tree,
+                                       record.get("state") or "reused",
+                                       record.get("floor"))
+        return fresh
+    finally:
+        if own:
+            reader.close()
+
+
+
 
 def lowest_docked(reader, tree) -> float | None:
     """The lowest optimised encounter complex in the folder, in Eh: the
@@ -4287,7 +4317,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                  members.get(record.get("scan")))
              for record in saddles}
     _route_counts(tree, document, counts, saddles=saddles, marks=marks)
-    counts["crest"] = plan.get("crest") or {}
+    counts["crest"] = _status_crest(tree, plan, arm, reader)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,

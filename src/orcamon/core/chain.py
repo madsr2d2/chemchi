@@ -144,10 +144,11 @@ class Reader:
     one child at a time.
     """
 
-    def __init__(self, arm, tree, timeout: int = 300):
+    def __init__(self, arm, tree, timeout: int = 300, no_cache: bool = False):
         self.arm = arm
         self.tree = Path(tree)
         self.timeout = timeout
+        self.no_cache = no_cache
         self.env = arm.check_env(self.tree)
         self._lock = threading.Lock()
         self._helper = None
@@ -161,8 +162,11 @@ class Reader:
         """Read the tree with the command `argv`. A read goes to the helper;
         a step (`run`, `wait`, `stop`, `derive`) keeps a real process. `cwd`
         and `env` default to this reader's tree and environment, and take
-        effect for this request alone."""
+        effect for this request alone. A reader built with `no_cache` never
+        uses the helper, so every read parses from zero."""
         name = str(argv[0]) if argv else ""
+        if self.no_cache:
+            return self._process(argv, cwd, env)
         if name in PROCESS_COMMANDS:
             return self._process(argv, cwd, env)
         if name not in READ_COMMANDS:
@@ -193,7 +197,8 @@ class Reader:
         return self._process(argv, cwd, env)
 
     def _process(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.arm.bin / "orcamon"), *argv],
+        prefix = ["--no-cache"] if self.no_cache else []
+        return subprocess.run([str(self.arm.bin / "orcamon"), *prefix, *argv],
                               cwd=Path(cwd) if cwd is not None else self.tree,
                               env=dict(env) if env is not None else self.env,
                               capture_output=True, text=True, timeout=self.timeout)
