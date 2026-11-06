@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bondset
+from . import bondset, crestsearch
 
 # The package's own graph module, under the name the chain's lines were
 # written with: a Bond-change set's CGR compares to a geometry's by
@@ -624,8 +624,10 @@ def crest_line(name: str, solvent, cores: int, job: str | None = None) -> str:
     takes the run's cores as its threads, as the ORCA jobs take PALn (#293):
     left to itself it takes the machine's CPUs."""
     source = job or f"partners/{name}"
-    return (f"orcamon derive {source} --crest imtd-gc "
-            f"--md-method gfnff --method gfn2 --quick-mode quick"
+    return (f"orcamon derive {source} --crest {crestsearch.RUNTYPE} "
+            f"--md-method {crestsearch.DYNAMICS_METHOD} "
+            f"--method {crestsearch.OPT_METHOD} "
+            f"--quick-mode {crestsearch.QUICK.removeprefix('--')}"
             + (f" --solvent {solvent}" if solvent else "")
             + f" --threads {max(1, cores)} --no-focus --draft crest/{name}")
 

@@ -2272,8 +2272,10 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --ts) [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
-                       [--conformers N] [--charged-concerted] [--no-irc] [--orca PATH]
-                       [--xtb PATH] [--crest PATH] [--cores N] [--json] [--max-lines N]
+                       [--conformers N] [--crest-ok A|B|all] [--crest-floor N]
+                       [--refresh-crest A|B|all] [--charged-concerted] [--no-irc]
+                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
+                       [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2312,6 +2314,13 @@ options:
                         (default: 15)
   --conformers N        with --plan or --ts: conformers docked per flexible partner,
                         spread through its energy-sorted list (default: 10)
+  --crest-ok A|B|all    with --plan or --ts: consent to run this conformer search
+                        (repeatable): A, B or all
+  --crest-floor N       with --plan or --ts: the fewest conformers a conformer search
+                        must hold
+  --refresh-crest A|B|all
+                        with --plan or --ts: re-run this conformer search, keeping the
+                        old one as crest/<name>.<n> (repeatable)
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified

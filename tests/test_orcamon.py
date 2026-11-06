@@ -23020,12 +23020,276 @@ def test_plan_json_keys_are_stable():
               code == 0 and plan["schema"] == 4
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "poses", "scans", "charged_skipped",
-                                 "charged_concerted", "conformers"],
+                                 "charged_concerted", "conformers", "crest"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
                                  "changes", "set"] for scan in plan["scans"]),
               f"{[list(scan) for scan in plan['scans']]}")
+
+
+# --------------------------------------------------------------------------
+# #383: a conformer search is reused only when it is the same search.
+# --------------------------------------------------------------------------
+
+def _crest_plan(root, folder, *extra, crest=None):
+    """`explore --plan` over a fixture, with the suite's stand-in xtb and
+    ORCA (and a named CREST stand-in when a test watches it)."""
+    standins = _bench_arm_standins(root)
+    xtb = _route_xtb(root)
+    with _route_env(root, folder, root / "prepared"):
+        return _route_plan_run(root, folder, standins, xtb, *extra,
+                               *(("--crest", str(crest)) if crest else ()))
+
+
+def _crest_case(base, root, number):
+    import shutil
+
+    case = root / f"case-{number}"
+    shutil.copytree(base, case)
+    return case
+
+
+def _edit_toml(job, old, new):
+    path = job / "job.toml"
+    path.write_text(path.read_text().replace(old, new))
+
+
+def _edit_xyz(job, change):
+    path = job / "job.xyz"
+    lines = path.read_text().splitlines()
+    size = int(lines[0])
+    change(lines, size)
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_plan_reuses_a_matching_crest_search():
+    print("\n#383: a finished search whose own inputs match is reused, with "
+          "what it found, and --status prints the same line")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        before = {name: ((folder / "crest" / name / "job.toml").stat().st_mtime_ns,
+                         (folder / "crest" / name / "job.out").stat().st_mtime_ns)
+                  for name in ("A", "B")}
+        code, out, err = _crest_plan(root, folder, "--conformers", "2")
+        plan = (json.loads((folder / "plan.json").read_text())
+                if (folder / "plan.json").is_file() else {})
+        check("the plan reuses both searches, saying what each found",
+              code == 0
+              and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
+                  "spread 15.8 kJ/mol · CREST 3.0.2" in out
+              and "crest/B: reused · 3 conformers · lowest -12.51000 Eh · "
+                  "spread 5.3 kJ/mol · CREST 3.0.2" in out,
+              f"{code} {(out + err)[:800]}")
+        check("a reuse starts nothing: both search folders are untouched",
+              all((folder / "crest" / name / "job.toml").stat().st_mtime_ns
+                  == before[name][0]
+                  and (folder / "crest" / name / "job.out").stat().st_mtime_ns
+                  == before[name][1] for name in ("A", "B")),
+              f"{before}")
+        check("plan.json carries crest under the unchanged schema",
+              plan.get("schema") == 4
+              and set(plan.get("crest") or {}) == {"A", "B"}
+              and all(list(record) == ["state", "atoms", "levels", "solvent",
+                                       "conformers", "lowest_eh",
+                                       "spread_kj_mol", "version", "floor"]
+                      for record in plan["crest"].values())
+              and plan["crest"]["A"]["state"] == "reused"
+              and plan["crest"]["A"]["atoms"] == 16
+              and plan["crest"]["A"]["levels"] == ["gfn2", "gfnff"]
+              and plan["crest"]["A"]["conformers"] == 7
+              and plan["crest"]["A"]["version"] == "3.0.2",
+              f"{plan.get('crest')}")
+        code, status, err = _explore(root, folder, "--status")
+        check("--status prints the reuse line for each search",
+              code == 0
+              and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
+                  "spread 15.8 kJ/mol · CREST 3.0.2" in status
+              and "crest/B: reused · 3 conformers · lowest -12.51000 Eh · "
+                  "spread 5.3 kJ/mol · CREST 3.0.2" in status,
+              f"{code} {(status + err)[:600]}")
+
+
+def test_plan_refuses_each_changed_crest_field():
+    print("\n#383: each identity field changed in turn refuses, naming the "
+          "field and both values, and starts nothing")
+    import tempfile
+    from pathlib import Path
+
+    def element(lines, size):
+        one, other = lines[2].split(), lines[3].split()
+        lines[2] = " ".join([other[0], *one[1:]])
+        lines[3] = " ".join([one[0], *other[1:]])
+
+    def coordinate(lines, size):
+        parts = lines[4].split()
+        parts[1] = f"{float(parts[1]) + 0.002:.8f}"
+        lines[4] = " ".join(parts)
+
+    def close(lines, size):
+        parts = lines[4].split()
+        parts[1] = f"{float(parts[1]) + 0.0005:.8f}"
+        lines[4] = " ".join(parts)
+
+    cases = [
+        ("element order", lambda job: _edit_xyz(job, element)),
+        ("coordinates", lambda job: _edit_xyz(job, coordinate)),
+        ("charge", lambda job: _edit_toml(job, "chrg = 0", "chrg = 1")),
+        ("multiplicity", lambda job: _edit_toml(job, "uhf = 0", "uhf = 1")),
+        ("solvent", lambda job: _edit_toml(
+            job, 'method = "gfn2"\nchrg = 0\nuhf = 0',
+            'method = "gfn2"\nchrg = 0\nuhf = 0\nalpb = "water"')),
+        ("runtype", lambda job: _edit_toml(
+            job, 'runtype = "imtd-gc"', 'runtype = "nci-mtd"')),
+        ("optimisation level", lambda job: _edit_toml(
+            job, 'method = "gfn2"', 'method = "gfn1"')),
+        ("dynamics level", lambda job: _edit_toml(
+            job, 'method = "gfnff"', 'method = "gfn1"')),
+        ("quick mode", lambda job: _edit_toml(
+            job, "# orcamon crest flags: --quick\n", "")),
+        ("constraints file", lambda job: _edit_toml(
+            job, 'input = "job.xyz"',
+            'input = "job.xyz"\nconstraints = "job.xcontrol"')),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base = _plan_two_flexible(root, 7, 3)
+        for number, (field, mutate) in enumerate(cases):
+            case = _crest_case(base, root, number)
+            job = case / "crest" / "A"
+            mutate(job)
+            before = set(case.rglob("*"))
+            code, out, err = _crest_plan(root, case)
+            text = out + err
+            check(f"a changed {field} is refused in one line naming both values",
+                  code == 2 and field in text
+                  and "this plan would use" in text
+                  and "--refresh-crest A" in text,
+                  f"{code} {text[-400:]}")
+            check(f"a changed {field} starts nothing and writes nothing",
+                  not (case / "dock").exists()
+                  and set(case.rglob("*")) == before,
+                  f"{sorted(path.name for path in case.iterdir())}")
+        # The tolerance is 0.001 A: half of it is the same coordinate.
+        case = _crest_case(base, root, len(cases))
+        _edit_xyz(case / "crest" / "A", close)
+        code, out, err = _crest_plan(root, case, "--conformers", "2")
+        check("a coordinate moved 0.0005 A still reuses",
+              code == 0 and "crest/A: reused" in out,
+              f"{code} {(out + err)[:400]}")
+
+
+def _crest_resume_standin(root):
+    """A CREST stand-in that copies the run it replaces into the new output
+    and appends its normal termination, so the job reads finished."""
+    path = root / "resume-crest"
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import os, shutil, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
+        "    print('        Version 3.0.2')\n"
+        "    sys.exit(0)\n"
+        "open(os.environ['ROUTE_CREST_CALLS'], 'a').write('crest\\n')\n"
+        "if os.path.exists('job.out.1'):\n"
+        "    shutil.copyfile('job.out.1', 'job.out')\n"
+        "with open('job.out', 'a') as handle:\n"
+        "    handle.write(' CREST terminated normally.\\n')\n"
+        "sys.exit(0)\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_plan_resumes_a_matching_unfinished_crest_search():
+    print("\n#383: a matching search that has not finished is resumed, not "
+          "derived again, and a dead one is never reused")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        _crest_job(folder, "crest/A", finished=False)
+        _crest_job(folder, "crest/B", finished=False)
+        crest = _crest_resume_standin(root)
+        calls = root / "crest-calls.log"
+        saved = os.environ.get("ROUTE_CREST_CALLS")
+        os.environ["ROUTE_CREST_CALLS"] = str(calls)
+        before = (folder / "crest" / "A" / "job.toml").stat().st_mtime_ns
+        try:
+            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                         crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("ROUTE_CREST_CALLS", None)
+            else:
+                os.environ["ROUTE_CREST_CALLS"] = saved
+        text = out + err
+        check("the unfinished search is run, never derived again",
+              code == 0 and calls.is_file()
+              and len(calls.read_text().splitlines()) == 2
+              and (folder / "crest" / "A" / "job.toml").stat().st_mtime_ns
+              == before,
+              f"{code} {text[-500:]} {calls.is_file()}")
+        check("the finished run is reported in the reuse line's shape",
+              "crest/A: ran · 7 conformers" in text, text[-500:])
+
+        dead = root / "dead-crest"
+        dead.write_text("#!/bin/sh\n"
+                        'if [ "$1" = "--version" ]; then\n'
+                        "  echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
+                        "  echo '        Version 3.0.2'\n  exit 0\nfi\n"
+                        "echo boom\nexit 1\n")
+        dead.chmod(0o755)
+        _crest_job(folder, "crest/A", finished=False)
+        code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                     crest=dead)
+        text = out + err
+        check("a search that ended without normal termination is not reused",
+              code != 0 and "crest/A: reused" not in text
+              and "crest/a" in text.lower(),
+              f"{code} {text[-500:]}")
+
+
+def test_plan_reuses_a_hand_derived_or_copied_crest_search():
+    print("\n#383: a hand derive with the plan's flags, and a search copied "
+          "to another path, both reuse")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        shutil.rmtree(folder / "crest" / "A")
+        derived = _orcamon(["--root", str(folder), "derive", "partners/A",
+                            "--crest", "imtd-gc", "--md-method", "gfnff",
+                            "--method", "gfn2", "--quick-mode", "quick",
+                            "--threads", "1", "--no-focus",
+                            "--draft", str(folder / "crest" / "A")])
+        hand = folder / "crest" / "A"
+        (hand / "job.out").write_text(_BENCH_CREST_LOG.replace("COUNT", "7"))
+        (hand / "crest_conformers.xyz").write_text(
+            _ensemble_frames((folder / "partners" / "A" / "job.xyz").read_text(),
+                             7))
+        code, out, err = _crest_plan(root, folder, "--conformers", "2")
+        check("a hand derive with the plan's flags is reused",
+              derived[0] == 0 and code == 0 and "crest/A: reused" in out,
+              f"{derived[0]} {derived[1][:200]} {code} {(out + err)[:400]}")
+        copy = root / "elsewhere"
+        shutil.copytree(folder, copy / "reaction")
+        code, out, err = _crest_plan(root, copy / "reaction", "--conformers", "2")
+        check("a search copied to another path still matches",
+              code == 0 and "crest/A: reused" in out
+              and "crest/B: reused" in out,
+              f"{code} {(out + err)[:400]}")
+
 
 
 _ROUTE_SCAN_XTB = r'''import json, os, shutil, sys, time
@@ -27174,11 +27438,28 @@ def _plan_two_flexible(root, a=20, b=3):
         candidate["screen"]["product_energy_kj"] = -40.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     for name, count in (("A", a), ("B", b)):
-        job = _crest_job(folder, f"crest/{name}")
+        job = _crest_job(folder, f"crest/{name}", conformers=count)
         source = (folder / "partners" / name / "job.xyz").read_text()
         (job / "crest_best.xyz").write_text(source)
-        (job / "crest_conformers.xyz").write_text(source * count)
+        (job / "crest_conformers.xyz").write_text(
+            _ensemble_frames(source, count))
     return folder
+
+
+def _ensemble_frames(source, count, lowest=-12.51, step=0.001, shift=0.0):
+    """`count` frames of `source`'s geometry, each comment its energy, and
+    optionally shifted along x by `number * shift`."""
+    lines = source.splitlines()
+    size = int(lines[0])
+    rows = lines[2:2 + size]
+    text = ""
+    for number in range(count):
+        text += f"{size}\n{lowest + number * step:.8f}\n"
+        for row in rows:
+            parts = row.split()
+            text += (f"{parts[0]} {float(parts[1]) + number * shift:.8f} "
+                     f"{parts[2]} {parts[3]}\n")
+    return text
 
 
 def _plan_job_names(folder):
@@ -30405,21 +30686,63 @@ def test_explore_summary_is_the_same_on_a_second_render():
 
 
 
-def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True):
-    """A stand-in CREST job: the toml, its input geometry, and a log whose
-    last `E lowest` is `lowest`. An unfinished one lacks the termination
-    line, as a run still sampling does."""
+def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
+    """The `job.toml` `chain.crest_line` derives for partner `name`: both
+    levels, the dynamics level marked active, and the quick-mode flag."""
+    lines = [
+        f"# orcamon crest job: partners/{name} · input geometry, job.xyz",
+    ]
+    if quick:
+        lines.append("# orcamon crest flags: --quick")
+    lines += [
+        'input = "job.xyz"',
+        'runtype = "imtd-gc"',
+        "threads = 1",
+        "",
+        "[calculation]",
+        "",
+        "[[calculation.level]]",
+        'method = "gfn2"',
+        f"chrg = {charge}",
+        f"uhf = {mult - 1}",
+    ]
+    if solvent:
+        lines.append(f'alpb = "{solvent}"')
+    lines += [
+        "",
+        "[[calculation.level]]",
+        'method = "gfnff"',
+        f"chrg = {charge}",
+        f"uhf = {mult - 1}",
+    ]
+    if solvent:
+        lines.append(f'alpb = "{solvent}"')
+    lines += ["", "[dynamics]", "active = [2]"]
+    return "\n".join(lines) + "\n"
+
+
+def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,
+               charge=0, mult=1, conformers=7):
+    """A stand-in CREST job whose own inputs are what `chain.crest_line`
+    derives for `name`: its partner's geometry, both levels, the quick flag,
+    and a log whose last `E lowest` is `lowest` and whose conformer count is
+    `conformers`. An unfinished one lacks the termination line, as a run
+    still sampling does."""
     from pathlib import Path
 
     job = Path(folder) / name
     job.mkdir(parents=True, exist_ok=True)
-    (job / "job.toml").write_text(_BENCH_CREST_TOML)
-    (job / "job.xyz").write_text(_bench_frame(_bench_pair_atoms(2.0), "input"))
+    partner = name.rsplit("/", 1)[-1]
+    (job / "job.toml").write_text(_crest_toml(partner, charge=charge, mult=mult))
+    geometry = (Path(folder) / "partners" / partner / "job.xyz").read_text()
+    (job / "job.xyz").write_text(geometry)
     text = _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}")
+    text = text.replace("COUNT", str(conformers))
     if not finished:
         text = text.replace("CREST terminated normally.", "")
     (job / "job.out").write_text(text)
     return job
+
 
 
 
@@ -43156,6 +43479,10 @@ TESTS = [
     "test_a_charged_pair_carries_its_charge_through_the_plan",
     "test_plan_runs_in_order",
     "test_plan_json_keys_are_stable",
+    "test_plan_reuses_a_matching_crest_search",
+    "test_plan_refuses_each_changed_crest_field",
+    "test_plan_resumes_a_matching_unfinished_crest_search",
+    "test_plan_reuses_a_hand_derived_or_copied_crest_search",
     "test_a_real_dock_log_reads_as_finished",
     "test_a_fast_first_guest_leaves_the_others_docked",
     "test_a_late_guest_does_not_renumber_planned_poses",

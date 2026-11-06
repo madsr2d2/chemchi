@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, chain, explore, liveness, runner
+from ...core import bondset, candidates, chain, crestsearch, explore, liveness, runner
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK
@@ -106,6 +106,15 @@ def add_arguments(p) -> None:
                    help="with --plan or --ts: conformers docked per flexible "
                         "partner, spread through its energy-sorted list "
                         "(default: 10)")
+    p.add_argument("--crest-ok", action="append", metavar="A|B|all",
+                   help="with --plan or --ts: consent to run this conformer "
+                        "search (repeatable): A, B or all")
+    p.add_argument("--crest-floor", type=int, metavar="N",
+                   help="with --plan or --ts: the fewest conformers a "
+                        "conformer search must hold")
+    p.add_argument("--refresh-crest", action="append", metavar="A|B|all",
+                   help="with --plan or --ts: re-run this conformer search, "
+                        "keeping the old one as crest/<name>.<n> (repeatable)")
     p.add_argument("--charged-concerted", action="store_true",
                    help="with --plan: give a charged Candidate a concerted scan too")
     p.add_argument("--no-irc", action="store_true",
@@ -144,6 +153,9 @@ class _Flags:
     starts: int | None
     poses: int | None
     conformers: int | None
+    crest_ok: list | None
+    crest_floor: int | None
+    refresh_crest: list | None
     orca: str | None
     xtb: str | None
     crest: str | None
@@ -158,6 +170,8 @@ def _read(args) -> _Flags:
                   solvent=args.solvent, open_shell=args.open_shell,
                   ceiling=args.ceiling, starts=args.starts, poses=args.poses,
                   conformers=args.conformers,
+                  crest_ok=args.crest_ok, crest_floor=args.crest_floor,
+                  refresh_crest=args.refresh_crest,
                   orca=args.orca, xtb=args.xtb, crest=args.crest,
                   cores=args.cores)
 
@@ -352,6 +366,8 @@ def _status_lines(document: dict, counts: dict) -> list:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
+        for name, record in (counts.get("crest") or {}).items():
+            lines.append(explore.crest_line(name, record))
         skipped = plan.get("charged_skipped") or []
         if skipped:
             lines.append("charged, no concerted scan: "
@@ -569,22 +585,115 @@ def _plan_crew(document: dict, view, cores: int,
         conformers=conformers)
 
 
-def _plan_crest_lines(plan: chain.Plan) -> list:
-    """The conformer searches the plan has not run yet: a flexible partner's
-    CREST job, written, started and waited for. A finished search is left
-    alone."""
-    lines = []
-    for name in ("A", "B"):
-        if plan.drafts[name].rigid or plan.view.finished(f"crest/{name}"):
+def _crest_names(plan: chain.Plan) -> list[str]:
+    """The partners whose search the plan decides: a rigid partner has no
+    CREST search at all."""
+    return [name for name in ("A", "B") if not plan.drafts[name].rigid]
+
+
+def _crest_identity(plan: chain.Plan, name: str) -> dict:
+    """The conformer search a plan would derive now for partner `name`: the
+    partner's latest geometry, its charge and multiplicity, and what
+    `chain.crest_line` would write for the plan's solvent."""
+    draft = plan.drafts[name]
+    return crestsearch.expected(
+        [atom[0] for atom in draft.atoms],
+        [atom[1:] for atom in draft.atoms],
+        draft.charge, draft.mult, plan.solvent)
+
+
+def _crest_settings(name: str, identity: dict) -> str:
+    """A search's settings, for the line that asks before it runs: its atom
+    count, both levels, its solvent and its quick-mode flag."""
+    count = len(identity.get("elements") or [])
+    levels = "/".join(level.get("method") or "?"
+                      for level in identity.get("levels") or [])
+    solvent = (identity.get("levels") or [{}])[0].get("solvent") or "none"
+    return (f"crest/{name} ({count} atoms · {levels} · solvent {solvent} · "
+            f"{identity.get('quick') or 'none'})")
+
+
+def _crest_mismatch(job: str, name: str, decision) -> str:
+    """The one-line refusal a differing field makes: the field, the recorded
+    value and the current one, and the flag that re-runs the search."""
+    return (f"explore --plan: {job} was derived for {decision.field} "
+            f"{decision.recorded}; this plan would use {decision.current} "
+            f"(--refresh-crest {name} runs it again)")
+
+
+def _crest_unverified(job: str, name: str, reason: str) -> str:
+    """The one-line refusal a search that cannot be verified makes: the
+    missing or unreadable file and the flag that re-runs it."""
+    return (f"explore --plan: {job} is unverified: {reason} "
+            f"(--refresh-crest {name} runs it again)")
+
+
+def _free_crest_archive(folder: Path, job: str) -> str:
+    """The next free `crest/<name>.<n>` beside `job`."""
+    number = 1
+    while (folder / f"{job}.{number}").exists():
+        number += 1
+    return f"{job}.{number}"
+
+
+def _plan_crest(plan: chain.Plan, folder: Path, view) -> tuple:
+    """The conformer searches the plan decides, from each search's own files.
+
+    A search absent from the tree is derived, run and waited for. One whose
+    `job.toml`, `job.xyz` and settings are the plan's is reused when it
+    finished, and resumed (not derived again) when it did not. One that
+    differs, or whose own files cannot be verified, is a one-line refusal
+    naming the field or file and both values or `--refresh-crest <name>`;
+    nothing starts and nothing is written. Returns `(command lines, report
+    lines, plan.json records, searches to read after the wait)`."""
+    lines, reports, records, pending = [], [], {}, []
+    for name in _crest_names(plan):
+        job = f"crest/{name}"
+        identity = _crest_identity(plan, name)
+        if (folder / job).is_dir():
+            recorded, reason = crestsearch.recorded(folder / job)
+            if recorded is None:
+                raise UsageError(_crest_unverified(job, name, reason))
+            decision = crestsearch.compare(recorded, identity)
+            if decision.kind == "refuse":
+                raise UsageError(_crest_mismatch(job, name, decision))
+            if view.finished(job):
+                record = explore.crest_record(name, identity, view.reader,
+                                              folder, "reused", None)
+                records[name] = record
+                reports.append(explore.crest_line(name, record))
+                continue
+            # The search is this one and has not finished: resume it, never
+            # derive it again.
+            lines += [f"orcamon run {job} --no-focus",
+                      f"orcamon wait {job} --until done --timeout "
+                      f"{plan.timeout('CREST_TIMEOUT')}"]
+            pending.append((name, identity))
             continue
-        lines.append("mkdir -p crest")
-        if not plan.view.exists(f"crest/{name}"):
-            lines.append(chain.crest_line(name, plan.solvent, plan.cores,
-                                          job=plan.job(name)))
-        lines.append(f"orcamon run crest/{name} --no-focus")
-        lines.append(f"orcamon wait crest/{name} --until done --timeout "
-                     f"{plan.timeout('CREST_TIMEOUT')}")
-    return lines
+        lines += ["mkdir -p crest",
+                  chain.crest_line(name, plan.solvent, plan.cores,
+                                   job=plan.job(name)),
+                  f"orcamon run {job} --no-focus",
+                  f"orcamon wait {job} --until done --timeout "
+                  f"{plan.timeout('CREST_TIMEOUT')}"]
+        pending.append((name, identity))
+    return lines, reports, records, pending
+
+
+def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
+                  view) -> None:
+    """Read each search the plan ran or resumed once it has finished: its
+    conformer count, lowest energy, spread and version go into the plan's
+    record and the reuse line's shape."""
+    for name, identity in pending:
+        job = f"crest/{name}"
+        if not view.finished(job):
+            continue
+        record = explore.crest_record(name, identity, view.reader, folder,
+                                      "ran", None)
+        records[name] = record
+        reports.append(explore.crest_line(name, record))
+
 
 
 def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
@@ -768,6 +877,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     ceiling, reference = None, None
     stopped = None
     started: set = set()
+    crest_reports: list = []
+    crest_records: dict = {}
     try:
         with explore.interrupt_signals():
             with explore.launcher() as launcher:
@@ -795,14 +906,15 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                     # The request is the plan's first step, before CREST:
                     # a plan stopped in the long search still resumes with
                     # the cap it was asked for (#381, gate 66).
-                    explore.write_request(folder / plan.dock, conformers,
-                                          dock_poses, charged_concerted)
                     preexisting = explore._preexisting(folder)
                     try:
-                        lines = _plan_crest_lines(plan)
-                        if lines:
+                        crest_lines, crest_reports, crest_records, crest_pending = (
+                            _plan_crest(plan, folder, view))
+                        explore.write_request(folder / plan.dock, conformers,
+                                              dock_poses, charged_concerted)
+                        if crest_lines:
                             failure = explore.drive(arm, folder, job_env, view,
-                                                    lines, preexisting, plan,
+                                                    crest_lines, preexisting, plan,
                                                     on_start=started.add)
                             if failure is not None:
                                 notes.append(f"crest: {failure.reason}")
@@ -816,6 +928,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                                 "explore --plan: CREST did not finish for "
                                 + ", ".join(unfinished)
                                 + (f": {detail}" if detail else ""))
+                        _finish_crest(crest_pending, crest_records,
+                                      crest_reports, folder, view)
                         # The finished ensembles decide which partner is the
                         # guest and which conformers dock (#377).
                         plan.refresh_roles()
@@ -901,6 +1015,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                             "charged_skipped": skipped,
                             "charged_concerted": charged_concerted,
                             "conformers": conformers,
+                            "crest": crest_records,
                         })
                         _render_summary(arm, folder, document, cores,
                                         chosen=kept, reference=reference)
@@ -938,7 +1053,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
         poses = kept_plan.get("poses") or poses
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = len(merged) - one_bond
-    lines = [f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
+    lines = [*crest_reports,
+             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted) \u00b7 {_plan_pose_count(kept_plan, poses)} poses "
              f"\u00b7 {len(kept)} Candidates",
              f"new scans: {fresh}"]
@@ -957,7 +1073,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
              "scans": merged, "new_scans": fresh,
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
-             "crossed_ceiling": crossed, "notes": notes}
+             "crossed_ceiling": crossed, "notes": notes,
+             "crest": crest_records}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra

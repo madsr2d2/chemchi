@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, candidates, chain, liveness, paths, pool, runner
+from . import bondset, candidates, chain, crestsearch, liveness, paths, pool, runner
 from . import graph as cgr
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
@@ -396,7 +396,7 @@ def pool_poses(plan) -> list:
 
 PLAN_SCHEMA = 4
 PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "poses", "scans",
-             "charged_skipped", "charged_concerted", "conformers")
+             "charged_skipped", "charged_concerted", "conformers", "crest")
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 
 
@@ -3309,6 +3309,71 @@ def crest_lowest(reader, job: str):
     return float(energy)
 
 
+def crest_spread(folder) -> float | None:
+    """A finished ensemble's spread in kJ/mol: the highest conformer's energy
+    minus the lowest, read from the frames' own comments at read time. None
+    when no frame carries an energy, and 0.0 for a single conformer."""
+    frames = read_xyz_frames(Path(folder) / "crest_conformers.xyz")
+    energies = []
+    for comment, _atoms in frames:
+        energy = _comment_energy(comment)
+        if energy is None:
+            break
+        energies.append(energy)
+    if not energies:
+        return None
+    if len(energies) == 1:
+        return 0.0
+    return (max(energies) - min(energies)) * EH_TO_KJ_PER_MOL
+
+
+def crest_record(name: str, identity: dict, reader, tree, state: str,
+                 floor: int | None) -> dict:
+    """One `plan.json` `crest` entry: what the search is and what it found.
+
+    The identity is the one the plan compared; the conformer count and lowest
+    energy come from `show crest/<name> --json`, the spread from the
+    ensemble's own frames, and the version from the first `Version` line of
+    `job.out` -- reported, never compared."""
+    job = f"crest/{name}"
+    document = reader.json("show", job, "--json") or {}
+    info = document.get("job") or {}
+    conformers = info.get("conformers")
+    lowest = info.get("energy_eh")
+    return {
+        "state": state,
+        "atoms": len(identity.get("elements") or []),
+        "levels": [level.get("method") for level in identity.get("levels") or []],
+        "solvent": (identity.get("levels") or [{}])[0].get("solvent"),
+        "conformers": conformers if isinstance(conformers, int) else None,
+        "lowest_eh": float(lowest) if isinstance(lowest, (int, float)) else None,
+        "spread_kj_mol": crest_spread(Path(tree) / job),
+        "version": crestsearch.version(Path(tree) / job),
+        "floor": floor,
+    }
+
+
+def crest_line(name: str, record: dict) -> str:
+    """A conformer search in the one shape the plan's reuse line and
+    `--status` share: its state and what it found. A search below a declared
+    floor says so instead, naming what it found and the floor."""
+    if record.get("state") == "below_floor":
+        return (f"crest/{name}: below floor · "
+                f"{record.get('conformers')} conformers, "
+                f"floor {record.get('floor')}")
+    state = "reused" if record.get("state") == "reused" else "ran"
+    conformers = record.get("conformers")
+    lowest = record.get("lowest_eh")
+    spread = record.get("spread_kj_mol")
+    version = record.get("version") or "version unknown"
+    count = f"{conformers} conformers" if conformers is not None else "— conformers"
+    energy = f"lowest {lowest:.5f} Eh" if isinstance(lowest, (int, float)) else "lowest — Eh"
+    spread_text = (f"spread {spread:.1f} kJ/mol"
+                   if isinstance(spread, (int, float)) else "spread — kJ/mol")
+    return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
+
+
+
 def lowest_docked(reader, tree) -> float | None:
     """The lowest optimised encounter complex in the folder, in Eh: the
     lowest `c*/ec-*/opt` energy the tree holds. Only an optimisation that
@@ -4222,6 +4287,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
                  members.get(record.get("scan")))
              for record in saddles}
     _route_counts(tree, document, counts, saddles=saddles, marks=marks)
+    counts["crest"] = plan.get("crest") or {}
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
