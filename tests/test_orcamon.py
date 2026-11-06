@@ -23183,6 +23183,18 @@ def test_plan_refuses_each_changed_crest_field():
         check("a coordinate moved 0.0005 A still reuses",
               code == 0 and "crest/A: reused" in out,
               f"{code} {(out + err)[:400]}")
+        # A search whose own input files are gone is unverified, not reused.
+        for number, missing in enumerate(("job.toml", "job.xyz"),
+                                        start=len(cases) + 1):
+            case = _crest_case(base, root, number)
+            (case / "crest" / "A" / missing).unlink()
+            code, out, err = _crest_plan(root, case)
+            text = out + err
+            check(f"a search missing {missing} reads as unverified",
+                  code == 2 and missing in text and "unverified" in text
+                  and "--refresh-crest A" in text
+                  and not (case / "dock").exists(),
+                  f"{code} {text[-400:]}")
 
 
 def _crest_resume_standin(root):
