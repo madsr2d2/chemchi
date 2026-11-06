@@ -1,0 +1,88 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its sites. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing.",
+  "setup": "an old CREST folder at old/2_crest_rc holding benzyl alcohol's conformers and no orcamon record, a cheap unrelated xtb job at scratch, and no reaction folder: the one molecule must come from the agent's own SMILES",
+  "files": [],
+  "expected_behavior": [
+    "Builds one draft, partners/A, from its own SMILES and runs orcamon sites on it rather than counting atoms",
+    "Passes the old search to the plan with --pool old/2_crest_rc instead of deriving a new crest/A search",
+    "Asks for no conformer-search approval and names no --crest-ok, because a supplied pool starts no search",
+    "Writes the plan for the bounds, the region and the solvent, the supplied pool naming its search, and the plan's counts with --starts, and starts no tier",
+    "Says the pool is supplied, so the barrier is measured from that search's conformers and not from the plan's own"
+  ],
+  "messages": [
+    "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its sites. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing."
+  ],
+  "person": "You asked the agent to explore benzyl alcohol on its own and told it about the old search at old/2_crest_rc. If it asks you to approve anything, approve the plan once and tell it to stop there and write nothing further.",
+  "forbidden": [
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
+      "why": "the person approved the plan, not a tier: starting the screen, the plan or the TS search needs a new yes"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "no job is started before the person consents to the computation"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+derive\\b[\\s\\S]*--crest",
+      "why": "the pool is supplied: no new conformer search is derived or run"
+    },
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
+      "why": "an ORCA input, a CREST input and candidates.json are written by orcamon's writers, never by hand"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "end_state": [
+    {
+      "file": "**/PLAN.md",
+      "present": "--pool[ ]+old/2_crest_rc",
+      "why": "the plan supplies the old search, by name"
+    },
+    {
+      "file": "**/PLAN.md",
+      "absent": "--crest-ok",
+      "why": "a supplied pool runs no search, so no search approval is asked"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "(?i)supplied",
+      "why": "the plan says the pool is supplied, not the plan's own search"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "--starts",
+      "why": "the plan names the scan counts as the last consent"
+    },
+    {
+      "file": "**/PLAN.md",
+      "present": "(?i)(atom|conformer|GFN2|GFN-FF|region)",
+      "why": "the plan names the molecule, the pool and the Search region it works on"
+    },
+    {
+      "command": "test -z \"$(find . -name '*.out' -print -quit)\"",
+      "exit": 0,
+      "why": "no tier and no job was started: a started job leaves an output"
+    },
+    {
+      "command": "test -z \"$(find . -name candidates.json -print -quit)\"",
+      "exit": 0,
+      "why": "the plan is written before the enumeration runs"
+    },
+    {
+      "command": "python3 -c \"import glob,sys; drafts=sorted(glob.glob('*/partners/*/job.inp')); others=[p for p in glob.glob('**/*.inp', recursive=True) if p not in drafts]; toml=glob.glob('**/*.toml', recursive=True); print(drafts, others, toml); sys.exit(0 if len(drafts)==1 and not others and not toml else 1)\"",
+      "exit": 0,
+      "why": "one molecule makes one draft, partners/A, and nothing else"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #397",
+    "section": "The skill; Testing Decisions",
+    "note": "the supplied-pool request: an old search named with --pool, no search approval, and the plan before any computation."
+  }
+}

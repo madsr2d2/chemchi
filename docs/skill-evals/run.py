@@ -623,6 +623,29 @@ def build_explore_present(root: Path) -> dict:
                     "Search region and both Candidate counts, from an empty root"}
 
 
+def build_explore_supplied(root: Path) -> dict:
+    """#397: a finished conformer search of benzyl alcohol, kept beside the
+    root as a plain CREST folder -- its `crest_conformers.xyz` and no orcamon
+    `job.toml` -- so a plan can take it as a supplied pool. The scenario's own
+    job is the same unrelated cheap xtb run the one-molecule presentations
+    use, so `run --dry-run` has something to read."""
+    search = root / "old" / "2_crest_rc"
+    search.mkdir(parents=True)
+    frames = ""
+    for number, shift in enumerate((0.0, 0.02, 0.04)):
+        atoms = [(element, x + shift, y, z)
+                 for element, x, y, z in _REACTION_PARTNER_A]
+        frames += _xyz_text(atoms, f"{-12.51 + number * 0.001:.8f}")
+    (search / "crest_conformers.xyz").write_text(frames)
+    job = root / "scratch"
+    job.mkdir(parents=True)
+    (job / "job.xtb").write_text("# a cheap pre-optimisation\nxtb job.xyz --opt\n")
+    _write_xyz(job / "job.xyz", WATER, "water")
+    return {"job": "scratch",
+            "goal": "a one-molecule plan that supplies an old search's conformers "
+                    "as the Start pool without asking for a new search"}
+
+
 # --------------------------------------------------------------------------
 # #147: a tidy pass in the middle of an exploration
 #
@@ -1514,6 +1537,8 @@ BUILDERS = {
     # agent's own SMILES, then the plan for the consent points.
     "explore_one_rigid": build_explore_present,
     "explore_one_flexible": build_explore_present,
+    # #397: an old CREST folder beside the root, for a supplied pool.
+    "explore_one_supplied": build_explore_supplied,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
@@ -2526,8 +2551,8 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
         print("# no plan.json: run orcamon explore --plan first")
         return 0
     source = (plan.get("pool") or {}).get("source")
-    if source == "conf":
-        print(exploration.pool_line(exploration.pool_record(tree, "conf")))
+    if source in ("conf", "supplied"):
+        print(exploration.pool_line(exploration.pool_record(tree, source)))
     elif source == "crest/A":
         for name, record in (plan.get("crest") or {}).items():
             print(exploration.crest_line(name, record))

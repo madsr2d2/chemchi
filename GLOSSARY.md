@@ -354,8 +354,8 @@ _Avoid_: intramolecular reaction, self-reaction
 **Start pool**:
 The starts a Candidate may begin from: the final poses of the xtb docking jobs
 under `dock/g<N>/` and `dock/h<N>/` for two partners, or the conformers under
-`crest/A` or `conf/` for one molecule, numbered from 1 upward as they are first
-read. A Candidate scans from a shortlist of its closest distinct starts: a
+`crest/A`, `conf/` or `pool/` for one molecule, numbered from 1 upward as they
+are first read. A Candidate scans from a shortlist of its closest distinct starts: a
 set that forms a bond takes the lowest sums of its forming bonds' distances,
 ties by energy, and a set that forms no bond the lowest energies, taken from
 different conformers while another conformer has one left. The shortlist holds
@@ -366,6 +366,12 @@ energies are within
 partner-to-partner for two partners, every heavy-atom pair inside the molecule
 for one.
 _Avoid_: docking pool, pose set, guest list
+
+**Supplied pool**:
+A one-molecule Start pool copied from a finished conformer search the plan did
+not derive, with that search's provenance recorded beside it under `pool/`.
+Its line says supplied, and never that it is the plan's own search.
+_Avoid_: imported pool, external search, stand-in pool
 
 **Reacting pair**:
 Retired; a Candidate's start is a pose of the **Start pool**.

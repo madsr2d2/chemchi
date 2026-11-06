@@ -74,7 +74,8 @@ partners, with these differences:
 
 - its **Start pool** is its own conformers, never a docking: `crest/A`'s own
   conformers for a flexible molecule, an RDKit ETKDG ensemble of 10 under
-  `conf/` for a rigid one;
+  `conf/` for a rigid one, or the finished search `--pool DIR` names, copied
+  in as a **Supplied pool**;
 - its enumeration has no between-partners rule, and a set that forms no bond
   is allowed;
 - its charge and multiplicity are its own job input's (a multilayer job's
@@ -88,6 +89,20 @@ A molecule is flexible when `orcamon sites` says so: it has at least one
 strict rotatable bond or a flexible ring. A flexible molecule needs one
 conformer search, `crest/A`, through the same identity and consent as a
 partner's; a rigid one starts no search and asks for no search approval.
+
+**A supplied pool.** When the person already has a finished CREST search of
+the same molecule — an older run, or one made elsewhere — `explore FOLDER
+--plan --pool DIR` uses its conformers instead of starting a search. They are
+copied to `pool/conformers.xyz`, `pool/provenance.json` records the search,
+its recipe, the file's digest and the reason its identity reads or does not,
+and every line says they are supplied rather than the plan's own search:
+`pool: supplied · 84 conformers · lowest … Eh · from 2_crest_rc (nci-mtd, not
+this plan's search)`. No search runs, so no `--crest-ok` is asked and no
+CREST is needed; `--crest-ok`, `--crest-floor` and `--refresh-crest` beside it
+are refused, because they would name a search that never starts. A search of
+another molecule is refused, naming both formulae. The barrier is then
+measured from the supplied pool's lowest conformer, so say which conformer
+that is; it need not be the one an earlier production run started from.
 
 
 ## Present the partners
@@ -202,7 +217,9 @@ The person's three approvals are:
    nothing. `--refresh-crest A` re-runs a search on purpose, and
    `--crest-floor N` declares the fewest conformers the person will accept.
    A rigid one molecule starts no search: state its `conf/` RDKit ensemble
-   and ask for no search approval. A one-molecule folder has one search, A:
+   and ask for no search approval. A supplied pool starts no search either:
+   state the search it came from on the plan's own line and ask for no
+   approval. A one-molecule folder has one search, A:
    `--crest-ok B` and `--refresh-crest B` are usage errors naming A. Ask this
    approval once per search, never again on a resume.
 3. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
@@ -263,13 +280,15 @@ For one molecule there is no docking. A flexible molecule's Start pool is its
 one `crest/A` search's own conformers, read directly and not re-optimised; a
 rigid molecule's is an RDKit ETKDG ensemble of 10, each optimised at GFN2
 under `conf/`, and a member whose optimisation changes the molecule's bond
-graph is not a pool member. The plan prints one pool line, `pool: conf · 10
-members · lowest … Eh` for a rigid molecule or `crest/A`'s reuse line for a
-flexible one, and writes no `dock` line. A flexible plan resolves xtb and
-CREST; a rigid plan resolves xtb only. The reference is the pool's lowest
-conformer, and `plan.json`'s `pool` key is `{"source": "conf"}` or
-`{"source": "crest/A"}`. `--poses`, `--conformers` and the docking's request
-belong to two partners.
+graph is not a pool member. A supplied pool is that search's conformers when
+the folder already had them copied in, or `--pool DIR` copies them now. The
+plan prints one pool line, `pool: conf · 10 members · lowest … Eh` for a
+rigid molecule, `crest/A`'s reuse line for a flexible one, or the supplied
+line above, and writes no `dock` line. A flexible plan resolves xtb and
+CREST; a rigid or supplied-pool plan resolves xtb only. The reference is the
+pool's lowest conformer, and `plan.json`'s `pool` key is `{"source":
+"conf"}`, `{"source": "crest/A"}` or `{"source": "supplied"}`. `--poses`,
+`--conformers` and the docking's request belong to two partners.
 
 The plan shows the poses and each Candidate's planned scans:
 
@@ -403,8 +422,10 @@ host's `h<N>` poses and the `request.json` the plan asked for; `plan.json`;
 each Candidate's `c<N>/set.json`; `scans/<name>/` (its scan, both OptTS
 stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
 once `--ts` starts a scan; and `explore.md`. A one-molecule folder has
-`partners/A`; a flexible one's search is `crest/A` and a rigid one's members
-are `conf/<N>/`, with no `dock/`; its `request.json` sits in the folder.
+`partners/A`; a flexible one's search is `crest/A`, a rigid one's members
+are `conf/<N>/`, and a supplied pool is `pool/conformers.xyz` with its
+`pool/provenance.json`, with no `dock/`; its `request.json` sits in the
+folder.
 
 ## Known limits
 
@@ -422,7 +443,8 @@ are `conf/<N>/`, with no `dock/`; its `request.json` sits in the folder.
 - The 10-conformer default is chosen for cost, not proven.
 - A one-molecule entry is a Unimolecular reaction; its pool is its conformers,
   so a rigid molecule's `conf/` ensemble is only as good as RDKit's embedding,
-  and a flexible one's `crest/A` search is the same hours as a partner's.
+  a flexible one's `crest/A` search is the same hours as a partner's, and a
+  supplied pool is only as good as the search it was copied from.
 
 ## When the person already knows the reaction
 

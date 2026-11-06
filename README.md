@@ -2273,10 +2273,10 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --ts) [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
-                       [--conformers N] [--crest-ok A|B|all] [--crest-floor N]
-                       [--refresh-crest A|B|all] [--charged-concerted] [--no-irc]
-                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
-                       [--max-lines N]
+                       [--conformers N] [--pool DIR] [--crest-ok A|B|all]
+                       [--crest-floor N] [--refresh-crest A|B|all] [--charged-concerted]
+                       [--no-irc] [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N]
+                       [--json] [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -2300,7 +2300,8 @@ options:
   --status              print where the folder stands and each Candidate's stage
   --plan                run the conformer search, the reference and, for two partners,
                         the docking, then plan the scans; a one-molecule plan uses its
-                        conformers as the Start pool; starts no ORCA job
+                        conformers as the Start pool, or the search --pool names; starts
+                        no ORCA job
   --ts                  run the planned scans, both OptTS stages, the gate, the merge
                         and one IRC per saddle; plans the folder first when it holds no
                         plan.json
@@ -2319,6 +2320,10 @@ options:
   --conformers N        with --plan or --ts for two partners: conformers docked per
                         flexible partner, spread through its energy-sorted list
                         (default: 10); a one-molecule plan reads its pool directly
+  --pool DIR            with --plan for one molecule: use a finished conformer search's
+                        conformers as the Start pool instead of running one; the search
+                        is copied in and named as supplied, so no --crest-ok is asked
+                        and no CREST is needed
   --crest-ok A|B|all    with --plan or --ts: consent to run this conformer search
                         (repeatable): A, B or all; a one-molecule folder has only A
   --crest-floor N       with --plan or --ts: the fewest conformers a conformer search
