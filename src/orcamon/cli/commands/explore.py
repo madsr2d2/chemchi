@@ -636,7 +636,26 @@ def _free_crest_archive(folder: Path, job: str) -> str:
     return f"{job}.{number}"
 
 
-def _plan_crest(plan: chain.Plan, folder: Path, view) -> tuple:
+def _crest_flag_names(values, flag: str) -> set:
+    """The A/B names a repeatable CREST flag covers; `all` covers both."""
+    names: set = set()
+    for value in values or []:
+        for part in str(value).split(","):
+            part = part.strip().lower()
+            if not part:
+                continue
+            if part == "all":
+                names.update(("A", "B"))
+            elif part in ("a", "b"):
+                names.add(part.upper())
+            else:
+                raise UsageError(f"explore --plan: {flag} {part!r} is not "
+                                 "A, B or all")
+    return names
+
+
+def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
+                preexisting: set) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
 
     A search absent from the tree is derived, run and waited for. One whose
@@ -644,13 +663,25 @@ def _plan_crest(plan: chain.Plan, folder: Path, view) -> tuple:
     finished, and resumed (not derived again) when it did not. One that
     differs, or whose own files cannot be verified, is a one-line refusal
     naming the field or file and both values or `--refresh-crest <name>`;
-    nothing starts and nothing is written. Returns `(command lines, report
-    lines, plan.json records, searches to read after the wait)`."""
+    nothing starts and nothing is written. `--refresh-crest <name>` moves the
+    old search to the next free `crest/<name>.<n>` and derives a fresh one.
+    Returns `(command lines, report lines, plan.json records, searches to
+    read after the wait)`."""
     lines, reports, records, pending = [], [], {}, []
+    refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest")
     for name in _crest_names(plan):
         job = f"crest/{name}"
         identity = _crest_identity(plan, name)
-        if (folder / job).is_dir():
+        exists = (folder / job).is_dir()
+        if exists and name in refresh:
+            archive = _free_crest_archive(folder, job)
+            lines.append(f"mv {job} {archive}")
+            reports.append(f"{job}: archived as {archive}")
+            # The draft this run's tree held is gone: the new derive must
+            # write one, not be skipped as an interrupted draft.
+            preexisting.discard(job)
+            exists = False
+        if exists:
             recorded, reason = crestsearch.recorded(folder / job)
             if recorded is None:
                 raise UsageError(_crest_unverified(job, name, reason))
@@ -909,7 +940,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                     preexisting = explore._preexisting(folder)
                     try:
                         crest_lines, crest_reports, crest_records, crest_pending = (
-                            _plan_crest(plan, folder, view))
+                            _plan_crest(flags, plan, folder, view, preexisting))
                         explore.write_request(folder / plan.dock, conformers,
                                               dock_poses, charged_concerted)
                         if crest_lines:
@@ -1254,7 +1285,9 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     plan = explore.read_plan(folder)
     replan = (plan is None or flags.starts is not None
               or flags.charged_concerted or flags.ceiling is not None
-              or flags.poses is not None or flags.conformers is not None)
+              or flags.poses is not None or flags.conformers is not None
+              or flags.refresh_crest is not None
+              or flags.crest_floor is not None)
     plan_lines: list = []
     plan_extra: dict = {}
     if replan:
@@ -1301,6 +1334,12 @@ def handler(args) -> Result:
         raise UsageError("--conformers needs --plan or --ts")
     if flags.conformers is not None and flags.conformers < 1:
         raise UsageError("--conformers takes at least 1")
+    if flags.refresh_crest is not None and not (flags.plan or flags.ts):
+        raise UsageError("--refresh-crest needs --plan or --ts")
+    if flags.crest_floor is not None and not (flags.plan or flags.ts):
+        raise UsageError("--crest-floor needs --plan or --ts")
+    if flags.crest_ok is not None and not (flags.plan or flags.ts):
+        raise UsageError("--crest-ok needs --plan or --ts")
     if not flags.status and explore.folder_owned(path.parent):
         # One route owns a folder's jobs at a time. A tier that writes is
         # refused before it stores a flag or replans under the running

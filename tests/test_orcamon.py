@@ -23291,6 +23291,191 @@ def test_plan_reuses_a_hand_derived_or_copied_crest_search():
               f"{code} {(out + err)[:400]}")
 
 
+# --------------------------------------------------------------------------
+# #384: --refresh-crest re-runs a conformer search on purpose.
+# --------------------------------------------------------------------------
+
+def _crest_copies_prepared(root):
+    """A CREST stand-in that copies the files prepared for its own working
+    directory into it, as a finished search leaves them."""
+    path = root / "prepared-crest"
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import os, shutil, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('Conformer-Rotamer Ensemble Sampling Tool')\n"
+        "    print('        Version 3.0.2')\n"
+        "    sys.exit(0)\n"
+        "source = os.path.join(os.environ['CREST_PREPARED'], 'crest',\n"
+        "                      os.path.basename(os.getcwd()))\n"
+        "for name in os.listdir(source):\n"
+        "    shutil.copy2(os.path.join(source, name), name)\n"
+        "sys.exit(0)\n")
+    path.chmod(0o755)
+    return path
+
+
+def _prepare_crest(root, name, lowest=-12.51, conformers=2, shift=0.0):
+    """The finished log and ensemble a refreshed `crest/<name>` leaves."""
+    folder = root / "prepared" / "crest" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "job.out").write_text(
+        _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}").replace(
+            "COUNT", str(conformers)))
+    geometry = (root / "reaction" / "partners" / name / "job.xyz").read_text()
+    (folder / "crest_conformers.xyz").write_text(
+        _ensemble_frames(geometry, conformers, lowest=lowest, shift=shift))
+    return folder
+
+
+def test_refresh_crest_archives_and_derives_again():
+    print("\n#384: --refresh-crest moves the old search to crest/A.1 and "
+          "derives a fresh crest/A")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        old_geometry = (folder / "crest" / "A" / "job.xyz").read_text()
+        _prepare_crest(root, "A", conformers=2)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                         "--refresh-crest", "A", crest=crest)
+            archive = folder / "crest" / "A.1"
+            check("the old search is intact at crest/A.1",
+                  code == 0 and archive.is_dir()
+                  and (archive / "job.xyz").read_text() == old_geometry,
+                  f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+                  f"{(out + err)[-400:]}")
+            check("the plan says where the old search went and runs a fresh one",
+                  "crest/A: archived as crest/A.1" in out
+                  and "crest/A: ran · 2 conformers" in out,
+                  out[-500:])
+            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                         "--refresh-crest", "A", crest=crest)
+            check("a second refresh moves it to crest/A.2",
+                  code == 0 and (folder / "crest" / "A.2").is_dir(),
+                  f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+                  f"{(out + err)[-400:]}")
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+
+
+def test_refresh_crest_all_covers_every_flexible_partner():
+    print("\n#384: --refresh-crest all refreshes both searches; a rigid "
+          "partner has none")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        for name in ("A", "B"):
+            _prepare_crest(root, name)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                         "--refresh-crest", "all", crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+        check("both flexible partners are refreshed",
+              code == 0 and (folder / "crest" / "A.1").is_dir()
+              and (folder / "crest" / "B.1").is_dir(),
+              f"{code} {sorted(p.name for p in (folder / 'crest').iterdir())} "
+              f"{(out + err)[-400:]}")
+        rigid_root = root / "rigid-root"
+        rigid_root.mkdir()
+        rigid, _entries = _plan_folder(
+            rigid_root, [{"rank": 1, "entry": _explore_entry(False),
+                          "product": {"smiles": "CC", "charge": 0,
+                                      "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        code, out, err = _crest_plan(rigid_root, rigid, "--refresh-crest", "all")
+        check("a rigid partner has no search to refresh",
+              code == 0 and not (rigid / "crest").exists(),
+              f"{code} {(out + err)[-400:]}")
+
+
+def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
+    print("\n#384: after a refresh the plan docks the new crest/A, never the "
+          "archived crest/A.1")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        _prepare_crest(root, "A", conformers=2, shift=0.75)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            code, out, err = _crest_plan(root, folder, "--conformers", "2",
+                                         "--refresh-crest", "A", crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+        hosts = sorted((folder / "dock").glob("h*/host.xyz"))
+        new_frames = _xyz_frames(
+            (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
+        old_frames = _xyz_frames(
+            (folder / "crest" / "A.1" / "crest_conformers.xyz").read_text())
+        used = _xyz_frames(hosts[0].read_text()) if hosts else []
+        check("the docking used a frame of the new crest/A",
+              code == 0 and used
+              and any(_same_x(used[0], frame) for frame in new_frames)
+              and not any(_same_x(used[0], frame) for frame in old_frames),
+              f"{code} {[host for host in hosts]} {used[:1]} "
+              f"{new_frames[:1]} {old_frames[:1]}")
+
+
+def test_ts_passes_refresh_crest_and_replans():
+    print("\n#384: --ts carries --refresh-crest and replans before the route")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        from orcamon.core import explore
+
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        before = json.loads((folder / "plan.json").read_text())
+        before["sentinel"] = 1
+        (folder / "plan.json").write_text(json.dumps(before))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb,
+                                       "--refresh-crest", "all")
+        after = json.loads((folder / "plan.json").read_text())
+        check("--refresh-crest forces a replan through --ts",
+              code == 0 and "sentinel" not in after,
+              f"{code} {'sentinel' in after} {(out + err)[-400:]}")
+
+
+
 
 _ROUTE_SCAN_XTB = r'''import json, os, shutil, sys, time
 args = sys.argv[1:]
@@ -43483,6 +43668,10 @@ TESTS = [
     "test_plan_refuses_each_changed_crest_field",
     "test_plan_resumes_a_matching_unfinished_crest_search",
     "test_plan_reuses_a_hand_derived_or_copied_crest_search",
+    "test_refresh_crest_archives_and_derives_again",
+    "test_refresh_crest_all_covers_every_flexible_partner",
+    "test_refreshed_search_docks_the_new_ensemble_not_the_archive",
+    "test_ts_passes_refresh_crest_and_replans",
     "test_a_real_dock_log_reads_as_finished",
     "test_a_fast_first_guest_leaves_the_others_docked",
     "test_a_late_guest_does_not_renumber_planned_poses",
