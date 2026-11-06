@@ -28061,6 +28061,93 @@ def test_the_screen_retries_a_failed_embedding():
           built is not None and calls == [False, True], f"{calls} {built}")
 
 
+def test_the_screen_expands_unassigned_stereo():
+    print("\n#359 item 2: an unassigned centre gives every stereoisomer, and "
+          "the screen keeps the lowest that holds its bonds")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.build import screen
+    from orcamon.cli.commands.explore import _settled
+
+    check("an unassigned centre gives both stereoisomers",
+          len(screen.species_forms("CC(Cl)Br", 0, 0)) == 2,
+          f"{len(screen.species_forms('CC(Cl)Br', 0, 0))}")
+    check("a stated centre gives one form",
+          len(screen.species_forms("C[C@H](Cl)Br", 0, 0)) == 1,
+          f"{len(screen.species_forms('C[C@H](Cl)Br', 0, 0))}")
+    capped = screen.species_forms("CC(Cl)C(Br)C(F)C(I)", 0, 0)
+    check("the expansion is capped", 0 < len(capped) <= screen.MAX_STEREO,
+          f"{len(capped)}")
+    check("an unreadable SMILES gives no forms",
+          screen.species_forms("not a smiles", 0, 0) == [], "")
+
+    form = screen.species("CC(Cl)Br", 0, 0)
+    held = {"energy": -20.0, "converged": True, "bonds": form.bonds}
+    higher = {"energy": -10.0, "converged": True, "bonds": form.bonds}
+    moved = {"energy": -30.0, "converged": True, "bonds": set()}
+    stable, energy = _settled([(form, higher), (form, held), (form, moved)])
+    check("the lowest energy among the forms that kept their bonds wins",
+          stable and energy == -20.0, f"{stable} {energy}")
+    stable, energy = _settled([(form, moved)])
+    check("a form that rearranged is not a stable product",
+          not stable and energy is None, f"{stable} {energy}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CC(Cl)Br", "charge": 0, "unpaired": 0}]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        with _screen_env(root) as calls:
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "1")
+        optimised = calls.read_text().splitlines()
+        check("the screen optimises both stereoisomers of the product",
+              code == 0 and len(optimised) == 4,
+              f"exit {code} calls {len(optimised)} {(out + err)[:300]}")
+
+
+def test_explore_screen_writes_at_intervals_not_per_candidate():
+    print("\n#359 item 3: the screen records its results at intervals, not "
+          "per Candidate")
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    from orcamon.core import candidates as candidates_file
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "C", "charge": 0, "unpaired": index}
+                    for index in range(40)]
+        folder = _screen_folder(root, products)
+        binary = _screen_standin(root, _screen_results(
+            products, [{"energy": -30.0} for _ in products]))
+        real = candidates_file.write
+        writes = []
+
+        def counted(path, document):
+            writes.append(1)
+            return real(path, document)
+
+        with _screen_env(root), mock.patch.object(candidates_file, "write",
+                                                  counted):
+            code, out, err = _explore(root, folder, "--screen", "--solvent",
+                                      "none", "--xtb", str(binary),
+                                      "--cores", "2")
+        check("40 Candidates write the file at most eleven times",
+              code == 0 and 0 < len(writes) <= 11,
+              f"exit {code} writes {len(writes)} {(out + err)[:300]}")
+        document = json.loads((folder / "candidates.json").read_text())
+        check("every Candidate is still recorded",
+              all(candidate["screen"] is not None
+                  for candidate in document["candidates"]),
+              f"{[c['screen'] for c in document['candidates'][:2]]}")
+
+
 def test_a_stopped_scan_does_not_read_running():
     from pathlib import Path
     print("\n#381: a scan with a partial output and no process reads stopped, "
@@ -43196,6 +43283,8 @@ TESTS = [
     "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
     "test_a_stopped_scan_does_not_read_running",
     "test_the_screen_retries_a_failed_embedding",
+    "test_the_screen_expands_unassigned_stereo",
+    "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_died_scan_reads_job_failed_while_the_route_runs_on",
     "test_an_xtb_scan_that_ended_in_error_reads_job_failed",

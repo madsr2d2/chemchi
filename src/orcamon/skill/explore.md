@@ -132,7 +132,8 @@ The person's two approvals are:
    that follows is in the medium the person names. `--screen` records it.
    The screen's estimated time is 0.21 core-seconds per distinct product
    species, from the measured set; say how many species the Candidates hold
-   and how long that is on the machine's cores.
+   and how long that is on the machine's cores. A species with an open
+   stereocentre costs one optimisation per form.
 2. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
    scans and concerted scans the run will make, and how many are new. The
    person approves that count before any ORCA job starts. `--starts N`
@@ -154,7 +155,9 @@ optimises every distinct product molecule with GFN2 in the run's solvent and
 records, for each Candidate, whether the product held its bond graph
 (`stable`), its product energy in kJ/mol (products minus partners, at the
 same level and solvent), whether it is above the ceiling, and whether it is
-open-shell. `candidates.json` keeps every stored energy and the ceiling in
+open-shell. A product whose SMILES leaves a stereocentre open is optimised as
+each stereoisomer, and the lowest form that holds its bonds is recorded.
+`candidates.json` keeps every stored energy and the ceiling in
 kJ/mol, and a reaction energy is taken against the screen's partner sum until
 `reference.json` exists. A product that rearranges under optimisation is
 unstable: the route never spends time on a product the level cannot hold.

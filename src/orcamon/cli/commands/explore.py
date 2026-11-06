@@ -57,6 +57,12 @@ DEFAULT_CEILING = explore.DEFAULT_CEILING
 # unscreened. The screen is analysis, not a job: nothing survives the call.
 SCREEN_TIMEOUT_S = 900.0
 
+# At most this many writes of `candidates.json` while the screen records its
+# results, plus the final one. A 70 MB file rewritten per Candidate is
+# quadratic; ten checkpoints bound what a kill loses without paying that
+# (#359).
+SCREEN_WRITE_CHUNKS = 10
+
 # `explore --status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
@@ -266,7 +272,9 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
                 "bonds": observed}
 
 
-def _partner_species(item: dict, chemistry):
+def _partner_forms(item: dict, chemistry) -> list:
+    """A partner's stereoisomers, embedded: its SMILES may leave a centre
+    open, and the partner's energy is measured from the lowest that holds."""
     smiles = item.get("smiles")
     if not smiles:
         raise UsageError(f"partner {item['label']} has no SMILES on its lineage: "
@@ -275,11 +283,32 @@ def _partner_species(item: dict, chemistry):
     # states, as a product does: an anion screened neutral shifts every
     # reaction energy of the pair.
     state = chemistry.stated_state(smiles)
-    found = chemistry.species(smiles, *state) if state is not None else None
-    if found is None:
+    forms = chemistry.species_forms(smiles, *state) if state is not None else []
+    if not forms:
         raise UsageError(f"partner {item['label']} ({smiles}) could not be embedded: "
                          "the screen cannot optimise it")
-    return found
+    return forms
+
+
+def _settled(results) -> tuple[bool, float | None]:
+    """Whether one of a species' forms converged and kept its bonds, and the
+    lowest energy among the forms that did. `results` holds `(Species,
+    optimisation result)` pairs, so a form that would not embed is absent."""
+    held = [result for species, result in results
+            if result is not None and result["converged"]
+            and result["bonds"] == species.bonds]
+    energies = [result["energy"] for result in held
+                if result["energy"] is not None]
+    return bool(held), (min(energies) if energies else None)
+
+
+def _lowest_converged(results) -> float | None:
+    """The lowest energy among a partner's forms that converged, or None when
+    none did. A partner has no bond check: its energy is the run's zero."""
+    energies = [result["energy"] for _species, result in results
+                if result is not None and result["converged"]
+                and result["energy"] is not None]
+    return min(energies) if energies else None
 
 
 def _kept(document: dict, ceiling: float, allow_open_shell: bool,
@@ -387,42 +416,53 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
 
     binary = _xtb(flags)
     _env_path, env = _root_environment(flags.opts)
-    partners = [_partner_species(item, chemistry) for item in document["partners"]]
-    built = {}
-    wanted = {}
+    partners = [_partner_forms(item, chemistry) for item in document["partners"]]
+    built: dict[str, list] = {}
+    wanted: dict[str, list] = {}
     for candidate in pending:
         for product in candidate["products"]:
             key = _key(product)
             if key in wanted or key in built:
                 continue
-            wanted[key] = chemistry.species(product["smiles"], product["charge"],
-                                            product["unpaired"])
+            wanted[key] = chemistry.species_forms(product["smiles"],
+                                                  product["charge"],
+                                                  product["unpaired"])
     with ThreadPoolExecutor(max_workers=_cores(flags)) as pool:
-        futures = {key: pool.submit(_optimise, binary, found, solvent, env)
-                   for key, found in wanted.items() if found is not None}
-        for key, found in wanted.items():
-            built[key] = (found, futures[key].result() if found is not None else None)
-        partner_results = [pool.submit(_optimise, binary, found, solvent, env)
-                           for found in partners]
-        partner_screens = [future.result() for future in partner_results]
-    if any(result["energy"] is None for result in partner_screens):
+        futures = {}
+        for key, forms in wanted.items():
+            for index, found in enumerate(forms):
+                futures[(key, index)] = pool.submit(_optimise, binary, found,
+                                                    solvent, env)
+        partner_futures = [pool.submit(_optimise, binary, found, solvent, env)
+                           for forms in partners for found in forms]
+        for key, forms in wanted.items():
+            built[key] = [(found, futures[(key, index)].result())
+                          for index, found in enumerate(forms)]
+        partner_screens = []
+        position = 0
+        for forms in partners:
+            results = []
+            for found in forms:
+                results.append((found, partner_futures[position].result()))
+                position += 1
+            partner_screens.append(results)
+    partner_energies = [_lowest_converged(results)
+                        for results in partner_screens]
+    if any(energy is None for energy in partner_energies):
         raise UsageError("explore --screen: a partner could not be optimised, so "
                          "no reaction energy can be computed")
     # The screen saves the partner energies and every Candidate's product
     # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
     # them at read time (Decided at gates 4).
-    for partner, result in zip(document["partners"], partner_screens):
-        partner["energy_kj"] = result["energy"] * EH_TO_KJ_PER_MOL
+    for partner, energy in zip(document["partners"], partner_energies):
+        partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
-    for candidate in pending:
-        species_results = []
-        for product in candidate["products"]:
-            species_results.append(built[_key(product)][1])
-        stable = all(result is not None and result["converged"]
-                     and result["bonds"] == built[_key(product)][0].bonds
-                     for product, result in zip(candidate["products"], species_results))
-        energies = [result["energy"] if result is not None else None
-                    for result in species_results]
+    step = max(1, len(pending) // SCREEN_WRITE_CHUNKS)
+    for number, candidate in enumerate(pending, 1):
+        settled = [_settled(built[_key(product)])
+                   for product in candidate["products"]]
+        stable = all(held for held, _energy in settled)
+        energies = [energy for _held, energy in settled]
         candidate["screen"] = {
             "stable": bool(stable),
             "product_energy_kj": (None if any(value is None for value in energies)
@@ -431,7 +471,9 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
             "open_shell": any(product["unpaired"] > 0
                               for product in candidate["products"]),
         }
-        candidates.write(path, document)
+        if number % step == 0:
+            candidates.write(path, document)
+    candidates.write(path, document)
 
 
 def _plan_binaries(flags: _Flags) -> dict:
@@ -951,22 +993,28 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
             name = "A" if position == 0 else "B"
             if drafts[name].rigid:
                 try:
-                    species = _partner_species(item, chemistry)
+                    forms = _partner_forms(item, chemistry)
                 except UsageError as exc:
                     raise _ReferenceNotReady(str(exc)) from None
-                result = _optimise(binaries["xtb"], species,
-                                   document.get("solvent"), env)
-                if result.get("energy") is None:
-                    raise _ReferenceNotReady(
-                        f"partner {item['label']} could not be optimised")
-                if not result.get("converged"):
+                results = [_optimise(binaries["xtb"], found,
+                                     document.get("solvent"), env)
+                           for found in forms]
+                kept = [result for result in results
+                        if result is not None and result["converged"]
+                        and result["energy"] is not None]
+                if not kept:
                     # An xtb cut at its cycle limit still prints a total
                     # energy; it must not become the run's zero (#342).
+                    if all(result is not None and result["energy"] is not None
+                           for result in results):
+                        raise _ReferenceNotReady(
+                            f"partner {item['label']} did not converge")
                     raise _ReferenceNotReady(
-                        f"partner {item['label']} did not converge")
+                        f"partner {item['label']} could not be optimised")
                 partners.append({"label": item["label"], "job": jobs[name],
                                  "source": "xtb",
-                                 "energy_eh": result["energy"]})
+                                 "energy_eh": min(result["energy"]
+                                                  for result in kept)})
             else:
                 crest = f"crest/{name}"
                 if not chain.View(reader).finished(crest):
