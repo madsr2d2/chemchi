@@ -29242,6 +29242,7 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
                  "sys.exit(main(sys.argv[1:]))",
                  "--root", str(root), "--liveness", "mtime", "--no-cache",
                  "explore", str(folder), "--plan", "--conformers", "4",
+                 "--crest-ok", "all",
                  "--orca", str(standins["orca"]), "--xtb", str(xtb),
                  "--crest", str(crest), "--cores", "1"],
                 start_new_session=True, stdout=subprocess.PIPE,
@@ -29265,7 +29266,7 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
                   out[-300:])
             marker.unlink()
             code, out2, err2 = _explore(
-                root, folder, "--plan",
+                root, folder, "--plan", "--crest-ok", "all",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(crest), "--cores", "1")
             plan = json.loads((folder / "plan.json").read_text())
