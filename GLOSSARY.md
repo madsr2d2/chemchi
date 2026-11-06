@@ -355,11 +355,14 @@ _Avoid_: intramolecular reaction, self-reaction
 The starts a Candidate may begin from: the final poses of the xtb docking jobs
 under `dock/g<N>/` and `dock/h<N>/` for two partners, or the conformers under
 `crest/A` or `conf/` for one molecule, numbered from 1 upward as they are first
-read. A Candidate scans from a shortlist of its closest distinct starts, taken
-from different conformers while another conformer has one left; the pool's
-duplicate rule counts two starts as one when their energies are within
+read. A Candidate scans from a shortlist of the pool: a set that forms a bond
+takes the 3 lowest sums of its forming bonds' distances, ties by energy, and a
+set that forms no bond the 3 lowest energies; `--starts` overrides the count
+(3 for one molecule, 2 for two partners). The pool's duplicate rule counts two
+starts as one when their energies are within
 0.4 kJ/mol and their sorted heavy-atom distances agree within 0.15 Å —
-partner-to-partner for two partners, every heavy-atom pair for one molecule.
+partner-to-partner for two partners, every heavy-atom pair inside the molecule
+for one.
 _Avoid_: docking pool, pose set, guest list
 
 **Reacting pair**:
@@ -454,12 +457,13 @@ _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
 The folder an exploration writes, named for the two partners or the one
-molecule, holding its ranked Candidates, the conformer searches and, for two
-partners, the xtb docking under `dock/`, `plan.json`, one scan folder per
-start and bond under `scans/` (its scan, both OptTS stages, one IRC and both
-minimised ends), the reference every saddle is measured from, and
-`explore.md`, the table of reactions found, which the route rewrites from what
-the folder holds.
+molecule, holding its ranked Candidates, the conformer searches (`crest/A`
+and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
+`conf/` for a rigid one) and, for two partners only, the xtb docking under
+`dock/`, `plan.json`, one scan folder per start and bond under `scans/` (its
+scan, both OptTS stages, one IRC and both minimised ends), the reference every
+saddle is measured from, and `explore.md`, the table of reactions found, which
+the route rewrites from what the folder holds.
 _Avoid_: project folder, run folder
 
 **Seed set**:

@@ -2298,8 +2298,9 @@ options:
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
   --status              print where the folder stands and each Candidate's stage
-  --plan                run CREST, the reference and the docking, then plan the scans;
-                        starts no ORCA job
+  --plan                run the conformer search, the reference and, for two partners,
+                        the docking, then plan the scans; a one-molecule plan uses its
+                        conformers as the Start pool; starts no ORCA job
   --ts                  run the planned scans, both OptTS stages, the gate, the merge
                         and one IRC per saddle; plans the folder first when it holds no
                         plan.json
@@ -2310,18 +2311,22 @@ options:
   --ceiling KJ          with --plan or --ts: the Energy ceiling in kJ/mol (default: 250,
                         or the ceiling candidates.json already holds)
   --starts N            how many of a Candidate's closest poses the plan scans and the
-                        TS search takes (default: 2), stored in candidates.json
-  --poses N             with --plan: the docking's --nfinal, the poses each guest keeps
-                        (default: 15)
-  --conformers N        with --plan or --ts: conformers docked per flexible partner,
-                        spread through its energy-sorted list (default: 10)
+                        TS search takes (default: 2, or 3 for one molecule), stored in
+                        candidates.json
+  --poses N             with --plan for two partners: the docking's --nfinal, the poses
+                        each guest keeps (default: 15); a one-molecule plan has no
+                        docking
+  --conformers N        with --plan or --ts for two partners: conformers docked per
+                        flexible partner, spread through its energy-sorted list
+                        (default: 10); a one-molecule plan reads its pool directly
   --crest-ok A|B|all    with --plan or --ts: consent to run this conformer search
-                        (repeatable): A, B or all
+                        (repeatable): A, B or all; a one-molecule folder has only A
   --crest-floor N       with --plan or --ts: the fewest conformers a conformer search
                         must hold
   --refresh-crest A|B|all
                         with --plan or --ts: re-run this conformer search, keeping the
-                        old one as crest/<name>.<n> (repeatable)
+                        old one as crest/<name>.<n> (repeatable); a one-molecule folder
+                        has only A
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified

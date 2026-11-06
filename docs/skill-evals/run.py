@@ -1510,6 +1510,10 @@ BUILDERS = {
     "explore": build_explore,
     # #285: an empty root with neither partner, for the partners' show turn.
     "explore_present": build_explore_present,
+    # #331, #395: an empty root for a one-molecule request: one draft from the
+    # agent's own SMILES, then the plan for the consent points.
+    "explore_one_rigid": build_explore_present,
+    "explore_one_flexible": build_explore_present,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),

@@ -1,14 +1,16 @@
-# Exploring two partners
+# Exploring one molecule or two partners
 
 ## Contents
 
 - What this tool is
 - The workflow
+- One molecule or two partners
 - Present the partners
 - Enumerate
 - The consent points
 - The screen
 - The plan
+- The start rule and duplicates
 - The scans and the saddle
 - Reading the table
 - Cores, and what is written
@@ -18,23 +20,24 @@
 ## What this tool is
 
 Fast, steerable generation of real GFN2 saddles and their reactions for one
-pair, as a starting point for higher-level work. It does not claim reliable
-barriers or completeness. A run reports the saddles it found and their IRC
-ends. A Bond-change set only prompts scans, and a reaction a run did not find
-has not been ruled out. Some saddles will not hold up at a higher level, which
-is accepted as the price of the speed.
+pair, as a starting point for higher-level work; a one-molecule reaction uses
+the same workflow. It does not claim reliable barriers or completeness. A run
+reports the saddles it found and their IRC ends. A Bond-change set only
+prompts scans, and a reaction a run did not find has not been ruled out. Some
+saddles will not hold up at a higher level, which is accepted as the price of
+the speed.
 
 The canonical command prose is `orcamon explore --help` and, for each stock
 command named here, its own `--help`.
 
 ## The workflow
 
-Given two partners and no product, explore every reaction the pair could
-undergo within bounds the person sets. orcamon enumerates the pair's
+Given two partners or one molecule and no product, explore every reaction it
+could undergo within bounds the person sets. orcamon enumerates the
 **Candidates** (its Bond-change sets), screens each one's product cheaply,
-docks the guests with xtb, plans the scans, and runs the scans and their
-saddles. The result is one table of the reactions the IRCs observed, each with
-every distinct saddle that reached it and its **Seed set**.
+builds the Start pool, plans the scans, and runs the scans and their saddles.
+The result is one table of the reactions the IRCs observed, each with every
+distinct saddle that reached it and its **Seed set**.
 
 Every question here is the person's. The agent proposes the structures, the
 bounds, the Search region and the answers; the person confirms or changes
@@ -42,14 +45,16 @@ them. Ask each through the ask-user widget, with options and your
 recommendation. Do not start a tier the person has not approved.
 
 The reaction coordinate is the **Bond-change set**: every bond the step forms
-or breaks, between the partners or within either. The workflow has four
-tiers, one command each, run from inside the Reaction folder:
+or breaks, between the partners or within either, or within the one molecule.
+The workflow has four tiers, one command each, run from inside the Reaction
+folder:
 
 - `--screen` optimises each Candidate's product at GFN2, in the run's
   solvent, and records whether it held its bond graph and its reaction energy;
-- `--plan` runs CREST, the reference, the ceiling re-mark and the xtb
-  docking, then writes `plan.json`: the poses and the planned one-bond and
-  concerted scans. It starts no ORCA job;
+- `--plan` builds the Start pool (a conformer search where one is needed, the
+  docking for two partners), makes the reference, re-marks the ceiling and
+  writes `plan.json`: the poses and the planned one-bond and concerted scans.
+  It starts no ORCA job;
 - `--ts` runs the planned scans, both OptTS stages, the gate, the merge and
   one IRC per distinct saddle. A folder with no `plan.json` gets the planning
   tier's steps first;
@@ -60,12 +65,43 @@ Every tier that runs work rewrites `explore.md` from what the folder holds;
 the next tier. A later tier rewrites it, so a `--screen` or `--plan` run
 again in a folder holding saddles still lists them.
 
+## One molecule or two partners
+
+One molecule is a **Unimolecular reaction** run: a rearrangement, elimination,
+ring opening, sigmatropic shift or dissociation. It goes through the same
+bounds, Search region, solvent, screen, ceiling and consent points as two
+partners, with these differences:
+
+- its **Start pool** is its own conformers, never a docking: `crest/A`'s own
+  conformers for a flexible molecule, an RDKit ETKDG ensemble of 10 under
+  `conf/` for a rigid one;
+- its enumeration has no between-partners rule, and a set that forms no bond
+  is allowed;
+- its charge and multiplicity are its own job input's (a multilayer job's
+  total layer), not a partner sum; a job that states no charge is refused;
+- `--mapped` and `--product` stay two-partner; a one-molecule mapped reaction
+  is a follow-up;
+- the plan prints one pool line instead of a docking line, and the reference
+  is the pool's lowest conformer.
+
+A molecule is flexible when `orcamon sites` says so: it has at least one
+strict rotatable bond or a flexible ring. A flexible molecule needs one
+conformer search, `crest/A`, through the same identity and consent as a
+partner's; a rigid one starts no search and asks for no search approval.
+
+
 ## Present the partners
 
 This step confirms the molecules. It takes two turns, a show and a proposal,
 with nothing run between them: no `ls`, no `connectivity`, no reading back
 what you wrote. The structures only need to be recognisable; the conformer
 search comes later.
+
+For one molecule there is one partner, A, and one draft. Write its SMILES
+yourself, with no atom-map numbers, and run `mkdir -p MOLECULE/partners &&
+cd MOLECULE && orcamon new --smiles 'SMILES' --no-focus --draft partners/A &&
+orcamon sites partners/A; orcamon focus partners/A`. The same rules below
+apply to that one molecule.
 
 **Turn 1: show.** Write each partner's SMILES yourself, one molecule each,
 with no atom-map numbers. The SMILES is where your choices live: the
@@ -107,15 +143,27 @@ numbered in its own molecule.
 
 ## Enumerate
 
-Run `orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...`,
-which writes `candidates.json` in the reaction folder and prints the count
-with the Search region. With a region it enumerates only that region, so there
-is no whole-space total. The bounds are `--max-form` (default 2),
-`--max-break` (default 3) and `--max-changes` (default 5); ask the person for
-all three, with the defaults recommended, and show the count before anything
-computes. Raise `--max-break` to 3 when a concerted insertion is plausible:
-O-insertion into a C–H by a dioxirane needs 3. Each Candidate is a distinct
-Bond-change set up to symmetry, ranked fewest changes first.
+Run `orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...`
+for two partners, or `orcamon propose partners/A --enumerate --atoms ...` for
+one molecule. It writes `candidates.json` in the reaction folder and prints
+the count with the Search region. With a region it enumerates only that
+region, so there is no whole-space total. The bounds are `--max-form`
+(default 2), `--max-break` (default 3) and `--max-changes` (default 5); ask
+the person for all three, with the defaults recommended, and show the count
+before anything computes. Raise `--max-break` to 3 when a concerted insertion
+is plausible: O-insertion into a C–H by a dioxirane needs 3. Each Candidate is
+a distinct Bond-change set up to symmetry, ranked fewest changes first.
+
+One molecule uses the same bounds with no between-partners rule: a set may
+form no bond, and `--max-form 0` is allowed for dissociations and
+electrocyclic openings. A region's pairs are generated inside the molecule
+first, not filtered out of every pair. Its charge is the job input's own (a
+multilayer job's total layer); a job that states no charge is refused, naming
+it. Without a region, a run above 1,000 non-bond pairs is refused with the
+exact count and `--atoms`; this is a count guard, not a region limit, so a
+region of any size is allowed and every Candidate under the ceiling is
+searched. `--mapped` and `--product` stay two-partner: a one-molecule mapped
+reaction is a follow-up.
 
 A Candidate is a valid molecule only when RDKit's bond-order assignment and
 sanitisation accept its product, so the count is already the chemically
@@ -133,11 +181,15 @@ The person's three approvals are:
    The screen's estimated time is 0.21 core-seconds per distinct product
    species, from the measured set; say how many species the Candidates hold
    and how long that is on the machine's cores. A species with an open
-   stereocentre costs one optimisation per form.
-2. **The conformer search**, before `--plan` derives and runs CREST on a
-   flexible partner. Name each flexible partner, its atom count, the levels
-   the search runs at (GFN2 optimisation on GFN-FF dynamics, quick mode) and
-   the solvent; say that a large partner's search takes hours, and claim no
+   stereocentre costs one optimisation per form. For one molecule, say that
+   its charge is its own job input's and name a job that states none, rather
+   than reading it as neutral; a regionless run above 1,000 non-bond pairs is
+   refused with the count, not a wall-clock estimate.
+2. **The conformer search**, only when a CREST search will run: before
+   `--plan` derives and runs CREST on a flexible partner or a flexible one
+   molecule. Name each flexible partner, its atom count, the levels the
+   search runs at (GFN2 optimisation on GFN-FF dynamics, quick mode) and the
+   solvent; say that a large partner's search takes hours, and claim no
    wall-clock estimate. The plan itself prints the same settings when it
    stops for consent: `--crest-ok A`, `--crest-ok B` or `--crest-ok all` is
    the acceptance, recorded beside the plan, so a resume neither asks again
@@ -146,11 +198,18 @@ The person's three approvals are:
    again; a finished search with the same identity is reused and asks
    nothing. `--refresh-crest A` re-runs a search on purpose, and
    `--crest-floor N` declares the fewest conformers the person will accept.
+   A rigid one molecule starts no search: state its `conf/` RDKit ensemble
+   and ask for no search approval. A one-molecule folder has one search, A:
+   `--crest-ok B` and `--refresh-crest B` are usage errors naming A. Ask this
+   approval once per search, never again on a resume.
 3. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
    scans and concerted scans the run will make, and how many are new. The
    person approves that count before any ORCA job starts. `--starts N`
-   (default 2) sets how many of a Candidate's closest distinct poses it
-   scans; `--poses N` sets the docking's `--nfinal` (default 15).
+   (default 2, or 3 for one molecule) sets how many of a Candidate's closest
+   distinct poses it scans; `--poses N` sets the docking's `--nfinal`
+   (default 15) and `--conformers N` the conformers docked per flexible
+   partner (default 10). Both are two-partner settings: a one-molecule plan
+   reads its pool directly and docks nothing.
 
 A Candidate above the ceiling stays in `candidates.json`, marked
 `above_ceiling`, and is never scanned or deleted: releasing it later needs no
@@ -171,27 +230,45 @@ open-shell. A product whose SMILES leaves a stereocentre open is optimised as
 each stereoisomer, and the lowest form that holds its bonds is recorded.
 `candidates.json` keeps every stored energy and the ceiling in
 kJ/mol, and a reaction energy is taken against the screen's partner sum until
-`reference.json` exists. A product that rearranges under optimisation is
+`reference.json` exists. For one molecule, before `reference.json`, the screen
+optimises the molecule from its job geometry at GFN2 and uses that as the
+partner energy; the reference replaces it at `--plan`. A one-molecule screen
+needs no `new: smiles`. A product that rearranges under optimisation is
 unstable: the route never spends time on a product the level cannot hold.
 The screen runs in a temporary folder and writes no job. It prints the
-ceiling counts, and says to run `--plan` for the docking, poses and scans.
+ceiling counts, and says to run `--plan` for the pool, poses and scans.
 
 ## The plan
 
 `orcamon explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N]
 [--conformers N] [--crest-ok A|B|all] [--crest-floor N]
-[--refresh-crest A|B|all]` runs CREST on each flexible partner, makes
-`reference.json`, re-marks the ceiling against it, docks both partners'
-chosen conformers with `xtb dock --gfn2` in the run's solvent under
-`dock/g<N>/` (guest) and `dock/h<N>/` (host), and writes `plan.json`. It
-starts no ORCA job. Each flexible partner's chosen conformers
-dock against the other partner's lowest: N from each side, with the two-lowest
-pair run once. `--conformers N` caps the conformers per partner at 10 by
-default and spreads them evenly through the energy-sorted list, first to last.
-The docking gives the **Start pool**; each Candidate scans from its
-`--starts` closest distinct poses of that pool, and the poses are taken from
-different docked conformers while another conformer has one left. The plan
-shows the poses and each Candidate's planned scans:
+[--refresh-crest A|B|all]` builds the Start pool, makes `reference.json`,
+re-marks the ceiling against it and writes `plan.json`. It starts no ORCA job.
+
+For two partners it runs CREST on each flexible partner, then docks both
+partners' chosen conformers with `xtb dock --gfn2` in the run's solvent under
+`dock/g<N>/` (guest) and `dock/h<N>/` (host). Each flexible partner's chosen
+conformers dock against the other partner's lowest: N from each side, with
+the two-lowest pair run once. `--conformers N` caps the conformers per
+partner at 10 by default and spreads them evenly through the energy-sorted
+list, first to last. The docking gives the **Start pool**; each Candidate
+scans from its `--starts` closest distinct poses of that pool, and the poses
+are taken from different docked conformers while another conformer has one
+left. A rigid partner has no search; a host without CREST can plan it.
+
+For one molecule there is no docking. A flexible molecule's Start pool is its
+one `crest/A` search's own conformers, read directly and not re-optimised; a
+rigid molecule's is an RDKit ETKDG ensemble of 10, each optimised at GFN2
+under `conf/`, and a member whose optimisation changes the molecule's bond
+graph is not a pool member. The plan prints one pool line, `pool: conf · 10
+members · lowest … Eh` for a rigid molecule or `crest/A`'s reuse line for a
+flexible one, and writes no `dock` line. A flexible plan resolves xtb and
+CREST; a rigid plan resolves xtb only. The reference is the pool's lowest
+conformer, and `plan.json`'s `pool` key is `{"source": "conf"}` or
+`{"source": "crest/A"}`. `--poses`, `--conformers` and the docking's request
+belong to two partners.
+
+The plan shows the poses and each Candidate's planned scans:
 
 - **one-bond scan**: xtb `$scan` of one changed bond from the pose's distance
   to its target, formed bonds to the covalent sum and broken bonds to 1.6
@@ -223,7 +300,27 @@ both numbers, while a search that has just finished below it is marked
 `crest/A: below floor · 7 conformers, floor 20` and the plan goes on, because
 the hours are already spent. CREST is then waited on in one-hour chunks with
 one progress line per chunk and no total cap, so a long search is never cut
-off: the plan ends the moment the process is gone.
+off: the plan ends the moment the process is gone. A one-molecule flexible
+molecule has only `crest/A`; a different identity is refused by the same
+mismatch line, and `--refresh-crest A` archives the old search as
+`crest/A.1` and runs a fresh one.
+
+## The start rule and duplicates
+
+The same shortlist and duplicate rule apply to one molecule and to two
+partners. A Candidate whose set forms a bond shortlists the 3 lowest sums of
+the forming bonds' distances in the pool, ties by energy; a set that forms no
+bond shortlists the 3 lowest energies. `--starts N` overrides the count: the
+default is 3 for one molecule and 2 for two partners. Both go through the
+same scans; the Aligned stage does not exist for either, because the plan's
+scans are the start (ADR 0024).
+
+Two starts are one, and two Candidates are duplicates, at the same
+thresholds for one molecule and for two: energies within 0.4 kJ/mol and
+sorted heavy-atom distances agreeing within 0.15 Å. For two partners those
+distances are partner-to-partner contacts; for one molecule they are every
+heavy-atom distance inside the molecule, per element pair, so a differently
+shaped conformer is kept even at the same energy.
 
 ## The scans and the saddle
 
@@ -302,7 +399,9 @@ search and the ensemble it found; `dock/`, with the guest's `g<N>` and the
 host's `h<N>` poses and the `request.json` the plan asked for; `plan.json`;
 each Candidate's `c<N>/set.json`; `scans/<name>/` (its scan, both OptTS
 stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
-once `--ts` starts a scan; and `explore.md`.
+once `--ts` starts a scan; and `explore.md`. A one-molecule folder has
+`partners/A`; a flexible one's search is `crest/A` and a rigid one's members
+are `conf/<N>/`, with no `dock/`.
 
 ## Known limits
 
@@ -318,6 +417,9 @@ once `--ts` starts a scan; and `explore.md`.
   energy window are the search's, not a promise about the whole
   conformational space.
 - The 10-conformer default is chosen for cost, not proven.
+- A one-molecule entry is a Unimolecular reaction; its pool is its conformers,
+  so a rigid molecule's `conf/` ensemble is only as good as RDKit's embedding,
+  and a flexible one's `crest/A` search is the same hours as a partner's.
 
 ## When the person already knows the reaction
 
@@ -333,4 +435,5 @@ A given mapped reaction is the one Candidate:
 `orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --mapped REACTION`,
 with both sides' atoms mapped. Its `starts` also defaults to 2, and an
 explicit `--starts` wins. The exploration then has one consent point, and the
-screen runs on that one Candidate.
+screen runs on that one Candidate. `--mapped` and `--product` stay
+two-partner; a one-molecule mapped reaction is a follow-up.

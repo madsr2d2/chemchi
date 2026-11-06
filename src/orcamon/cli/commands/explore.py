@@ -75,8 +75,10 @@ def add_arguments(p) -> None:
     tier.add_argument("--status", action="store_true",
                       help="print where the folder stands and each Candidate's stage")
     tier.add_argument("--plan", action="store_true",
-                      help="run CREST, the reference and the docking, then plan the "
-                           "scans; starts no ORCA job")
+                      help="run the conformer search, the reference and, for two "
+                           "partners, the docking, then plan the scans; a "
+                           "one-molecule plan uses its conformers as the Start "
+                           "pool; starts no ORCA job")
     tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
     tier.add_argument("--ts", action="store_true",
                       help="run the planned scans, both OptTS stages, the gate, "
@@ -93,23 +95,27 @@ def add_arguments(p) -> None:
                         "250, or the ceiling candidates.json already holds)")
     p.add_argument("--starts", type=int, metavar="N",
                    help="how many of a Candidate's closest poses the plan scans and "
-                        "the TS search takes (default: 2), stored in candidates.json")
+                        "the TS search takes (default: 2, or 3 for one molecule), "
+                        "stored in candidates.json")
     p.add_argument("--poses", type=int, metavar="N",
-                   help="with --plan: the docking's --nfinal, the poses each guest "
-                        "keeps (default: 15)")
+                   help="with --plan for two partners: the docking's --nfinal, the "
+                        "poses each guest keeps (default: 15); a one-molecule plan "
+                        "has no docking")
     p.add_argument("--conformers", type=int, metavar="N",
-                   help="with --plan or --ts: conformers docked per flexible "
-                        "partner, spread through its energy-sorted list "
-                        "(default: 10)")
+                   help="with --plan or --ts for two partners: conformers docked "
+                        "per flexible partner, spread through its energy-sorted list "
+                        "(default: 10); a one-molecule plan reads its pool directly")
     p.add_argument("--crest-ok", action="append", metavar="A|B|all",
                    help="with --plan or --ts: consent to run this conformer "
-                        "search (repeatable): A, B or all")
+                        "search (repeatable): A, B or all; a one-molecule folder "
+                        "has only A")
     p.add_argument("--crest-floor", type=int, metavar="N",
                    help="with --plan or --ts: the fewest conformers a "
                         "conformer search must hold")
     p.add_argument("--refresh-crest", action="append", metavar="A|B|all",
                    help="with --plan or --ts: re-run this conformer search, "
-                        "keeping the old one as crest/<name>.<n> (repeatable)")
+                        "keeping the old one as crest/<name>.<n> (repeatable); a "
+                        "one-molecule folder has only A")
     p.add_argument("--charged-concerted", action="store_true",
                    help="with --plan: give a charged Candidate a concerted scan too")
     p.add_argument("--no-irc", action="store_true",
