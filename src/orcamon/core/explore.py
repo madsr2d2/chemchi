@@ -427,10 +427,11 @@ def conf_pool(directory) -> list:
             # A member's own final geometry may carry its energy in the
             # comment, as xtb writes it; a stand-in that prints no TOTAL
             # ENERGY line is read the same.
-            match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)",
-                              final.read_text(errors="replace").splitlines()[1]
-                              if len(final.read_text(errors="replace").splitlines()) > 1
-                              else "")
+            try:
+                comment = final.read_text(errors="replace").splitlines()[1]
+            except (OSError, IndexError):
+                comment = ""
+            match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)", comment)
             energy = float(match.group(1)) if match else None
         if not atoms or not before or energy is None:
             continue
