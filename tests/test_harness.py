@@ -2700,14 +2700,17 @@ def test_the_benchmark_mapped_arms_leave_r33_not_applicable():
 
 
 def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
-    print("\n#394: an R33 one-molecule folder plans from its conf pool, with "
-          "no dock/ folder and no dock line")
+    print("\n#394: the exploration arm's dry plan for an R33 one-molecule "
+          "folder prints the pool line and no dock line")
     import json
+    import subprocess
+    import sys
     import tempfile
     from pathlib import Path
 
     from test_orcamon import _one_molecule_plan, _one_molecule_rigid_folder
 
+    repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_rigid_folder(root, smiles="CC=O")
@@ -2724,6 +2727,16 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
               f"{out!r} {sorted(path.name for path in folder.iterdir())}")
         check("plan.json names the conf pool",
               plan.get("pool") == {"source": "conf"}, f"{plan.get('pool')}")
+        dry = subprocess.run(
+            [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+             "--benchmark", "--arm", "procedure", "--dry", "--given", "explore",
+             "--entries", "R33", "--tree", str(folder)],
+            capture_output=True, text=True)
+        text = dry.stdout + dry.stderr
+        check("the arm's dry plan prints the pool line and no dock line",
+              dry.returncode == 0 and "pool: conf · " in dry.stdout
+              and not any(line.startswith("dock") for line in dry.stdout.splitlines()),
+              f"{dry.returncode} {text[-500:]}")
 
 
 def test_the_benchmark_arm_reads_bonds_like_connectivity():

@@ -2525,6 +2525,12 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     if plan is None:
         print("# no plan.json: run orcamon explore --plan first")
         return 0
+    source = (plan.get("pool") or {}).get("source")
+    if source == "conf":
+        print(exploration.pool_line(exploration.pool_record(tree, "conf")))
+    elif source == "crest/A":
+        for name, record in (plan.get("crest") or {}).items():
+            print(exploration.crest_line(name, record))
     for scan in plan.get("scans") or []:
         print(f"scan {exploration.scan_folder_name(scan)}: {scan['kind']} "
               f"pose {scan['pose']} bonds {scan['bonds']}")
