@@ -23198,6 +23198,31 @@ def test_plan_refuses_each_changed_crest_field():
         check("a coordinate moved 0.0005 A still reuses",
               code == 0 and "crest/A: reused" in out,
               f"{code} {(out + err)[:400]}")
+        # Past the tolerance is refused even where rounding both sides to
+        # 0.001 A would bring them within it (review finding 4): the move is
+        # chosen from the coordinate itself so the rounded values differ by
+        # no more than 0.001 A while the true ones differ by more.
+
+        def past(lines, size):
+            for row in range(2, 2 + size):
+                parts = lines[row].split()
+                for column in (1, 2, 3):
+                    value = float(parts[column])
+                    for step in range(11, 20):
+                        for sign in (1, -1):
+                            moved = value + sign * step / 10000
+                            if abs(round(moved, 3) - round(value, 3)) <= 0.001:
+                                parts[column] = f"{moved:.8f}"
+                                lines[row] = " ".join(parts)
+                                return
+            raise AssertionError("no move hidden by rounding was found")
+
+        case = _crest_case(base, root, len(cases) + 10)
+        _edit_xyz(case / "crest" / "A", past)
+        code, out, err = _crest_plan(root, case, "--conformers", "2")
+        check("a coordinate moved past 0.001 A is refused, however it rounds",
+              code == 2 and "coordinates" in out + err,
+              f"{code} {(out + err)[-400:]}")
         # A search whose own input files are gone is unverified, not reused.
         for number, missing in enumerate(("job.toml", "job.xyz"),
                                         start=len(cases) + 1):
@@ -23864,7 +23889,7 @@ def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
             explore.CREST_CHUNK_S = saved
         elapsed = time.monotonic() - begin
         text = out + err
-        progress = [line for line in out.splitlines() if "still running" in line]
+        progress = [line for line in err.splitlines() if "still running" in line]
         check("a search outliving a chunk is waited on again",
               code == 0 and len(progress) >= 2,
               f"{code} {elapsed:.1f}s {text[-600:]}")
@@ -23875,6 +23900,82 @@ def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
         check("the plan goes on once the search finishes",
               code == 0 and "crest/A: ran · 2 conformers" in out
               and (folder / "plan.json").is_file(),
+              f"{code} {text[-600:]}")
+
+
+def test_chunk_progress_reaches_the_person_while_the_search_runs():
+    print("\n#387, review finding 1: a search that outlives a chunk and then "
+          "dies still leaves its progress lines, printed as each chunk ends")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        crest = _long_crest(root, 4, die=True, name="late-dying-crest")
+        saved = explore.CREST_CHUNK_S
+        explore.CREST_CHUNK_S = 0.5
+        try:
+            code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
+                                         crest=crest)
+        finally:
+            explore.CREST_CHUNK_S = saved
+        text = out + err
+        progress = [line for line in err.splitlines()
+                    if line.startswith("crest/A: still running")]
+        check("the plan fails on the dead search",
+              code != 0 and "CREST did not finish" in text,
+              f"{code} {text[-400:]}")
+        check("the chunks it outlived were reported on standard error",
+              len(progress) >= 1, f"progress={progress} {text[-400:]}")
+
+
+def test_a_refused_plan_writes_no_consent():
+    print("\nreview finding 2: a plan refused for crest/B writes no "
+          "crest/consent.json for crest/A, and deletes no docking")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        shutil.rmtree(folder / "crest" / "A")
+        _edit_toml(folder / "crest" / "B", 'runtype = "imtd-gc"',
+                   'runtype = "nci-mtd"')
+        (folder / "dock" / "g1").mkdir(parents=True)
+        (folder / "dock" / "g1" / "job.xtb").write_text("xtb job.xyz\n")
+        before = set(folder.rglob("*"))
+        for extra in (("--crest-ok", "A"), ("--crest-ok", "A", "--poses", "5")):
+            code, out, err = _crest_plan(root, folder, *extra)
+            text = out + err
+            check(f"the changed crest/B is refused ({' '.join(extra)})",
+                  code == 2 and "runtype" in text, f"{code} {text[-400:]}")
+            check(f"the refusal wrote and deleted nothing ({' '.join(extra)})",
+                  not (folder / "crest" / "consent.json").exists()
+                  and set(folder.rglob("*")) == before,
+                  f"{sorted(str(p.relative_to(folder)) for p in set(folder.rglob('*')) ^ before)}")
+
+
+def test_a_partner_of_unknown_charge_is_a_one_line_refusal():
+    print("\nreview finding 5: a flexible partner whose charge and "
+          "multiplicity cannot be read is refused in one line, no traceback")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_one_flexible(root)
+        partner = folder / "partners" / "A"
+        (partner / "job.inp").rename(partner / "job.inp.aside")
+        (partner / "job.xtb").write_text("xtb job.xyz --opt\n")
+        code, out, err = _crest_plan(root, folder, "--crest-ok", "A")
+        text = out + err
+        check("the plan refuses in one line naming the partner",
+              code == 2 and "Traceback" not in text
+              and "partners/A" in text and "charge" in text
+              and not (folder / "crest" / "A").exists(),
               f"{code} {text[-600:]}")
 
 
@@ -44176,6 +44277,9 @@ TESTS = [
     "test_a_fresh_search_below_the_floor_is_marked_and_the_plan_goes_on",
     "test_ts_passes_crest_floor_and_replans",
     "test_a_crest_search_outliving_a_chunk_is_waited_on_again",
+    "test_chunk_progress_reaches_the_person_while_the_search_runs",
+    "test_a_refused_plan_writes_no_consent",
+    "test_a_partner_of_unknown_charge_is_a_one_line_refusal",
     "test_a_crest_search_that_dies_in_a_chunk_ends_the_wait",
     "test_a_second_tier_is_refused_while_a_plan_waits_in_crest",
     "test_a_real_dock_log_reads_as_finished",

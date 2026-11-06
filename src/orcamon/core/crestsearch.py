@@ -58,11 +58,11 @@ def expected(elements, atoms, charge: int, mult: int, solvent: str | None,
 
     Both levels carry the same charge, multiplicity and solvent, as
     `derive --crest --md-method` writes them; the second is the dynamics
-    level and `[dynamics] active = [2]` names it. Coordinates are rounded to
-    0.001 A, the tolerance the comparison holds, so the digest is stable."""
+    level and `[dynamics] active = [2]` names it. Coordinates are kept as
+    given: `compare` holds them to `TOLERANCE`, and only `digest` rounds."""
     return {
         "elements": [str(element) for element in elements],
-        "atoms": [[round(float(value), 3) for value in atom] for atom in atoms],
+        "atoms": [[float(value) for value in atom] for atom in atoms],
         "runtype": str(runtype).lower(),
         "levels": [
             {"method": str(method).lower(), "charge": int(charge),
@@ -133,7 +133,7 @@ def recorded(folder) -> tuple[dict | None, str | None]:
               else None for number in range(2)]
     identity = {
         "elements": [atom[0] for atom in atoms],
-        "atoms": [[round(float(atom[index]), 3) for index in (1, 2, 3)]
+        "atoms": [[float(atom[index]) for index in (1, 2, 3)]
                   for atom in atoms],
         "runtype": cresttoml.runtype(doc),
         "levels": [identity_level(level) for level in levels],
@@ -154,8 +154,13 @@ def identity_level(level: dict | None) -> dict:
 
 def digest(identity: dict) -> str:
     """The SHA-256 over the identity's canonical JSON: no path is in it, so a
-    copied folder keeps matching (story 19)."""
-    text = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    copied folder keeps matching (story 19). Coordinates are rounded to
+    0.001 A here, and only here, so the digest is stable while `compare` holds
+    the true values to the tolerance (review finding 4)."""
+    rounded = {**identity,
+               "atoms": [[round(float(value), 3) for value in atom]
+                         for atom in identity.get("atoms") or []]}
+    text = json.dumps(rounded, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 

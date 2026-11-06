@@ -587,6 +587,12 @@ def _crest_identity(plan: chain.Plan, name: str) -> dict:
     partner's latest geometry, its charge and multiplicity, and what
     `chain.crest_line` would write for the plan's solvent."""
     draft = plan.drafts[name]
+    if draft.charge is None or draft.mult is None:
+        # A partner without an ORCA input (a standalone xtb job) has no charge
+        # or multiplicity to read, and a search needs both (review finding 5).
+        raise UsageError(f"explore --plan: {plan.job(name)}: the partner's "
+                         "charge and multiplicity are not known; a conformer "
+                         "search needs both")
     return crestsearch.expected(
         [atom[0] for atom in draft.atoms],
         [atom[1:] for atom in draft.atoms],
@@ -682,9 +688,12 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
     naming the field or file and both values or `--refresh-crest <name>`;
     nothing starts and nothing is written. `--refresh-crest <name>` moves the
     old search to the next free `crest/<name>.<n>` and derives a fresh one.
-    Returns `(command lines, report lines, plan.json records, searches to
-    read after the wait)`."""
-    lines, reports, records, pending = [], [], {}, []
+    It writes nothing itself: a refusal of the second search must leave the
+    first one's consent unwritten too (review finding 2), so the consents to
+    record come back to the caller, which writes them once every search is
+    decided. Returns `(command lines, report lines, plan.json records,
+    searches to read after the wait, consents to write)`."""
+    lines, reports, records, pending, consents = [], [], {}, [], []
     refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest")
     accepted = _crest_flag_names(flags.crest_ok, "--crest-ok")
     for name in _crest_names(plan):
@@ -701,7 +710,7 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
             archive = _free_crest_archive(folder, job)
             lines.append(f"mv {job} {archive}")
             reports.append(f"{job}: archived as {archive}")
-            crestsearch.write_consent(folder, name, identity_digest)
+            consents.append((name, identity_digest))
             # The draft this run's tree held is gone: the new derive must
             # write one, not be skipped as an interrupted draft.
             preexisting.discard(job)
@@ -736,7 +745,7 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
         if name not in accepted and not crestsearch.consent_matches(
                 folder, name, identity_digest):
             raise UsageError(_crest_consent(name, identity))
-        crestsearch.write_consent(folder, name, identity_digest)
+        consents.append((name, identity_digest))
         lines += ["mkdir -p crest",
                   chain.crest_line(name, plan.solvent, plan.cores,
                                    job=plan.job(name)),
@@ -744,7 +753,15 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
                   f"orcamon wait {job} --until done --timeout "
                   f"{plan.timeout('CREST_TIMEOUT')}"]
         pending.append((name, identity, floor))
-    return lines, reports, records, pending
+    return lines, reports, records, pending, consents
+
+
+def _crest_progress(line: str) -> None:
+    """One chunk's progress line, printed as the chunk ends, on the channel
+    the route tier's progress uses: a line kept for the final report reached
+    the person only after the whole plan ended, and never when the search
+    later died (review finding 1)."""
+    print(line, file=sys.stderr, flush=True)
 
 
 def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
@@ -968,8 +985,6 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                                 "explore --plan: the docking is running ("
                                 + ", ".join(running)
                                 + "); the docking is not redone")
-                        if (folder / dock).exists():
-                            shutil.rmtree(folder / dock)
                     try:
                         plan = _plan_crew(document, view, cores, conformers)
                     except explore.ExploreError as exc:
@@ -979,12 +994,18 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                     # the cap it was asked for (#381, gate 66).
                     preexisting = explore._preexisting(folder)
                     try:
-                        crest_lines, crest_reports, crest_records, crest_pending = (
-                            _plan_crest(flags, plan, folder, view, preexisting,
-                                        old_plan))
+                        (crest_lines, crest_reports, crest_records,
+                         crest_pending, crest_consents) = _plan_crest(
+                            flags, plan, folder, view, preexisting, old_plan)
+                        # Every search is decided: only now does the plan
+                        # write or delete anything (review finding 2).
+                        if rewrite_dock and (folder / dock).exists():
+                            shutil.rmtree(folder / dock)
+                        for name, identity_digest in crest_consents:
+                            crestsearch.write_consent(folder, name,
+                                                      identity_digest)
                         explore.write_request(folder / plan.dock, conformers,
                                               dock_poses, charged_concerted)
-                        crest_progress: list = []
                         if crest_lines:
                             failure = explore.drive(arm, folder, job_env, view,
                                                     crest_lines, preexisting, plan,
@@ -992,8 +1013,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                                                     chunked={f"crest/{name}"
                                                              for name in
                                                              _crest_names(plan)},
-                                                    on_chunk=crest_progress.append)
-                            crest_reports[:0] = crest_progress
+                                                    on_chunk=_crest_progress)
                             if failure is not None:
                                 notes.append(f"crest: {failure.reason}")
                         unfinished = [
