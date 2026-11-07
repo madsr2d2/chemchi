@@ -107,6 +107,9 @@ the dE is from the TS (IRC) or from image 0 (NEB), and an IRC row carries its
 monitored internals. `orcamon geom JOB --point N` gives one point's geometry:
 N is the signed IRC point (0 is the TS, negative is backward) or the NEB
 image. An NEB path is the CURRENT one: ORCA rewrites it every iteration.
+An NEB-TS job's path is still the NEB path (`job_MEP_trj.xyz`); the TS
+optimisation ORCA runs after it writes a separate trajectory, read as cycles
+with `orcamon geom JOB --cycle N`, so `--point N` never names a cycle.
 
 On an ORCA-DOCKER job, `orcamon energies JOB` lists every pose of every pose file
 the job wrote, numbered from 1 upward by ascending energy, so point 1 is always
