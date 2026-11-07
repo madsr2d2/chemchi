@@ -419,9 +419,17 @@ Roles
   ts_final      ts          ts_opt_host   the full system, one imaginary mode led by the TS-active atoms
   rc_sp         energy      rc            the single point at the chosen level
   ts_sp         energy      ts_final      the same, so RC and TS are comparable
-  pc            opt_freq    -             the other minimum, when there is one
+  pc            opt_freq    ts_scan       the minimum from the product side of the scan, no imaginary mode outside ±50 cm-1
   pc_sp         energy      pc            the reverse barrier's endpoint
 ```
+
+The PC branch is the descent route: `pc/1_opt_from_ts_scan` (an all-free
+`Opt` from the first scan point past the ridge on the product side) ->
+`pc/3_opt_freq` (an all-free `Opt Freq` under the RC's gate) ->
+`pc/4_energy_dlpno` (the single point). There is no stage 2 by design: no
+CREST search and no QM-only step. A product obtained by a host search around
+the product guest is the archived host-relaxed variant, never the keeper: it
+sits in a different host framework from the scan and the TS.
 
 The all-free scan, the QM-only `OptTS` and the host-only `Opt` are one round;
 the round that holds is the parent chain of `ts_final`, and the scan that

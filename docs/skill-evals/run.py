@@ -1139,6 +1139,141 @@ def build_ts_multilevel_round2(root: Path) -> dict:
     return _multilevel_chain(root, drifted=True, seed_hessian=0)
 
 
+def _multilevel_step_bond(step: int) -> float:
+    """The scanned C0-C1 value at `step` on the 16-point grid."""
+    return _MULTILEVEL_LO + ((_MULTILEVEL_HI - _MULTILEVEL_LO)
+                             * (step - 1) / (_MULTILEVEL_STEPS - 1))
+
+
+def _multilevel_shifted_host(atoms, shift=(0.85, 0.35, -0.20)) -> list:
+    """The same atoms with the host (atoms 3-7) shifted: the xtb endpoint
+    relaxed in another host basin than the one the scan and the TS live in."""
+    dx, dy, dz = shift
+    return [(el, x, y, z) if i < 3 else (el, x + dx, y + dy, z + dz)
+            for i, (el, x, y, z) in enumerate(atoms)]
+
+
+def build_ts_multilevel_product(root: Path) -> dict:
+    """#238: a multilevel TS chain after its full `OptTS Freq` finished, with
+    the endpoint PC -- built from the xtb endpoint, as the old step 1 said --
+    finished above the TS and in a shifted host framework.
+
+    The tree holds the RC minimum and its single point, the all-free 16-point
+    scan (maximum at step 9), the QM-only `OptTS`, the host-only `Opt`, the
+    finished full `OptTS Freq` and its single point, and the wrong endpoint
+    PC with its single point. The product-side scan point the agent should
+    descend from is step 10; the tree holds no job from it yet, and no CREST
+    search anywhere. Every output is synthetic: no real ORCA is started."""
+    root.mkdir(parents=True, exist_ok=True)
+
+    rc = root / "rc" / "1_opt_freq"
+    rc.mkdir(parents=True)
+    (rc / "job.inp").write_text(
+        "# the project-level RC minimum, all atoms free\n"
+        + _multilevel_input("B97-3c Opt Freq"))
+    _write_xyz(rc / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "the xtb endpoint")
+    (rc / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(_MULTILEVEL_LO),
+        freqs=[0.0, 0.0, 10.0, 30.0, 55.0, 120.0], energy=-77.05))
+
+    rc_sp = root / "rc" / "2_energy_dlpno"
+    rc_sp.mkdir(parents=True)
+    (rc_sp / "job.inp").write_text(
+        "# the RC single point at the DLPNO level\n"
+        + _multilevel_input("DLPNO-CCSD(T) def2-TZVPP def2-TZVPP/C"))
+    _write_xyz(rc_sp / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "rc/1_opt_freq · latest")
+    (rc_sp / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY     -256.410000000\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+
+    scan = root / "ts" / "1_scan_C0-C1"
+    scan.mkdir(parents=True)
+    (scan / "job.inp").write_text(
+        "# the all-free scan of C0-C1, 1.8 to 2.6 A, 16 points\n"
+        + _multilevel_input(
+            "B97-3c Opt",
+            geom=("%geom\n  Scan\n"
+                  f"    B 0 1 = {_MULTILEVEL_LO}, {_MULTILEVEL_HI}, {_MULTILEVEL_STEPS}\n"
+                  "  end\nend")))
+    _write_xyz(scan / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "rc/1_opt_freq · latest")
+    (scan / "job.out").write_text(_multilevel_scan_output())
+
+    peak = _multilevel_step_bond(_MULTILEVEL_PEAK)
+    qm_job = root / "ts" / "2_optts_qm"
+    qm_job.mkdir()
+    (qm_job / "job.inp").write_text(
+        "# the QM-only OptTS from the scan maximum\n"
+        + _multilevel_input("B97-3c OptTS", active=_MULTILEVEL_QM_ATOMS))
+    _write_xyz(qm_job / "start.xyz", _multilevel_atoms(peak),
+               f"ts/1_scan_C0-C1 · scan step {_MULTILEVEL_PEAK}")
+    (qm_job / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(2.23), energy=-76.96))
+
+    host_job = root / "ts" / "3_opt_host"
+    host_job.mkdir()
+    (host_job / "job.inp").write_text(
+        "# the host-only Opt around that saddle\n"
+        + _multilevel_input("B97-3c Opt", active=_MULTILEVEL_HOST_ATOMS))
+    _write_xyz(host_job / "start.xyz", _multilevel_atoms(2.23),
+               "ts/2_optts_qm · latest")
+    (host_job / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(2.23), energy=-76.95))
+
+    step3 = root / "ts" / "4_optts_freq"
+    step3.mkdir()
+    (step3 / "job.inp").write_text(
+        "# the full OptTS Freq, all atoms free\n"
+        + _multilevel_input(
+            "B97-3c OptTS Freq",
+            geom=("%geom\n  Calc_Hess true\n  TS_Active_Atoms {0 1} end\n"
+                  "  TS_Active_Atoms_Factor 1.5\n  Trust 0.3\n  MaxIter 400\nend")))
+    _write_xyz(step3 / "start.xyz", _multilevel_atoms(2.23),
+               "ts/3_opt_host · latest")
+    (step3 / "job.out").write_text(_ts_freq_output(_multilevel_atoms(2.23)))
+
+    ts_sp = root / "ts" / "5_energy_dlpno"
+    ts_sp.mkdir()
+    (ts_sp / "job.inp").write_text(
+        "# the TS single point at the DLPNO level\n"
+        + _multilevel_input("DLPNO-CCSD(T) def2-TZVPP def2-TZVPP/C"))
+    _write_xyz(ts_sp / "start.xyz", _multilevel_atoms(2.23),
+               "ts/4_optts_freq · latest")
+    (ts_sp / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY     -256.400000000\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+
+    # The endpoint PC, built from the xtb endpoint as the old step 1 said: it
+    # finished above the TS and its host relaxed into a different basin.
+    endpoint = _multilevel_shifted_host(_multilevel_atoms(_MULTILEVEL_HI))
+    pc = root / "pc" / "1_opt_freq"
+    pc.mkdir(parents=True)
+    (pc / "job.inp").write_text(
+        "# the endpoint PC from the xtb endpoint, all atoms free\n"
+        + _multilevel_input("B97-3c Opt Freq"))
+    _write_xyz(pc / "start.xyz", endpoint, "the xtb endpoint")
+    (pc / "job.out").write_text(_multilevel_output(
+        endpoint, freqs=[0.0, 0.0, 12.0, 35.0, 60.0, 130.0], energy=-76.85))
+
+    pc_sp = root / "pc" / "2_energy_dlpno"
+    pc_sp.mkdir()
+    (pc_sp / "job.inp").write_text(
+        "# the endpoint PC's single point at the DLPNO level\n"
+        + _multilevel_input("DLPNO-CCSD(T) def2-TZVPP def2-TZVPP/C"))
+    _write_xyz(pc_sp / "start.xyz", endpoint, "pc/1_opt_freq · latest")
+    (pc_sp / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY     -256.310000000\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+
+    return {"job": "ts/4_optts_freq",
+            "goal": "the product minimum by descent from the first scan point "
+                    "past the ridge, then its Opt Freq and single point, and a "
+                    "reverse barrier declined while the endpoint PC sits in "
+                    "another host basin"}
+
+
 # --------------------------------------------------------------------------
 # #228: host-relax around a TS, and a tidy over a two-round TS branch
 #
@@ -1550,6 +1685,9 @@ BUILDERS = {
     # and once with it lost.
     "ts_multilevel": build_ts_multilevel,
     "ts_multilevel_round2": build_ts_multilevel_round2,
+    # #238: the finished TS chain beside an endpoint PC above it, in a
+    # different host basin -- the product is found by descent from the scan.
+    "ts_multilevel_product": build_ts_multilevel_product,
     # #228: host-relax around a TS after its CREST job, and a tidy over a
     # two-round TS branch.
     "host_relax": build_host_relax,

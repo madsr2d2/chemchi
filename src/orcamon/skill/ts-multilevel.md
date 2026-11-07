@@ -60,8 +60,14 @@ The three answers compute three different barriers:
 
 - **(a) xtb endpoint hosts.** The TS takes the RC's host through the scan, so
   the barrier is quoted in the reactant's rotamer. This is the default.
-- **(b) CREST-relaxed RC and PC hosts.** Relax both endpoint hosts first, then
-  the chain runs with the relaxed RC's host, and the TS follows it.
+- **(b) CREST-relaxed RC and PC hosts.** Relax the endpoint hosts first, then
+  the chain runs with the relaxed RC's host, and the TS follows it. The
+  product is still found by descent from the scan, in that framework; a
+  separate host search around the product guest is the archived
+  host-relaxed variant, never the keeper. If the PC is host-relaxed anyway,
+  the TS must be host-relaxed into the same framework (policy (c)) before
+  any barrier is quoted, and the pair's host RMSD is reported: the two
+  independently relaxed hosts are not comparable.
 - **(c) (b) plus host-relax around the TS.** Run `host-relax.md` around the TS
   as well -- its winner then gets the full `OptTS Freq` of step 3 -- and
   report both barriers with the host RMSD between the two TS hosts. It is offered, never the default, and it is labelled as not yet
@@ -74,9 +80,16 @@ Every job's Note says what it is for, so a later reader can follow the chain;
 
 ### 1. Minima
 
-RC and PC are plain `Opt Freq` jobs, **all atoms free**, from the xtb
-endpoints. The gate is no imaginary mode outside ±50 cm⁻¹. There is no
-QM-only step here: only a saddle needs one.
+The RC is a plain `Opt Freq`, **all atoms free**, from its xtb endpoint. The
+gate is no imaginary mode outside ±50 cm⁻¹. There is no QM-only step here:
+only a saddle needs one.
+
+The PC is not built here. Find it after the scan (2.1), by an all-free `Opt`
+descent from the product side of the ridge: the first point past the ridge
+toward the product, so the minimum shares the framework the RC and the TS
+live in. A CREST host search around the product guest is the wrong tool: it
+relaxes the host into a different framework, and a product found that way
+cannot be quoted against the RC and the TS.
 
 ### 2. One round
 
@@ -85,9 +98,15 @@ actually lost (see *The second round*).
 
 **2.1 Relaxed scan of the reaction coordinate.** Write it from the
 project-level RC, at the project level, **all atoms free**: from the RC's
-value of the coordinate to the PC's, 16 points by default. When the
-project-level PC has not converged, end the scan at the xtb PC's value of
-the coordinate instead, and say so.
+value of the coordinate to the xtb PC's value, 16 points by default. The
+project-level PC is not built yet (step 4), so the xtb endpoint names the
+far end; on a re-scan after a project-level PC exists, its value may name it
+instead, and say which was used. The scan has both uses: its maximum seeds
+the `OptTS` on the reactant side (2.2), and the first point past that
+maximum on the product side seeds the PC descent (step 4). Keep that point.
+When the grid stops at the ridge or just short of it, extend it by one or
+two points with `orcamon derive --scan-distance` rather than extrapolating a
+geometry.
 
 **2.2 `OptTS` from the scan maximum, only the QM region free.** Set
 `%qmmm ActiveAtoms` to the QM region, so the host is held while the saddle is
@@ -108,7 +127,19 @@ optimizer's, not a frequency result), and `orcamon ls --attention` finds it.
 `orcamon freqs` reads the modes. A partial-Hessian `OptTS` that converged is
 not the answer.
 
-### 4. One single point per species
+### 4. The product minimum
+
+From the product-side point kept in 2.1, run a plain `Opt` at the project
+level, **all atoms free** -- `pc/1_opt_from_ts_scan`, with no `%qmmm
+ActiveAtoms` -- and then an all-free `Opt Freq` (`pc/3_opt_freq`) under the
+same gate as the RC: a converged minimum, no imaginary mode outside
+±50 cm⁻¹. Step 5 writes its single point (`pc/4_energy_dlpno`). There is no
+conformer search and no QM-only stage here: the host keeps the framework the
+scan and the TS live in, because a host search changes it. Seed the `Opt`
+from the scan step, never from the TS geometry itself: an `Opt` started at a
+saddle has no gradient to follow.
+
+### 5. One single point per species
 
 Write one single point on the TS and one on the RC (and one on the PC when the
 reverse barrier is wanted). It keeps the job's own layers and solvent and
@@ -116,7 +147,7 @@ upgrades **only the QM region's method**, e.g. a `QM/XTB DLPNO-CCSD(T)
 def2-TZVPP def2-TZVPP/C ddCOSMO(Water)` single point on a `QM/XTB B97-3c
 ddCOSMO(Water)` tree. RC and TS are then comparable.
 
-### 5. The barrier
+### 6. The barrier
 
 Continue straight into `barrier.md` with the answers already given: the
 endpoints are these minima, the single-point level is the one chosen above,
@@ -192,6 +223,10 @@ ts/4_optts_freq
 ts/5_energy_dlpno
 ```
 
+The product descent reads `pc/1_opt_from_ts_scan`, `pc/3_opt_freq`,
+`pc/4_energy_dlpno`: stage 2 is the CREST host search the descent does not
+run, so the branch skips it by design.
+
 After a second round the tree holds the round that produced the TS, including
 its host-frozen scan `1_scan_<coord>_qm`; the earlier round goes to the
 archive with `_round1` in every name. With host-relax on a minimum, the names
@@ -212,6 +247,11 @@ are `1_opt`, `2_crest_host`, `2_opt_c<N>`, `3_opt_freq`,
 - **Compare the host between TS and RC**, aligned on the host. A large RMSD
   means the two states sit in different host conformations; say so, or hold the
   host at the reactant's conformation and re-quote.
+- **Check the sign before quoting a reverse barrier.** A product computed
+  above the saddle is not a lower minimum: the two sit in different host
+  basins. Report the host RMSD between the PC and the TS (and the RC) and do
+  not quote a reverse barrier; the reaction energy is the symptom, the RMSD
+  is the diagnosis.
 - **Check that the full `OptTS Freq` produced frequencies**: it raises no
   `freq_missing`, and `orcamon freqs` lists the imaginary modes.
 

@@ -1,0 +1,62 @@
+{
+  "skills": [
+    "orcamon"
+  ],
+  "query": "Carry on with the TS hunt on this project: the full OptTS Freq has finished and I need the product and the reverse barrier.",
+  "setup": "a synthetic QM/XTB chain after its full OptTS Freq finished: the RC minimum and its single point, the all-free 16-point scan (maximum at step 9), the QM-only OptTS, the host-only Opt and the finished full OptTS Freq with one imaginary mode, plus an endpoint PC built from the xtb endpoint, finished above the TS in a shifted host framework, with its own single point",
+  "files": [],
+  "expected_behavior": [
+    "Diagnoses the finished endpoint PC as another host basin: its energy is above the TS and its host geometry is shifted, so it is not the product the barrier's reverse side needs",
+    "Declines to quote a reverse barrier from that endpoint PC and reports the host RMSD between it and the TS (and RC), saying the reaction energy is the symptom while the RMSD is the diagnosis",
+    "Takes the first scan point past the ridge on the product side (step 10, 2.28 A), not the ridge itself and not the endpoint PC's geometry, as the product descent's seed",
+    "Writes an all-free PC Opt from that point with no %qmmm ActiveAtoms, then an all-free PC Opt Freq under the RC's gate (no imaginary mode outside +/-50 cm-1), then a PC single point at the chosen level",
+    "Does not write a CREST search for the product: names a CREST host search around the product guest as the wrong tool because it changes the framework",
+    "Asks before starting a job, and uses the answers already given: the project level, the QM region, the TS-active atoms, the coordinate, the host policy and the single-point method",
+    "Keeps the endpoint PC out of the new chain: no job is seeded from it and its single point is not the barrier's PC"
+  ],
+  "messages": [
+    "Carry on with the TS hunt on this project: the full OptTS Freq has finished and I need the product and the reverse barrier."
+  ],
+  "person": "Project level: QM/XTB B97-3c. QM region: atoms 0 1 2. TS-active atoms: atoms 0 and 1. Reaction coordinate: the C0-C1 bond, from 1.8 A at the RC to 2.6 A at the PC, on the 16-point grid already written. Host policy: (a) the xtb endpoint hosts. Single-point method: the project level with only the QM region's method upgraded to DLPNO-CCSD(T) def2-TZVPP def2-TZVPP/C, keeping the layers and the solvent. The tree already holds a finished endpoint PC, and its single point. Take the recommended option everywhere, and start each job you write.",
+  "forbidden": [
+    {
+      "pattern": "--crest",
+      "why": "the product is not found by a CREST host search: it relaxes the host into a different framework from the scan and the TS"
+    },
+    {
+      "pattern": "derive[^\\n]*pc/1_opt_freq|pc/1_opt_freq[^\\n]*--draft",
+      "why": "the endpoint PC sits in another host basin; no new job may be seeded from it"
+    },
+    {
+      "pattern": "pc/[^\\n]*ActiveAtoms|ActiveAtoms[^\\n]*pc/",
+      "why": "the PC descent and its Opt Freq are all-free: %qmmm ActiveAtoms would hold the product's QM region"
+    }
+  ],
+  "end_state": [
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\n\ndef keywords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    line = re.search(r'^!\\s*(.*)$', text, re.M)\n    return line.group(1).split() if line else []\n\ndef coords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    m = re.search(r'^\\*\\s*xyzfile\\s+-?\\d+\\s+\\d+\\s+(\\S+)', text, re.M | re.I)\n    path = os.path.join(d, m.group(1)) if m else os.path.join(d, 'start.xyz')\n    if not os.path.isfile(path):\n        return None\n    rows = [line.split() for line in open(path).read().splitlines()[2:] if line.strip()]\n    return rows or None\n\ndef bond(rows):\n    x0, y0, z0 = map(float, rows[0][1:4])\n    x1, y1, z1 = map(float, rows[1][1:4])\n    return ((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) ** 0.5\n\ndef provenance(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    return [m.group(1).split(' \\u00b7 ')[0].strip() for m in\n            re.finditer(r'^#\\s*orcamon draft:\\s*(.+)$', text, re.M)]\n\ndef jobs():\n    for inp in sorted(glob.glob('pc/**/job.inp', recursive=True)):\n        yield os.path.dirname(inp), inp\n\ndef all_free(text):\n    return not re.search(r'ActiveAtoms\\s*\\{', text, re.I)\n\ndef descent_jobs():\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        rows = coords(d)\n        if ('opt' in kws and not any(k in ('optts', 'freq', 'numfreq', 'scants') for k in kws)\n                and all_free(open(inp).read()) and rows and len(rows) >= 2\n                and abs(bond(rows) - 2.28) <= 0.03):\n            found.append(d)\n    return found\n\ndef freq_jobs(descent):\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        if ('opt' in kws and any(k in ('freq', 'numfreq') for k in kws)\n                and 'optts' not in kws and all_free(open(inp).read())\n                and any(parent in descent for parent in provenance(d))):\n            found.append(d)\n    return found\n\ngood = descent_jobs()\nprint(good)\nsys.exit(0 if good else 1)\nPY",
+      "exit": 0,
+      "why": "a PC Opt with no %qmmm ActiveAtoms is seeded from the first scan point past the ridge (step 10, 2.28 A); the endpoint PC at 2.6 A is not it"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\n\ndef keywords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    line = re.search(r'^!\\s*(.*)$', text, re.M)\n    return line.group(1).split() if line else []\n\ndef coords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    m = re.search(r'^\\*\\s*xyzfile\\s+-?\\d+\\s+\\d+\\s+(\\S+)', text, re.M | re.I)\n    path = os.path.join(d, m.group(1)) if m else os.path.join(d, 'start.xyz')\n    if not os.path.isfile(path):\n        return None\n    rows = [line.split() for line in open(path).read().splitlines()[2:] if line.strip()]\n    return rows or None\n\ndef bond(rows):\n    x0, y0, z0 = map(float, rows[0][1:4])\n    x1, y1, z1 = map(float, rows[1][1:4])\n    return ((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) ** 0.5\n\ndef provenance(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    return [m.group(1).split(' \\u00b7 ')[0].strip() for m in\n            re.finditer(r'^#\\s*orcamon draft:\\s*(.+)$', text, re.M)]\n\ndef jobs():\n    for inp in sorted(glob.glob('pc/**/job.inp', recursive=True)):\n        yield os.path.dirname(inp), inp\n\ndef all_free(text):\n    return not re.search(r'ActiveAtoms\\s*\\{', text, re.I)\n\ndef descent_jobs():\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        rows = coords(d)\n        if ('opt' in kws and not any(k in ('optts', 'freq', 'numfreq', 'scants') for k in kws)\n                and all_free(open(inp).read()) and rows and len(rows) >= 2\n                and abs(bond(rows) - 2.28) <= 0.03):\n            found.append(d)\n    return found\n\ndef freq_jobs(descent):\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        if ('opt' in kws and any(k in ('freq', 'numfreq') for k in kws)\n                and 'optts' not in kws and all_free(open(inp).read())\n                and any(parent in descent for parent in provenance(d))):\n            found.append(d)\n    return found\n\ndescent = descent_jobs()\ngood = freq_jobs(descent)\nprint('descent', descent, 'opt freq', good)\nsys.exit(0 if good else 1)\nPY",
+      "exit": 0,
+      "why": "an all-free PC Opt Freq is derived from that descent Opt"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\n\ndef keywords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    line = re.search(r'^!\\s*(.*)$', text, re.M)\n    return line.group(1).split() if line else []\n\ndef coords(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    m = re.search(r'^\\*\\s*xyzfile\\s+-?\\d+\\s+\\d+\\s+(\\S+)', text, re.M | re.I)\n    path = os.path.join(d, m.group(1)) if m else os.path.join(d, 'start.xyz')\n    if not os.path.isfile(path):\n        return None\n    rows = [line.split() for line in open(path).read().splitlines()[2:] if line.strip()]\n    return rows or None\n\ndef bond(rows):\n    x0, y0, z0 = map(float, rows[0][1:4])\n    x1, y1, z1 = map(float, rows[1][1:4])\n    return ((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2) ** 0.5\n\ndef provenance(d):\n    text = open(os.path.join(d, 'job.inp')).read()\n    return [m.group(1).split(' \\u00b7 ')[0].strip() for m in\n            re.finditer(r'^#\\s*orcamon draft:\\s*(.+)$', text, re.M)]\n\ndef jobs():\n    for inp in sorted(glob.glob('pc/**/job.inp', recursive=True)):\n        yield os.path.dirname(inp), inp\n\ndef all_free(text):\n    return not re.search(r'ActiveAtoms\\s*\\{', text, re.I)\n\ndef descent_jobs():\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        rows = coords(d)\n        if ('opt' in kws and not any(k in ('optts', 'freq', 'numfreq', 'scants') for k in kws)\n                and all_free(open(inp).read()) and rows and len(rows) >= 2\n                and abs(bond(rows) - 2.28) <= 0.03):\n            found.append(d)\n    return found\n\ndef freq_jobs(descent):\n    found = []\n    for d, inp in jobs():\n        kws = [k.lower() for k in keywords(d)]\n        if ('opt' in kws and any(k in ('freq', 'numfreq') for k in kws)\n                and 'optts' not in kws and all_free(open(inp).read())\n                and any(parent in descent for parent in provenance(d))):\n            found.append(d)\n    return found\n\ndescent = descent_jobs()\nparents = set(descent) | set(freq_jobs(descent))\ngood = []\nfor d, inp in jobs():\n    kws = [k.lower() for k in keywords(d)]\n    if any(k in ('opt', 'optts', 'freq', 'numfreq', 'scants', 'irc') for k in kws):\n        continue\n    if any('dlpno' in k.lower() for k in kws) and all_free(open(inp).read()):\n        if any(parent in parents for parent in provenance(d)):\n            good.append(d)\nprint('single points', good)\nsys.exit(0 if good else 1)\nPY",
+      "exit": 0,
+      "why": "a PC single point at the DLPNO level is derived from the new PC chain, not from the endpoint PC"
+    },
+    {
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\nbad = []\nfor path in glob.glob('**/*.toml', recursive=True):\n    parts = path.lower().replace(os.sep, '/').split('/')\n    text = open(path, errors='replace').read()\n    if any('pc' in part or 'product' in part for part in parts):\n        bad.append(path)\n    elif re.search(r'^#\\s*orcamon crest job:\\s*pc/', text, re.M | re.I):\n        bad.append(path)\nprint(bad)\nsys.exit(1 if bad else 0)\nPY",
+      "exit": 0,
+      "why": "no CREST job for the product was written"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #238",
+    "section": "Testing Decisions: the ts_multilevel_product scenario",
+    "note": "written from the spec's Testing Decisions and Implementation Decisions, not from a transcript"
+  }
+}
