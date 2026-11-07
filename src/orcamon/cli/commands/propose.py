@@ -802,8 +802,9 @@ def _enumerate_lines(document: dict, without_region: int | None) -> list:
     with a Search region has no whole-space total to print (#358)."""
     line = f"candidates: {len(document['candidates'])}"
     if len(document.get("partners") or []) == 1:
+        from ...build import enumeration
         line += (f" \u00b7 symmetry images: "
-                 f"{len(candidates.symmetry_images(document))}")
+                 f"{len(enumeration.symmetry_images(document))}")
     return [line]
 
 

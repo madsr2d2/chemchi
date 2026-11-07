@@ -1488,7 +1488,10 @@ def render_route_table(document: dict, plan: dict, saddles: list,
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits (#358)."""
     tree = Path(tree or ".")
-    images = candidates.symmetry_images(document)
+    images: dict = {}
+    if len(document.get("partners") or []) == 1:
+        from ..build import enumeration
+        images = enumeration.symmetry_images(document)
     scans = (plan or {}).get("scans") or []
     names = {scan_folder_name(scan) for scan in scans}
     names |= {record.get("scan") for record in saddles if record.get("scan")}

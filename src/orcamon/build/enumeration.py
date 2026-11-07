@@ -177,6 +177,55 @@ def makes_the_product(labels, after, product) -> bool:
                          _product_graph(product_labels, product_bonds)) is not None
 
 
+def _change_signature(candidate: dict) -> tuple:
+    """The kinds and symmetry classes of a Candidate's changes: two symmetry
+    images share it, and so can two different reactions, so it only screens
+    the Candidates a canonical key must decide (#399)."""
+    return tuple(sorted(
+        (change.get("kind"),
+         tuple(sorted(change.get("classes") or [])))
+        for change in candidate.get("changes") or []))
+
+
+def symmetry_images(document: dict) -> dict:
+    """Each Candidate rank mapped to the rank of the earlier Candidate it is a
+    symmetry image of. Only a one-molecule document keeps its images; the
+    two-partner path already collapsed them, so it has none.
+
+    The changes' `classes` screen the Candidates into groups that share their
+    orbits, since images always do, and the set's canonical key decides inside
+    a group: the same key is the same Candidate up to the partner's symmetry.
+    The key is `_symmetry_key`, computed once per Candidate in a group that
+    could hold an image, never while the enumeration runs (#399)."""
+    partners = document.get("partners") or []
+    if len(partners) != 1:
+        return {}
+    partner = partners[0]
+    before = {tuple(sorted(pair)) for pair in partner["bonds"]}
+    groups: dict = {}
+    for candidate in document.get("candidates") or []:
+        groups.setdefault(_change_signature(candidate), []).append(candidate)
+    first: dict = {}
+    images: dict = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        for candidate in sorted(members, key=lambda item: item["rank"]):
+            after = set(before)
+            for change in candidate.get("changes") or []:
+                pair = tuple(sorted(atom[1] for atom in change["atoms"]))
+                if change.get("kind") == graphs.FORMED:
+                    after.add(pair)
+                else:
+                    after.discard(pair)
+            key = _symmetry_key(partner["elements"], before, after)
+            if key in first:
+                images[candidate["rank"]] = first[key]
+            else:
+                first[key] = candidate["rank"]
+    return images
+
+
 def _orbits(partners) -> dict:
     """Each partner atom's symmetry class, by the set file's `classes` rule."""
     found = {}

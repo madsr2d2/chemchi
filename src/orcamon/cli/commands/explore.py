@@ -403,7 +403,10 @@ def _ts_text(row: dict) -> str:
 
 def _status_lines(document: dict, counts: dict) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
-    images = candidates.symmetry_images(document)
+    images: dict = {}
+    if len(document.get("partners") or []) == 1:
+        from ...build import enumeration
+        images = enumeration.symmetry_images(document)
 
     def row_line(row: dict) -> str:
         """One Candidate's text row, marked when it is a symmetry image."""

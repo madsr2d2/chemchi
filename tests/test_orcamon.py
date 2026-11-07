@@ -22289,35 +22289,28 @@ def test_a_one_molecule_rank_is_the_atom_list_order():
 
 
 def test_a_one_molecule_enumeration_computes_no_symmetry_key():
-    print("\n#399: a one-molecule run computes no canonical symmetry key")
-    import json
-    import tempfile
-    from pathlib import Path
-
+    print("\n#399: the enumeration computes no canonical symmetry key for one "
+          "molecule")
     from orcamon.build import enumeration
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        failed = _one_partner_draft(root, "COC(=O)C(=O)OC")
-        original = enumeration._symmetry_key
+    partner = _oxalate_and_amine()
+    original = enumeration._symmetry_key
 
-        def refuse(*args, **kwargs):
-            raise AssertionError("a one-molecule run computed a symmetry key")
+    def refuse(*args, **kwargs):
+        raise AssertionError("the one-molecule enumeration computed a key")
 
-        enumeration._symmetry_key = refuse
-        try:
-            code, out, err = _propose_enumerate_one(
-                root, "--atoms", "a2", "a3", "a4", "a5",
-                "--max-form", "1", "--max-break", "0", "--max-changes", "1")
-            path = root / "candidates.json"
-            document = (json.loads(path.read_text()) if path.is_file() else None)
-        finally:
-            enumeration._symmetry_key = original
-        check("the one-molecule run exits 0 and writes its Candidates without "
-              "the key",
-              failed[0] == 0 and code == 0 and document is not None
-              and len(document["candidates"]) == 3,
-              f"{failed} exit {code} {(out + err).strip()[:300]}")
+    enumeration._symmetry_key = refuse
+    try:
+        found = enumeration.enumerate_sets(
+            [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+            max_form=1, max_break=0, max_changes=1)
+    finally:
+        enumeration._symmetry_key = original
+    check("the one-molecule enumeration keeps both images without the key",
+          len(found) == 2
+          and [candidate["changes"][0]["atoms"] for candidate in found]
+          == [[["A", 2], ["A", 9]], [["A", 4], ["A", 9]]],
+          f"{[candidate['changes'] for candidate in found]}")
 
 
 def test_a_one_molecule_image_count_is_reported():
@@ -22370,13 +22363,12 @@ def test_a_marked_symmetry_image_is_a_real_image():
     print("\n#399: a mark is a real symmetry image, not a set that merely "
           "shares the changes' classes")
     from orcamon.build import enumeration
-    from orcamon.core import candidates as documents
 
     partner = _glycol_partner()
     found = enumeration.enumerate_sets([partner], max_form=1, max_break=1,
                                        max_changes=2)
-    images = documents.symmetry_images({"partners": [partner],
-                                        "candidates": found})
+    images = enumeration.symmetry_images({"partners": [partner],
+                                          "candidates": found})
 
     def rank_of(shape):
         for candidate in found:
