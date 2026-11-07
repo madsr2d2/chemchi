@@ -50,6 +50,13 @@ lives in `test_monitor.py`, and `test_orcamon.py` imports it.
 `test_harness.py` imports its `check`, its `FAILURES` and the fixtures it
 shares from `test_orcamon.py`.
 
+Textual's `Pilot` mouse helpers hand events to the screen directly and skip
+`App.on_event`, so a test of App-level mouse handling delivers its events
+through `app._driver.process_message(...)`, as `from_the_terminal` in
+`test_a_scroll_of_the_jobs_list_stands_against_the_opening` does. A wheel
+scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
+`MouseScrollLeft`, `MouseScrollRight`.
+
 ## Rules
 
 - **The core and the CLI are standard library only** at module level
