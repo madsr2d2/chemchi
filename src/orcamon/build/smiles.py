@@ -250,9 +250,16 @@ def _canonical_tautomer(mol: Chem.Mol) -> str | None:
     params.tautomerRemoveSp3Stereo = False
     params.tautomerRemoveBondStereo = False
     enumerator = rdMolStandardize.TautomerEnumerator(params)
-    canonical = enumerator.Canonicalize(mol)
-    ours = Chem.MolToSmiles(Chem.RemoveHs(mol))
-    theirs = Chem.MolToSmiles(Chem.RemoveHs(canonical))
+    # The enumerator moves implicit hydrogens: given a molecule with explicit
+    # ones, it returns a tautomer whose moved hydrogen is still written on the
+    # atom that lost the bond, so its SMILES has a three-valent oxygen
+    # (measured). Removing every explicit hydrogen, isotopes included, before
+    # the comparison keeps both sides on implicit counts (a deuterated enol
+    # otherwise keeps its deuterium on the oxygen).
+    implicit = Chem.RemoveAllHs(mol)
+    canonical = enumerator.Canonicalize(implicit)
+    ours = Chem.MolToSmiles(implicit)
+    theirs = Chem.MolToSmiles(canonical)
     return None if theirs == ours else theirs
 
 

@@ -21287,6 +21287,28 @@ def test_new_smiles_reports_a_preferred_tautomer():
               code == 0 and doc is not None
               and doc["molecule"]["tautomer"] == "O=c1cccc[nH]1",
               f"{code} {doc} {err!r}")
+        code, enol, err = _json([*run, "--smiles", "C=CO",
+                                 "--draft", str(root / "enol"), "--no-focus"])
+        code2, enol_h, err2 = _json([*run, "--smiles", "[H]OC([H])=C([H])[H]",
+                                     "--draft", str(root / "enol-h"),
+                                     "--no-focus"])
+        check("an enol written with explicit hydrogens builds, and reports the "
+              "tautomer the implicit-H form reports",
+              code == 0 and code2 == 0 and enol is not None and enol_h is not None
+              and enol["molecule"]["tautomer"] == "CC=O"
+              and enol_h["molecule"]["tautomer"] == enol["molecule"]["tautomer"],
+              f"{code} {code2} {enol} {enol_h} {err!r} {err2!r}")
+        code, doc, err = _json([*run, "--smiles",
+                                "[H]O/C(=C(\\[H])C([H])([H])[H])C([H])([H])[H]",
+                                "--draft", str(root / "enol-h-e"), "--no-focus"])
+        check("a second explicit-H enol, with its E double bond, builds as well",
+              code == 0 and doc is not None, f"{code} {doc} {err!r}")
+        code, doc, err = _json([*run, "--smiles", "[2H]OC([H])=C([H])[H]",
+                                "--draft", str(root / "enol-d"), "--no-focus"])
+        check("a deuterated enol reports the same tautomer",
+              code == 0 and doc is not None
+              and doc["molecule"]["tautomer"] == "CC=O",
+              f"{code} {doc} {err!r}")
 
 
 def test_new_smiles_keeps_the_smiles_atom_order():
