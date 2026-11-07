@@ -2,9 +2,10 @@
 
 `check` exists because an input is cheapest to fix while the job is still
 "not run": an atom number past the end of the geometry, an electron count
-the multiplicity cannot have, a geometry file that is not there, more
-processes or memory than this machine has, or an output a re-run would
-overwrite. Everything here is read-only.
+the multiplicity cannot have, a geometry file that is not there, a `PALn`
+ORCA has no keyword for, more processes than this machine's physical cores
+or more memory than it has, or an output a re-run would overwrite.
+Everything here is read-only.
 
 The electron count checked is the WHOLE system's (D6): on a multilayer job
 the QM region's count depends on the link atoms ORCA inserts, so
@@ -18,6 +19,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +27,7 @@ from . import selection
 from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
 from .orca_input import (
-    OPTIMIZER_RUN_TYPES, _COMMENT_RE, atom_references, initial_hessian, qm_atoms,
+    OPTIMIZER_RUN_TYPES, _COMMENT_RE, _PAL_RE, atom_references, initial_hessian, qm_atoms,
 )
 
 # The NEB end file a `%neb` block names (D19): `NEB_End_XYZFile
@@ -298,9 +300,103 @@ def _machine_memory_mb() -> int | None:
         return None
 
 
+def _cpuinfo_text() -> str | None:
+    """`/proc/cpuinfo` where this machine has it, else None."""
+    try:
+        return Path("/proc/cpuinfo").read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _lscpu_text() -> str | None:
+    """`lscpu`'s text where this machine has it, else None."""
+    try:
+        return subprocess.run(["lscpu"], capture_output=True, text=True,
+                              timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _physical_cores_from_cpuinfo(text: str) -> int | None:
+    """The unique `(physical id, core id)` pairs in `/proc/cpuinfo` text, or
+    None when it does not name both fields (as some platforms' file does
+    not). One pair is a physical core however many hardware threads share it."""
+    pairs = set()
+    physical = core = None
+    for line in text.splitlines() + [""]:
+        key, sep, value = line.partition(":")
+        if not sep:
+            if physical is not None and core is not None:
+                pairs.add((physical, core))
+            physical = core = None
+        elif key.strip() == "physical id":
+            physical = value.strip()
+        elif key.strip() == "core id":
+            core = value.strip()
+    return len(pairs) or None
+
+
+def _physical_cores_from_lscpu(text: str) -> int | None:
+    """Cores per socket times sockets in `lscpu` text, or None when either
+    line is absent or not a positive number."""
+    cores = sockets = None
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key = key.strip()
+        try:
+            number = int(value.strip()) if value.strip() else None
+        except ValueError:
+            number = None
+        if key == "Core(s) per socket":
+            cores = number
+        elif key == "Socket(s)":
+            sockets = number
+    if cores and sockets:
+        return cores * sockets
+    return None
+
+
 def _machine_cpus() -> int | None:
-    """This machine's CPU count, or None where `os.cpu_count` cannot say."""
+    """This machine's physical core count, or None where no source can say:
+    `/proc/cpuinfo`'s unique (physical id, core id) pairs first, then
+    `lscpu`'s cores per socket times sockets, then `os.cpu_count` as the old
+    behaviour on a platform without either."""
+    text = _cpuinfo_text()
+    if text is not None:
+        cores = _physical_cores_from_cpuinfo(text)
+        if cores is not None:
+            return cores
+    text = _lscpu_text()
+    if text is not None:
+        cores = _physical_cores_from_lscpu(text)
+        if cores is not None:
+            return cores
     return os.cpu_count()
+
+
+# ORCA's `PALn` keywords (2-8, 16, 32, 64). A count it has no keyword for is
+# refused at the input line; `%pal nprocs n end` takes any process count.
+_PAL_KEYWORDS = frozenset({2, 3, 4, 5, 6, 7, 8, 16, 32, 64})
+
+
+def _pal_keyword_errors(keywords: list) -> list[Finding]:
+    """A `PALn` on a `!` line whose count ORCA has no keyword for, named with
+    the `%pal nprocs n end` form that takes the same count."""
+    errors = []
+    for keyword in keywords:
+        m = _PAL_RE.match(keyword)
+        if m is None:
+            continue
+        n = int(m.group(1))
+        if n in _PAL_KEYWORDS:
+            continue
+        errors.append(Finding(
+            "pal_keyword",
+            f"PAL{n} is not an ORCA keyword: PAL takes (2-8, 16, 32, 64) "
+            f"processes; `%pal nprocs {n} end` takes any process count"))
+    return errors
 
 
 def check_input(job) -> InputCheck:
@@ -313,8 +409,10 @@ def check_input(job) -> InputCheck:
     against its size. A `%DOCKER` input must also name a GFN method on a `!`
     line, and its `BIAS` atoms are read in their own molecule -- guest first,
     host second -- not against the input's geometry. Independently of the
-    geometry, the process and memory requests are compared with this machine
-    and an existing output is reported: a re-run would overwrite it."""
+    geometry, a `PALn` ORCA has no keyword for is an error, the process
+    request is compared with this machine's physical cores and the memory
+    request with its memory, and an existing output is reported: a re-run
+    would overwrite it."""
     inp = job.input
     text = job.inp_path.read_text(errors="replace")
     errors: list[Finding] = []
@@ -323,6 +421,8 @@ def check_input(job) -> InputCheck:
     # D18: an input whose blocks do not balance would not run; the two
     # certain cases are an error, so `check` exits 1 and `run` refuses.
     errors += _unbalanced_blocks(text)
+    # A `PALn` ORCA has no keyword for would stop the job at its input line.
+    errors += _pal_keyword_errors(inp.keywords)
 
     atoms = None
     if inp.coords_kind == "xyz":
@@ -495,7 +595,7 @@ def check_input(job) -> InputCheck:
     cpus = _machine_cpus()
     if inp.nprocs is not None and cpus is not None and inp.nprocs > cpus:
         warnings.append(Finding("nprocs", f"nprocs {inp.nprocs} is more than "
-                                          f"this machine's {cpus} CPUs"))
+                                          f"this machine's {cpus} physical cores"))
     if inp.maxcore_mb is not None:
         p = inp.nprocs or 1
         memory = _machine_memory_mb()

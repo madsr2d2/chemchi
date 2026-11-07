@@ -714,33 +714,33 @@ _MACHINE_MEMORY_MB = 32_768
 
 
 @contextlib.contextmanager
-def _declared_machine():
+def _declared_machine(cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
     """Patch `check`'s machine probes to the tests' declared machine (#197)."""
     from orcamon.core import inputcheck
 
     real = (inputcheck._machine_cpus, inputcheck._machine_memory_mb)
-    inputcheck._machine_cpus = lambda: _MACHINE_CPUS
-    inputcheck._machine_memory_mb = lambda: _MACHINE_MEMORY_MB
+    inputcheck._machine_cpus = lambda: cpus
+    inputcheck._machine_memory_mb = lambda: memory_mb
     try:
         yield
     finally:
         inputcheck._machine_cpus, inputcheck._machine_memory_mb = real
 
 
-def _orcamon(argv):
+def _orcamon(argv, cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
     """`orcamon ARGV` in-process: (exit code, stdout, stderr)."""
     import io
     from orcamon import cli
     out, err = io.StringIO(), io.StringIO()
-    with _declared_machine(), contextlib.redirect_stdout(out), \
+    with _declared_machine(cpus, memory_mb), contextlib.redirect_stdout(out), \
             contextlib.redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
 
 
-def _json(argv):
+def _json(argv, cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
     import json
-    code, out, err = _orcamon([*argv, "--json"])
+    code, out, err = _orcamon([*argv, "--json"], cpus, memory_mb)
     try:
         return code, json.loads(out), err
     except ValueError:
@@ -16564,11 +16564,46 @@ def test_check_finds_what_would_fail():
 
         draft("pal", "! B97-3c Opt\n%pal nprocs 100000 end\n* xyz 0 1\n" + water + "*\n")
         code, out_text, err = _orcamon([*argv, "check", "pal"])
-        check("more processes than this machine has is a warning, not an error",
-              code == 0 and any("warning:" in line
-                                and "nprocs 100000 is more than this machine's" in line
-                                for line in out_text.splitlines()),
+        check("more processes than this machine's physical cores is a warning, not an error",
+              code == 0 and "warning: nprocs 100000 is more than this machine's "
+                            "16 physical cores" in out_text.splitlines(),
               f"{code} {(out_text + err)!r}")
+
+        draft("pal10", "! XTB SP PAL10\n* xyz 0 1\n" + water + "*\n")
+        code, out_text, err = _orcamon([*argv, "check", "pal10"])
+        code_json, doc, json_err = _json([*argv, "check", "pal10"])
+        check("a PALn ORCA has no keyword for is an error naming the form that takes any count",
+              code == 1 and code_json == 1 and doc is not None
+              and {"code": "pal_keyword",
+                   "message": "PAL10 is not an ORCA keyword: PAL takes (2-8, 16, 32, 64) "
+                              "processes; `%pal nprocs 10 end` takes any process count"}
+              in doc["errors"],
+              f"{code} {doc} {(out_text + err + json_err)!r}")
+
+        draft("pal1", "! XTB SP PAL1\n* xyz 0 1\n" + water + "*\n")
+        code, doc, err = _json([*argv, "check", "pal1"])
+        check("PAL1, below ORCA's keyword set, is a pal_keyword error too",
+              code == 1 and doc is not None
+              and any(f["code"] == "pal_keyword" and "PAL1 is not an ORCA keyword" in f["message"]
+                      and "`%pal nprocs 1 end`" in f["message"] for f in doc["errors"]),
+              f"{code} {doc} {err}")
+
+        draft("pal32", "! XTB SP PAL32\n* xyz 0 1\n" + water + "*\n")
+        code, out_text, err = _orcamon([*argv, "check", "pal32"], cpus=24)
+        check("a PALn ORCA has a keyword for is fine, and warns above the physical cores",
+              code == 0 and "warning: nprocs 32 is more than this machine's "
+                            "24 physical cores" in out_text.splitlines(),
+              f"{code} {(out_text + err)!r}")
+
+        draft("pal_nprocs", "! XTB SP\n%pal nprocs 10 end\n* xyz 0 1\n" + water + "*\n")
+        code, out_text, err = _orcamon([*argv, "check", "pal_nprocs"], cpus=24)
+        code_json, doc, json_err = _json([*argv, "check", "pal_nprocs"], cpus=24)
+        check("%pal nprocs takes any count: no pal_keyword error, no warning on enough cores",
+              code == 0 and code_json == 0 and doc is not None
+              and all(f["code"] != "pal_keyword" for f in doc["errors"])
+              and all(f["code"] != "nprocs" for f in doc["warnings"])
+              and "warning:" not in out_text,
+              f"{code} {doc} {(out_text + err + json_err)!r}")
 
         draft("again", "! B97-3c Opt\n* xyz 0 1\n" + water + "*\n", out=True)
         code, doc, err = _json([*argv, "check", "again"])
@@ -16589,6 +16624,56 @@ def test_check_finds_what_would_fail():
         check("--json reports the parity code and the electron count",
               doc is not None and code == 1 and doc["errors"][0]["code"] == "parity"
               and doc["electrons"] == 10, f"{code} {doc} {err}")
+
+
+def test_check_reads_physical_cores():
+    print("\ncheck: physical cores come from cpuinfo's pairs, then lscpu, then cpu_count")
+    # The sources cannot be supplied through `check`: its declared-machine
+    # helper patches `_machine_cpus` itself. A test that read the host's real
+    # `/proc/cpuinfo` or lscpu would pass or fail on the machine, so the
+    # parsers are pinned directly and the fallback order is pinned with them.
+    from orcamon.core import inputcheck
+
+    threads, sockets, per_socket = 32, 2, 12
+    cpuinfo = "\n\n".join(
+        f"processor\t: {n}\nphysical id\t: {n % sockets}\n"
+        f"core id\t\t: {(n // sockets) % per_socket}\nsiblings\t: {threads // sockets}"
+        for n in range(threads)) + "\n"
+    lscpu = ("Architecture:            x86_64\n"
+             f"CPU(s):                  {threads}\n"
+             "Thread(s) per core:      2\n"
+             f"Core(s) per socket:      {per_socket}\n"
+             f"Socket(s):               {sockets}\n")
+    physical = sockets * per_socket
+
+    check("cpuinfo's 32 hardware threads are 24 unique (physical id, core id) pairs",
+          inputcheck._physical_cores_from_cpuinfo(cpuinfo) == physical,
+          f"{inputcheck._physical_cores_from_cpuinfo(cpuinfo)}")
+    check("lscpu's 12 cores per socket times 2 sockets is 24, not its 32 CPUs",
+          inputcheck._physical_cores_from_lscpu(lscpu) == physical,
+          f"{inputcheck._physical_cores_from_lscpu(lscpu)}")
+    check("a source without the fields reads no cores, so the next source is tried",
+          inputcheck._physical_cores_from_cpuinfo("processor\t: 0\n") is None
+          and inputcheck._physical_cores_from_lscpu("CPU(s): 32\n") is None)
+
+    real = (inputcheck._cpuinfo_text, inputcheck._lscpu_text, inputcheck.os.cpu_count)
+    inputcheck._cpuinfo_text = lambda: cpuinfo
+    inputcheck._lscpu_text = lambda: lscpu
+    inputcheck.os.cpu_count = lambda: threads
+    try:
+        check("cpuinfo answers before lscpu and the 32 hardware threads",
+              inputcheck._machine_cpus() == physical,
+              f"{inputcheck._machine_cpus()}")
+        inputcheck._cpuinfo_text = lambda: None
+        check("lscpu answers when cpuinfo is absent",
+              inputcheck._machine_cpus() == physical,
+              f"{inputcheck._machine_cpus()}")
+        inputcheck._lscpu_text = lambda: None
+        check("os.cpu_count answers, as the old behaviour, when neither source exists",
+              inputcheck._machine_cpus() == threads,
+              f"{inputcheck._machine_cpus()}")
+    finally:
+        inputcheck._cpuinfo_text, inputcheck._lscpu_text, inputcheck.os.cpu_count = real
 
 
 def test_check_names_a_missing_hessian_and_the_freq_cost():
@@ -46644,6 +46729,7 @@ TESTS = [
     "test_edit_replaces_the_seed_in_place",
     "test_the_rerun_hint_names_the_job",
     "test_check_finds_what_would_fail",
+    "test_check_reads_physical_cores",
     "test_check_names_a_missing_hessian_and_the_freq_cost",
     "test_check_counts_the_seed_hessian_of_an_optimization",
     "test_check_reads_the_qm_boundary",

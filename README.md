@@ -722,10 +722,14 @@ the seed.
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline
 or the `*xyzfile`), the whole system's electron count against the
 multiplicity, every atom number the input uses (QM atoms, active atoms,
-constraints, scans, TS modes) against the geometry, the machine's CPUs and
-memory, and an output that a run would overwrite. It also validates that the
-file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
-numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
+constraints, scans, TS modes) against the geometry, the machine's physical
+cores and memory, and an output that a run would overwrite. A `PALn` on a `!`
+line that ORCA has no keyword for (PAL takes 2-8, 16, 32, 64) is an error,
+naming `%pal nprocs n end` as the form that takes any process count; more
+processes than the machine's physical cores is a warning. It also validates
+that the file a quoted `InHessName` reads exists, and, where ORCA must build
+a Hessian numerically, estimates the seed (`Calc_Hess`) and final (frequency)
+Hessians'
 displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
 named before it runs. Exit 1 means an error: fix it before running. An input
 whose blocks do not balance is an error too: an `end` line that closes no
