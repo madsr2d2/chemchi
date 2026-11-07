@@ -39,7 +39,7 @@ Use `orcamon files JOB` instead of `ls -l` or `du` on a job directory: a
 numerical Hessian's thousands of displacement scratch files are counted in a
 handful of lines, and no scratch name is printed.
 
-`orcamon sites JOB` lists a geometry's candidate reacting atoms by role, with each role's Fukui index, and whether the molecule is rigid: propose a reacting pair or a one-molecule reaction from that list, never by counting atoms. A weak nucleophile (a neutral alcohol or ether O) needs deprotonation or activation the workflow never does: prefer a strong one, or run `sites` on the deprotonated protomer.
+`orcamon sites JOB` lists a geometry's candidate reacting atoms by role, with each role's Fukui index, its symmetry class and its formal charge, and whether the molecule is rigid: propose a reacting pair or a one-molecule reaction from that list, never by counting atoms. Atoms of one class are one site, so a rank within a class is not a chemical preference: prefer the class, and add `--pairs` to see which candidate pairs are within 4.5 Å in this geometry and the ring a formed bond would close — reachability, not a recommendation. A weak nucleophile (a neutral alcohol or ether O) needs deprotonation or activation the workflow never does: prefer a strong one, or run `sites` on the deprotonated protomer.
 
 `orcamon explore FOLDER --screen`, `--plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands. `orcamon changes JOB --against SET` says whether a job's bond graph is the set's reaction.
 
