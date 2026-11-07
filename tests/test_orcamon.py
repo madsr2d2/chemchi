@@ -8879,21 +8879,27 @@ def test_the_input_popup_notices_what_it_cannot_show():
             await pilot.pause(0.2)
 
     async def unreadable(root):
+        from textual.content import Content
+
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 32)) as pilot:
             await _wait_for_jobs(app, pilot)
-            await _select(app, pilot, "loop")
+            await _select(app, pilot, "a[red]b")
             await pilot.pause(0.2)
             table = app.query_one("#job_table")
             await pilot.press("I")
             await pilot.pause(0.2)
+            # `border_subtitle` reads back as markup; parsing it gives what
+            # the border draws.
+            notice = Content.from_markup(str(table.border_subtitle or "")).plain
             check("a file that exists but cannot be read opens nothing and gives "
-                  "the core's reason as a warning",
+                  "the core's reason as a warning, with a markup-like name as "
+                  "written",
                   not any(isinstance(screen, InputPanel)
                           for screen in app.screen_stack)
-                  and "cannot read loop.inp: " in str(table.border_subtitle or "")
+                  and "cannot read a[red]b.inp: " in notice
                   and "yellow" in str(table.border_subtitle or ""),
-                  f"{table.border_subtitle!r} {app.screen_stack}")
+                  f"{table.border_subtitle!r} {notice!r} {app.screen_stack}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -8903,9 +8909,10 @@ def test_the_input_popup_notices_what_it_cannot_show():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         # A self-referential symlink: it exists, so `input_text` reports the
-        # `OSError` instead of treating the job as having no input.
-        (root / "loop").mkdir()
-        os.symlink("loop.inp", root / "loop" / "loop.inp")
+        # `OSError` instead of treating the job as having no input. Its name
+        # holds markup, which the notice must draw as written (#234).
+        (root / "a[red]b").mkdir()
+        os.symlink("a[red]b.inp", root / "a[red]b" / "a[red]b.inp")
         asyncio.run(unreadable(root))
 
 
