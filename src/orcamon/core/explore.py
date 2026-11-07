@@ -1592,6 +1592,18 @@ def route_scan_entries(tree) -> list:
     return [{**scan, "folder": scan_folder_name(scan)} for scan in plan["scans"]]
 
 
+def _job_converged(view, job: str) -> bool:
+    """Whether an ORCA optimisation converged, from `show --json`'s own
+    `opt_converged`. A TS-active stage that ran out of cycles is no guess: its
+    last geometry can be the product, and the full stage would start there
+    (#402)."""
+    try:
+        shown = view.reader.json("show", job, "--json") or {}
+    except Exception:  # noqa: BLE001 -- an unreadable job is no convergence
+        return False
+    return bool((shown.get("job") or {}).get("opt_converged"))
+
+
 def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
               cores: int, progress=None, no_irc: bool = False) -> dict:
     """Run the route's jobs for a folder that holds `plan.json`: every
@@ -1755,9 +1767,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             if failure:
                 notes.append(f"{name} ts-active: {failure}")
             view = chain.View(chain.Reader(arm, tree))
+            converged = failure is None and _job_converged(
+                view, str(active.relative_to(tree)))
+            if failure is None and not converged:
+                notes.append(
+                    f"{name}: the TS-active stage did not converge, so the "
+                    "full stage starts from the scan's top frame")
             try:
-                final = view.reader.json("geom", str((active.relative_to(tree))),
-                                         "--json") or {}
+                final = (view.reader.json(
+                             "geom", str(active.relative_to(tree)), "--json")
+                         or {} if converged else {})
             except Exception:  # noqa: BLE001 -- a job without a geometry is no geometry
                 final = {}
             full = folder / "full"

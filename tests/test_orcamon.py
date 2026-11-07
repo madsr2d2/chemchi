@@ -25657,6 +25657,39 @@ def test_ts_active_uses_the_answering_candidate_atoms():
               answer["answer"] == 1 and answer["atoms"] == [0, 5], f"{answer}")
 
 
+def test_a_ts_active_that_did_not_converge_hands_the_full_stage_the_scan_guess():
+    print("\n#402: a TS-active that ran but did not converge is no guess: the "
+          "full stage starts from the scan's top frame and the run says so")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        name = explore.scan_folder_name(plan["scans"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        path = prepared / "scans" / name / "ts-active" / "job.out"
+        kept = [line for line in path.read_text().splitlines()
+                if "OPTIMIZATION HAS CONVERGED" not in line]
+        path.write_text("\n".join(kept) + "\n")
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        guess = (folder / "scans" / name / "full" / "guess.xyz").read_text()
+        top = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        check("the full stage starts from the scan's top frame, not from the "
+              "unconverged geometry",
+              code == 0 and guess.splitlines()[2:] == top.splitlines()[2:],
+              f"{code} {(out + err)[-500:]}")
+        check("the run says the TS-active stage did not converge",
+              "did not converge" in (out + err),
+              f"{out[-600:]} {(err or '')[-300:]}")
+
+
 def test_ts_active_failure_does_not_stop_the_full_stage():
     print("\n#358: a TS-active that wrote no geometry leaves the full stage "
           "starting from the scan's guess")
@@ -45879,6 +45912,7 @@ TESTS = [
     "test_a_scan_peak_at_either_end_gives_no_guess",
     "test_ts_active_uses_the_answering_candidate_atoms",
     "test_ts_active_failure_does_not_stop_the_full_stage",
+    "test_a_ts_active_that_did_not_converge_hands_the_full_stage_the_scan_guess",
     "test_two_guesses_reaching_one_saddle_get_one_irc",
     "test_a_refused_job_ends_only_its_guess",
     "test_the_route_runs_jobs_at_the_core_budget",

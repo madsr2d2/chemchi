@@ -379,6 +379,10 @@ stage starts decides which saddle it reaches.
   is a saddle of the whole molecule rather than of the chosen bonds. The gate
   and the IRC read this stage, and only its frequencies are quoted.
 
+A TS-active stage that ran out of cycles is no guess: its last geometry can be
+the product, so the full stage starts from the scan's top frame instead and
+the run's notes say so.
+
 A full stage that refines a saddle the TS-active stage found elsewhere fails
 the gate (`gate failed`): that says no admissible saddle came from this
 guess, not that the reaction has no barrier. `chain.gate` reads the full
