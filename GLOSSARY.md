@@ -455,7 +455,8 @@ _Avoid_: barrierless, no barrier
 Proposing every Bond-change set within a bound on how many bonds form and
 break — for two partners at least one bond forms between them, for one
 molecule a set may form none — keeping those whose products are valid
-molecules and counting symmetry-equivalent sets once.
+molecules: for two partners, counting symmetry-equivalent sets once; for one
+molecule every symmetry image is its own Candidate.
 _Avoid_: template search, reaction prediction
 
 **Search region**:

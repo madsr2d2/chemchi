@@ -166,8 +166,9 @@ region, so there is no whole-space total. The bounds are `--max-form`
 (default 2), `--max-break` (default 3) and `--max-changes` (default 5); ask
 the person for all three, with the defaults recommended, and show the count
 before anything computes. Raise `--max-break` to 3 when a concerted insertion
-is plausible: O-insertion into a C–H by a dioxirane needs 3. Each Candidate is
-a distinct Bond-change set up to symmetry, ranked fewest changes first.
+is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep one Candidate per symmetry
+class; one molecule keeps every image, adjacent in rank and ordered by changed atoms. Its text reads
+`candidates: N · symmetry images: M`; a two-partner run prints only the count.
 
 One molecule uses the same bounds with no between-partners rule: a set may
 form no bond, and `--max-form 0` is allowed for dissociations and
@@ -339,13 +340,11 @@ default is 3 for one molecule and 2 for two partners. Both go through the
 same scans; the Aligned stage does not exist for either, because the plan's
 scans are the start (ADR 0024).
 
-A one-molecule set is read on the atoms it names. Its pool is in the
-molecule's own atom order — its `crest/A`, its `conf/` ensemble, or a supplied
-search renumbered into that order — so the set's atoms are the pose's atoms of
-that number. Never a symmetry image: on a bond graph that cannot tell two
-equivalent ester arms apart, the closest image can be another bond, and the
-scans would measure that one (#398). For two partners the closest distinct
-pose's own symmetry is still what the mapping chooses.
+A one-molecule set is read on the atoms it names. Its pool is in the molecule's own atom order — its
+`crest/A`, its `conf/` ensemble, or a supplied search renumbered into that order — so the set's atoms
+are the pose's atoms of that number. The enumeration proposes every symmetry image as its own Candidate:
+the atoms a region names are the atoms scanned, each with its own rank and scans, and a later image is
+marked `· symmetry image of cN` in `--status` and `cN (symmetry image of cM)` in the route table.
 
 Two starts are one, and two Candidates are duplicates, at the same
 thresholds for one molecule and for two: energies within 0.4 kJ/mol and
