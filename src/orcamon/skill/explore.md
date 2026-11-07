@@ -169,7 +169,11 @@ before anything computes. Raise `--max-break` to 3 when a concerted insertion
 is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep
 one Candidate per symmetry class; one molecule keeps every image, ranked by
 changed atoms, and prints `candidates: N · symmetry images: M` (two partners
-print the count alone).
+print the count alone). A product whose charge separation exceeds the
+partners' own is not a Candidate; when any were refused, the line after the
+count reads `pruned: N charge-separated`. A given `--product` or `--mapped`
+reaction is still found even when its product would be refused as a
+proposal.
 
 One molecule uses the same bounds with no between-partners rule: a set may
 form no bond, and `--max-form 0` is allowed for dissociations and
@@ -301,11 +305,12 @@ The plan shows the poses and each Candidate's planned scans:
   shares the scan, and it answers to the first in rank order that planned it.
 - **concerted scan**: xtb `$scan mode=concerted` over all of a charge-free
   Candidate's changed bonds at once, once per pose and distinct bond list. A
-  Candidate is charge-free when its product adds no formal charge beyond the
-  molecule's own, so an anion that keeps its −1 still qualifies and a neutral
-  molecule whose product is a zwitterion does not. A Candidate whose changed
-  bond list is that list shares the scan. A charged Candidate gets none
-  unless `--charged-concerted` is given, and is listed when skipped.
+  Candidate is charge-free when its product's charge separation does not
+  exceed the partners' own, so an anion that keeps its −1 still qualifies and
+  so does a product whose opposite charges are bonded (CO, an N-oxide), while
+  a separated ion pair or a remote zwitterion does not. A Candidate whose
+  changed bond list is that list shares the scan. A charged Candidate gets
+  none unless `--charged-concerted` is given, and is listed when skipped.
 
 The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
 no version; a docking killed by a signal names that requirement.

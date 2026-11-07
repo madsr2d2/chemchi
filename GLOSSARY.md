@@ -402,11 +402,11 @@ _Avoid_: single-bond scan, relaxed scan
 **Concerted scan**:
 An xtb `$scan` with `mode=concerted` over all of a charge-free Candidate's
 changed bonds at once, once per pose and distinct bond list. A Candidate is
-charge-free when its product adds no formal charge beyond the molecule's own,
-counted from the product's SMILES and the molecule's job input: an anion that
-keeps its −1 still qualifies, while a neutral molecule whose product is a
-zwitterion or an ion pair does not. Every Candidate whose changed bond list is
-that list shares it. A charged Candidate gets none unless
+charge-free when its product's Charge separation does not exceed the partners'
+own: an anion that keeps its −1 still qualifies, and so does a product whose
+opposite charges are bonded -- CO's `[C-]#[O+]` or an N-oxide -- while a
+separated ion pair or a remote zwitterion does not. Every Candidate whose
+changed bond list is that list shares it. A charged Candidate gets none unless
 `--charged-concerted` is given, and is listed when skipped.
 _Avoid_: all-bond scan, simultaneous scan
 
@@ -451,12 +451,23 @@ finished and none gave a TS guess. It never means barrierless: such a scan
 usually just climbs to its last point.
 _Avoid_: barrierless, no barrier
 
+**Charge separation**:
+A molecule's formal-charge separation: the sum of its atoms' absolute formal
+charges, with every bond between two atoms of opposite charge counted as
+neutral, so a dative or resonance pair such as `[N+]–[O-]`, `[C-]#[O+]` or
+`[B-]–[N+]` adds nothing. It is not the net charge: an anion that keeps its
+−1 has separation 1, while a neutral molecule with a remote `[C-]` and `[O+]`
+has separation 2. A product is kept by an Enumeration only when its charge
+separation does not exceed the partners' own, read the same way.
+_Avoid_: over-valent, formal-charge count
+
 **Enumeration**:
 Proposing every Bond-change set within a bound on how many bonds form and
 break — for two partners at least one bond forms between them, for one
 molecule a set may form none — keeping those whose products are valid
-molecules: for two partners, counting symmetry-equivalent sets once; for one
-molecule every symmetry image is its own Candidate.
+molecules and whose Charge separation does not exceed the partners' own: for
+two partners, counting symmetry-equivalent sets once; for one molecule every
+symmetry image is its own Candidate.
 _Avoid_: template search, reaction prediction
 
 **Search region**:
