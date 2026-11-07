@@ -28275,6 +28275,26 @@ def test_an_unplanned_reaction_is_in_the_table():
               "scans/p1-0-5/full" in text and "forms C\u2013C" in text, text[:800])
 
 
+def test_a_saddle_row_shows_its_reaction_changes():
+    print("\n#358: a saddle row shows the reaction's changes, not the fallback")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root, _explore_entry(True))
+        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
+                      _bench_pair_atoms(1.40))
+        saddles = explore.read_saddles(folder)
+        text = explore.render_route_table(document, _route_plan(), saddles,
+                                          tree=folder)
+        row = next(line for line in text.splitlines()
+                   if line.startswith("| scans/p1-0-5/full "))
+        check("the row shows forms C-C, not 'no bonds change'",
+              "forms C\u2013C" in row and "no bonds change" not in row, row)
+
+
 def test_first_steps_are_counted_apart():
     print("\n#358: the partners at one end count as a first step; neither end does not")
     import tempfile
@@ -47019,6 +47039,7 @@ TESTS = [
     "test_a_charged_pair_carries_its_charge_through_the_route",
     "test_timings_name_every_job",
     "test_an_unplanned_reaction_is_in_the_table",
+    "test_a_saddle_row_shows_its_reaction_changes",
     "test_first_steps_are_counted_apart",
     "test_a_lone_h_end_reads_h_atom_lost",
     "test_a_same_graph_reaction_is_counted_and_marked",

@@ -1413,7 +1413,8 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
              "E(RC) (Eh) | E(PC) (Eh) | imaginary (cm-1) | verified | reaction |",
              "|---|---|---|---|---|---|---|---|---|"]
     for record in records:
-        changes = (record.get("reaction") or {})
+        shown = (record.get("reaction") or {})
+        changes = shown.get("changes") or shown
         modes = ", ".join(f"{mode:.2f}"
                           for mode in record.get("imaginary_modes") or [])
         marks = []
