@@ -360,9 +360,10 @@ shaped conformer is kept even at the same energy.
 highest frame is a **TS guess** when it is neither the first nor the last
 point; a profile highest at either end gives none, and a Candidate with none
 reads `no peak`, never barrierless. Each guess runs two OptTS stages, both
-`OptTS Freq`, `Calc_Hess true`, `MaxIter 300`; each follows the lowest
-eigenvector of a numerical Hessian at its own starting geometry, so where a
-stage starts decides which saddle it reaches.
+`OptTS Freq` and `Calc_Hess true`; each follows the lowest eigenvector of a
+numerical Hessian at its own starting geometry, so where a stage starts
+decides which saddle it reaches. The first stage's `MaxIter` is 100 and the
+second's 300.
 
 - **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over
   the answering Candidate's changed atoms. ORCA widens its bond detection for
@@ -373,7 +374,8 @@ stage starts decides which saddle it reaches.
   costs a fraction of a full Hessian. That surface is a modified one (an
   Almloef model Hessian for the rest) and its in-job `Freq` is silently
   skipped: the stage is a **guess**, never a saddle, and it prints no
-  `VIBRATIONAL FREQUENCIES` block.
+  `VIBRATIONAL FREQUENCIES` block. It stops at 100 cycles, because a guess
+  still running then is a failed one.
 - **full OptTS** starts from the TS-active stage's final geometry with no
   active-atom limit and takes the exact Hessian of every atom, so its saddle
   is a saddle of the whole molecule rather than of the chosen bonds. The gate

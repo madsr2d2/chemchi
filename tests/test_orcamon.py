@@ -26705,7 +26705,7 @@ def test_the_orca_inputs_are_the_measured_ones():
             "%geom\n"
             "  Calc_Hess true\n"
             f"  TS_Active_Atoms {{ {active} }} end\n"
-            "  MaxIter 300\n"
+            "  MaxIter 100\n"
             "end\n"
             "%freq\n"
             f"  Hybrid_Hess {{ {active} }} end\n"

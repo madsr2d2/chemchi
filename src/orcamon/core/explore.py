@@ -971,10 +971,13 @@ def _route_keywords(run_type: str, solvent: str | None) -> str:
 def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
              guess: str, threads: int) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
-    Freq`, `Calc_Hess true`, `MaxIter 300`, and -- for TS-active -- the
-    answering Candidate's atoms, 0-based, with the Hessian taken over those
-    atoms alone. The full stage passes no `active` and so takes the exact
-    Hessian of every atom; that is the stage the gate reads (#401)."""
+    Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
+    atoms, 0-based, with the Hessian taken over those atoms alone and
+    `MaxIter 100`. The full stage passes no `active`, so it takes the exact
+    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads
+    (#401). The first stage is a guess, so a search still running at 100
+    cycles is a failed one, and the route falls back to the scan's top frame
+    (#402)."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
@@ -984,7 +987,7 @@ def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
     if active is not None:
         lines.append("  TS_Active_Atoms { "
                      + " ".join(str(atom) for atom in active) + " } end")
-    lines.append("  MaxIter 300")
+    lines.append(f"  MaxIter {100 if active is not None else 300}")
     lines.append("end")
     if active is not None:
         # The first stage's curvature is the set's own: the host's soft modes

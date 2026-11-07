@@ -417,7 +417,7 @@ no guess, and a Candidate with none reads `no peak`.
 _Avoid_: transition-state candidate, peak geometry
 
 **TS-active OptTS**:
-The first OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 300`, with
+The first OptTS stage: `OptTS Freq`, `Calc_Hess true`, `MaxIter 100`, with
 `TS_Active_Atoms` and `Hybrid_Hess` over the answering Candidate's atoms. The
 active set widens ORCA's bond detection around those atoms, so a long forming
 bond becomes an internal coordinate rather than a non-bonded contact, and the
