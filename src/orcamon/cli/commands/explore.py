@@ -403,6 +403,16 @@ def _ts_text(row: dict) -> str:
 
 def _status_lines(document: dict, counts: dict) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
+    images = candidates.symmetry_images(document)
+
+    def row_line(row: dict) -> str:
+        """One Candidate's text row, marked when it is a symmetry image."""
+        mark = (f"  \u00b7 symmetry image of c{images[row['rank']]}"
+                if row["rank"] in images else "")
+        return (f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
+                f"{row['guesses']} guesses  {row['saddles']} saddles  "
+                f"{_ts_text(row)}{mark}")
+
     if counts.get("plan"):
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
@@ -429,10 +439,7 @@ def _status_lines(document: dict, counts: dict) -> list:
                 f"{funnel['gate_passed']} \u2192 distinct saddles "
                 f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
         for row in counts["candidates"]:
-            lines.append(
-                f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
-                f"{row['guesses']} guesses  {row['saddles']} saddles  "
-                f"{_ts_text(row)}")
+            lines.append(row_line(row))
         return lines
     if not counts["screened"]:
         lines.append("screen: not run")
@@ -449,10 +456,7 @@ def _status_lines(document: dict, counts: dict) -> list:
     lines.append("plan: not run: run --plan for the docking, poses and scan "
                  "counts")
     for row in counts["candidates"]:
-        lines.append(
-            f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
-            f"{row['guesses']} guesses  {row['saddles']} saddles  "
-            f"{_ts_text(row)}")
+        lines.append(row_line(row))
     return lines
 
 

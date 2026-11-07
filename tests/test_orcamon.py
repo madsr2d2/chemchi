@@ -28059,6 +28059,106 @@ def test_the_report_states_the_known_limits():
             check(f"the report states {phrase!r}", phrase in text, text[:800])
 
 
+def _one_molecule_image_document():
+    """A one-molecule Candidates document whose c2 is a symmetry image of c1:
+    both changes carry the classes [2, 9]. c3's classes [2, 3] match no
+    earlier Candidate."""
+    def candidate(rank, atoms, classes):
+        return {"rank": rank,
+                "changes": [{"kind": "formed", "atoms": atoms,
+                             "classes": classes}],
+                "products": [{"smiles": "C", "charge": 0, "unpaired": 0}],
+                "screen": None}
+
+    return {
+        "schema": 2,
+        "partners": [{"label": "A", "job": "partners/A", "smiles": None,
+                      "elements": ["C"] * 10, "bonds": []}],
+        "bounds": {"max_form": 1, "max_break": 0, "max_changes": 1},
+        "region": [["A", 2], ["A", 4], ["A", 9]],
+        "source": {"kind": "enumerated"},
+        "solvent": None, "open_shell": None, "ceiling": None, "starts": 3,
+        "candidates": [candidate(1, [["A", 2], ["A", 9]], [2, 9]),
+                       candidate(2, [["A", 4], ["A", 9]], [2, 9]),
+                       candidate(3, [["A", 2], ["A", 3]], [2, 3])],
+    }
+
+
+def test_status_marks_a_symmetry_image():
+    print("\n#399: --status marks a one-molecule Candidate that is a symmetry "
+          "image of an earlier one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        folder.mkdir()
+        document = _one_molecule_image_document()
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        code, out, err = _explore(root, folder, "--status")
+        rows = {line.split()[0]: line for line in out.splitlines()
+                if line.startswith(("c1", "c2", "c3"))}
+        check("the later image's text row ends with its mark",
+              code == 0 and rows.get("c2", "").endswith(
+                  "\u00b7 symmetry image of c1"),
+              f"{code} {out!r} {(err or '')[-200:]}")
+        check("the earlier Candidate carries no mark",
+              "symmetry image" not in rows.get("c1", "c1"), f"{rows}")
+        check("a Candidate whose classes match no earlier one carries no mark",
+              "symmetry image" not in rows.get("c3", "c3"), f"{rows}")
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        row = (status or {}).get("candidates", [{}, {}, {}])[1]
+        check("STATUS_SCHEMA and the status row key set are unchanged",
+              code == 0 and status.get("schema") == 4
+              and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
+                                "ts", "imaginary_modes"],
+              f"{code} {status and status.get('schema')} {row}")
+
+
+def test_the_route_table_marks_a_symmetry_image():
+    print("\n#399: the route table's candidate cell marks the later symmetry "
+          "image and leaves the earlier one unmarked")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "reaction"
+        folder.mkdir()
+        document = _one_molecule_image_document()
+        plan = {"schema": 4, "solvent": None, "ceiling": 250.0, "starts": 2,
+                "poses": [{"point": 1}, {"point": 2}],
+                "scans": [
+                    {"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
+                     "answer": 2, "atoms": [0, 5], "changes": [], "set": []},
+                    {"kind": "one-bond", "pose": 2, "bonds": [[0, 5]],
+                     "answer": 1, "atoms": [0, 5], "changes": [], "set": []}],
+                "charged_skipped": [], "charged_concerted": False}
+        saddles = []
+        for scan in plan["scans"]:
+            name = explore.scan_folder_name(scan)
+            saddles.append({
+                "scan": name, "kind": "one-bond", "answer": scan["answer"],
+                "job": f"scans/{name}/full", "energy_eh": -75.0,
+                "imaginary": -460.0, "imaginary_modes": [-460.0],
+                "height_kj": 40.0, "verified": False, "no_irc": True,
+                "reaction": None, "ends": None, "rc_energy_eh": None,
+                "pc_energy_eh": None, "barrier_kj": None})
+        text = explore.render_route_table(document, plan, saddles, tree=folder)
+        later = f"scans/{explore.scan_folder_name(plan['scans'][0])}/full"
+        earlier = f"scans/{explore.scan_folder_name(plan['scans'][1])}/full"
+        check("the later image's candidate cell reads cN (symmetry image of cM)",
+              f"| {later} | c2 (symmetry image of c1) |" in text, text[:900])
+        check("the earlier Candidate's cell is unmarked",
+              f"| {earlier} | c1 |" in text
+              and "c1 (symmetry image" not in text, text[:900])
+
+
 def test_explore_status_names_the_plan_and_saddles():
     print("\n#358: --status --json is schema 4, names the plan, scans and "
           "saddles, and pins the route row keys")
@@ -46061,6 +46161,8 @@ TESTS = [
     "test_the_funnel_reads_the_route",
     "test_the_report_states_the_known_limits",
     "test_explore_status_names_the_plan_and_saddles",
+    "test_status_marks_a_symmetry_image",
+    "test_the_route_table_marks_a_symmetry_image",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
     "test_push_is_gone",

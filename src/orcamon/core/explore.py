@@ -1408,7 +1408,7 @@ def _changes_words(changes: dict) -> str:
     return " \u00b7 ".join(words) or "no bonds change"
 
 
-def _saddle_rows(records: list) -> list:
+def _saddle_rows(records: list, images: dict | None = None) -> list:
     lines = ["| saddle | candidate | height (kJ/mol) | IRC barrier (kJ/mol) | "
              "E(RC) (Eh) | E(PC) (Eh) | imaginary (cm-1) | verified | reaction |",
              "|---|---|---|---|---|---|---|---|---|"]
@@ -1428,6 +1428,9 @@ def _saddle_rows(records: list) -> list:
             reaction += " (" + ", ".join(marks) + ")"
         candidate = record.get("candidate", record.get("answer"))
         shown_candidate = f"c{candidate}" if candidate is not None else "\u2014"
+        if candidate in (images or {}):
+            shown_candidate += (f" (symmetry image of "
+                                f"c{images[candidate]})")
         lines.append(
             f"| {record.get('job')} | {shown_candidate} | "
             f"{_number(record.get('height_kj'), '+')} | "
@@ -1485,6 +1488,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits (#358)."""
     tree = Path(tree or ".")
+    images = candidates.symmetry_images(document)
     scans = (plan or {}).get("scans") or []
     names = {scan_folder_name(scan) for scan in scans}
     names |= {record.get("scan") for record in saddles if record.get("scan")}
@@ -1537,23 +1541,23 @@ def render_route_table(document: dict, plan: dict, saddles: list,
             heading += " \u00b7 same graph"
         heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
         lines += [heading, ""]
-        lines += _saddle_rows(group["saddles"])
+        lines += _saddle_rows(group["saddles"], images)
         lines.append("")
     if groups["unverified"]:
         lines += ["## Unverified saddles (--no-irc)", "",
                   "These ran both OptTS stages and stopped at the merge; no "
                   "IRC read their reactions.", ""]
-        lines += _saddle_rows(groups["unverified"])
+        lines += _saddle_rows(groups["unverified"], images)
         lines.append("")
     if groups["h_lost"]:
         lines += ["## H atom lost", "",
                   "These saddles' IRC ends hold a lone hydrogen, so they are "
                   "left out of the reactions.", ""]
-        lines += _saddle_rows(groups["h_lost"])
+        lines += _saddle_rows(groups["h_lost"], images)
         lines.append("")
     if groups["no_change"]:
         lines += ["## No change of bonds", ""]
-        lines += _saddle_rows(groups["no_change"])
+        lines += _saddle_rows(groups["no_change"], images)
         lines.append("")
     if docking:
         lines += ["## Reactions seen while docking", "",
