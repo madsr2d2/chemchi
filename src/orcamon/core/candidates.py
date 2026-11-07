@@ -130,21 +130,32 @@ def _smiles_atoms(smiles: str) -> tuple[list, list]:
     return atoms, edges
 
 
-def _absolute_charge(smiles: str) -> int:
-    """A molecule's total absolute formal charge, with an adjacent `[S+]` and
-    `[O-]` pair counted as none: the pair is a sulfoxide's dative bond, not
-    two ions (#358)."""
+def charge_separation(smiles: str) -> int:
+    """A molecule's Charge separation: the sum of its atoms' absolute formal
+    charges, with a bond between two atoms of opposite charge counted as
+    neutral. One bond neutralises one unit on each atom, so `[C-]#[O+]`,
+    `[N+]–[O-]` and `[B-]–[N+]` measure none while two charges with no bond
+    between them count in full (#404).
+
+    A bond only neutralises when neither atom also bonds a charge of its own
+    sign: `[C-]([O-])` beside a bonded `[O+]` keeps all three charges, since
+    the carbon is no dative partner of that oxygen. It is the case a bare
+    `[O-]CCOOC(=O)C` enumeration turns on (#404)."""
     if not smiles:
         return 0
     atoms, edges = _smiles_atoms(smiles)
-    total = sum(abs(charge) for _element, charge in atoms)
-    dative = 0
+    remaining = [abs(charge) for _element, charge in atoms]
+    same_sign = [False] * len(atoms)
     for first, second in edges:
-        one, other = atoms[first], atoms[second]
-        if ((one == ("S", 1) and other == ("O", -1))
-                or (one == ("O", -1) and other == ("S", 1))):
-            dative += 1
-    return total - 2 * dative
+        if atoms[first][1] * atoms[second][1] > 0:
+            same_sign[first] = same_sign[second] = True
+    for first, second in edges:
+        if (atoms[first][1] * atoms[second][1] < 0
+                and not same_sign[first] and not same_sign[second]):
+            units = min(remaining[first], remaining[second])
+            remaining[first] -= units
+            remaining[second] -= units
+    return sum(remaining)
 
 
 def _job_charge(tree, partner: dict) -> int | None:
@@ -164,17 +175,18 @@ def _job_charge(tree, partner: dict) -> int | None:
 
 
 def charge_free(document: dict, candidate: dict, tree=None) -> bool:
-    """Whether a Candidate's product holds no more absolute formal charge
-    than the molecule, an adjacent `[S+]`-`[O-]` pair counting as none. The
-    charge is read from the document's own SMILES, so the core needs no
-    chemistry toolkit (#358); a one-molecule partner with no SMILES reads it
-    from its job input (#331)."""
-    products = sum(_absolute_charge(product.get("smiles") or "")
+    """Whether a Candidate's product's Charge separation does not exceed the
+    partners' own: a bonded pair of opposite charges counts as none, a
+    separated ion pair or a remote zwitterion counts in full. The charge is
+    read from the document's own SMILES, so the core needs no chemistry
+    toolkit (#358, #404); a one-molecule partner with no SMILES reads it from
+    its job input (#331)."""
+    products = sum(charge_separation(product.get("smiles") or "")
                    for product in candidate.get("products") or [])
     partners = 0
     for partner in document.get("partners") or []:
         smiles = partner.get("smiles") or ""
-        charge = _absolute_charge(smiles) if smiles else _job_charge(tree, partner)
+        charge = charge_separation(smiles) if smiles else _job_charge(tree, partner)
         partners += abs(charge or 0)
     return products <= partners
 

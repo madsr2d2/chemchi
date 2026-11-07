@@ -747,6 +747,51 @@ def test_the_benchmark_set_lists():
           f"{(text.stdout + text.stderr)[:300]}")
 
 
+def test_the_benchmark_reference_products_keep_the_charge_rule():
+    print("\n#404: every in-bounds TS-tools reference product's Charge "
+          "separation is no greater than its reactants'")
+    import sys
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
+    from benchmark import listing
+    from orcamon.core.candidates import charge_separation
+
+    def separation(side):
+        total = 0
+        for piece in side.split("."):
+            if not piece:
+                continue
+            molecule = Chem.MolFromSmiles(piece)
+            if molecule is not None:
+                total += charge_separation(Chem.MolToSmiles(molecule))
+        return total
+
+    document = listing.load_set()
+    rows = []
+    for entry in document["entries"]:
+        if entry["scope"] != "in":
+            continue
+        formed, broken = listing.bond_counts(entry)
+        if formed > 2 or broken > 3 or formed + broken > 5:
+            continue
+        reactants, products = entry["mapped"].split(">>", 1)
+        rows.append((entry["id"], separation(reactants), separation(products)))
+    check("the default bounds select the 78 reference reactions", len(rows) == 78,
+          f"{len(rows)}")
+    over = [f"{name}: {products} over {reactants}"
+            for name, reactants, products in rows if products > reactants]
+    check("every reference product's Charge separation is no greater than its "
+          "reactants'", over == [], f"{over[:8]}")
+    check("in fact every in-bounds reference measures 0 on both sides",
+          all(reactants == 0 and products == 0
+              for _name, reactants, products in rows),
+          f"{[(name, r, p) for name, r, p in rows if (r, p) != (0, 0)][:8]}")
+
+
 def test_the_benchmark_set_leaves_the_scenarios_alone():
     print("\n#259: the set's directory is not a scenario, so --list reads the same")
     import subprocess
@@ -4655,6 +4700,7 @@ TESTS = [
     "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_scenario_runner_stand_in_prints_fukui",
     "test_the_benchmark_set_lists",
+    "test_the_benchmark_reference_products_keep_the_charge_rule",
     "test_the_benchmark_set_leaves_the_scenarios_alone",
     "test_the_benchmark_listing_needs_no_rdkit",
     "test_the_benchmark_converter_converts_a_reactions_file",

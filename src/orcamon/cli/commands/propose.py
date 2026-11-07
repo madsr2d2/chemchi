@@ -623,9 +623,10 @@ def _product_bounds(sets: list, flags: _Flags) -> dict:
 
 
 def _product_candidates(partners: list, flags: _Flags,
-                        progress=None) -> tuple[dict, int | None]:
+                        progress=None) -> tuple[dict, int | None, int]:
     """The Candidates a given product's enumeration leaves, ranked fewest
-    changes first, and the count without the Search region."""
+    changes first, the count without the Search region, and the refused count
+    (always 0: a given product bypasses the charge rule)."""
     from ...build import enumeration
 
     sets = _product_sets(partners, flags.product, flags.max_changes)
@@ -649,10 +650,10 @@ def _product_candidates(partners: list, flags: _Flags,
         "starts": 2,
         "candidates": chosen,
     }
-    return document, None
+    return document, None, 0
 
 
-def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
+def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None, int]:
     """A given mapped reaction as the one Candidate."""
     from ...build import enumeration
 
@@ -675,7 +676,7 @@ def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None]:
                         "products": enumeration.products_for(partners, changes),
                         "screen": None}],
     }
-    return document, None
+    return document, None, 0
 
 
 def _product_set(document: dict, flags: _Flags) -> dict:
@@ -758,11 +759,12 @@ def _nonbond_count(partners: list) -> int:
 
 
 def _enumerated(partners: list, flags: _Flags,
-                progress=None, charge=None) -> tuple[dict, int | None]:
-    """The Candidates document the partners enumerate. A run with a Search
-    region enumerates only that region, once: the whole space's count is
-    neither computed nor printed (#358). A one-partner run with no region is
-    refused above REGIONLESS_NONBONDS, printing the exact count (#331)."""
+                progress=None, charge=None) -> tuple[dict, int | None, int]:
+    """The Candidates document the partners enumerate, the count without the
+    Search region, and how many sets the charge rule refused. A run with a
+    Search region enumerates only that region, once: the whole space's count
+    is neither computed nor printed (#358). A one-partner run with no region
+    is refused above REGIONLESS_NONBONDS, printing the exact count (#331)."""
     from ...build import enumeration
 
     region = _search_region(partners, flags.atoms)
@@ -775,11 +777,13 @@ def _enumerated(partners: list, flags: _Flags,
                 f"the {REGIONLESS_NONBONDS:,} bound: pass --atoms to name the "
                 "atoms whose bonds may change")
     extra = {"charge": charge} if charge is not None else {}
+    pruned: list = []
     chosen = (enumeration.enumerate_sets(partners, region=region,
-                                         progress=progress, **extra, **bounds)
+                                         progress=progress, pruned=pruned,
+                                         **extra, **bounds)
               if region is not None
               else enumeration.enumerate_sets(partners, progress=progress,
-                                              **extra, **bounds))
+                                              pruned=pruned, **extra, **bounds))
     without_region = None
     document = {
         "schema": candidates.SCHEMA,
@@ -793,19 +797,24 @@ def _enumerated(partners: list, flags: _Flags,
         "starts": 2,
         "candidates": chosen,
     }
-    return document, without_region
+    return document, without_region, len(pruned)
 
 
-def _enumerate_lines(document: dict, without_region: int | None) -> list:
-    """What `--enumerate` prints: the Candidates' count, and for one molecule
-    how many of them are symmetry images of an earlier Candidate (#399). A run
-    with a Search region has no whole-space total to print (#358)."""
+def _enumerate_lines(document: dict, without_region: int | None,
+                     pruned: int = 0) -> list:
+    """What `--enumerate` prints: the Candidates' count, for one molecule how
+    many of them are symmetry images of an earlier Candidate (#399), and the
+    number the Charge separation rule refused when any (#404). A run with a
+    Search region has no whole-space total to print (#358)."""
     line = f"candidates: {len(document['candidates'])}"
     if len(document.get("partners") or []) == 1:
         from ...build import enumeration
         line += (f" \u00b7 symmetry images: "
                  f"{len(enumeration.symmetry_images(document))}")
-    return [line]
+    lines = [line]
+    if pruned:
+        lines.append(f"pruned: {pruned} charge-separated")
+    return lines
 
 
 def _picked(flags: _Flags) -> dict:
@@ -1001,10 +1010,10 @@ def handler(args) -> Result:
                 if flags.atoms:
                     raise UsageError("--enumerate --mapped is the one Candidate: it "
                                      "takes no Search region")
-                document, without_region = _mapped_candidates(partners, flags)
+                document, without_region, pruned = _mapped_candidates(partners, flags)
             elif flags.product is not None:
-                document, without_region = _product_candidates(partners, flags,
-                                                               progress)
+                document, without_region, pruned = _product_candidates(
+                    partners, flags, progress)
             else:
                 charge = None
                 if single:
@@ -1014,11 +1023,11 @@ def handler(args) -> Result:
                             f"{flags.partners[0]}: its input states no charge: a "
                             "one-molecule enumeration needs the molecule's own "
                             "charge")
-                document, without_region = _enumerated(partners, flags, progress,
-                                                       charge=charge)
+                document, without_region, pruned = _enumerated(
+                    partners, flags, progress, charge=charge)
             document["starts"] = 3 if single else 2
             replaced = candidates.write(out, document)
-            lines = _enumerate_lines(document, without_region)
+            lines = _enumerate_lines(document, without_region, pruned)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return Result(doc={"path": out, "replaced": replaced,
                                "candidates": document},
@@ -1029,7 +1038,7 @@ def handler(args) -> Result:
                                  "it does not apply to --mapped")
             document = _from_mapped(partners, flags.mapped)
         elif flags.product is not None:
-            found, _without_region = _product_candidates(partners, flags)
+            found, _without_region, _pruned = _product_candidates(partners, flags)
             document = _product_set(found, flags)
         else:
             raise UsageError("propose needs one source for the set: --mapped "

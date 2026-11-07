@@ -7,7 +7,8 @@ forms or breaks bonds inside the molecule, so a set that forms no bond is a
 ring opening or a dissociation. A combination
 is pruned as it goes by each atom's bond count (H at most 1, C at most 4, ...),
 which needs no RDKit, and the survivors are kept only when RDKit assigns the
-product valid bond orders and sanitises it. For two partners, two sets that are
+product valid bond orders and sanitises it and the product's Charge separation
+does not exceed the partners' own (#404). For two partners, two sets that are
 the same under the partners' symmetry are one Candidate: RDKit's canonical
 SMILES of the set encoded as one molecule, its kept, formed and broken bonds as
 three bond types, gives the same classes as the package's graph isomorphism on
@@ -30,6 +31,7 @@ from rdkit import Chem, RDLogger
 from rdkit.Chem import rdDetermineBonds
 
 from ..core import bondset, graph as graphs
+from ..core.candidates import charge_separation
 
 # RDKit's complaints about valence are expected while the enumeration tries
 # combinations, and are not the command's output.
@@ -134,6 +136,16 @@ def _products(labels, bonds, charge):
              "unpaired": sum(atom.GetNumRadicalElectrons()
                              for atom in fragment.GetAtoms())}
             for fragment in fragments]
+
+
+def _partner_separation(labels, bonds, charge) -> int:
+    """The partners' own Charge separation at `charge`: read from their own
+    bond graph the same way a Candidate's product is, and `abs(charge)` when
+    that graph cannot be sanitised -- the smallest separation it must carry."""
+    products = _products(labels, sorted(bonds), charge)
+    if products is None:
+        return abs(charge)
+    return sum(charge_separation(product["smiles"]) for product in products)
 
 
 def bond_order_assignment(labels, bonds, charge):
@@ -254,10 +266,13 @@ def products_for(partners, changes) -> list:
 
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                    max_changes: int = 5, region=None, product=None, charge=None,
-                   progress=None):
+                   progress=None, pruned=None):
     """Every distinct Bond-change set the partners may undergo within the
     bounds, ranked fewest changes first. Two partners break ties by symmetry
-    class, one molecule by its changed atoms' `(label, index)` order.
+    class, one molecule by its changed atoms' `(label, index)` order. A set
+    whose product's Charge separation exceeds the partners' own is refused
+    before symmetry and ranking, and `pruned`, when given, grows by one entry
+    per refused set. A given `product` bypasses that rule (#404).
 
     One partner (#331): the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
@@ -277,6 +292,8 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     n = len(labels)
     allowed = _region(partners, region)
     charge = total_charge(partners) if charge is None else charge
+    separation = (_partner_separation(labels, before, charge)
+                  if product is None else 0)
     degrees = [0] * n
     for first, second in before:
         degrees[first] += 1
@@ -343,7 +360,13 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                     products = _products(labels, after, charge)
                     if products is None:
                         continue
-                    if product is not None and not makes_the_product(labels, after, product):
+                    if product is not None:
+                        if not makes_the_product(labels, after, product):
+                            continue
+                    elif (sum(charge_separation(item["smiles"])
+                              for item in products) > separation):
+                        if pruned is not None:
+                            pruned.append(tuple(after))
                         continue
                     if not single:
                         # Two partners' symmetry images are one Candidate. A

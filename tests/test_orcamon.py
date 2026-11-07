@@ -21987,11 +21987,15 @@ def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
         # formaldehyde C0 O1 H2 H3. Forming O0-C0 is the plain addition;
         # forming O0-C0 and H1-O1 while breaking O0-H1 is the addition that
         # moves water's hydrogen to the carbonyl oxygen.
+        # The plain O–C addition leaves O+ on water's oxygen and O- on the
+        # carbonyl oxygen, one carbon apart: a remote charge pair, so it is
+        # refused (#404). The xh set moves a proton and is neutral.
         plain = [("formed", ("O", "C"))]
         addition_xh = [("formed", ("O", "C")), ("formed", ("H", "O")),
                        ("broken", ("O", "H"))]
-        check("the plain O–C addition is one Candidate", plain in shapes,
-              f"{shapes}")
+        check("the plain O–C addition is refused as charge-separated",
+              plain not in shapes and "charge-separated" in out,
+              f"{shapes} {out!r}")
         check("the addition-xh set is one Candidate", addition_xh in shapes,
               f"{shapes}")
         over = [candidate["rank"] for candidate in document["candidates"]
@@ -22081,9 +22085,12 @@ def test_propose_enumerate_caps_the_total_changes():
               and all(len(candidate["changes"]) <= 2
                       for candidate in document["candidates"]),
               f"{failed or ''} exit {code} {shapes}")
-        check("the three-change addition-xh set is gone and the plain addition "
-              "remains", addition_xh not in shapes
-              and [("formed", ("O", "C"))] in shapes, f"{shapes}")
+        check("the three-change addition-xh set is gone and so is the "
+              "charge-separated plain addition",
+              addition_xh not in shapes
+              and [("formed", ("O", "C"))] not in shapes
+              and [("formed", ("O", "O")), ("broken", ("C", "O"))] in shapes,
+              f"{shapes}")
 
 
 def test_propose_enumerate_takes_a_search_region():
@@ -22224,15 +22231,16 @@ def test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening():
               f"{opened[0]['products'] if opened else None}")
 
 
-def _oxalate_and_amine():
+def _oxalate_and_hydroxide():
     """The one-molecule partner #399's enumeration tests use: dimethyl
-    oxalate's two equivalent ester arms with a methylamine nucleophile in the
-    same job, explicit hydrogens and the SMILES's own atom order. The amine's
-    N9 is not bonded to either carbonyl carbon, so it can attack C2 or C4 and
-    the two changes are symmetry images."""
+    oxalate's two equivalent ester arms with a hydroxide anion in the same
+    job, explicit hydrogens and the SMILES's own atom order. The hydroxide's
+    O8 is not bonded to either carbonyl carbon, so it can attack C2 or C4 and
+    the two changes are symmetry images. The product keeps the anion's one
+    charge, so the #404 rule keeps both images."""
     from rdkit import Chem
 
-    smiles = "COC(=O)C(=O)OC.CN"
+    smiles = "COC(=O)C(=O)OC.[OH-]"
     molecule = Chem.AddHs(Chem.MolFromSmiles(smiles))
     return {"label": "A", "job": "partners/A", "smiles": smiles,
             "elements": [atom.GetSymbol() for atom in molecule.GetAtoms()],
@@ -22244,28 +22252,28 @@ def test_a_one_molecule_enumeration_keeps_every_symmetry_image():
     print("\n#399: a one-molecule enumeration keeps every symmetry image")
     from orcamon.build import enumeration
 
-    partner = _oxalate_and_amine()
+    partner = _oxalate_and_hydroxide()
     both = enumeration.enumerate_sets(
-        [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+        [partner], region=(("A", 2), ("A", 4), ("A", 8)),
         max_form=1, max_break=0, max_changes=1)
     one = enumeration.enumerate_sets(
-        [partner], region=(("A", 2), ("A", 9)),
+        [partner], region=(("A", 2), ("A", 8)),
         max_form=1, max_break=0, max_changes=1)
-    # Hand-worked: N9 bonds to either ester carbonyl carbon, C2 or C4. The
-    # arms are symmetry-equivalent, so both changes carry the classes [2, 9].
+    # Hand-worked: O8 bonds to either ester carbonyl carbon, C2 or C4. The
+    # arms are symmetry-equivalent, so both changes carry the classes [2, 8].
     check("the region naming both arms gives two Candidates, one per image",
           len(both) == 2
           and [candidate["changes"][0]["atoms"] for candidate in both]
-          == [[["A", 2], ["A", 9]], [["A", 4], ["A", 9]]],
+          == [[["A", 2], ["A", 8]], [["A", 4], ["A", 8]]],
           f"{[candidate['changes'] for candidate in both]}")
     check("the two images are adjacent in rank and match atom for atom",
           [candidate["rank"] for candidate in both] == [1, 2]
-          and all(candidate["changes"][0]["classes"] == [2, 9]
+          and all(candidate["changes"][0]["classes"] == [2, 8]
                   for candidate in both),
           f"{[(candidate['rank'], candidate['changes']) for candidate in both]}")
     check("the region naming one arm gives one Candidate",
           len(one) == 1
-          and one[0]["changes"][0]["atoms"] == [["A", 2], ["A", 9]],
+          and one[0]["changes"][0]["atoms"] == [["A", 2], ["A", 8]],
           f"{[candidate['changes'] for candidate in one]}")
 
 
@@ -22273,18 +22281,18 @@ def test_a_one_molecule_rank_is_the_atom_list_order():
     print("\n#399: the one-molecule rank is the changed atoms' list order")
     from orcamon.build import enumeration
 
-    partner = _oxalate_and_amine()
+    partner = _oxalate_and_hydroxide()
     found = enumeration.enumerate_sets(
-        [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+        [partner], region=(("A", 2), ("A", 4), ("A", 8)),
         max_form=1, max_break=0, max_changes=1)
     atoms = [[tuple(atom) for atom in candidate["changes"][0]["atoms"]]
              for candidate in found]
-    # Hand-worked: the images' changed-atom lists are [(A,2),(A,9)] and
-    # [(A,4),(A,9)]; the first sorts lower and comes first.
+    # Hand-worked: the images' changed-atom lists are [(A,2),(A,8)] and
+    # [(A,4),(A,8)]; the first sorts lower and comes first.
     check("the Candidate whose changed atoms sort lower comes first",
           [candidate["rank"] for candidate in found] == [1, 2]
-          and atoms[0] == [("A", 2), ("A", 9)]
-          and atoms[1] == [("A", 4), ("A", 9)],
+          and atoms[0] == [("A", 2), ("A", 8)]
+          and atoms[1] == [("A", 4), ("A", 8)],
           f"{atoms}")
 
 
@@ -22293,7 +22301,7 @@ def test_a_one_molecule_enumeration_computes_no_symmetry_key():
           "molecule")
     from orcamon.build import enumeration
 
-    partner = _oxalate_and_amine()
+    partner = _oxalate_and_hydroxide()
     original = enumeration._symmetry_key
 
     def refuse(*args, **kwargs):
@@ -22302,14 +22310,14 @@ def test_a_one_molecule_enumeration_computes_no_symmetry_key():
     enumeration._symmetry_key = refuse
     try:
         found = enumeration.enumerate_sets(
-            [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+            [partner], region=(("A", 2), ("A", 4), ("A", 8)),
             max_form=1, max_break=0, max_changes=1)
     finally:
         enumeration._symmetry_key = original
     check("the one-molecule enumeration keeps both images without the key",
           len(found) == 2
           and [candidate["changes"][0]["atoms"] for candidate in found]
-          == [[["A", 2], ["A", 9]], [["A", 4], ["A", 9]]],
+          == [[["A", 2], ["A", 8]], [["A", 4], ["A", 8]]],
           f"{[candidate['changes'] for candidate in found]}")
 
 
@@ -22322,15 +22330,15 @@ def test_a_one_molecule_image_count_is_reported():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _one_partner_draft(root, "COC(=O)C(=O)OC")
+        failed = _one_partner_draft(root, "[O-]CC[O-]")
         code, out, err = _propose_enumerate_one(
-            root, "--atoms", "a2", "a3", "a4", "a5",
-            "--max-form", "1", "--max-break", "0", "--max-changes", "1")
-        # Hand-worked: C2-O5 and O3-C4 are the two symmetry images; O3-O5 is
-        # its own class. Three Candidates, one image.
-        check("the run prints candidates: 3 \u00b7 symmetry images: 1",
+            root, "--max-form", "1", "--max-break", "1", "--max-changes", "2")
+        # Hand-worked from [O-]CC[O-]: the H shifts and the ring closures give
+        # 14 Candidates, of which the eight mirrors of an earlier set are
+        # images.
+        check("the run prints candidates: 14 \u00b7 symmetry images: 8",
               failed[0] == 0 and code == 0
-              and "candidates: 3 \u00b7 symmetry images: 1" in out,
+              and "candidates: 14 \u00b7 symmetry images: 8" in out,
               f"{failed} exit {code} {(out + err).strip()[:400]}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -22347,13 +22355,128 @@ def test_a_one_molecule_image_count_is_reported():
               f"{failed} exit {code} {lines[:2]}")
 
 
+def test_propose_enumerate_refuses_a_charge_separated_product():
+    print("\n#404: a product whose charge separation exceeds the partner's is "
+          "not a Candidate, and the refusal is printed and counted")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Hand-worked from [O-]CCOOC(=O)C: O0 is the anion, O3-O4 the peroxide.
+    # A region over a0 a3 a4 has two non-bonds, O0-O3 and O0-O4. Forming
+    # either leaves three bonds on a peroxide oxygen and makes RDKit put a
+    # remote [C-]([O-]) elsewhere to balance the anion: separation 3 against
+    # the partner's 1. With a breaking bond, forming O0-O3 or O0-O4 and
+    # breaking O3-O4 is the clean form-and-break product (#404).
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "[O-]CCOOC(=O)C")
+        code, out, err = _propose_enumerate_one(
+            root, "--atoms", "a0", "a3", "a4",
+            "--max-form", "1", "--max-break", "0", "--max-changes", "1")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        lines = out.splitlines()
+        check("the two charged additions are refused: no Candidate",
+              failed[0] == 0 and code == 0 and document is not None
+              and document["candidates"] == [],
+              f"{failed} exit {code} "
+              f"{[(candidate['changes'], candidate['products']) for candidate in (document or {}).get('candidates', [])]}")
+        check("the text prints pruned: 2 charge-separated after the count",
+              len(lines) >= 2 and lines[0].startswith("candidates: 0")
+              and lines[1] == "pruned: 2 charge-separated", f"{lines}")
+        check("the refusal count is not written to candidates.json",
+              document is not None and "pruned" not in path.read_text(),
+              f"{document and list(document)}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "[O-]CCOOC(=O)C")
+        code, out, err = _propose_enumerate_one(
+            root, "--atoms", "a0", "a3", "a4",
+            "--max-form", "1", "--max-break", "1", "--max-changes", "2",
+            out="breaking.json")
+        path = root / "breaking.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        shapes = ([(change["kind"],
+                    tuple(_set_element(document, atom)
+                          for atom in change["atoms"]))
+                   for change in candidate["changes"]]
+                  for candidate in (document or {}).get("candidates", []))
+        clean = [("formed", ("O", "O")), ("broken", ("O", "O"))]
+        shapes = list(shapes)
+        check("with one breaking bond the clean form-and-break Candidates are "
+              "kept and the two charged additions are not",
+              failed[0] == 0 and code == 0 and document is not None
+              and len(shapes) == 2 and all(shape == clean for shape in shapes),
+              f"{failed} exit {code} {shapes}")
+        check("the kept run still prints its two refusals",
+              "pruned: 2 charge-separated" in out, f"{out!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "C")
+        code, out, err = _propose_enumerate_one(root, "--max-form", "1",
+                                                "--max-break", "0")
+        check("a run with no refused Candidate prints no pruned line",
+              failed[0] == 0 and code == 0 and "candidates: 0" in out
+              and "pruned:" not in out,
+              f"{failed} exit {code} {out!r}")
+
+
+def test_a_given_product_keeps_a_charge_separated_product():
+    print("\n#404: --product and --mapped return a product a free enumeration "
+          "refuses")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    # Hand-worked: water's O0 keeps both H and forms a bond to formaldehyde's
+    # C0 while the carbonyl O1 keeps none, so the product is
+    # [OH2+]-CH2-[O-], a remote charge pair. A free enumeration refuses it;
+    # a given product still finds it (#404).
+    plain = [("formed", ("O", "C"))]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root, "--product",
+                                            "[OH2+][CH2][O-]")
+        path = root / "candidates.json"
+        given = (json.loads(path.read_text()) if path.is_file() else None)
+        check("--product returns the plain O–C addition",
+              failed is None and code == 0 and given is not None
+              and _candidate_shapes(given) == [plain] and "pruned:" not in out,
+              f"{failed} exit {code} {(out + err).strip()[:300]} "
+              f"{_candidate_shapes(given) if given else None}")
+
+        code2, out2, err2 = _propose_enumerate(root)
+        free = (json.loads(path.read_text())
+                if (root / "candidates.json").is_file() else None)
+        check("the free enumeration refuses the same Candidate and says so",
+              code2 == 0 and free is not None
+              and plain not in _candidate_shapes(free)
+              and "pruned: " in out2 and "charge-separated" in out2,
+              f"exit {code2} {_candidate_shapes(free) if free else None} "
+              f"{(out2 + err2).strip()[:300]}")
+
+        reaction = "[OH2:1].[CH2:2]=[O:3]>>[O+:1][CH2:2][O-:3]"
+        code3, out3, err3 = _propose_enumerate(root, "--mapped", reaction)
+        mapped = (json.loads(path.read_text()) if path.is_file() else None)
+        check("--mapped returns it too",
+              code3 == 0 and mapped is not None
+              and _candidate_shapes(mapped) == [plain] and "pruned:" not in out3,
+              f"exit {code3} {_candidate_shapes(mapped) if mapped else None} "
+              f"{(out3 + err3).strip()[:300]}")
+
+
 def _glycol_partner():
-    """Ethylene glycol's atoms and bonds, explicit hydrogens, in the SMILES's
-    own atom order: O0-C1-C2-O3, then H4-H9."""
+    """Ethylene glycol's dianion atoms and bonds, explicit hydrogens, in the
+    SMILES's own atom order: O0-C1-C2-O3, then H4-H7. The two -1 charges keep
+    the H-shift products, which a neutral glycol's #404 rule refuses."""
     from rdkit import Chem
 
-    molecule = Chem.AddHs(Chem.MolFromSmiles("OCCO"))
-    return {"label": "A", "job": "partners/A", "smiles": "OCCO",
+    molecule = Chem.AddHs(Chem.MolFromSmiles("[O-]CC[O-]"))
+    return {"label": "A", "job": "partners/A", "smiles": "[O-]CC[O-]",
             "elements": [atom.GetSymbol() for atom in molecule.GetAtoms()],
             "bonds": [[bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()]
                       for bond in molecule.GetBonds()]}
@@ -22377,21 +22500,21 @@ def test_a_marked_symmetry_image_is_a_real_image():
                 return candidate["rank"]
         raise AssertionError(f"no Candidate with {shape}")
 
-    # Hand-worked from OCCO's numbering: the 1,2-H shift on C1 is form O0-H5,
-    # break C1-H5. The shift from C2 onto the same O0 (form O0-H7, break
-    # C2-H7) touches the same orbits but is another reaction; only the shift
-    # onto O3 (form O3-H7, break C2-H7) is its image.
-    on_c1 = rank_of([("formed", [["A", 0], ["A", 5]]),
-                     ("broken", [["A", 1], ["A", 5]])])
-    on_c2_wrong_oxygen = rank_of([("formed", [["A", 0], ["A", 7]]),
-                                  ("broken", [["A", 2], ["A", 7]])])
-    on_c2_right_oxygen = rank_of([("formed", [["A", 3], ["A", 7]]),
-                                  ("broken", [["A", 2], ["A", 7]])])
+    # Hand-worked from [O-]CC[O-]'s numbering: the 1,2-H shift on C1 is form
+    # O0-H4, break C1-H4. The shift from C2 onto the same O0 (form O0-H6,
+    # break C2-H6) touches the same orbits but is another reaction; only the
+    # shift onto O3 (form O3-H6, break C2-H6) is its image.
+    on_c1 = rank_of([("formed", [["A", 0], ["A", 4]]),
+                     ("broken", [["A", 1], ["A", 4]])])
+    on_c2_wrong_oxygen = rank_of([("formed", [["A", 0], ["A", 6]]),
+                                  ("broken", [["A", 2], ["A", 6]])])
+    on_c2_right_oxygen = rank_of([("formed", [["A", 3], ["A", 6]]),
+                                  ("broken", [["A", 2], ["A", 6]])])
     check("a same-class set that is another reaction carries no mark",
           on_c2_wrong_oxygen not in images, f"{images}")
     check("the mirror shift is marked as the earlier Candidate's image",
           images.get(on_c2_right_oxygen) == on_c1, f"{images}")
-    check("exactly the ten real images are marked", len(images) == 10,
+    check("exactly the eight real images are marked", len(images) == 8,
           f"{images}")
 
 
@@ -22617,16 +22740,20 @@ def test_propose_region_prints_no_total():
 
     enumeration.enumerate_sets = counting
     try:
-        document, without_region = propose._enumerated(partners, flags)
+        document, without_region, pruned = propose._enumerated(partners, flags)
     finally:
         enumeration.enumerate_sets = original
     check("the enumeration ran once, with the region",
           len(calls) == 1 and calls[0] is not None, f"{calls}")
     check("there is no whole-space count to report", without_region is None,
           f"{without_region}")
-    lines = propose._enumerate_lines(document, without_region)
-    check("the text prints the region's count and no total",
-          lines == [f"candidates: {len(document['candidates'])}"], f"{lines}")
+    lines = propose._enumerate_lines(document, without_region, pruned)
+    # The region a0 b0 forms water's O–carbonyl C only: the plain addition's
+    # remote O+/O- pair is refused (#404).
+    check("the text prints the region's count, no total, and the refusal",
+          lines == [f"candidates: {len(document['candidates'])}",
+                    f"pruned: {pruned} charge-separated"],
+          f"{lines}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22650,11 +22777,44 @@ def test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge():
                                "unpaired": 0}]}
     check("the adjacent [S+]-[O-] counts as no charge, so the product is "
           "charge-free", documents.charge_free({"partners": partners}, sulfoxide),
-          f"{documents._absolute_charge('C[S+]([O-])C')}")
+          f"{documents.charge_separation('C[S+]([O-])C')}")
     check("the separated [N+] and [O-] are over the partners' charge, so the "
           "product is not",
           not documents.charge_free({"partners": partners}, separated),
-          f"{documents._absolute_charge('C[N+](C)(C)C.[O-]C')}")
+          f"{documents.charge_separation('C[N+](C)(C)C.[O-]C')}")
+
+
+def test_charge_free_reads_every_bonded_opposite_pair_as_neutral():
+    print("\n#404: charge_free measures Charge separation: a bonded pair of "
+          "opposite charges is neutral, a remote one counts")
+    from orcamon.core import candidates as documents
+
+    partners = [{"label": "A", "smiles": "C", "elements": ["C"], "bonds": []}]
+    bonded = [("[C-]#[O+]", "CO"),
+              ("C[N+](C)(C)[O-]", "an N-oxide"),
+              ("C[S+]([O-])C", "a sulfoxide"),
+              ("[CH2-][N+](C)(C)C", "a ylide")]
+    remote = [("C[N+](C)(C)C.[O-]C", "a separated ion pair"),
+              ("[O-]CCCC[N+](C)(C)C", "a remote zwitterion")]
+    for smiles, name in bonded:
+        candidate = {"products": [{"smiles": smiles, "charge": 0, "unpaired": 0}]}
+        check(f"{name} is charge-free",
+              documents.charge_free({"partners": partners}, candidate),
+              f"{documents.charge_separation(smiles)}")
+    for smiles, name in remote:
+        candidate = {"products": [{"smiles": smiles, "charge": 0, "unpaired": 0}]}
+        check(f"{name} is not charge-free",
+              not documents.charge_free({"partners": partners}, candidate),
+              f"{documents.charge_separation(smiles)}")
+    # The #404 fixture's product: a carbanion bonded to both an alkoxide and
+    # an oxonium. The C-/O+ bond does not make the carbanion a dative
+    # partner, so all three charges count.
+    carbanion = ("[H]C([H])([H])[C-]([O-])[O+]1OC([H])([H])C([H])([H])O1")
+    candidate = {"products": [{"smiles": carbanion, "charge": 0, "unpaired": 0}]}
+    check("a carbanion beside an alkoxide keeps its three charges",
+          documents.charge_separation(carbanion) == 3
+          and not documents.charge_free({"partners": partners}, candidate),
+          f"{documents.charge_separation(carbanion)}")
 
 
 def test_the_candidates_file_keys_are_stable():
@@ -24681,7 +24841,15 @@ def _route_prepare(root, folder, plan, modes, full=None):
 
 def _one_molecule_rigid_folder(root, smiles="C1CC1"):
     """A screened one-molecule Reaction folder whose molecule is rigid: its
-    own ring-opening Candidate, with the screen's stand-in energies."""
+    own ring-opening Candidate, with the screen's stand-in energies.
+
+    The Candidate comes from the enumeration's given-product seam: a saturated
+    ring's opening is a separated charge pair that the #404 rule refuses, and
+    these route tests need the ring-opening bond their IRC ends break."""
+    import json
+
+    from orcamon.build import enumeration
+
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
     made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
@@ -24693,11 +24861,23 @@ def _one_molecule_rigid_folder(root, smiles="C1CC1"):
     proposed = _orcamon(["--root", str(folder), "--liveness", "mtime",
                          "--no-cache", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
-                         "--atoms", "a0", "a1", "a2",
+                         "--atoms", "a0", "a1",
                          "--out", str(folder / "candidates.json")])
     if proposed[0] != 0:
         raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
                              f"{(proposed[1] + proposed[2])[:300]}")
+    document = json.loads((folder / "candidates.json").read_text())
+    labels, _side_of, before, _number = enumeration._side(document["partners"])
+    after = sorted(before - {(0, 1)})
+    chosen = enumeration.enumerate_sets(
+        document["partners"], region=(("A", 0), ("A", 1)),
+        max_form=0, max_break=1, max_changes=1,
+        product=(labels, after))
+    if not chosen:
+        raise AssertionError(f"the fixture found no ring-opening Candidate for "
+                             f"{smiles}")
+    document["candidates"] = chosen
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
     screen = _screen_standin(root, {})
     with _screen_env(root):
         screened = _explore(root, folder, "--screen", "--solvent", "none",
@@ -25392,7 +25572,13 @@ def _counting_screen_standin(root):
 
 def _one_molecule_proposed_folder(root, name, smiles):
     """A one-molecule Reaction folder with a Candidates file and no screen:
-    the point the screen is tested from."""
+    the point the screen is tested from. When a free enumeration refuses every
+    bond break as charge-separated (#404), the given-product seam supplies the
+    first closed-shell one, since these tests need a Candidate to screen."""
+    import json
+
+    from orcamon.build import enumeration
+
     folder = root / name
     (folder / "partners").mkdir(parents=True)
     made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
@@ -25409,6 +25595,27 @@ def _one_molecule_proposed_folder(root, name, smiles):
     if proposed[0] != 0:
         raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
                              f"{(proposed[1] + proposed[2])[:300]}")
+    document = json.loads((folder / "candidates.json").read_text())
+    # A free run may leave only an open-shell radical break, which --plan
+    # skips; these tests need a closed-shell Candidate to screen and scan.
+    needs = (not document["candidates"]
+             or all(any(product["unpaired"] for product in candidate["products"])
+                    for candidate in document["candidates"]))
+    if needs:
+        labels, _side_of, before, _number = enumeration._side(document["partners"])
+        for pair in sorted(before):
+            after = sorted(before - {pair})
+            chosen = enumeration.enumerate_sets(
+                document["partners"], region=tuple(("A", atom) for atom in pair),
+                max_form=0, max_break=1, max_changes=1,
+                product=(labels, after))
+            if chosen and all(product["unpaired"] == 0
+                              for candidate in chosen
+                              for product in candidate["products"]):
+                document["candidates"] = chosen
+                (folder / "candidates.json").write_text(
+                    json.dumps(document, indent=1) + "\n")
+                break
     return folder
 
 
@@ -46442,6 +46649,8 @@ TESTS = [
     "test_a_one_molecule_rank_is_the_atom_list_order",
     "test_a_one_molecule_enumeration_computes_no_symmetry_key",
     "test_a_one_molecule_image_count_is_reported",
+    "test_propose_enumerate_refuses_a_charge_separated_product",
+    "test_a_given_product_keeps_a_charge_separated_product",
     "test_a_marked_symmetry_image_is_a_real_image",
     "test_a_saturated_molecule_forms_no_bond",
     "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
@@ -46452,6 +46661,7 @@ TESTS = [
     "test_propose_enumerates_three_breaking_bonds_by_default",
     "test_propose_region_prints_no_total",
     "test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge",
+    "test_charge_free_reads_every_bonded_opposite_pair_as_neutral",
     "test_the_candidates_file_keys_are_stable",
     "test_every_reader_refuses_a_schema_1_file",
     "test_the_chain_refuses_a_schema_1_set_by_name",

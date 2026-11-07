@@ -453,9 +453,11 @@ _Avoid_: barrierless, no barrier
 
 **Charge separation**:
 A molecule's formal-charge separation: the sum of its atoms' absolute formal
-charges, with every bond between two atoms of opposite charge counted as
+charges, with a bond between two atoms of opposite charge counted as
 neutral, so a dative or resonance pair such as `[N+]–[O-]`, `[C-]#[O+]` or
-`[B-]–[N+]` adds nothing. It is not the net charge: an anion that keeps its
+`[B-]–[N+]` adds nothing. A bond neutralises nothing when either atom also
+bonds a charge of its own sign: a carbanion beside an alkoxide is not a
+dative pair. It is not the net charge: an anion that keeps its
 −1 has separation 1, while a neutral molecule with a remote `[C-]` and `[O+]`
 has separation 2. A product is kept by an Enumeration only when its charge
 separation does not exceed the partners' own, read the same way.
