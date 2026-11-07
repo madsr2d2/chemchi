@@ -142,17 +142,20 @@ def _products(labels, bonds, charge, *, allow_charged_fragments=True):
             for fragment in fragments]
 
 
-def _products_within(labels, bonds, charge, limit):
+def _products_within(labels, bonds, charge, limit, *, allow_radicals=True):
     """The product molecules `bonds` give at `charge` when their Charge
     separation is no greater than `limit`, preferring RDKit's charged
-    assignment and retrying with radicals when that assignment is over the
-    limit. A neutral homolysis is a radical pair, not an ion pair, so the
-    retry keeps a dissociation or ring opening a person may have asked for.
+    assignment and, for a set that breaks a bond, retrying with radicals when
+    that assignment is over the limit. A neutral homolysis is a radical pair,
+    not an ion pair, so the retry keeps a dissociation or ring opening a
+    person may have asked for; a formed-only addition is not a homolysis.
     None when neither assignment sanitises."""
     products = _products(labels, bonds, charge)
     if products is None:
         return None
     if sum(charge_separation(item["smiles"]) for item in products) <= limit:
+        return products
+    if not allow_radicals:
         return products
     radicals = _products(labels, bonds, charge, allow_charged_fragments=False)
     if radicals is not None and sum(charge_separation(item["smiles"])
@@ -296,8 +299,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     whose product's Charge separation exceeds the partners' own is refused
     before ranking, and `pruned`, when given, grows by one entry per refused
     Candidate: every set for one molecule, one per symmetry class for two
-    partners. A neutral homolysis is retried as a radical pair before it is
-    refused. A given `product` bypasses that rule (#404).
+    partners. A set that breaks a bond and is a neutral homolysis is retried
+    as a radical pair before it is refused; a formed-only addition is not.
+    A given `product` bypasses that rule (#404).
 
     One partner (#331): the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
@@ -390,8 +394,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         if not makes_the_product(labels, after, product):
                             continue
                     else:
-                        products = _products_within(labels, after, charge,
-                                                    separation)
+                        products = _products_within(
+                            labels, after, charge, separation,
+                            allow_radicals=bool(broken))
                         if products is None:
                             continue
                         if (sum(charge_separation(item["smiles"])

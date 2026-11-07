@@ -169,7 +169,8 @@ is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep
 one Candidate per symmetry class; one molecule keeps every image, ranked by
 changed atoms, and prints `candidates: N · symmetry images: M` (two partners
 print the count alone). A charge-separated product is refused, and
-`pruned: N charge-separated` follows the count.
+`pruned: N charge-separated` follows the count; a given `--product` or
+`--mapped` is still found.
 
 One molecule uses the same bounds with no between-partners rule: a set may
 form no bond, and `--max-form 0` is allowed for dissociations and
@@ -177,11 +178,10 @@ electrocyclic openings. A region's pairs are generated inside the molecule
 first, not filtered out of every pair. Its charge is the job input's own (a
 multilayer job's total layer); a job that states no charge is refused, naming
 it. Without a region, a run above 1,000 non-bond pairs is refused with the
-exact count and `--atoms`; this is a count guard, not a region limit, so a
-region of any size is allowed and every Candidate under the ceiling is
-searched. When the screen's time estimate is long, recommend a Search region
-around the atoms the person expects to react: a molecule of ten
-heavy atoms can hold tens of thousands of Candidates without one.
+exact count and `--atoms`; a region of any size is allowed and every
+Candidate under the ceiling is searched. When the screen's time estimate is
+long, recommend a Search region around the atoms the person expects to react:
+a molecule of ten heavy atoms can hold tens of thousands of Candidates.
 `--mapped` and `--product` stay two-partner: a one-molecule mapped
 reaction is a follow-up.
 

@@ -22534,6 +22534,31 @@ def test_the_pruned_count_counts_candidates():
               f"{out!r}")
 
 
+def test_a_formed_only_charge_separation_is_refused():
+    print("\n#404: a formed-only addition is not a homolysis, so the radical "
+          "retry does not keep its charge-separated product")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "C=C"), ("B", "C=C")])
+        code, out, err = _propose_enumerate(
+            root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
+            "--max-break", "0", "--max-changes", "1")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        check("the formed-only addition is refused, not kept as a diradical",
+              failed is None and code == 0 and document is not None
+              and document["candidates"] == [],
+              f"{failed} exit {code} "
+              f"{(document or {}).get('candidates')}")
+        check("the text prints pruned: 1 charge-separated",
+              "candidates: 0" in out and "pruned: 1 charge-separated" in out,
+              f"{out!r}")
+
+
 def _glycol_partner():
     """Ethylene glycol's dianion atoms and bonds, explicit hydrogens, in the
     SMILES's own atom order: O0-C1-C2-O3, then H4-H7. The two -1 charges keep
@@ -46718,6 +46743,7 @@ TESTS = [
     "test_a_given_product_keeps_a_charge_separated_product",
     "test_a_neutral_homolysis_is_still_a_candidate",
     "test_the_pruned_count_counts_candidates",
+    "test_a_formed_only_charge_separation_is_refused",
     "test_a_marked_symmetry_image_is_a_real_image",
     "test_a_saturated_molecule_forms_no_bond",
     "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
