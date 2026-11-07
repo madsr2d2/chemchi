@@ -27,6 +27,8 @@ prompts scans, and a reaction a run did not find has not been ruled out. Some
 saddles will not hold up at a higher level, which is accepted as the price of
 the speed.
 
+The canonical command prose is `orcamon explore --help` and each command's `--help`.
+
 ## The workflow
 
 Given two partners or one molecule and no product, explore every reaction it
@@ -165,10 +167,9 @@ the person for all three, with the defaults recommended, and show the count
 before anything computes. Raise `--max-break` to 3 when a concerted insertion
 is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep
 one Candidate per symmetry class; one molecule keeps every image, ranked by
-changed atoms, and prints `candidates: N · symmetry images: M`. A product whose
-charge separation exceeds the partners' own is refused and, when any are,
-`pruned: N charge-separated` follows the count; a given `--product` or
-`--mapped` is still found even then.
+changed atoms, and prints `candidates: N · symmetry images: M` (two partners
+print the count alone). A charge-separated product is refused, and
+`pruned: N charge-separated` follows the count.
 
 One molecule uses the same bounds with no between-partners rule: a set may
 form no bond, and `--max-form 0` is allowed for dissociations and

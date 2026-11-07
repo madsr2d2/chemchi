@@ -112,10 +112,12 @@ def _region(partners, atoms) -> set | None:
     return allowed
 
 
-def _products(labels, bonds, charge):
+def _products(labels, bonds, charge, *, allow_charged_fragments=True):
     """The product molecules `bonds` give at `charge`: each fragment's
     canonical SMILES, charge and unpaired electrons, or None when RDKit cannot
-    assign valid bond orders and sanitise the result."""
+    assign valid bond orders and sanitise the result. `allow_charged_fragments`
+    is passed to RDKit: False draws a homolysis as radicals rather than an ion
+    pair."""
     rw = Chem.RWMol()
     for element in labels:
         atom = Chem.Atom(element)
@@ -126,7 +128,9 @@ def _products(labels, bonds, charge):
     mol = rw.GetMol()
     mol.AddConformer(Chem.Conformer(mol.GetNumAtoms()), assignId=True)
     try:
-        rdDetermineBonds.DetermineBondOrders(mol, charge=charge, embedChiral=False)
+        rdDetermineBonds.DetermineBondOrders(
+            mol, charge=charge, embedChiral=False,
+            allowChargedFragments=allow_charged_fragments)
         Chem.SanitizeMol(mol)
         fragments = Chem.GetMolFrags(mol, asMols=True, sanitizeFrags=True)
     except Exception:
@@ -136,6 +140,25 @@ def _products(labels, bonds, charge):
              "unpaired": sum(atom.GetNumRadicalElectrons()
                              for atom in fragment.GetAtoms())}
             for fragment in fragments]
+
+
+def _products_within(labels, bonds, charge, limit):
+    """The product molecules `bonds` give at `charge` when their Charge
+    separation is no greater than `limit`, preferring RDKit's charged
+    assignment and retrying with radicals when that assignment is over the
+    limit. A neutral homolysis is a radical pair, not an ion pair, so the
+    retry keeps a dissociation or ring opening a person may have asked for.
+    None when neither assignment sanitises."""
+    products = _products(labels, bonds, charge)
+    if products is None:
+        return None
+    if sum(charge_separation(item["smiles"]) for item in products) <= limit:
+        return products
+    radicals = _products(labels, bonds, charge, allow_charged_fragments=False)
+    if radicals is not None and sum(charge_separation(item["smiles"])
+                                    for item in radicals) <= limit:
+        return radicals
+    return products
 
 
 def _partner_separation(labels, bonds, charge) -> int:
@@ -271,8 +294,10 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     bounds, ranked fewest changes first. Two partners break ties by symmetry
     class, one molecule by its changed atoms' `(label, index)` order. A set
     whose product's Charge separation exceeds the partners' own is refused
-    before symmetry and ranking, and `pruned`, when given, grows by one entry
-    per refused set. A given `product` bypasses that rule (#404).
+    before ranking, and `pruned`, when given, grows by one entry per refused
+    Candidate: every set for one molecule, one per symmetry class for two
+    partners. A neutral homolysis is retried as a radical pair before it is
+    refused. A given `product` bypasses that rule (#404).
 
     One partner (#331): the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
@@ -319,6 +344,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                 "kind": kind}
 
     found: list = [] if single else {}
+    pruned_keys: set = set()
     for formed_count in range(0 if single else 1, max_form + 1):
         if progress is not None:
             progress(f"enumerate: forming up to {formed_count} "
@@ -357,17 +383,29 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                            for position in range(n)):
                         continue
                     after = sorted((before - set(broken)) | set(formed))
-                    products = _products(labels, after, charge)
-                    if products is None:
-                        continue
                     if product is not None:
+                        products = _products(labels, after, charge)
+                        if products is None:
+                            continue
                         if not makes_the_product(labels, after, product):
                             continue
-                    elif (sum(charge_separation(item["smiles"])
-                              for item in products) > separation):
-                        if pruned is not None:
-                            pruned.append(tuple(after))
-                        continue
+                    else:
+                        products = _products_within(labels, after, charge,
+                                                    separation)
+                        if products is None:
+                            continue
+                        if (sum(charge_separation(item["smiles"])
+                                for item in products) > separation):
+                            if pruned is not None:
+                                if single:
+                                    pruned.append(tuple(after))
+                                else:
+                                    key = _symmetry_key(labels, before,
+                                                        set(after))
+                                    if key not in pruned_keys:
+                                        pruned_keys.add(key)
+                                        pruned.append(tuple(after))
+                            continue
                     if not single:
                         # Two partners' symmetry images are one Candidate. A
                         # one-molecule run keeps every image (#399), so it

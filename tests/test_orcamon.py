@@ -22474,6 +22474,66 @@ def test_a_given_product_keeps_a_charge_separated_product():
               f"{(out3 + err3).strip()[:300]}")
 
 
+def test_a_neutral_homolysis_is_still_a_candidate():
+    print("\n#404: a neutral molecule's homolysis is a radical pair, not a "
+          "refused ion pair")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "CC")
+        code, out, err = _propose_enumerate_one(
+            root, "--max-form", "0", "--max-break", "1", "--max-changes", "1")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        candidates = (document or {}).get("candidates") or []
+        check("ethane's C-C cleavage is one Candidate",
+              failed[0] == 0 and code == 0 and document is not None
+              and len(candidates) == 1
+              and candidates[0]["changes"] == [
+                  {"atoms": [["A", 0], ["A", 1]], "classes": [0, 0],
+                   "kind": "broken"}],
+              f"{failed} exit {code} "
+              f"{[candidate['changes'] for candidate in candidates]}")
+        products = [product for candidate in candidates
+                    for product in candidate["products"]]
+        check("its product is two neutral radicals, not an ion pair",
+              len(products) == 2
+              and all(product["charge"] == 0 and product["unpaired"] == 1
+                      for product in products),
+              f"{products}")
+        check("no refusal is printed for the radical pair",
+              "candidates: 1" in out and "pruned:" not in out,
+              f"{out!r}")
+
+
+def test_the_pruned_count_counts_candidates():
+    print("\n#404: the printed refusal count is Candidates, not "
+          "symmetry-equivalent change sets")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "C=C"), ("B", "O")])
+        code, out, err = _propose_enumerate(
+            root, "--atoms", "a0 a1 b0", "--max-form", "1",
+            "--max-break", "0", "--max-changes", "1")
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        check("both symmetry images of the refused set make no Candidate",
+              failed is None and code == 0 and document is not None
+              and document["candidates"] == [],
+              f"{failed} exit {code} "
+              f"{(document or {}).get('candidates')}")
+        check("the text prints pruned: 1 charge-separated, not 2",
+              "candidates: 0" in out and "pruned: 1 charge-separated" in out,
+              f"{out!r}")
+
+
 def _glycol_partner():
     """Ethylene glycol's dianion atoms and bonds, explicit hydrogens, in the
     SMILES's own atom order: O0-C1-C2-O3, then H4-H7. The two -1 charges keep
@@ -46656,6 +46716,8 @@ TESTS = [
     "test_a_one_molecule_image_count_is_reported",
     "test_propose_enumerate_refuses_a_charge_separated_product",
     "test_a_given_product_keeps_a_charge_separated_product",
+    "test_a_neutral_homolysis_is_still_a_candidate",
+    "test_the_pruned_count_counts_candidates",
     "test_a_marked_symmetry_image_is_a_real_image",
     "test_a_saturated_molecule_forms_no_bond",
     "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
