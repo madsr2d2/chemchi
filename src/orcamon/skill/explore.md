@@ -166,9 +166,10 @@ region, so there is no whole-space total. The bounds are `--max-form`
 (default 2), `--max-break` (default 3) and `--max-changes` (default 5); ask
 the person for all three, with the defaults recommended, and show the count
 before anything computes. Raise `--max-break` to 3 when a concerted insertion
-is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep one Candidate per symmetry
-class; one molecule keeps every image, adjacent in rank and ordered by changed atoms. Its text reads
-`candidates: N · symmetry images: M`; a two-partner run prints only the count.
+is plausible: O-insertion into a C–H by a dioxirane needs 3. Two partners keep
+one Candidate per symmetry class; one molecule keeps every image, ranked by
+changed atoms, and prints `candidates: N · symmetry images: M` (two partners
+print the count alone).
 
 One molecule uses the same bounds with no between-partners rule: a set may
 form no bond, and `--max-form 0` is allowed for dissociations and
@@ -340,11 +341,12 @@ default is 3 for one molecule and 2 for two partners. Both go through the
 same scans; the Aligned stage does not exist for either, because the plan's
 scans are the start (ADR 0024).
 
-A one-molecule set is read on the atoms it names. Its pool is in the molecule's own atom order — its
-`crest/A`, its `conf/` ensemble, or a supplied search renumbered into that order — so the set's atoms
-are the pose's atoms of that number. The enumeration proposes every symmetry image as its own Candidate:
-the atoms a region names are the atoms scanned, each with its own rank and scans, and a later image is
-marked `· symmetry image of cN` in `--status` and `cN (symmetry image of cM)` in the route table.
+A one-molecule set is read on the atoms it names: its pool — `crest/A`, its
+`conf/` ensemble or a supplied search — is in the molecule's own atom order.
+The enumeration proposes each symmetry image as its own Candidate, so a
+region's atoms are the atoms scanned, each with its own rank and scans, and a
+later image is marked `· symmetry image of cN` in `--status` and the route
+table's `cN (symmetry image of cM)`.
 
 Two starts are one, and two Candidates are duplicates, at the same
 thresholds for one molecule and for two: energies within 0.4 kJ/mol and
@@ -459,8 +461,7 @@ stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
 once `--ts` starts a scan; and `explore.md`. A one-molecule folder has
 `partners/A`; a flexible one's search is `crest/A`, a rigid one's members
 are `conf/<N>/`, and a supplied pool is `pool/conformers.xyz` with its
-`pool/provenance.json`, with no `dock/`; its `request.json` sits in the
-folder.
+`pool/provenance.json`, with no `dock/`; its `request.json` sits in the folder.
 
 ## Known limits
 

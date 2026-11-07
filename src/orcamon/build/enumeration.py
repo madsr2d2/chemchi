@@ -341,8 +341,8 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
 
     if single:
         # No canonical string ranks a one-molecule run: the changed atoms'
-        # `(label, index)` order is deterministic and puts the symmetry images
-        # of one class adjacent (#399).
+        # `(label, index)` order is deterministic (#399). It does not put every
+        # pair of images next to each other once a set changes several bonds.
         def rank_key(entry: dict):
             return (len(entry["changes"]),
                     sorted(tuple(atom) for change in entry["changes"]

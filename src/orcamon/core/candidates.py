@@ -34,6 +34,8 @@ import json
 import re
 from pathlib import Path
 
+from . import graph as graphs
+
 SCHEMA = 2
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
@@ -249,25 +251,59 @@ def is_mapped(document: dict) -> bool:
     return (document.get("source") or {}).get("kind") == "mapped"
 
 
+def _change_signature(candidate: dict) -> tuple:
+    """The kinds and symmetry classes of a Candidate's changes: two symmetry
+    images share it, and so can two different reactions, so it only screens
+    the pairs the condensed graphs must decide (#399)."""
+    return tuple(sorted(
+        (change.get("kind"),
+         tuple(sorted(change.get("classes") or [])))
+        for change in candidate.get("changes") or []))
+
+
+def _reaction_graph(partner: dict, candidate: dict) -> "graphs.Graph":
+    """A Candidate's condensed graph of reaction over the partner's atoms:
+    every bond of the molecule, kept, formed or broken."""
+    before = {tuple(sorted(pair)) for pair in partner["bonds"]}
+    after = set(before)
+    for change in candidate.get("changes") or []:
+        pair = tuple(sorted(atom[1] for atom in change["atoms"]))
+        if change.get("kind") == graphs.FORMED:
+            after.add(pair)
+        else:
+            after.discard(pair)
+    return graphs.cgr(partner["elements"], before, after)
+
+
 def symmetry_images(document: dict) -> dict:
     """Each Candidate rank mapped to the rank of the earlier Candidate it is a
-    symmetry image of, by the multiset of its changes' `(kind, sorted
-    classes)`. Only a one-molecule document keeps its images; the two-partner
-    path already collapses them, so it has none.
+    symmetry image of. Only a one-molecule document keeps its images; the
+    two-partner path already collapses them, so it has none.
 
-    The `classes` are the enumeration's own symmetry orbits, carried on every
-    change: no graph isomorphism runs here (#399)."""
-    if len(document.get("partners") or []) != 1:
+    Two Candidates are images when an isomorphism carries one's kept, formed
+    and broken bonds onto the other's: an automorphism of the partner. The
+    changes' `classes` screen the pairs first, since images always share them,
+    and the condensed graphs decide: classes alone do not, because a bond
+    formed on one arm and broken on the other shares the orbit multiset of a
+    real image (#399)."""
+    partners = document.get("partners") or []
+    if len(partners) != 1:
         return {}
-    first: dict = {}
-    images: dict = {}
+    partner = partners[0]
+    groups: dict = {}
     for candidate in document.get("candidates") or []:
-        signature = tuple(sorted(
-            (change.get("kind"),
-             tuple(sorted(change.get("classes") or [])))
-            for change in candidate.get("changes") or []))
-        if signature in first:
-            images[candidate["rank"]] = first[signature]
-        else:
-            first[signature] = candidate["rank"]
+        groups.setdefault(_change_signature(candidate), []).append(candidate)
+    images: dict = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        classes: list = []
+        for candidate in sorted(members, key=lambda item: item["rank"]):
+            reaction = _reaction_graph(partner, candidate)
+            for representative, rank in classes:
+                if graphs.mapping(reaction, representative) is not None:
+                    images[candidate["rank"]] = rank
+                    break
+            else:
+                classes.append((reaction, candidate["rank"]))
     return images

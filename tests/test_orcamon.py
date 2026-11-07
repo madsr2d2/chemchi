@@ -22354,6 +22354,55 @@ def test_a_one_molecule_image_count_is_reported():
               f"{failed} exit {code} {lines[:2]}")
 
 
+def _glycol_partner():
+    """Ethylene glycol's atoms and bonds, explicit hydrogens, in the SMILES's
+    own atom order: O0-C1-C2-O3, then H4-H9."""
+    from rdkit import Chem
+
+    molecule = Chem.AddHs(Chem.MolFromSmiles("OCCO"))
+    return {"label": "A", "job": "partners/A", "smiles": "OCCO",
+            "elements": [atom.GetSymbol() for atom in molecule.GetAtoms()],
+            "bonds": [[bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()]
+                      for bond in molecule.GetBonds()]}
+
+
+def test_a_marked_symmetry_image_is_a_real_image():
+    print("\n#399: a mark is a real symmetry image, not a set that merely "
+          "shares the changes' classes")
+    from orcamon.build import enumeration
+    from orcamon.core import candidates as documents
+
+    partner = _glycol_partner()
+    found = enumeration.enumerate_sets([partner], max_form=1, max_break=1,
+                                       max_changes=2)
+    images = documents.symmetry_images({"partners": [partner],
+                                        "candidates": found})
+
+    def rank_of(shape):
+        for candidate in found:
+            if [(change["kind"], change["atoms"])
+                    for change in candidate["changes"]] == shape:
+                return candidate["rank"]
+        raise AssertionError(f"no Candidate with {shape}")
+
+    # Hand-worked from OCCO's numbering: the 1,2-H shift on C1 is form O0-H5,
+    # break C1-H5. The shift from C2 onto the same O0 (form O0-H7, break
+    # C2-H7) touches the same orbits but is another reaction; only the shift
+    # onto O3 (form O3-H7, break C2-H7) is its image.
+    on_c1 = rank_of([("formed", [["A", 0], ["A", 5]]),
+                     ("broken", [["A", 1], ["A", 5]])])
+    on_c2_wrong_oxygen = rank_of([("formed", [["A", 0], ["A", 7]]),
+                                  ("broken", [["A", 2], ["A", 7]])])
+    on_c2_right_oxygen = rank_of([("formed", [["A", 3], ["A", 7]]),
+                                  ("broken", [["A", 2], ["A", 7]])])
+    check("a same-class set that is another reaction carries no mark",
+          on_c2_wrong_oxygen not in images, f"{images}")
+    check("the mirror shift is marked as the earlier Candidate's image",
+          images.get(on_c2_right_oxygen) == on_c1, f"{images}")
+    check("exactly the ten real images are marked", len(images) == 10,
+          f"{images}")
+
+
 def test_a_saturated_molecule_forms_no_bond():
     print("\n#331: with no bond broken, every atom of methane is at its valence, "
           "so no Candidate forms a bond")
@@ -45995,6 +46044,7 @@ TESTS = [
     "test_a_one_molecule_rank_is_the_atom_list_order",
     "test_a_one_molecule_enumeration_computes_no_symmetry_key",
     "test_a_one_molecule_image_count_is_reported",
+    "test_a_marked_symmetry_image_is_a_real_image",
     "test_a_saturated_molecule_forms_no_bond",
     "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
     "test_a_one_molecule_run_refuses_a_job_that_states_no_charge",
