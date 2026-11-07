@@ -2208,8 +2208,9 @@ options:
   --step S              scan step (its last cycle)
   --no-fukui            skip the xtb Fukui calculation: list the roles, ordered by atom
                         number
-  --pairs               also list candidate forming pairs within 4.5 Å, with each pair's
-                        distance and the ring a formed bond would close
+  --pairs               also list candidate forming pairs within 4.5 Å (at most 12 per
+                        group), with each pair's distance and the ring a formed bond
+                        would close
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
                         on PATH)
   --json                print one JSON document instead of text

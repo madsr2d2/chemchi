@@ -67,7 +67,8 @@ TEXT_PER_ROLE = 5
 # forming bond in this geometry, short enough to leave the background out. It
 # is not a reaction rule.
 PAIR_CUTOFF_A = 4.5
-# The most pairs the block lists, so a large molecule cannot flood the context.
+# The most pairs one group lists, so a large molecule cannot flood the context
+# and one group's close contacts cannot hide the other group.
 PAIR_CAP = 12
 
 
@@ -79,8 +80,9 @@ def add_arguments(p) -> None:
     p.add_argument("--no-fukui", action="store_true",
                    help="skip the xtb Fukui calculation: list the roles, ordered by atom number")
     p.add_argument("--pairs", action="store_true",
-                   help=f"also list candidate forming pairs within {PAIR_CUTOFF_A:g} Å, "
-                        "with each pair's distance and the ring a formed bond would close")
+                   help=f"also list candidate forming pairs within {PAIR_CUTOFF_A:g} Å "
+                        f"(at most {PAIR_CAP} per group), with each pair's distance and "
+                        "the ring a formed bond would close")
     p.add_argument("--xtb", metavar="PATH",
                    help="the xtb binary (default: $ORCAMON_XTB, or the env file, "
                         "else xtb on PATH)")
@@ -352,9 +354,9 @@ def _ring_size(adjacency: dict, first: int, second: int) -> int | None:
 
 def _pairs(roles: dict, atoms: list, bond_list: list[tuple[int, int]]) -> list[dict]:
     """The candidate forming pairs within PAIR_CUTOFF_A, excluding bonded
-    pairs, sorted by distance and then atom number, capped at PAIR_CAP. A
-    nucleophile (strong or weak) forming a bond to an electrophile, and an H
-    donor forming one to an H acceptor, are the two groups."""
+    pairs, sorted by distance and then atom number, capped at PAIR_CAP per
+    group. A nucleophile (strong or weak) forming a bond to an electrophile,
+    and an H donor forming one to an H acceptor, are the two groups."""
     role_atoms: dict = {}
     for (atom, role), _environment in roles.items():
         role_atoms.setdefault(atom, set()).add(role)
@@ -383,13 +385,18 @@ def _pairs(roles: dict, atoms: list, bond_list: list[tuple[int, int]]) -> list[d
                     continue
                 candidates.append((distance, first, second, group))
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    # The cap is each group's, so a group of close contacts cannot push the
+    # other group out of the block; the kept pairs stay in the one order.
+    kept = [item for group, _first_roles, _second_roles in groups
+            for item in [entry for entry in candidates if entry[3] == group][:PAIR_CAP]]
+    kept.sort(key=lambda item: (item[0], item[1], item[2]))
     return [
         {"group": group,
          "first": [first, atoms[first][0]],
          "second": [second, atoms[second][0]],
          "distance_a": distance,
          "ring": _ring_size(adjacency, first, second)}
-        for distance, first, second, group in candidates[:PAIR_CAP]
+        for distance, first, second, group in kept
     ]
 
 
@@ -491,10 +498,13 @@ def handler(args, job) -> Result:
     fukui = None if flags.no_fukui else _fukui(flags, atoms, charge, mult, warnings)
     # The class is the atom's orbit in the geometry's bond graph, named by
     # its smallest atom: the same rule the enumeration's `classes` use, over
-    # the same `bonded_pairs(atoms)` the set file records.
+    # the same `bonded_pairs(atoms)` the set file records. The orbit search is
+    # the slowest step on a large molecule and only labels rows, so it runs
+    # only when a role found a row to label.
     bond_list = bonded_pairs(atoms)
-    orbits = graph.orbits(graph.graph(
+    orbits = (graph.orbits(graph.graph(
         [atom[0] for atom in atoms], [(i, j, "") for i, j in bond_list]))
+        if found else [])
     classes = dict(enumerate(orbits))
     charges = ({atom.GetIdx(): atom.GetFormalCharge() for atom in mol.GetAtoms()}
                if mol is not None else {})

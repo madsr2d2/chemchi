@@ -43550,6 +43550,48 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
               f"{code} {plain!r} {err!r}")
 
 
+def test_sites_skips_the_class_search_when_no_row_needs_it():
+    print("\nsites: a large molecule with no candidate site does not pay for "
+          "the symmetry-class search")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        root.mkdir()
+        # A 60-carbon alkane has no role, so `sites` prints no row and the
+        # orbit search would label nothing. Its cost is the only observable;
+        # a budget pins it as the suite's status and repaint budgets do, since
+        # no shape assertion can see work that prints nothing.
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+
+        mol = Chem.AddHs(Chem.MolFromSmiles("C" * 60))
+        AllChem.EmbedMolecule(mol, randomSeed=7)
+        conformer = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), "big alkane"]
+        for atom in mol.GetAtoms():
+            position = conformer.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
+                         f"{position.z!r}")
+        (root / "big.xyz").write_text("\n".join(lines) + "\n")
+        code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "big.xyz"),
+                                   "--charge", "0", "--mult", "1",
+                                   "--draft", str(root / "big"), "--no-focus"])
+        start = time.monotonic()
+        code2, doc, err2 = _json([*_sites_cli(root), "sites", "big", "--no-fukui"])
+        elapsed = time.monotonic() - start
+        check("a 182-atom alkane's job is written and its sites arrive with no "
+              "row and without the orbit search's cost",
+              code == 0 and code2 == 0 and doc is not None
+              and doc["atom_count"] == 182 and doc["sites"] == []
+              and elapsed < 15.0,
+              f"{code} {code2} {elapsed:.1f} s {doc and doc.get('sites')} "
+              f"{(err + err2)!r}")
+
+
 def test_sites_pairs_lists_candidate_forming_pairs():
     print("\nsites --pairs: within a 4.5 A cutoff, not bonded, ring size from "
           "the graph, capped and ordered")
@@ -43684,6 +43726,26 @@ def test_sites_pairs_lists_candidate_forming_pairs():
               and len([line for line in capped_text.splitlines()
                        if line.startswith("    ") and " -> " in line]) == 12,
               f"{code} {code2} {code3} {len(capped_pairs)} {keys} {err3!r}")
+
+        # A crowded molecule: many geminal H-C-O pairs sit within the cutoff,
+        # so the cap must be each group's. A shared cap would drop the one
+        # nucleophile -> electrophile pair the block exists for.
+        code, out, err = _new_smiles_job(root, "[O-]CCC(=O)OCCOCCOC", "crowd")
+        with _fake_xtb_on_path(binaries):
+            code2, crowd, err2 = _json([*_sites_cli(root), "sites", "crowd",
+                                        "--no-fukui", "--pairs"])
+        crowd_pairs = (crowd or {}).get("pairs", [])
+        groups: dict = {}
+        for entry in crowd_pairs:
+            groups.setdefault(entry["group"], []).append(entry)
+        nucleophiles = groups.get("nucleophile -> electrophile", [])
+        h_pairs = groups.get("H donor -> H acceptor", [])
+        check("a crowded molecule caps each group, so 12 geminal H -> O pairs "
+              "do not push out the nucleophile -> electrophile pair",
+              code == 0 and code2 == 0 and len(h_pairs) == 12
+              and any(entry["first"][0] == 0 and entry["second"][0] == 3
+                      for entry in nucleophiles),
+              f"{code} {code2} {groups} {err2!r}")
 
         # The cutoff is a module constant, and --pairs' help names it.
         from orcamon.cli import build_parser, subcommands
@@ -46704,6 +46766,7 @@ TESTS = [
     "test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder",
     "test_sites_refuses_a_bad_point_and_a_remote_root",
     "test_sites_marks_the_symmetry_class_charge_and_no_site",
+    "test_sites_skips_the_class_search_when_no_row_needs_it",
     "test_sites_pairs_lists_candidate_forming_pairs",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_glossary_defines_a_candidate_site",
