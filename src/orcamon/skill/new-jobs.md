@@ -182,13 +182,15 @@ runs in the opposite direction from one seeded from the reactant.
 `orcamon check JOB` reads a job's input before it runs: the geometry (inline
 or the `*xyzfile`), the whole system's electron count against the
 multiplicity, every atom number the input uses (QM atoms, active atoms,
-constraints, scans, TS modes) against the geometry, the machine's CPUs and
-memory, and an output that a run would overwrite. It also validates that the
-file a quoted `InHessName` reads exists, and, where ORCA must build a Hessian
-numerically, estimates the seed (`Calc_Hess`) and final (frequency) Hessians'
-displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
-named before it runs. Exit 1 means an error: fix it before running. On a
-multilayer input it also warns about the QM region: `qm_parity` when the
+constraints, scans, TS modes) against the geometry, a `PALn` that ORCA has no
+keyword for (PAL takes 2-8, 16, 32, 64; `%pal nprocs n end` takes any
+count), the machine's physical cores and memory, and an output that a run
+would overwrite. It also validates that the file a quoted `InHessName` reads
+exists, and, where ORCA must build a Hessian numerically, estimates the seed
+(`Calc_Hess`) and final (frequency) Hessians' displaced gradients separately,
+so an `OptTS Freq` job's two Hessians can be named before it runs. Exit 1
+means an error: fix it before running. On a multilayer input it also warns
+about the QM region: `qm_parity` when the
 region's electrons and multiplicity disagree, and `qm_boundary_cut` for a
 boundary cut that is not a plain C-C bond. Both are warnings, not errors: the
 link atoms are orcamon's reading of the geometry's bonds, not ORCA's count.
