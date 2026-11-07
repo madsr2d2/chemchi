@@ -525,10 +525,12 @@ _Avoid_: adduct, product
 
 **Candidate site**:
 an atom `sites` lists with a role (strong nucleophile, weak nucleophile,
-electrophile, H donor, H acceptor, radical) and that role's Fukui index. A
-strong nucleophile can act in the protomer as drawn; a weak one (a neutral
-alcohol or ether O) needs deprotonation or activation first, which a workflow
-that never changes the protomer cannot do.
+electrophile, H donor, H acceptor, radical), that role's Fukui index, its
+symmetry class (the atom's orbit in the bond graph, named by its smallest atom
+— the enumeration's own class) and its formal charge. A strong nucleophile can
+act in the protomer as drawn; a weak one (a neutral alcohol or ether O) needs
+deprotonation or activation first, which a workflow that never changes the
+protomer cannot do.
 _Avoid_: reactive centre, hot spot
 
 **Condensed graph of reaction (CGR)**:

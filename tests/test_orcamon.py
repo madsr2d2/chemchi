@@ -42816,7 +42816,7 @@ def test_sites_ranks_benzyl_alcohols_candidates():
             check("exit 0, a document of the spec's keys, and bonds_from smiles",
                   code == 0 and doc is not None
                   and set(doc) == {"schema", "job", "point", "atom_count", "charge",
-                                   "mult", "bonds_from", "fukui", "sites",
+                                   "mult", "bonds_from", "fukui", "sites", "classes",
                                    "flexibility", "warnings"}
                   and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
                   f"{code} {doc} {err!r}")
@@ -43365,6 +43365,191 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
               f"{[(code, err) for code, out, err in results]}")
 
 
+def test_sites_marks_the_symmetry_class_charge_and_no_site():
+    print("\nsites: rows name their symmetry class and formal charge, a "
+          "non-positive index is no site, and the provenance line is printed")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        # Dimethyl succinate is symmetric about its middle C-C: the two acyl
+        # carbons (atoms 2 and 6 in the written atom order) are one class.
+        failed = _partner_drafts(root, [("A", "COC(=O)CCC(=O)OC"), ("B", "O")])
+        check("the diester and water drafts are written", failed is None,
+              f"{failed}")
+        count = len(read_xyz(root / "partners" / "A" / "job.xyz"))
+        values = [[0.0, 0.0, 0.0] for _ in range(count)]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _json([*_sites_cli(root), "sites", "partners/A"])
+        check("the document carries class on every row and classes beside the "
+              "existing keys", code == 0 and doc is not None
+              and set(doc) == {"schema", "job", "point", "atom_count", "charge",
+                               "mult", "bonds_from", "fukui", "sites", "classes",
+                               "flexibility", "warnings"}
+              and all("class" in row and "charge" in row for row in doc["sites"]),
+              f"{code} {doc} {err!r}")
+        if code != 0 or doc is None:
+            return
+        rows = {(row["atom"], row["role"]): row for row in doc["sites"]}
+        acyl = rows[(2, "electrophile")]
+        other_acyl = rows[(6, "electrophile")]
+        acceptor = rows[(1, "H acceptor")]
+        # The class is the orbit's smallest atom (atoms 2 and 6 here), and an
+        # ether O in a different environment has its own class.
+        check("the two equivalent acyl carbons share class 2 and the ether O "
+              "has class 1", acyl["class"] == 2 and other_acyl["class"] == 2
+              and acceptor["class"] == 1,
+              f"{acyl['class']} {other_acyl['class']} {acceptor['class']}")
+        # Every class maps to every atom a row carries it, ascending.
+        listed = {}
+        for row in doc["sites"]:
+            listed.setdefault(str(row["class"]), set()).add(row["atom"])
+        check("classes maps each class to its listed atoms, ascending",
+              doc["classes"] == {name: sorted(atoms)
+                                 for name, atoms in listed.items()},
+              f"{doc['classes']} expected "
+              f"{ {name: sorted(atoms) for name, atoms in listed.items()} }")
+
+        # The enumeration writes the same class for a change naming either
+        # equivalent acyl carbon.
+        code2, out2, err2 = _orcamon(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "propose", "partners/A", "partners/B", "--enumerate",
+             "--out", str(root / "candidates.json")])
+        path = root / "candidates.json"
+        candidates = json.loads(path.read_text()) if path.is_file() else None
+        named = {2: set(), 6: set()}
+        for candidate in (candidates or {}).get("candidates", []):
+            for change in candidate["changes"]:
+                for atom, name in zip(change["atoms"], change["classes"]):
+                    if atom[0] == "A" and atom[1] in named:
+                        named[atom[1]].add(name)
+        check("propose --enumerate's change naming either acyl carbon carries the "
+              "same class sites prints",
+              code2 == 0 and candidates is not None
+              and named[2] == {acyl["class"]} and named[6] == {acyl["class"]},
+              f"{code2} {named} {acyl['class']} {err2!r}")
+
+        # The formal charge, in both JSON and text.
+        code, out, err = _new_smiles_job(root, "[O-]O", "hoo")
+        code2, hoo, err2 = _json([*_sites_cli(root), "sites", "hoo", "--no-fukui"])
+        code3, text, err3 = _orcamon([*_sites_cli(root), "sites", "hoo",
+                                      "--no-fukui"])
+        hoo_rows = {(row["atom"], row["role"]): row
+                    for row in (hoo or {}).get("sites", [])}
+        lines = text.splitlines()
+        anion_line = next((line for line in lines
+                           if len(line.split()) >= 2 and line.split()[:2] == ["0", "O"]),
+                          "")
+        neutral_line = next((line for line in lines
+                             if len(line.split()) >= 2 and line.split()[:2] == ["1", "O"]),
+                            "")
+        check("the anion O reads charge -1 and its neutral neighbour charge 0 in "
+              "JSON and text",
+              code == 0 and code2 == 0 and code3 == 0
+              and hoo_rows[(0, "strong nucleophile")]["charge"] == -1
+              and hoo_rows[(1, "weak nucleophile")]["charge"] == 0
+              and hoo_rows[(1, "electrophile")]["charge"] == 0
+              and "charge -1" in anion_line and "charge 0" in neutral_line,
+              f"{code} {code2} {code3} {hoo_rows} {anion_line!r} "
+              f"{neutral_line!r} {(err + err2 + err3)!r}")
+
+        # A non-positive index is no site: rank null, index kept, sorted last,
+        # and the positive row keeps rank 1.
+        code, out, err = _new_smiles_job(root, "CC1(C)OO1", "dmdo")
+        fukui = [[0.0, 0.0, 0.0] for _ in range(11)]
+        fukui[3] = [-0.015, 0.0, 0.0]
+        fukui[4] = [0.31, 0.0, 0.0]
+        with _fake_xtb_on_path(binaries, fukui):
+            code2, dmdo, err2 = _json([*_sites_cli(root), "sites", "dmdo"])
+            code3, dmdo_text, err3 = _orcamon([*_sites_cli(root), "sites", "dmdo"])
+        electrophiles = [row for row in (dmdo or {}).get("sites", [])
+                         if row["role"] == "electrophile"]
+        dmdo_lines = dmdo_text.splitlines()
+        no_site_line = next((line for line in dmdo_lines
+                             if len(line.split()) >= 2
+                             and line.split()[:2] == ["3", "O"]), "")
+        real_line = next((line for line in dmdo_lines
+                          if len(line.split()) >= 2
+                          and line.split()[:2] == ["4", "O"]), "")
+        check("an index at or below zero reads no site with rank null, sorts "
+              "last in its role and leaves rank 1 alone",
+              code == 0 and code2 == 0 and code3 == 0
+              and [(row["atom"], row["rank"]) for row in electrophiles]
+              == [(4, 1), (3, None)]
+              and abs(electrophiles[1]["index"] + 0.015) < 1e-9
+              and "no site (f(+) -0.015)" in no_site_line
+              and "f(+) 0.310" in real_line and "#1" in real_line,
+              f"{code} {code2} {code3} {electrophiles} {no_site_line!r} "
+              f"{real_line!r} {(err + err2 + err3)!r}")
+
+        # The provenance line, all three forms.
+        with _fake_xtb_on_path(binaries, values):
+            code, computed, err = _orcamon([*_sites_cli(root), "sites",
+                                            "partners/A"])
+        code2, skipped, err2 = _orcamon([*_sites_cli(root), "sites", "partners/A",
+                                         "--no-fukui"])
+        geometry = root / "geom"
+        geometry.mkdir()
+        (geometry / "job.xyz").write_text(
+            (root / "partners" / "A" / "job.xyz").read_text())
+        (geometry / "job.inp").write_text(
+            "# orcamon new: geom.xyz\n! XTB Opt\n* xyzfile 0 1 job.xyz\n")
+        with _fake_xtb_on_path(binaries, values):
+            code3, from_geometry, err3 = _orcamon([*_sites_cli(root), "sites",
+                                                   "geom"])
+        check("the provenance line names GFN2, gas phase, this geometry and the "
+              "bond source; --no-fukui says not computed",
+              code == 0 and code2 == 0 and code3 == 0
+              and "fukui: GFN2 gas phase, this geometry · bonds: smiles" in computed
+              and "fukui: not computed · bonds: smiles" in skipped
+              and "fukui: GFN2 gas phase, this geometry · bonds: geometry"
+              in from_geometry,
+              f"{code} {code2} {code3} "
+              f"{[line for line in computed.splitlines() if line.startswith('fukui')]} "
+              f"{[line for line in skipped.splitlines() if line.startswith('fukui')]} "
+              f"{[line for line in from_geometry.splitlines() if line.startswith('fukui')]} "
+              f"{(err + err2 + err3)!r}")
+
+        # One note line per shared class among the rows the text prints, the
+        # class's name last among its atoms.
+        order = ("strong nucleophile", "weak nucleophile", "electrophile",
+                 "H donor", "H acceptor", "radical")
+        printed = set()
+        for role in order:
+            group = [row for row in doc["sites"] if row["role"] == role]
+            printed.update(row["atom"] for row in group[:5])
+        shared = {}
+        for row in doc["sites"]:
+            if row["atom"] in printed:
+                shared.setdefault(row["class"], set()).add(row["atom"])
+        expected = [
+            f"class {name}: "
+            + ", ".join(str(atom) for atom in sorted(atoms, reverse=True))
+            + " — one site; the indices differ only in this geometry; the pool "
+              "decides reachability"
+            for name, atoms in sorted(shared.items()) if len(atoms) > 1]
+        with _fake_xtb_on_path(binaries, values):
+            code, noted, err = _orcamon([*_sites_cli(root), "sites", "partners/A"])
+        notes = [line for line in noted.splitlines() if line.startswith("class ")]
+        check("the text prints one note line per class with more than one "
+              "listed atom", code == 0 and notes == expected,
+              f"{code} {notes} expected {expected} {err!r}")
+        _new_smiles_job(root, "C=O", "formaldehyde")
+        code, plain, err = _orcamon([*_sites_cli(root), "sites", "formaldehyde",
+                                     "--no-fukui"])
+        check("no class note appears when no class repeats",
+              code == 0 and not any(line.startswith("class ")
+                                    for line in plain.splitlines()),
+              f"{code} {plain!r} {err!r}")
+
+
 def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
     print("\nsites: registered after connectivity, named in SKILL.md within 300 lines")
     from pathlib import Path
@@ -43396,7 +43581,10 @@ def test_the_glossary_defines_a_candidate_site():
     words = " ".join(section.split())
     expected = ("**Candidate site**: an atom `sites` lists with a role "
                 "(strong nucleophile, weak nucleophile, electrophile, H donor, "
-                "H acceptor, radical) and that role's Fukui index. A strong "
+                "H acceptor, radical), that role's Fukui index, its symmetry "
+                "class (the atom's orbit in the bond graph, named by its "
+                "smallest atom — the enumeration's own class) and its formal "
+                "charge. A strong "
                 "nucleophile can act in the protomer as drawn; a weak one (a "
                 "neutral alcohol or ether O) needs deprotonation or activation "
                 "first, which a workflow that never changes the protomer cannot "
@@ -46359,6 +46547,7 @@ TESTS = [
     "test_sites_bounds_the_text_and_says_when_there_is_no_candidate",
     "test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder",
     "test_sites_refuses_a_bad_point_and_a_remote_root",
+    "test_sites_marks_the_symmetry_class_charge_and_no_site",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_glossary_defines_a_candidate_site",
     "test_the_pair_view_s_names_each_atom_with_its_molecule",

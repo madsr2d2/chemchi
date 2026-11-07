@@ -21,7 +21,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import draft, runner
+from ...core import draft, graph, runner
+from ...core.edit import bonded_pairs
 from ...core.geometry import bonds
 from ...core.resolve import ResolveError
 from ...core.report import describe_point
@@ -225,10 +226,15 @@ def parse_fukui(text: str) -> tuple[list, list, list] | None:
             tuple(rows[i][2] for i in range(count)))
 
 
-def _ranked(roles: dict, atoms: list, fukui: dict | None) -> list[dict]:
+def _ranked(roles: dict, atoms: list, fukui: dict | None,
+            classes: dict, charges: dict) -> list[dict]:
     """The candidate rows, grouped by role in ROLE_ORDER and, within a role,
-    ordered by the index that fits it with ties by atom number. Without
-    indices the order is by atom number and `index`/`rank` are null."""
+    ordered by the index that fits it with ties by atom number. An index at or
+    below zero is no site: it sorts last in its role and carries no rank.
+    Without indices the order is by atom number and `index`/`rank` are null.
+
+    `classes` gives each atom's symmetry class and `charges` its formal
+    charge; both come from the same molecule the roles do."""
     from ...build.sites import ROLE_INDEX, ROLE_ORDER
 
     rows = []
@@ -239,14 +245,24 @@ def _ranked(roles: dict, atoms: list, fukui: dict | None) -> list[dict]:
             members.sort(key=lambda item: item[0])
             for atom, environment in members:
                 rows.append({"atom": atom, "element": atoms[atom][0], "role": role,
-                             "environment": environment, "index": None, "rank": None})
+                             "environment": environment, "class": classes.get(atom),
+                             "charge": charges.get(atom), "index": None, "rank": None})
             continue
         values = fukui[ROLE_INDEX[role]]
-        members.sort(key=lambda item: (-values[item[0]], item[0]))
-        for rank, (atom, environment) in enumerate(members, 1):
+        real = sorted((item for item in members if values[item[0]] > 0),
+                      key=lambda item: (-values[item[0]], item[0]))
+        absent = sorted((item for item in members if values[item[0]] <= 0),
+                        key=lambda item: item[0])
+        for rank, (atom, environment) in enumerate(real, 1):
             rows.append({"atom": atom, "element": atoms[atom][0], "role": role,
-                         "environment": environment, "index": values[atom],
+                         "environment": environment, "class": classes.get(atom),
+                         "charge": charges.get(atom), "index": values[atom],
                          "rank": rank})
+        for atom, environment in absent:
+            rows.append({"atom": atom, "element": atoms[atom][0], "role": role,
+                         "environment": environment, "class": classes.get(atom),
+                         "charge": charges.get(atom), "index": values[atom],
+                         "rank": None})
     return rows
 
 
@@ -268,12 +284,45 @@ def _flexibility_line(flex: dict) -> str:
     return f"rigid: {'yes' if flex['rigid'] else 'no'} · {bonds_text} · {ring_text}"
 
 
-def _text(rows: list[dict], flex: dict | None, warnings: list) -> list[str]:
+def _provenance_line(bonds_from: str | None, fukui: dict | None) -> str:
+    """The one line saying which method, phase and geometry the indices
+    belong to, and where the bonds came from. `--no-fukui`, or a calculation
+    that failed, says they were not computed."""
+    method = ("GFN2 gas phase, this geometry" if fukui is not None
+              else "not computed")
+    return f"fukui: {method} · bonds: {bonds_from or 'none'}"
+
+
+def _class_notes(rows: list[dict]) -> list[str]:
+    """One line per class with more than one atom among the rows the text
+    prints: the class's atoms in descending number, so its name (the smallest
+    atom) comes last."""
+    from ...build.sites import ROLE_ORDER
+
+    printed: set[int] = set()
+    for role in ROLE_ORDER:
+        group = [row for row in rows if row["role"] == role]
+        printed.update(row["atom"] for row in group[:TEXT_PER_ROLE])
+    shared: dict = {}
+    for row in rows:
+        if row["atom"] in printed:
+            shared.setdefault(row["class"], set()).add(row["atom"])
+    return [
+        f"class {name}: "
+        + ", ".join(str(atom) for atom in sorted(atoms, reverse=True))
+        + " — one site; the indices differ only in this geometry; the pool "
+          "decides reachability"
+        for name, atoms in sorted(shared.items()) if len(atoms) > 1]
+
+
+def _text(rows: list[dict], flex: dict | None, warnings: list,
+          provenance: str, class_notes: list[str]) -> list[str]:
     from ...build.sites import ROLE_ORDER
 
     lines = []
     if flex is not None:
         lines.append(_flexibility_line(flex))
+    lines.append(provenance)
     if not rows:
         lines.append("no candidate reacting atoms")
     for role in ROLE_ORDER:
@@ -282,13 +331,18 @@ def _text(rows: list[dict], flex: dict | None, warnings: list) -> list[str]:
             continue
         lines.append(role)
         for row in group[:TEXT_PER_ROLE]:
-            line = f"  {row['atom']} {row['element']}  {row['environment']}"
+            line = (f"  {row['atom']} {row['element']}  {row['environment']}  "
+                    f"charge {row['charge']}  class {row['class']}")
             if row["index"] is not None:
-                line += (f"  {_index_label(role)} {row['index']:.3f}"
-                         f"  #{row['rank']}")
+                if row["rank"] is None:
+                    line += f"  no site ({_index_label(role)} {row['index']:.3f})"
+                else:
+                    line += (f"  {_index_label(role)} {row['index']:.3f}"
+                             f"  #{row['rank']}")
             lines.append(line)
         if len(group) > TEXT_PER_ROLE:
             lines.append(f"  ... {len(group) - TEXT_PER_ROLE} more {role}")
+    lines += class_notes
     lines += [f"warning: {warning}" for warning in warnings]
     return lines
 
@@ -336,7 +390,20 @@ def handler(args, job) -> Result:
     found = chemistry.roles(mol) if mol is not None else {}
     flex = chemistry.flexibility(mol) if mol is not None else None
     fukui = None if flags.no_fukui else _fukui(flags, atoms, charge, mult, warnings)
-    rows = _ranked(found, atoms, fukui)
+    # The class is the atom's orbit in the geometry's bond graph, named by
+    # its smallest atom: the same rule the enumeration's `classes` use, over
+    # the same `bonded_pairs(atoms)` the set file records.
+    bond_list = bonded_pairs(atoms)
+    orbits = graph.orbits(graph.graph(
+        [atom[0] for atom in atoms], [(i, j, "") for i, j in bond_list]))
+    classes = dict(enumerate(orbits))
+    charges = ({atom.GetIdx(): atom.GetFormalCharge() for atom in mol.GetAtoms()}
+               if mol is not None else {})
+    rows = _ranked(found, atoms, fukui, classes, charges)
+    listed: dict = {}
+    for row in rows:
+        listed.setdefault(row["class"], set()).add(row["atom"])
+    classes_doc = {name: sorted(atoms_) for name, atoms_ in sorted(listed.items())}
 
     doc = {
         "job": job.label,
@@ -347,10 +414,14 @@ def handler(args, job) -> Result:
         "bonds_from": bonds_from,
         "fukui": fukui,
         "sites": rows,
+        "classes": classes_doc,
         "flexibility": flex,
         "warnings": warnings,
     }
-    return Result(doc=doc, lines=_text(rows, flex, warnings), code=EXIT_OK, capped=False)
+    return Result(doc=doc, lines=_text(rows, flex, warnings,
+                                      _provenance_line(bonds_from, fukui),
+                                      _class_notes(rows)),
+                  code=EXIT_OK, capped=False)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
