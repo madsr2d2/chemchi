@@ -60,14 +60,14 @@ The three answers compute three different barriers:
 
 - **(a) xtb endpoint hosts.** The TS takes the RC's host through the scan, so
   the barrier is quoted in the reactant's rotamer. This is the default.
-- **(b) CREST-relaxed RC and PC hosts.** Relax the endpoint hosts first, then
-  the chain runs with the relaxed RC's host, and the TS follows it. The
-  product is still found by descent from the scan, in that framework; a
-  separate host search around the product guest is the archived
-  host-relaxed variant, never the keeper. If the PC is host-relaxed anyway,
-  the TS must be host-relaxed into the same framework (policy (c)) before
-  any barrier is quoted, and the pair's host RMSD is reported: the two
-  independently relaxed hosts are not comparable.
+- **(b) CREST-relaxed RC host.** Relax the RC's endpoint host first, then the
+  chain runs with the relaxed RC's host, and the TS follows it. The product
+  is found by descent from the scan, in that framework: do not relax the
+  product's host separately, and do not run a host search around the product
+  guest, because it lands in a different framework. If the person asks for a
+  host-relaxed PC as well, the TS must be host-relaxed into that same
+  framework (policy (c)) before any barrier is quoted, and the pair's host
+  RMSD is reported: the two independently relaxed hosts are not comparable.
 - **(c) (b) plus host-relax around the TS.** Run `host-relax.md` around the TS
   as well -- its winner then gets the full `OptTS Freq` of step 3 -- and
   report both barriers with the host RMSD between the two TS hosts. It is offered, never the default, and it is labelled as not yet
@@ -106,7 +106,9 @@ the `OptTS` on the reactant side (2.2), and the first point past that
 maximum on the product side seeds the PC descent (step 4). Keep that point.
 When the grid stops at the ridge or just short of it, extend it by one or
 two points with `orcamon derive --scan-distance` rather than extrapolating a
-geometry.
+geometry. When a second round replaces the first, keep the product-side point
+from the scan of the round that holds -- the round that produced the kept TS
+-- not the one from the archived `_round1` scan.
 
 **2.2 `OptTS` from the scan maximum, only the QM region free.** Set
 `%qmmm ActiveAtoms` to the QM region, so the host is held while the saddle is
@@ -129,11 +131,12 @@ not the answer.
 
 ### 4. The product minimum
 
-From the product-side point kept in 2.1, run a plain `Opt` at the project
-level, **all atoms free** -- `pc/1_opt_from_ts_scan`, with no `%qmmm
-ActiveAtoms` -- and then an all-free `Opt Freq` (`pc/3_opt_freq`) under the
-same gate as the RC: a converged minimum, no imaginary mode outside
-±50 cm⁻¹. Step 5 writes its single point (`pc/4_energy_dlpno`). There is no
+From the product-side point of the round that holds, kept in 2.1, run a
+plain `Opt` at the project level, **all atoms free** --
+`pc/1_opt_from_ts_scan`, with no `%qmmm ActiveAtoms` -- and then an all-free
+`Opt Freq` (`pc/3_opt_freq`) under the same gate as the RC: a converged
+minimum, no imaginary mode outside ±50 cm⁻¹. Step 5 writes its single point
+(`pc/4_energy_dlpno`). There is no
 conformer search and no QM-only stage here: the host keeps the framework the
 scan and the TS live in, because a host search changes it. Seed the `Opt`
 from the scan step, never from the TS geometry itself: an `Opt` started at a

@@ -1045,24 +1045,24 @@ def _multilevel_scan_output() -> str:
 
 
 def _multilevel_chain(root: Path, drifted: bool, seed_hessian: int) -> dict:
-    """The chain after step 2.3: the project-level minima, the all-free scan,
-    the QM-only `OptTS` (drifting to 2.56 A when `drifted`), the host-only
-    `Opt`, and the full `OptTS Freq` (step 3) left live with a seed Hessian of
-    `seed_hessian` negative eigenvalues. The step-3 output is dated two hours
-    back so a fresh tree reads quiet; the runner's stand-in is what makes it
-    running during a run."""
+    """The chain after step 2.3: the project-level RC, the all-free scan, the
+    QM-only `OptTS` (drifting to 2.56 A when `drifted`), the host-only `Opt`,
+    and the full `OptTS Freq` (step 3) left live with a seed Hessian of
+    `seed_hessian` negative eigenvalues. There is no PC: under the corrected
+    route it is found after the full `OptTS Freq`, by descent from the scan.
+    The step-3 output is dated two hours back so a fresh tree reads quiet; the
+    runner's stand-in is what makes it running during a run."""
     import hashlib
 
     root.mkdir(parents=True, exist_ok=True)
-    for name, bond, energy in (("rc/1_opt_freq", _MULTILEVEL_LO, -77.05),
-                               ("pc/1_opt_freq", _MULTILEVEL_HI, -77.03)):
-        job = root / name
-        job.mkdir(parents=True)
-        (job / "job.inp").write_text(_multilevel_input("B97-3c Opt Freq"))
-        _write_xyz(job / "start.xyz", _multilevel_atoms(bond), "the xtb endpoint")
-        (job / "job.out").write_text(_multilevel_output(
-            _multilevel_atoms(bond), freqs=[0.0, 0.0, 10.0, 30.0, 55.0, 120.0],
-            energy=energy))
+    rc = root / "rc" / "1_opt_freq"
+    rc.mkdir(parents=True)
+    (rc / "job.inp").write_text(_multilevel_input("B97-3c Opt Freq"))
+    _write_xyz(rc / "start.xyz", _multilevel_atoms(_MULTILEVEL_LO),
+               "the xtb endpoint")
+    (rc / "job.out").write_text(_multilevel_output(
+        _multilevel_atoms(_MULTILEVEL_LO),
+        freqs=[0.0, 0.0, 10.0, 30.0, 55.0, 120.0], energy=-77.05))
 
     # An earlier guess that failed in SCF. It is history, not a candidate: it
     # also makes `orcamon ls` exit 1 in the builder's own fresh tree, where

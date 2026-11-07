@@ -520,7 +520,11 @@ _Avoid_: reagent, reactant
 
 **Product complex (PC)**:
 The minimum an IRC reaches in the other direction: the species the forward
-reaction ends at.
+reaction ends at. On a multilayer host without an IRC, it is the minimum an
+all-free descent reaches from the first point past the ridge on the product
+side of the relaxed scan; it is the reverse barrier's endpoint, labelled not
+IRC-confirmed, and it shares the transition state's host framework rather
+than one found by a host search.
 _Avoid_: adduct, product
 
 **Candidate site**:
@@ -577,11 +581,15 @@ numbering; read-only apart from the picks.
 _Avoid_: split pane, two panes
 
 **Scan endpoint**:
-The minimum an optimization reaches from the last step of a relaxed scan once
-the scan's constraint is released. It is the reaction's reactant or product
-complex only when an IRC from the transition state reaches the same minimum; a
-barrier quoted from one before that is not IRC-confirmed.
-_Avoid_: product side, scan product, PC
+The minimum an optimization reaches from a step of a relaxed scan once the
+scan's constraint is released. It is the reaction's reactant or product
+complex only when an IRC from the transition state reaches the same minimum,
+or -- on a multilayer host -- when it is the product-side descent minimum the
+multilevel TS procedure names the PC. A barrier quoted from one before that is
+not IRC-confirmed.
+_Avoid_: scan product; "product side" as a name for the minimum (the scan's
+direction is fine); PC for any scan endpoint but the multilevel product-side
+descent minimum
 
 **Barrier height**:
 The energy a reaction climbs from an endpoint complex to its transition state:

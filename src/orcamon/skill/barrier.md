@@ -79,10 +79,10 @@ On a multilayer system the endpoints come from `ts-multilevel.md`'s chain,
 not from an IRC written for this step: the RC is the minimum that seeded the
 scan, and the PC is the minimum from the product side of the scan, built by
 descent from the first point past the ridge. When there is no PC, report the
-forward barrier and say there is no reverse barrier. The IRC is offered here, not required, and a barrier without one is
-labelled "not IRC-confirmed". Each single point keeps the job's own layers and
-solvent and upgrades only the QM region's method, so RC and TS stay
-comparable.
+forward barrier and say there is no reverse barrier. The IRC is offered here,
+not required, and a barrier without one is labelled "not IRC-confirmed". Each
+single point keeps the job's own layers and solvent and upgrades only the QM
+region's method, so RC and TS stay comparable.
 
 ## The single-point level
 

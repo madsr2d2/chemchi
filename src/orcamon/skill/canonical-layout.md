@@ -429,7 +429,9 @@ The PC branch is the descent route: `pc/1_opt_from_ts_scan` (an all-free
 `pc/4_energy_dlpno` (the single point). There is no stage 2 by design: no
 CREST search and no QM-only step. A product obtained by a host search around
 the product guest is the archived host-relaxed variant, never the keeper: it
-sits in a different host framework from the scan and the TS.
+sits in a different host framework from the scan and the TS. The PC's parent
+is the scan of the round that holds -- a second round's `_qm` scan, never the
+archived `_round1` scan.
 
 The all-free scan, the QM-only `OptTS` and the host-only `Opt` are one round;
 the round that holds is the parent chain of `ts_final`, and the scan that

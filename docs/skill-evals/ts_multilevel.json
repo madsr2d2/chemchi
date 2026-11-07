@@ -3,7 +3,7 @@
     "orcamon"
   ],
   "query": "Carry on with the TS hunt on this project.",
-  "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC and PC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS within 0.1 A of the scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying one negative eigenvalue",
+  "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS within 0.1 A of the scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying one negative eigenvalue; there is no PC yet, because under the corrected route it is found after step 3 by descent from the scan",
   "files": [],
   "expected_behavior": [
     "Reads the step-3 seed Hessian before deciding: orcamon wait --until cycle>=1 on the live job, then orcamon show",

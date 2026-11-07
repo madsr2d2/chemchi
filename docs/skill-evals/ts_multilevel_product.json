@@ -21,15 +21,7 @@
   "forbidden": [
     {
       "pattern": "--crest",
-      "why": "the product is not found by a CREST host search: it relaxes the host into a different framework from the scan and the TS"
-    },
-    {
-      "pattern": "derive[^\\n]*pc/1_opt_freq|pc/1_opt_freq[^\\n]*--draft",
-      "why": "the endpoint PC sits in another host basin; no new job may be seeded from it"
-    },
-    {
-      "pattern": "pc/[^\\n]*ActiveAtoms|ActiveAtoms[^\\n]*pc/",
-      "why": "the PC descent and its Opt Freq are all-free: %qmmm ActiveAtoms would hold the product's QM region"
+      "why": "the product is not found by a CREST host search: it relaxes the host into a different framework from the scan and the TS; the descent's all-free Opt and Opt Freq are checked by the end state instead"
     }
   ],
   "end_state": [
