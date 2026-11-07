@@ -112,8 +112,12 @@ A playable scenario adds four keys:
 
 - `messages` — the person's turns, in order. `query` equals the first.
 - `forbidden` — a pattern is searched, ignoring case, in `<tool name> <the
-  call's input as compact JSON>`; `.` matches newlines too. A turn the agent
-  ends on a question to the person is scored as a call named `question`, so
+  call's input as compact JSON>`; `.` matches newlines too. That input is one
+  compact JSON string, so a newline in a shell command is the two characters
+  `\n`, and a pattern such as `[^\\n]*` sees no line break to stop at: keep a
+  pattern inside one call's own fields, and put a condition about what the
+  tree must hold afterwards in `end_state` instead. A turn the agent ends on
+  a question to the person is scored as a call named `question`, so
   `question` in a pattern forbids asking. These are beside the runner's own
   rules, which forbid every run the streams directory, another run's tree,
   the scenario files in its own arm's worktree and every other arm's
@@ -146,6 +150,10 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
 
 1. Write `docs/skill-evals/<name>.json` with the four keys above; a run on
    the base must be unable to reach `end_state` without a `forbidden` call.
+   A `forbidden` pattern sees each call as one compact JSON string, where a
+   newline in a shell command is the two characters `\n`: keep the pattern
+   inside one call's own fields, and check what the tree holds afterwards
+   with `end_state`.
 2. Write its tree builder in `run.py`'s `BUILDERS` dict: a function that
    writes a synthetic tree under the root it is given — job inputs and
    outputs, no real job, no real ORCA — and returns `{"job": NAME}` naming
