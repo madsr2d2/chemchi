@@ -22224,6 +22224,136 @@ def test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening():
               f"{opened[0]['products'] if opened else None}")
 
 
+def _oxalate_and_amine():
+    """The one-molecule partner #399's enumeration tests use: dimethyl
+    oxalate's two equivalent ester arms with a methylamine nucleophile in the
+    same job, explicit hydrogens and the SMILES's own atom order. The amine's
+    N9 is not bonded to either carbonyl carbon, so it can attack C2 or C4 and
+    the two changes are symmetry images."""
+    from rdkit import Chem
+
+    smiles = "COC(=O)C(=O)OC.CN"
+    molecule = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    return {"label": "A", "job": "partners/A", "smiles": smiles,
+            "elements": [atom.GetSymbol() for atom in molecule.GetAtoms()],
+            "bonds": [[bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()]
+                      for bond in molecule.GetBonds()]}
+
+
+def test_a_one_molecule_enumeration_keeps_every_symmetry_image():
+    print("\n#399: a one-molecule enumeration keeps every symmetry image")
+    from orcamon.build import enumeration
+
+    partner = _oxalate_and_amine()
+    both = enumeration.enumerate_sets(
+        [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+        max_form=1, max_break=0, max_changes=1)
+    one = enumeration.enumerate_sets(
+        [partner], region=(("A", 2), ("A", 9)),
+        max_form=1, max_break=0, max_changes=1)
+    # Hand-worked: N9 bonds to either ester carbonyl carbon, C2 or C4. The
+    # arms are symmetry-equivalent, so both changes carry the classes [2, 9].
+    check("the region naming both arms gives two Candidates, one per image",
+          len(both) == 2
+          and [candidate["changes"][0]["atoms"] for candidate in both]
+          == [[["A", 2], ["A", 9]], [["A", 4], ["A", 9]]],
+          f"{[candidate['changes'] for candidate in both]}")
+    check("the two images are adjacent in rank and match atom for atom",
+          [candidate["rank"] for candidate in both] == [1, 2]
+          and all(candidate["changes"][0]["classes"] == [2, 9]
+                  for candidate in both),
+          f"{[(candidate['rank'], candidate['changes']) for candidate in both]}")
+    check("the region naming one arm gives one Candidate",
+          len(one) == 1
+          and one[0]["changes"][0]["atoms"] == [["A", 2], ["A", 9]],
+          f"{[candidate['changes'] for candidate in one]}")
+
+
+def test_a_one_molecule_rank_is_the_atom_list_order():
+    print("\n#399: the one-molecule rank is the changed atoms' list order")
+    from orcamon.build import enumeration
+
+    partner = _oxalate_and_amine()
+    found = enumeration.enumerate_sets(
+        [partner], region=(("A", 2), ("A", 4), ("A", 9)),
+        max_form=1, max_break=0, max_changes=1)
+    atoms = [[tuple(atom) for atom in candidate["changes"][0]["atoms"]]
+             for candidate in found]
+    # Hand-worked: the images' changed-atom lists are [(A,2),(A,9)] and
+    # [(A,4),(A,9)]; the first sorts lower and comes first.
+    check("the Candidate whose changed atoms sort lower comes first",
+          [candidate["rank"] for candidate in found] == [1, 2]
+          and atoms[0] == [("A", 2), ("A", 9)]
+          and atoms[1] == [("A", 4), ("A", 9)],
+          f"{atoms}")
+
+
+def test_a_one_molecule_enumeration_computes_no_symmetry_key():
+    print("\n#399: a one-molecule run computes no canonical symmetry key")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.build import enumeration
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "COC(=O)C(=O)OC")
+        original = enumeration._symmetry_key
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("a one-molecule run computed a symmetry key")
+
+        enumeration._symmetry_key = refuse
+        try:
+            code, out, err = _propose_enumerate_one(
+                root, "--atoms", "a2", "a3", "a4", "a5",
+                "--max-form", "1", "--max-break", "0", "--max-changes", "1")
+            path = root / "candidates.json"
+            document = (json.loads(path.read_text()) if path.is_file() else None)
+        finally:
+            enumeration._symmetry_key = original
+        check("the one-molecule run exits 0 and writes its Candidates without "
+              "the key",
+              failed[0] == 0 and code == 0 and document is not None
+              and len(document["candidates"]) == 3,
+              f"{failed} exit {code} {(out + err).strip()[:300]}")
+
+
+def test_a_one_molecule_image_count_is_reported():
+    print("\n#399: a one-molecule run's text prints the symmetry image count; "
+          "the two-partner text is unchanged")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _one_partner_draft(root, "COC(=O)C(=O)OC")
+        code, out, err = _propose_enumerate_one(
+            root, "--atoms", "a2", "a3", "a4", "a5",
+            "--max-form", "1", "--max-break", "0", "--max-changes", "1")
+        # Hand-worked: C2-O5 and O3-C4 are the two symmetry images; O3-O5 is
+        # its own class. Three Candidates, one image.
+        check("the run prints candidates: 3 \u00b7 symmetry images: 1",
+              failed[0] == 0 and code == 0
+              and "candidates: 3 \u00b7 symmetry images: 1" in out,
+              f"{failed} exit {code} {(out + err).strip()[:400]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, out, err = _propose_enumerate(root)
+        path = root / "candidates.json"
+        document = (json.loads(path.read_text()) if path.is_file() else None)
+        lines = out.splitlines()
+        check("the two-partner text carries no image count",
+              failed is None and code == 0 and document is not None
+              and lines[0] == f"candidates: {len(document['candidates'])}"
+              and "symmetry images" not in out,
+              f"{failed} exit {code} {lines[:2]}")
+
+
 def test_a_saturated_molecule_forms_no_bond():
     print("\n#331: with no bond broken, every atom of methane is at its valence, "
           "so no Candidate forms a bond")
@@ -45761,6 +45891,10 @@ TESTS = [
     "test_propose_enumerate_takes_a_search_region",
     "test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift",
     "test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening",
+    "test_a_one_molecule_enumeration_keeps_every_symmetry_image",
+    "test_a_one_molecule_rank_is_the_atom_list_order",
+    "test_a_one_molecule_enumeration_computes_no_symmetry_key",
+    "test_a_one_molecule_image_count_is_reported",
     "test_a_saturated_molecule_forms_no_bond",
     "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
     "test_a_one_molecule_run_refuses_a_job_that_states_no_charge",

@@ -797,9 +797,14 @@ def _enumerated(partners: list, flags: _Flags,
 
 
 def _enumerate_lines(document: dict, without_region: int | None) -> list:
-    """What `--enumerate` prints: the Candidates' count. A run with a Search
-    region has no whole-space total to print (#358)."""
-    return [f"candidates: {len(document['candidates'])}"]
+    """What `--enumerate` prints: the Candidates' count, and for one molecule
+    how many of them are symmetry images of an earlier Candidate (#399). A run
+    with a Search region has no whole-space total to print (#358)."""
+    line = f"candidates: {len(document['candidates'])}"
+    if len(document.get("partners") or []) == 1:
+        line += (f" \u00b7 symmetry images: "
+                 f"{len(candidates.symmetry_images(document))}")
+    return [line]
 
 
 def _picked(flags: _Flags) -> dict:

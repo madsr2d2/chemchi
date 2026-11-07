@@ -7,10 +7,12 @@ forms or breaks bonds inside the molecule, so a set that forms no bond is a
 ring opening or a dissociation. A combination
 is pruned as it goes by each atom's bond count (H at most 1, C at most 4, ...),
 which needs no RDKit, and the survivors are kept only when RDKit assigns the
-product valid bond orders and sanitises it. Two sets that are the same under
-the partners' symmetry are one Candidate: RDKit's canonical SMILES of the set
-encoded as one molecule, its kept, formed and broken bonds as three bond types,
-gives the same classes as the package's graph isomorphism on the measured set.
+product valid bond orders and sanitises it. For two partners, two sets that are
+the same under the partners' symmetry are one Candidate: RDKit's canonical
+SMILES of the set encoded as one molecule, its kept, formed and broken bonds as
+three bond types, gives the same classes as the package's graph isomorphism on
+the measured set. For one molecule every surviving combination is its own
+Candidate, so a Search region names exactly what is scanned (#399).
 
 The product molecules come from the assignment: each fragment's canonical
 SMILES, its formal charge and its unpaired electrons, which the product screen
@@ -205,7 +207,8 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None):
     """Every distinct Bond-change set the partners may undergo within the
-    bounds, ranked fewest changes first and then by symmetry class.
+    bounds, ranked fewest changes first. Two partners break ties by symmetry
+    class, one molecule by its changed atoms' `(label, index)` order.
 
     One partner (#331): the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
@@ -249,7 +252,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                 "classes": [orbits[label][index] for label, index in atoms],
                 "kind": kind}
 
-    found: dict = {}
+    found: list = [] if single else {}
     for formed_count in range(0 if single else 1, max_form + 1):
         if progress is not None:
             progress(f"enumerate: forming up to {formed_count} "
@@ -293,9 +296,13 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         continue
                     if product is not None and not makes_the_product(labels, after, product):
                         continue
-                    key = _symmetry_key(labels, before, set(after))
-                    if key in found:
-                        continue
+                    if not single:
+                        # Two partners' symmetry images are one Candidate. A
+                        # one-molecule run keeps every image (#399), so it
+                        # computes no canonical key.
+                        key = _symmetry_key(labels, before, set(after))
+                        if key in found:
+                            continue
                     found_changes = sorted((change(graphs.FORMED, pair) for pair in formed),
                                            key=bondset.change_key)
                     broken_changes = sorted((change(graphs.BROKEN, pair) for pair in broken),
@@ -326,12 +333,27 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         changes = (found_changes[chosen:chosen + 1]
                                    + found_changes[:chosen]
                                    + found_changes[chosen + 1:] + broken_changes)
-                    found[key] = {"changes": changes, "products": products}
+                    if single:
+                        found.append({"changes": changes,
+                                      "products": products})
+                    else:
+                        found[key] = {"changes": changes, "products": products}
 
-    ranked = sorted(found.items(),
-                    key=lambda item: (len(item[1]["changes"]), item[0]))
+    if single:
+        # No canonical string ranks a one-molecule run: the changed atoms'
+        # `(label, index)` order is deterministic and puts the symmetry images
+        # of one class adjacent (#399).
+        def rank_key(entry: dict):
+            return (len(entry["changes"]),
+                    sorted(tuple(atom) for change in entry["changes"]
+                           for atom in change["atoms"]))
+        ranked = sorted(found, key=rank_key)
+    else:
+        ranked = [entry for _key, entry in
+                  sorted(found.items(),
+                         key=lambda item: (len(item[1]["changes"]), item[0]))]
     candidates = []
-    for rank, (_key, candidate) in enumerate(ranked, 1):
+    for rank, candidate in enumerate(ranked, 1):
         candidates.append({"rank": rank, "changes": candidate["changes"],
                            "products": candidate["products"], "screen": None})
     return candidates

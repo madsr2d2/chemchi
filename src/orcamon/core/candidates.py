@@ -247,3 +247,27 @@ def is_mapped(document: dict) -> bool:
     """Whether a given mapped reaction made this document: one Candidate, the
     one consent point `explore` gives it."""
     return (document.get("source") or {}).get("kind") == "mapped"
+
+
+def symmetry_images(document: dict) -> dict:
+    """Each Candidate rank mapped to the rank of the earlier Candidate it is a
+    symmetry image of, by the multiset of its changes' `(kind, sorted
+    classes)`. Only a one-molecule document keeps its images; the two-partner
+    path already collapses them, so it has none.
+
+    The `classes` are the enumeration's own symmetry orbits, carried on every
+    change: no graph isomorphism runs here (#399)."""
+    if len(document.get("partners") or []) != 1:
+        return {}
+    first: dict = {}
+    images: dict = {}
+    for candidate in document.get("candidates") or []:
+        signature = tuple(sorted(
+            (change.get("kind"),
+             tuple(sorted(change.get("classes") or [])))
+            for change in candidate.get("changes") or []))
+        if signature in first:
+            images[candidate["rank"]] = first[signature]
+        else:
+            first[signature] = candidate["rank"]
+    return images
