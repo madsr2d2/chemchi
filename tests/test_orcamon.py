@@ -42817,7 +42817,7 @@ def test_sites_ranks_benzyl_alcohols_candidates():
                   code == 0 and doc is not None
                   and set(doc) == {"schema", "job", "point", "atom_count", "charge",
                                    "mult", "bonds_from", "fukui", "sites", "classes",
-                                   "flexibility", "warnings"}
+                                   "pairs", "flexibility", "warnings"}
                   and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
                   f"{code} {doc} {err!r}")
             h_donors = [row for row in doc["sites"] if row["role"] == "H donor"]
@@ -43391,7 +43391,7 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
               "existing keys", code == 0 and doc is not None
               and set(doc) == {"schema", "job", "point", "atom_count", "charge",
                                "mult", "bonds_from", "fukui", "sites", "classes",
-                               "flexibility", "warnings"}
+                               "pairs", "flexibility", "warnings"}
               and all("class" in row and "charge" in row for row in doc["sites"]),
               f"{code} {doc} {err!r}")
         if code != 0 or doc is None:
@@ -43548,6 +43548,162 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
               code == 0 and not any(line.startswith("class ")
                                     for line in plain.splitlines()),
               f"{code} {plain!r} {err!r}")
+
+
+def test_sites_pairs_lists_candidate_forming_pairs():
+    print("\nsites --pairs: within a 4.5 A cutoff, not bonded, ring size from "
+          "the graph, capped and ordered")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        # 3-hydroxypropanoate anion: O0 is the alkoxide, C3 the acyl carbon,
+        # O5 the alcohol O. The bond graph has O0-C1-C2-C3, so forming O0-C3
+        # closes a 4-membered ring. O5-C3 is already bonded.
+        code, out, err = _new_smiles_job(root, "[O-]CCC(=O)O", "chain")
+        check("the chain job is written", code == 0, f"{code} {(out + err)!r}")
+        atoms = read_xyz(root / "chain" / "job.xyz")
+        with _fake_xtb_on_path(binaries):
+            code, doc, err = _json([*_sites_cli(root), "sites", "chain",
+                                    "--no-fukui", "--pairs"])
+            code2, text, err2 = _orcamon([*_sites_cli(root), "sites", "chain",
+                                          "--no-fukui", "--pairs"])
+            code3, plain, err3 = _orcamon([*_sites_cli(root), "sites", "chain",
+                                           "--no-fukui"])
+        pairs = (doc or {}).get("pairs", [])
+        by_pair = {(entry["first"][0], entry["second"][0]): entry
+                   for entry in pairs}
+        distance = math.dist(atoms[0][1:], atoms[3][1:])
+        entry = by_pair.get((0, 3))
+        check("a nucleophile and electrophile within the cutoff are one pair, "
+              "with the geometry's distance and a 4-membered ring",
+              code == 0 and entry is not None
+              and entry["group"] == "nucleophile -> electrophile"
+              and abs(entry["distance_a"] - distance) <= 0.01
+              and entry["ring"] == 4,
+              f"{code} {entry} expected distance {distance} {err!r}")
+        check("both groups appear: nucleophile -> electrophile and H donor -> "
+              "H acceptor",
+              code == 0 and {e["group"] for e in pairs}
+              == {"nucleophile -> electrophile", "H donor -> H acceptor"},
+              f"{ {e['group'] for e in pairs} }")
+        check("an already-bonded nucleophile-electrophile pair is absent",
+              code == 0 and (5, 3) not in by_pair
+              and math.dist(atoms[5][1:], atoms[3][1:]) < 1.2 * (0.66 + 0.76),
+              f"{sorted(by_pair)} O5-C3 "
+              f"{math.dist(atoms[5][1:], atoms[3][1:]):.2f}")
+        check("the text line names both atoms and elements, the distance and "
+              "the ring",
+              code2 == 0 and any(
+                  line.strip() == f"0 O -> 3 C  {distance:.2f} A  4-membered"
+                  for line in text.splitlines()),
+              f"{code2} "
+              f"{[l for l in text.splitlines() if '->' in l]} {err2!r}")
+
+        # Without --pairs the text has no block and the JSON list is empty.
+        check("without --pairs the text has no pair block and the rest of the "
+              "table is unchanged",
+              code3 == 0 and plain and " -> " not in plain
+              and "forming pairs" not in plain
+              and plain.splitlines()
+              == [line for line in text.splitlines()
+                  if " -> " not in line
+                  and "forming pairs" not in line],
+              f"{code3} {plain!r} {err3!r}")
+        code4, plain_doc, err4 = _json([*_sites_cli(root), "sites", "chain",
+                                        "--no-fukui"])
+        check("--json without --pairs carries an empty pairs list",
+              code4 == 0 and plain_doc.get("pairs") == [],
+              f"{code4} {plain_doc.get('pairs')} {err4!r}")
+        # A pair beyond the cutoff is absent.
+        code, out, err = _new_smiles_job(root, "[O-]CCCCC(=O)O", "long")
+        long_atoms = read_xyz(root / "long" / "job.xyz")
+        far = math.dist(long_atoms[0][1:], long_atoms[5][1:])
+        with _fake_xtb_on_path(binaries):
+            code2, far_doc, err2 = _json([*_sites_cli(root), "sites", "long",
+                                          "--no-fukui", "--pairs"])
+        far_pairs = {(entry["first"][0], entry["second"][0])
+                     for entry in (far_doc or {}).get("pairs", [])}
+        check("a nucleophile-electrophile pair beyond 4.5 A is absent",
+              code == 0 and code2 == 0 and far > 4.5 and (0, 5) not in far_pairs,
+              f"{code} {code2} {far:.2f} {sorted(far_pairs)} {err2!r}")
+
+        # Two fragments: the methoxide O and the formaldehyde C have no path
+        # in the bond graph, so the forming bond reads no ring.
+        fragments = root / "frag"
+        fragments.mkdir()
+        coords = [
+            ("C", 0.0, 0.0, 0.0), ("H", 0.63, 0.89, 0.0),
+            ("H", 0.63, -0.45, 0.77), ("H", 0.63, -0.45, -0.77),
+            ("O", -1.42, 0.0, 0.0), ("C", -1.42, 0.0, 3.0),
+            ("O", -1.42, 0.0, 4.22), ("H", -0.90, 0.85, 3.45),
+            ("H", -0.50, -0.60, 3.20),
+        ]
+        (fragments / "job.xyz").write_text(
+            str(len(coords)) + "\nfragments\n"
+            + "\n".join(f"{e} {x} {y} {z}" for e, x, y, z in coords) + "\n")
+        (fragments / "job.inp").write_text(
+            "# orcamon new: fragments.xyz\n! XTB Opt\n* xyzfile -1 1 job.xyz\n")
+        with _fake_xtb_on_path(binaries):
+            code, frag_doc, err = _json([*_sites_cli(root), "sites", "frag",
+                                         "--no-fukui", "--pairs"])
+            code2, frag_text, err2 = _orcamon([*_sites_cli(root), "sites", "frag",
+                                               "--no-fukui", "--pairs"])
+        frag_entry = next((entry for entry in frag_doc.get("pairs", [])
+                           if entry["first"][0] == 4
+                           and entry["second"][0] == 5), None)
+        check("a pair with no path in the bond graph reads no ring",
+              code == 0 and code2 == 0 and frag_entry is not None
+              and frag_entry["ring"] is None
+              and any(line.strip() == "4 O -> 5 C  3.00 A  no ring"
+                      for line in frag_text.splitlines()),
+              f"{code} {code2} {frag_entry} {frag_text!r} {(err + err2)!r}")
+
+        # Glycerol's three OH give many H-donor/acceptor pairs: the cap and
+        # the (distance, atom number) order hold.
+        code, out, err = _new_smiles_job(root, "OCC(O)CO", "glycerol")
+        with _fake_xtb_on_path(binaries):
+            code2, capped, err2 = _json([*_sites_cli(root), "sites", "glycerol",
+                                         "--no-fukui", "--pairs"])
+            code3, capped_text, err3 = _orcamon([*_sites_cli(root), "sites",
+                                                 "glycerol", "--no-fukui",
+                                                 "--pairs"])
+        capped_pairs = (capped or {}).get("pairs", [])
+        keys = [(entry["distance_a"], entry["first"][0], entry["second"][0])
+                for entry in capped_pairs]
+        check("the pair block is capped at 12 and ordered by distance then atom "
+              "number",
+              code == 0 and code2 == 0 and code3 == 0
+              and len(capped_pairs) == 12 and keys == sorted(keys)
+              and len([line for line in capped_text.splitlines()
+                       if line.startswith("    ") and " -> " in line]) == 12,
+              f"{code} {code2} {code3} {len(capped_pairs)} {keys} {err3!r}")
+
+        # The cutoff is a module constant, and --pairs' help names it.
+        from orcamon.cli import build_parser, subcommands
+        from orcamon.cli.commands import sites as sites_command
+
+        parser = build_parser()
+        commands = subcommands(parser)
+        saved = os.environ.get("COLUMNS")
+        os.environ["COLUMNS"] = "90"
+        try:
+            help_text = commands["sites"].format_help()
+        finally:
+            if saved is None:
+                os.environ.pop("COLUMNS", None)
+            else:
+                os.environ["COLUMNS"] = saved
+        check("the 4.5 A cutoff is a module constant named in --pairs' help",
+              sites_command.PAIR_CUTOFF_A == 4.5 and "--pairs" in help_text
+              and "4.5" in help_text, f"{getattr(sites_command, 'PAIR_CUTOFF_A', None)} "
+              f"{[l for l in help_text.splitlines() if '--pairs' in l]}")
 
 
 def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
@@ -46548,6 +46704,7 @@ TESTS = [
     "test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder",
     "test_sites_refuses_a_bad_point_and_a_remote_root",
     "test_sites_marks_the_symmetry_class_charge_and_no_site",
+    "test_sites_pairs_lists_candidate_forming_pairs",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_glossary_defines_a_candidate_site",
     "test_the_pair_view_s_names_each_atom_with_its_molecule",

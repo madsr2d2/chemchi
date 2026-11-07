@@ -15,6 +15,7 @@ standard-library-only at module level.
 from __future__ import annotations
 
 import glob
+import math
 import re
 import subprocess
 import tempfile
@@ -62,6 +63,13 @@ _NEW_RE = re.compile(r"^#\s*orcamon new:", re.IGNORECASE)
 # How many candidates of one role the text prints; --json lists them all.
 TEXT_PER_ROLE = 5
 
+# The display cutoff for candidate forming pairs: long enough to cover a
+# forming bond in this geometry, short enough to leave the background out. It
+# is not a reaction rule.
+PAIR_CUTOFF_A = 4.5
+# The most pairs the block lists, so a large molecule cannot flood the context.
+PAIR_CAP = 12
+
 
 def add_arguments(p) -> None:
     job_argument(p)
@@ -70,6 +78,9 @@ def add_arguments(p) -> None:
                      help_map={"step": "scan step (its last cycle)"})
     p.add_argument("--no-fukui", action="store_true",
                    help="skip the xtb Fukui calculation: list the roles, ordered by atom number")
+    p.add_argument("--pairs", action="store_true",
+                   help=f"also list candidate forming pairs within {PAIR_CUTOFF_A:g} Å, "
+                        "with each pair's distance and the ring a formed bond would close")
     p.add_argument("--xtb", metavar="PATH",
                    help="the xtb binary (default: $ORCAMON_XTB, or the env file, "
                         "else xtb on PATH)")
@@ -82,12 +93,13 @@ class _Flags:
     opts: object
     where: Address
     no_fukui: bool
+    pairs: bool
     xtb: str | None
 
 
 def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), where=read_address(args),
-                  no_fukui=args.no_fukui, xtb=args.xtb)
+                  no_fukui=args.no_fukui, pairs=args.pairs, xtb=args.xtb)
 
 
 def _provenance_lines(job) -> list[str]:
@@ -315,8 +327,94 @@ def _class_notes(rows: list[dict]) -> list[str]:
         for name, atoms in sorted(shared.items()) if len(atoms) > 1]
 
 
+def _ring_size(adjacency: dict, first: int, second: int) -> int | None:
+    """The number of atoms on the shortest path between `first` and `second`
+    in the bond graph -- the ring a formed bond would close -- or None when
+    the two are in different fragments."""
+    previous = {first: None}
+    queue = [first]
+    while queue:
+        node = queue.pop(0)
+        if node == second:
+            break
+        for neighbour in adjacency.get(node, ()):
+            if neighbour not in previous:
+                previous[neighbour] = node
+                queue.append(neighbour)
+    if second not in previous:
+        return None
+    size, node = 0, second
+    while node is not None:
+        size += 1
+        node = previous[node]
+    return size
+
+
+def _pairs(roles: dict, atoms: list, bond_list: list[tuple[int, int]]) -> list[dict]:
+    """The candidate forming pairs within PAIR_CUTOFF_A, excluding bonded
+    pairs, sorted by distance and then atom number, capped at PAIR_CAP. A
+    nucleophile (strong or weak) forming a bond to an electrophile, and an H
+    donor forming one to an H acceptor, are the two groups."""
+    role_atoms: dict = {}
+    for (atom, role), _environment in roles.items():
+        role_atoms.setdefault(atom, set()).add(role)
+    bonded = {tuple(sorted(pair)) for pair in bond_list}
+    adjacency: dict = {}
+    for first, second in bond_list:
+        adjacency.setdefault(first, []).append(second)
+        adjacency.setdefault(second, []).append(first)
+    groups = (
+        ("nucleophile -> electrophile",
+         {"strong nucleophile", "weak nucleophile"}, {"electrophile"}),
+        ("H donor -> H acceptor", {"H donor"}, {"H acceptor"}),
+    )
+    candidates = []
+    for group, first_roles, second_roles in groups:
+        first_atoms = sorted(atom for atom, found in role_atoms.items()
+                             if found & first_roles)
+        second_atoms = sorted(atom for atom, found in role_atoms.items()
+                              if found & second_roles)
+        for first in first_atoms:
+            for second in second_atoms:
+                if first == second or tuple(sorted((first, second))) in bonded:
+                    continue
+                distance = math.dist(atoms[first][1:], atoms[second][1:])
+                if distance > PAIR_CUTOFF_A:
+                    continue
+                candidates.append((distance, first, second, group))
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [
+        {"group": group,
+         "first": [first, atoms[first][0]],
+         "second": [second, atoms[second][0]],
+         "distance_a": distance,
+         "ring": _ring_size(adjacency, first, second)}
+        for distance, first, second, group in candidates[:PAIR_CAP]
+    ]
+
+
+def _pair_lines(pairs: list[dict]) -> list[str]:
+    """The opt-in pair block: two group headings and one line per pair, with
+    the distance in this geometry and the ring a formed bond would close."""
+    lines = [f"forming pairs within {PAIR_CUTOFF_A:g} Å"]
+    for group in ("nucleophile -> electrophile", "H donor -> H acceptor"):
+        members = [entry for entry in pairs if entry["group"] == group]
+        if not members:
+            continue
+        lines.append(f"  {group}")
+        for entry in members:
+            ring = "no ring" if entry["ring"] is None else f"{entry['ring']}-membered"
+            lines.append(f"    {entry['first'][0]} {entry['first'][1]} -> "
+                         f"{entry['second'][0]} {entry['second'][1]}  "
+                         f"{entry['distance_a']:.2f} A  {ring}")
+    if len(lines) == 1:
+        lines.append("  none")
+    return lines
+
+
 def _text(rows: list[dict], flex: dict | None, warnings: list,
-          provenance: str, class_notes: list[str]) -> list[str]:
+          provenance: str, class_notes: list[str],
+          pair_lines: list[str] | None = None) -> list[str]:
     from ...build.sites import ROLE_ORDER
 
     lines = []
@@ -343,6 +441,7 @@ def _text(rows: list[dict], flex: dict | None, warnings: list,
         if len(group) > TEXT_PER_ROLE:
             lines.append(f"  ... {len(group) - TEXT_PER_ROLE} more {role}")
     lines += class_notes
+    lines += pair_lines or []
     lines += [f"warning: {warning}" for warning in warnings]
     return lines
 
@@ -404,6 +503,7 @@ def handler(args, job) -> Result:
     for row in rows:
         listed.setdefault(row["class"], set()).add(row["atom"])
     classes_doc = {name: sorted(atoms_) for name, atoms_ in sorted(listed.items())}
+    pair_doc = _pairs(found, atoms, bond_list) if flags.pairs else []
 
     doc = {
         "job": job.label,
@@ -415,12 +515,14 @@ def handler(args, job) -> Result:
         "fukui": fukui,
         "sites": rows,
         "classes": classes_doc,
+        "pairs": pair_doc,
         "flexibility": flex,
         "warnings": warnings,
     }
     return Result(doc=doc, lines=_text(rows, flex, warnings,
                                       _provenance_line(bonds_from, fukui),
-                                      _class_notes(rows)),
+                                      _class_notes(rows),
+                                      _pair_lines(pair_doc) if flags.pairs else None),
                   code=EXIT_OK, capped=False)
 
 

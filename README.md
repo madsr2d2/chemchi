@@ -2182,7 +2182,7 @@ options:
 ```
 usage: orcamon sites [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--point N | --step S] [--no-fukui]
-                     [--xtb PATH] [--json]
+                     [--pairs] [--xtb PATH] [--json]
                      JOB
 
 the candidate reacting atoms of a job, by role and Fukui index
@@ -2208,6 +2208,8 @@ options:
   --step S              scan step (its last cycle)
   --no-fukui            skip the xtb Fukui calculation: list the roles, ordered by atom
                         number
+  --pairs               also list candidate forming pairs within 4.5 Å, with each pair's
+                        distance and the ring a formed bond would close
   --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
                         on PATH)
   --json                print one JSON document instead of text
