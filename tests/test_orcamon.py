@@ -22364,9 +22364,11 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
 
     # Hand-worked from [O-]CCOOC(=O)C: O0 is the anion, O3-O4 the peroxide.
     # A region over a0 a3 a4 has two non-bonds, O0-O3 and O0-O4. Forming
-    # either leaves three bonds on a peroxide oxygen and makes RDKit put a
+    # O0-O3 leaves three bonds on a peroxide oxygen and makes RDKit put a
     # remote [C-]([O-]) elsewhere to balance the anion: separation 3 against
-    # the partner's 1. With a breaking bond, forming O0-O3 or O0-O4 and
+    # the partner's 1, so it is refused. Forming O0-O4 gives a local
+    # [C-]-[O+] pair beside an [O-]: separation 1 against the partner's 1,
+    # so it is a Candidate. With a breaking bond, forming O0-O3 or O0-O4 and
     # breaking O3-O4 is the clean form-and-break product (#404).
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22377,14 +22379,16 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
         path = root / "candidates.json"
         document = (json.loads(path.read_text()) if path.is_file() else None)
         lines = out.splitlines()
-        check("the two charged additions are refused: no Candidate",
+        check("the remote-charge addition is refused and the local one kept",
               failed[0] == 0 and code == 0 and document is not None
-              and document["candidates"] == [],
+              and len(document["candidates"]) == 1
+              and document["candidates"][0]["changes"][0]["atoms"]
+              == [["A", 0], ["A", 4]],
               f"{failed} exit {code} "
               f"{[(candidate['changes'], candidate['products']) for candidate in (document or {}).get('candidates', [])]}")
-        check("the text prints pruned: 2 charge-separated after the count",
-              len(lines) >= 2 and lines[0].startswith("candidates: 0")
-              and lines[1] == "pruned: 2 charge-separated", f"{lines}")
+        check("the text prints candidates: 1 and pruned: 1 charge-separated",
+              len(lines) >= 2 and lines[0].startswith("candidates: 1")
+              and lines[1] == "pruned: 1 charge-separated", f"{lines}")
         check("the refusal count is not written to candidates.json",
               document is not None and "pruned" not in path.read_text(),
               f"{document and list(document)}")
@@ -22405,13 +22409,14 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
                   for candidate in (document or {}).get("candidates", []))
         clean = [("formed", ("O", "O")), ("broken", ("O", "O"))]
         shapes = list(shapes)
-        check("with one breaking bond the clean form-and-break Candidates are "
-              "kept and the two charged additions are not",
+        check("with one breaking bond the two clean form-and-break Candidates "
+              "and the local addition are kept, and the remote one is not",
               failed[0] == 0 and code == 0 and document is not None
-              and len(shapes) == 2 and all(shape == clean for shape in shapes),
+              and len(shapes) == 3 and shapes.count(clean) == 2
+              and [("formed", ("O", "O"))] in shapes,
               f"{failed} exit {code} {shapes}")
-        check("the kept run still prints its two refusals",
-              "pruned: 2 charge-separated" in out, f"{out!r}")
+        check("the kept run still prints its one refusal",
+              "pruned: 1 charge-separated" in out, f"{out!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22806,13 +22811,13 @@ def test_charge_free_reads_every_bonded_opposite_pair_as_neutral():
         check(f"{name} is not charge-free",
               not documents.charge_free({"partners": partners}, candidate),
               f"{documents.charge_separation(smiles)}")
-    # The #404 fixture's product: a carbanion bonded to both an alkoxide and
-    # an oxonium. The C-/O+ bond does not make the carbanion a dative
-    # partner, so all three charges count.
+    # The #404 fixture's local addition: a carbanion bonded to both an
+    # alkoxide and an oxonium. The C-/O+ bond is a bonded opposite pair, so
+    # it neutralises; only the alkoxide charge is left.
     carbanion = ("[H]C([H])([H])[C-]([O-])[O+]1OC([H])([H])C([H])([H])O1")
     candidate = {"products": [{"smiles": carbanion, "charge": 0, "unpaired": 0}]}
-    check("a carbanion beside an alkoxide keeps its three charges",
-          documents.charge_separation(carbanion) == 3
+    check("a local carbanion-oxonium bond leaves only the alkoxide charge",
+          documents.charge_separation(carbanion) == 1
           and not documents.charge_free({"partners": partners}, candidate),
           f"{documents.charge_separation(carbanion)}")
 

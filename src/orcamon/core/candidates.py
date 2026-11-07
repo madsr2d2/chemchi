@@ -132,26 +132,16 @@ def _smiles_atoms(smiles: str) -> tuple[list, list]:
 
 def charge_separation(smiles: str) -> int:
     """A molecule's Charge separation: the sum of its atoms' absolute formal
-    charges, with a bond between two atoms of opposite charge counted as
+    charges, with every bond between two atoms of opposite charge counted as
     neutral. One bond neutralises one unit on each atom, so `[C-]#[O+]`,
     `[N+]–[O-]` and `[B-]–[N+]` measure none while two charges with no bond
-    between them count in full (#404).
-
-    A bond only neutralises when neither atom also bonds a charge of its own
-    sign: `[C-]([O-])` beside a bonded `[O+]` keeps all three charges, since
-    the carbon is no dative partner of that oxygen. It is the case a bare
-    `[O-]CCOOC(=O)C` enumeration turns on (#404)."""
+    between them count in full (#404)."""
     if not smiles:
         return 0
     atoms, edges = _smiles_atoms(smiles)
     remaining = [abs(charge) for _element, charge in atoms]
-    same_sign = [False] * len(atoms)
     for first, second in edges:
-        if atoms[first][1] * atoms[second][1] > 0:
-            same_sign[first] = same_sign[second] = True
-    for first, second in edges:
-        if (atoms[first][1] * atoms[second][1] < 0
-                and not same_sign[first] and not same_sign[second]):
+        if atoms[first][1] * atoms[second][1] < 0:
             units = min(remaining[first], remaining[second])
             remaining[first] -= units
             remaining[second] -= units
