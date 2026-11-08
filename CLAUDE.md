@@ -102,6 +102,21 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
 - **JSON documents are a contract**: never change an existing key set or
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`); adding
   a report key bumps `REPORT_SCHEMA`, as the README's schema history says.
+- **A record derived from a plan belongs to one Candidate and one plan.**
+  `plan.json` is the consent: its `scans` and `nested_bound` are the work a
+  `--ts` run may start, and `--plan` prints that consent. A per-Candidate
+  record names the Candidate's
+  own Bond-change set in its identity, never geometry alone: a Nested
+  attempt's folder and `nested.json` entry carry the set's signature, so two
+  Candidates with the same changed heavy bonds and different H bonds never
+  share a folder or an answer. A shared scan (One-bond, Concerted,
+  Proton-transfer) is keyed by its scan spec and answers to the first
+  Candidate in rank order that planned it; it is not a per-Candidate record.
+  Every reader filters a derived record by the kept set of the plan that now
+  stands (`chosen` for the plan's ceiling), so a Candidate a lower ceiling
+  dropped starts no Nested scan and reads no pending work from a record an
+  earlier ceiling left. A new record kind or a new reader is checked against
+  this rule.
 - README `--help` blocks are pasted at `COLUMNS=90`.
 - **Work lands on `master` when green**: feature work, including a
   multi-ticket spec, merges to `master` when its tests pass; a pull request is
