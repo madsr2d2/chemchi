@@ -25759,6 +25759,56 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
               f"{[(a['answer'], explore.scan_folder_name(a)) for a in nested]}")
 
 
+def test_a_dropped_candidate_does_not_read_nested_scan_waiting():
+    print("\n#420/#421: a nested.json an earlier ceiling left does not make a "
+          "Candidate the plan dropped read `nested scan waiting`")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    dropped = _same_heavy_bonds_entry("c2", (2, 7), [(2, 6, "formed")])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": dropped,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        # What an earlier, higher-ceiling run leaves at the Nested phase: the
+        # attempt recorded, its scan not yet finished.
+        explore.write_nested(folder, [{
+            "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
+            "held": [0, 5], "scanned": [0, 1], "held_separation": 2.9,
+            "answer": 2, "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
+        document = json.loads((folder / "candidates.json").read_text())
+        document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _explore(root, folder, "--plan", "--ceiling",
+                                      "250", "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+            code, out, err = _explore(root, folder, "--status", "--json",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        plan = json.loads((folder / "plan.json").read_text())
+        rows = {row["rank"]: row for row in json.loads(out)["candidates"]}
+        check("the replan keeps only c1",
+              code == 0
+              and sorted({scan["answer"] for scan in plan["scans"]}) == [1],
+              f"{code} {(out + err)[-300:]}")
+        check("the dropped Candidate does not read nested scan waiting",
+              rows[2]["stage"] != "nested scan waiting",
+              f"{rows}")
+
+
 def _finish_scan(tree, scan):
     """A scan's finished output without a profile: the scan ran and ended."""
     from orcamon.core import explore
@@ -48574,6 +48624,7 @@ TESTS = [
     "test_nested_scans_stay_within_the_plans_bound",
     "test_two_candidates_never_share_a_nested_folder",
     "test_a_candidate_the_plan_dropped_gets_no_nested_scan",
+    "test_a_dropped_candidate_does_not_read_nested_scan_waiting",
     "test_status_names_a_proton_transfer_scan_waiting",
     "test_status_names_a_nested_scan_waiting",
     "test_a_proton_transfer_scan_with_no_peak_reads_no_peak",

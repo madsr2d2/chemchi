@@ -4919,7 +4919,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
                      members: dict | None = None,
                      sets: dict | None = None, poses: dict | None = None,
                      bonds: dict | None = None,
-                     set_keys: dict | None = None) -> dict:
+                     set_keys: dict | None = None,
+                     kept: set | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -5029,9 +5030,14 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     # The Nested phase is a second pass of the same --ts. While a derived
     # Nested scan is pending, the Candidate says what it waits on; once every
     # Nested scan has finished, the ordinary stage returns. `running` and
-    # `stopped` keep their precedence.
-    nested = [attempt for attempt in (read_nested(tree) or [])
-              if attempt.get("answer") == rank]
+    # `stopped` keep their precedence. A Candidate the plan no longer keeps
+    # gets no Nested work, so an attempt an earlier ceiling recorded is not
+    # pending work now.
+    if kept is not None and rank not in kept:
+        nested = []
+    else:
+        nested = [attempt for attempt in (read_nested(tree) or [])
+                  if attempt.get("answer") == rank]
     if nested and stage != "hit":
         pending = [attempt for attempt in nested
                    if not _scan_finished(tree, scan_folder_name(attempt))]
@@ -5073,10 +5079,12 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         "reactions": 0, "neb": 0,
     }
     ceiling = document.get("ceiling")
+    kept_ranks = None
     if ceiling is not None or one_consent(document):
-        counts["kept"] = len(chosen(
-            document, ceiling, bool(document["open_shell"]),
-            read_reference(tree)))
+        kept = chosen(document, ceiling, bool(document["open_shell"]),
+                      read_reference(tree))
+        counts["kept"] = len(kept)
+        kept_ranks = {candidate["rank"] for candidate in kept}
     plan = read_plan(tree)
     if plan is None:
         counts["candidates"] = [
@@ -5121,6 +5129,6 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         set_keys=set_keys)
+                         set_keys=set_keys, kept=kept_ranks)
         for candidate in document["candidates"]]
     return counts
