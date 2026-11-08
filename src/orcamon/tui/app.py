@@ -673,12 +673,16 @@ def _border_content(content) -> Content:
     A plain string is what Textual would parse as markup, so a job label or a
     root path holding brackets would draw as a style instead of as written.
     `Content(...)` takes a string as its text, never as markup; a notice's
-    `Text` carries its severity style across."""
+    `Text` carries its severity style across. The result is shaped as Textual
+    stores a border title -- tabs expanded, the rest of a newline dropped --
+    so a label it would normalise compares the same on every tick."""
     if isinstance(content, Content):
-        return content
-    if isinstance(content, Text):
-        return Content.from_rich_text(content)
-    return Content(content)
+        pass
+    elif isinstance(content, Text):
+        content = Content.from_rich_text(content)
+    else:
+        content = Content(content)
+    return content.expand_tabs(4).split()[0]
 
 
 def popup(title: str, keys: str) -> Vertical:

@@ -9076,12 +9076,12 @@ def test_a_quiet_tick_rewrites_no_border():
 
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root, label, drawn):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_for_jobs(app, pilot)
-            await _select(app, pilot, "[Fe]")
-            await _wait_parsed(app, pilot, "[Fe]")
+            await _select(app, pilot, label)
+            await _wait_parsed(app, pilot, label)
             await app.workers.wait_for_complete()
             await pilot.pause(0.2)
             geometry = app.query_one("#geometry")
@@ -9120,17 +9120,19 @@ def test_a_quiet_tick_rewrites_no_border():
                   "Content is the same object across them",
                   second == first and third == second
                   and geometry._border_subtitle is stored
-                  and stored.plain == "[Fe]",
-                  f"{writes} {first} {second} {third} "
+                  and stored.plain == drawn,
+                  f"{label!r} {writes} {first} {second} {third} "
                   f"{geometry._border_subtitle is stored} {stored.plain!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "root[red]"
-        root.mkdir()
-        # `[Fe]` is tag-like: `Content.markup` leaves it unescaped, so reading
-        # the border back by parsing its markup loses the label entirely.
-        _water_job(root, "[Fe]")
-        asyncio.run(drive(root))
+        # A tag-like label that markup leaves unescaped, and one Textual
+        # normalises: `Content.markup` alone cannot round-trip either.
+        for index, (label, drawn) in enumerate((("[Fe]", "[Fe]"),
+                                                ("a\tb", "a   b"))):
+            root = Path(tmp) / f"root{index}[red]"
+            root.mkdir()
+            _water_job(root, label)
+            asyncio.run(drive(root, label, drawn))
 
 
 def test_the_input_popup_shows_the_file_as_written():
