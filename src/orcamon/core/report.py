@@ -135,6 +135,9 @@ class JobReport:
     _frozen_atoms: int | None = field(default=None, repr=False)
     _coords: str | None = field(default=None, repr=False)
     _resources: str | None = field(default=None, repr=False)
+    # An xtb scan's profile, as (step, energy) rows: show's own line, never
+    # part of the JSON contract.
+    _scan_profile: list = field(default_factory=list, repr=False)
 
     def to_dict(self) -> dict:
         return {k: v for k, v in asdict(self).items() if not k.startswith("_")}
@@ -257,6 +260,9 @@ def build_report(job: Job, now: float | None = None) -> JobReport:
         _frozen_atoms=frozen_atoms,
         _coords=coords,
         _resources=resources,
+        _scan_profile=([(point.scan_step, point.energy)
+                        for point in scan_profile(state)]
+                       if state.program == "xtb" and state.scan_points else []),
     )
 
 
@@ -423,6 +429,11 @@ def report_lines(report: JobReport) -> list[Line]:
         elif report.delta_kj_mol is not None:
             text += f" · {report.delta_kj_mol:+.1f} kJ/mol since first geometry"
         lines.append(("energy", [(text, None)]))
+
+    if report._scan_profile:
+        profile = " · ".join(f"{step}:{energy:.5f}"
+                             for step, energy in report._scan_profile)
+        lines.append(("scan", [(f"profile    {profile}", None)]))
 
     if report.crash_lines:
         lines.append(("crash", [("crash markers:", "bold red")]))

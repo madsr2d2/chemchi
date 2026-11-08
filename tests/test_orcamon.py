@@ -25922,6 +25922,8 @@ def test_show_labels_an_xtb_scan_and_shows_its_steps():
               f"{code} {(out + err)[:500]}")
         check("the status shows the last step of the scan",
               "scan step 5/5" in out, out[:600])
+        check("show prints the scan's profile",
+              "profile    1:" in out and "5:-20.00200" in out, out[:900])
         check("show --json names the scan's run type and steps",
               code_json == 0 and job.get("run_types") == ["Scan"]
               and job.get("scan_step") == 5 and job.get("scan_total") == 5,
