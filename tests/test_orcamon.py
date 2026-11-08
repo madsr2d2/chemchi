@@ -19272,19 +19272,20 @@ def _skill_inline_commands(text):
 
 
 def _skill_fill(words, placeholders=None):
-    """The words with every placeholder replaced, including one inside a path
-    (`partners/PARTNER_A`). A name is matched whole, so `PARTNER` does not
-    eat `PARTNER_A`."""
+    """The words with every placeholder replaced, in one pass, including one
+    inside a path (`partners/PARTNER_A`). A name is matched whole, so
+    `PARTNER` does not eat `PARTNER_A`, and a value is never read again as a
+    placeholder: `SMILES_B` is `C`, not the key `C`, and the mapped reaction
+    keeps its `C` atoms."""
     import re
 
     placeholders = _SKILL_PLACEHOLDERS if placeholders is None else placeholders
-    filled = []
-    for word in words:
-        for name in sorted(placeholders, key=len, reverse=True):
-            word = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
-                          placeholders[name], word)
-        filled.append(word)
-    return filled
+    names = sorted(placeholders, key=len, reverse=True)
+    pattern = re.compile("|".join(
+        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+        for name in names))
+    return [pattern.sub(lambda match: placeholders[match.group(0)], word)
+            for word in words]
 
 
 def _skill_unfilled_placeholders(words, placeholders=None):
@@ -19423,21 +19424,27 @@ def test_every_inline_skill_command_passes_argument_checking():
     uncovered = {signature: names for signature, names in uncovered.items() if names}
     check("the placeholder table covers every placeholder a run command uses",
           not uncovered, f"{uncovered}")
-    leftovers = {signature: [word for word in _skill_fill(signature.split())
-                             if word in _SKILL_PLACEHOLDERS]
-                 for signature in runs}
-    leftovers = {signature: words for signature, words in leftovers.items() if words}
-    check("no run command keeps a placeholder after substitution", not leftovers,
-          f"{leftovers}")
+    # A value is not a placeholder: `SMILES_B` is `C`, which is also a key, and
+    # the mapped reaction holds `C` atoms. Both must reach the command whole.
+    values = {name: _skill_fill([name]) for name in ("SMILES_B", "REACTION")}
+    check("a placeholder's value is not substituted again",
+          all(values[name] == [_SKILL_PLACEHOLDERS[name]] for name in values),
+          f"{values}")
 
     with _Tree() as t:
         base = t.root.parent
         binaries = base / "bin"
         _fake_program(binaries, "xtb")
-        saved = {key: os.environ.get(key) for key in ("PATH", "ORCAMON_SSH")}
+        saved = {key: os.environ.get(key)
+                 for key in ("PATH", "ORCAMON_SSH", "HOME")}
         os.environ["PATH"] = str(binaries) + os.pathsep + os.environ.get("PATH", "")
         # `connect` opens ssh; a failing stand-in keeps the test off the network.
         os.environ["ORCAMON_SSH"] = "/bin/false"
+        # `skill install` writes under `~/.claude` and prunes what it finds;
+        # the loop's own HOME keeps the person's installed skill out of reach.
+        home = base / "home"
+        home.mkdir()
+        os.environ["HOME"] = str(home)
         try:
             for number, signature in enumerate(sorted(runs)):
                 work = t.root / "_skill_work" / f"{number:03d}"
