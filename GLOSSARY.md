@@ -407,8 +407,28 @@ own: an anion that keeps its −1 still qualifies, and so does a product whose
 opposite charges are bonded -- CO's `[C-]#[O+]` or an N-oxide -- while a
 separated ion pair or a remote zwitterion does not. Every Candidate whose
 changed bond list is that list shares it. A charged Candidate gets none unless
-`--charged-concerted` is given, and is listed when skipped.
+`--charged-concerted` is given, and is listed when skipped. A Candidate whose
+set moves a proton gets Proton-transfer scans instead.
 _Avoid_: all-bond scan, simultaneous scan
+
+**Proton-transfer scan**:
+An xtb `$scan` of a Candidate whose step moves a proton while a heavy-atom bond
+changes: one changed heavy-atom bond is held at a near-TS separation and the
+transferring H is scanned from its donor to its acceptor. It replaces that
+Candidate's Concerted scan; a pose, transferring H and held separation is
+scanned once and shared as a One-bond scan is, and its highest interior frame
+is the TS guess.
+_Avoid_: proton scan, H-transfer scan, constrained scan
+
+**Nested scan**:
+An xtb `$scan` fallback for a Candidate with at least two changed heavy-atom
+bonds whose first pass found no verified saddle of its own reaction: its most
+asynchronous changed heavy-atom bond -- the one whose One-bond scan has no
+interior peak or ends highest -- is held at a near-TS separation, the next
+changed heavy-atom bond is scanned and the rest relax. It runs once after the
+first pass, follows the Concerted scan's charge rule, and its highest interior
+frame is the TS guess.
+_Avoid_: two-dimensional scan, 2D scan, grid scan
 
 **TS guess**:
 A scan's highest frame when it is neither the first nor the last point: the

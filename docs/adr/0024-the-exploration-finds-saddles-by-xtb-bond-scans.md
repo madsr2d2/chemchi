@@ -1,5 +1,7 @@
 # Exploration finds saddles by xtb bond scans, not push + NEB-TS
 
+_Amended by ADR 0031._
+
 ## Status
 
 Accepted. Supersedes ADR 0019. Amends ADR 0023: docking is `xtb dock`, and a Candidate's poses are scanned rather than pushed.
