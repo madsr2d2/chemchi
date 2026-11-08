@@ -614,6 +614,22 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         check("a removed command later in an orcamon list fails, and the command is named",
               code == 1 and "frollick" in out, out)
 
+        bare_and = dict(good, expected_behavior=list(good["expected_behavior"])
+                        + ["Reads it with orcamon show and frollick"])
+        path = Path(tmp) / "bare_and.json"
+        path.write_text(_json.dumps(bare_and))
+        code, out = run_check(path)
+        check("a removed command after a bare 'and' fails, and the command is named",
+              code == 1 and "frollick" in out, out)
+
+        oxford = dict(good, expected_behavior=list(good["expected_behavior"])
+                      + ["Reads it with orcamon show, geom, and ls of the folder"])
+        path = Path(tmp) / "oxford_comma.json"
+        path.write_text(_json.dumps(oxford))
+        code, out = run_check(path)
+        check("an Oxford comma in a live command list is not a stale 'and'",
+              code == 0, out)
+
         prose_setup = dict(good, setup="a root with an orcamon state cache left by an earlier run")
         path = Path(tmp) / "prose_setup.json"
         path.write_text(_json.dumps(prose_setup))

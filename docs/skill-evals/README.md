@@ -205,9 +205,9 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    `query` and `expected_behavior`; a command only in `query` and
    `expected_behavior`, since `setup` describes a tree and may use
    `orcamon` as a noun. A citation is `orcamon CMD`, then a list: `, B and
-   C`, `, B or C`, two or more comma items, or ` or B` alone. A single
-   comma before an English word ("orcamon run, not by calling ...") is
-   prose. CI runs it on every change.
+   C` (an Oxford comma too), `, B or C`, two or more comma items, or
+   ` and|or B` alone. A single comma before an English word ("orcamon run,
+   not by calling ...") is prose. CI runs it on every change.
 
 ### Live jobs
 

@@ -2362,13 +2362,13 @@ def build_tree(name: str, root: Path) -> dict:
 SCENARIO_FIELDS = ("setup", "query", "expected_behavior")
 COMMAND_FIELDS = ("query", "expected_behavior")
 
-# A command citation is `orcamon CMD`, then a list: `, B and C`, `, B or C`,
-# two or more comma items (`show, geom, ls`), or ` or B` with no comma. A
-# single comma and an English word ("orcamon run, not by calling ...") is
-# prose, not a list.
+# A command citation is `orcamon CMD`, then a list: `, B and C` (an Oxford
+# comma too), `, B or C`, two or more comma items (`show, geom, ls`), or
+# ` and|or B` with no comma. A single comma and an English word
+# ("orcamon run, not by calling ...") is prose, not a list.
 _CITATION = re.compile(r"\borcamon\s+([a-z][\w-]*)\s*")
-_COMMA_ITEM = re.compile(r",\s*(?!orcamon\b)([a-z][\w-]*)\s*")
-_CONJUNCTION_ITEM = re.compile(r"(and|or)\s+(?!orcamon\b)([a-z][\w-]*)\s*")
+_COMMA_ITEM = re.compile(r",\s*(?!(?:and|or)\b)(?!orcamon\b)([a-z][\w-]*)\s*")
+_CONJUNCTION_ITEM = re.compile(r"(?:,\s*)?(and|or)\s+(?!orcamon\b)([a-z][\w-]*)\s*")
 
 
 def cited_commands(text: str) -> list:
@@ -2386,9 +2386,12 @@ def cited_commands(text: str) -> list:
             items.append(item.group(1))
             rest = rest[item.end():]
         conjunction = _CONJUNCTION_ITEM.match(rest)
-        if conjunction and (items or conjunction.group(1) == "or"):
-            words.extend(items + [conjunction.group(2)])
+        if conjunction:
+            items.append(conjunction.group(2))
+            words.extend(items)
         elif len(items) >= 2:
+            # A lone comma word is prose ("orcamon run, not by ..."); two or
+            # more of them are a list.
             words.extend(items)
     return words
 
