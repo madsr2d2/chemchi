@@ -25391,42 +25391,64 @@ def test_a_nested_scan_ranks_the_bond_with_no_peak_first():
           "scanned, and a bond to H is never either")
     import tempfile
     from pathlib import Path
+    from orcamon.core import explore
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+    def run(root, profiles):
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _two_heavy_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        _write_heavy_profile(folder, plan, [0, 5], "interior")
-        _write_heavy_profile(folder, plan, [1, 6], "last")
-        attempts = _nested_attempts(folder, plan)
-        check("the no-peak O-O bond is held and the C-C bond is scanned",
-              attempts and all(sorted(attempt["held"]) == [1, 6]
-                               and sorted(attempt["scanned"]) == [0, 5]
-                               for attempt in attempts),
-              f"{[(a['held'], a['scanned']) for a in attempts]}")
-        check("a bond to H is never held or scanned",
-              all(sorted(attempt["held"]) in ([0, 5], [1, 6])
-                  and sorted(attempt["scanned"]) in ([0, 5], [1, 6])
-                  for attempt in attempts),
-              f"{[(a['held'], a['scanned']) for a in attempts]}")
+        for bond, mode in profiles:
+            _write_heavy_profile(folder, plan, bond, mode)
+        modes = {explore.scan_folder_name(scan):
+                 ("interior" if scan["kind"] == "concerted" else "last")
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        first_rc, first_pc = _first_pass_irc_ends()
+        concerted = next(scan for scan in plan["scans"]
+                         if scan["kind"] == "concerted")
+        name = explore.scan_folder_name(concerted)
+        irc = prepared / "scans" / name / "irc"
+        (irc / "job_IRC_F_trj.xyz").write_text(
+            _bench_frame(first_pc, "IRC forward")
+            + _bench_frame(first_rc, "IRC forward"))
+        (irc / "job_IRC_B_trj.xyz").write_text(
+            _bench_frame(first_rc, "IRC backward")
+            + _bench_frame(first_pc, "IRC backward"))
+        for side, atoms in (("F", first_rc), ("B", first_pc)):
+            (irc / f"min{side}.xtbopt.xyz").write_text(
+                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        folders = sorted((folder / "scans").glob("p1-nested-*"))
+        text = ((folders[0] / "scan" / "scan.inp").read_text()
+                if folders else "")
+        return code, folders, text, out + err
 
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        attempts = _nested_attempts(folder, plan)
+        code, folders, text, err = run(
+            Path(tmp), [([0, 5], "interior"), ([1, 6], "last")])
+        check("with one no-peak profile the no-peak O-O bond is held and the "
+              "C-C bond is scanned",
+              code == 0 and folders
+              and "distance: 2, 7," in text
+              and "distance: 1, 6, auto" in text
+              and not any(f"distance: {number}," in text
+                          for number in (3, 4, 5, 8, 9, 10)),
+              f"{code} {text} {err[-300:]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        code, folders, text, err = run(Path(tmp), [])
         check("with equal profiles the larger pose-to-target change is held",
-              attempts and all(sorted(attempt["held"]) == [1, 6]
-                               for attempt in attempts),
-              f"{[(a['held'], a['scanned']) for a in attempts]}")
+              code == 0 and folders
+              and "distance: 2, 7," in text
+              and "distance: 1, 6, auto" in text, f"{code} {text} {err[-300:]}")
 
 
 def test_a_nested_scan_does_not_run_under_no_irc():
