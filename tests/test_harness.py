@@ -554,6 +554,62 @@ def test_the_scenario_trees_build():
           out)
 
 
+def test_the_scenarios_name_only_live_commands_and_flags():
+    print("\nevery scenario's commands and flags exist in the checkout's parser")
+    import json as _json
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    # No agent, and no ORCA, xtb or CREST: the check reads the parser and nothing else.
+    env["PATH"] = str(Path(sys.executable).parent)
+    for name in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
+        env.pop(name, None)
+
+    def run_check(*extra):
+        proc = _sub.run([sys.executable, str(runner), "--check", *map(str, extra)],
+                        capture_output=True, text=True, env=env)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    code, out = run_check()
+    check("the current set, hand-run scenarios included, names only live commands and flags",
+          code == 0 and f"checked {len(scenarios)} scenarios" in out
+          and "every command and flag they name is in the parser" in out, out)
+
+    # The two prose cases the scenario set already holds: a `--scan-*` prefix over
+    # the real scan options, and `labels` as the sentence's verb, not a command.
+    for name in ("scan_endpoint", "multilayer_geometry"):
+        code, out = run_check(repo / "docs" / "skill-evals" / f"{name}.json")
+        check(f"{name}: a --scan-* prefix and a prose 'labels' are not stale references",
+              code == 0, out)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        good = _json.loads((repo / "docs" / "skill-evals" / "scan.json").read_text())
+        stale_flag = dict(good, setup=good["setup"] + " with --no-such-flag")
+        path = Path(tmp) / "stale_flag.json"
+        path.write_text(_json.dumps(stale_flag))
+        code, out = run_check(path)
+        check("a setup naming a removed flag fails, and the flag is named",
+              code == 1 and "--no-such-flag" in out, out)
+
+        stale_command = dict(good, expected_behavior=list(good["expected_behavior"])
+                             + ["Runs orcamon frollick on the job"])
+        path = Path(tmp) / "stale_command.json"
+        path.write_text(_json.dumps(stale_command))
+        code, out = run_check(path)
+        check("an expected behavior naming a removed command fails, and the command is named",
+              code == 1 and "frollick" in out, out)
+
+    workflow = (repo / ".github" / "workflows" / "tests.yml").read_text()
+    check("CI runs the static check as its own step",
+          "python3 docs/skill-evals/run.py --check" in workflow, workflow)
+
+
 def test_the_scenario_runner_keeps_a_live_job_running():
     print("\nthe scenario runner keeps a scenario's live job running, for --trees and a run")
     import json as _json
@@ -4858,6 +4914,7 @@ TESTS = [
     "test_the_scenario_runner_treats_another_checkout_as_out_of_bounds",
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
+    "test_the_scenarios_name_only_live_commands_and_flags",
     "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_scenario_runner_stand_in_prints_fukui",
     "test_the_benchmark_set_lists",

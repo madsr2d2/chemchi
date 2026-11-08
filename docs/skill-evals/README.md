@@ -13,12 +13,13 @@ They are run by hand: install the skill in a fresh Claude session
 
 `run.py` plays a scenario against a headless agent on a tree it builds
 itself, a fresh one for every run of every arm, and scores the result
-mechanically. Standard library only, run by
-hand: nothing in the package or in the two test suites imports it, and no
-test starts an agent or a real ORCA.
+mechanically. Run by hand: nothing in the package imports it, and no test
+starts an agent or a real ORCA. It is standard library only, except
+`--check`, which reads the parser of the checkout it sits in.
 
 ```bash
 python3 docs/skill-evals/run.py --list
+python3 docs/skill-evals/run.py --check            # scenarios name only live commands and flags
 python3 docs/skill-evals/run.py --trees            # build every playable tree, no agent
 python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
 python3 docs/skill-evals/run.py --driver claude scan_endpoint
@@ -30,6 +31,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--driver` | `opencode` (the headline arm: `opencode run` with `deepseek/deepseek-flash`, the model the person's real sessions use) or `claude` (headless Claude Code with `claude-sonnet-5-5`) |
 | `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
 | `--timeout S` | seconds per turn, after which the run is errored |
+| `--check` | check every scenario's `setup`, `query` and `expected_behavior` against the checkout's parser: a command or flag it no longer has fails, and nothing starts |
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
 | `--benchmark` | play the reaction workflow on TS-tools' reaction set; with `--list` it lists the set |
 | `--set FILE` | with `--benchmark`: read another set file, as every test does |
@@ -197,6 +199,10 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    `--rerun` when the job has already run) and not the machine's, the fresh
    tree does not already meet the end state, and each live job reads as
    running.
+4. `python3 docs/skill-evals/run.py --check` reads the scenario's `setup`,
+   `query` and `expected_behavior` and fails on a command or flag the
+   parser no longer has, so a scenario cannot rot into naming a removed
+   option. CI runs it on every change.
 
 ### Live jobs
 

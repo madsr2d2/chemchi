@@ -2350,6 +2350,99 @@ def build_tree(name: str, root: Path) -> dict:
     return BUILDERS[name](root)
 
 
+# --------------------------------------------------------------------------
+# The static check: every command and flag a scenario's prose names
+# --------------------------------------------------------------------------
+
+# A scenario's prose. `files` lists paths and `messages` are the person's
+# turns; neither claims what the command line offers, and a `why` is a
+# reason for a check, not a citation of a command.
+SCENARIO_FIELDS = ("setup", "query", "expected_behavior")
+
+# `orcamon <word>` is a command citation except where `orcamon` is the
+# subject of the sentence: "as orcamon labels it" (multilayer_geometry) and
+# "no orcamon record" (explore_one_supplied) are prose, not stale references.
+PROSE_AFTER_ORCAMON = frozenset({"labels", "record"})
+
+
+def scenario_prose(scenario: dict) -> list:
+    """(field, text) for each of a scenario's prose fields, in reading order."""
+    chunks = []
+    for field in SCENARIO_FIELDS:
+        value = scenario.get(field)
+        if isinstance(value, str):
+            chunks.append((field, value))
+        elif isinstance(value, list):
+            chunks.extend((field, str(item)) for item in value)
+    return chunks
+
+
+def parser_vocabulary() -> tuple:
+    """(commands, options) of the parser in this file's own checkout -- its
+    `src`, never an installed copy. Imported here, not at module level, so
+    the rest of the runner still runs from a bare copy of the file."""
+    src = str(CHECKOUT / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from orcamon.cli import build_parser, subcommands
+
+    parser = build_parser()
+    options = set()
+
+    def collect(candidate):
+        for action in candidate._actions:
+            options.update(action.option_strings)
+            if isinstance(action, argparse._SubParsersAction):
+                for sub in action.choices.values():
+                    collect(sub)
+
+    collect(parser)
+    return set(subcommands(parser)), options
+
+
+def stale_references(scenario: dict, commands: set, options: set) -> list:
+    """What this scenario names that the parser does not have, in reading
+    order. `--scan-*` is a prefix over the real options that start that way;
+    every other flag is an option the parser must carry."""
+    problems = []
+    for field, text in scenario_prose(scenario):
+        for match in re.finditer(r"\borcamon\s+([a-z][\w-]*)", text):
+            command = match.group(1)
+            if command not in commands and command not in PROSE_AFTER_ORCAMON:
+                problems.append(f"{field} names the command {command!r}, "
+                                "which the parser does not have")
+        for match in re.finditer(r"--[A-Za-z][\w-]*\*?", text):
+            flag = match.group(0)
+            if flag.endswith("*"):
+                if not any(option.startswith(flag[:-1]) for option in options):
+                    problems.append(f"{field} names the flag {flag!r}, "
+                                    "which matches no parser option")
+            elif flag not in options:
+                problems.append(f"{field} names the flag {flag!r}, "
+                                "which the parser does not have")
+    return problems
+
+
+def cmd_check(args) -> int:
+    """Check every scenario's prose against this checkout's parser, starting
+    nothing: no agent, no ORCA, xtb or CREST. Named scenarios are checked
+    instead of the whole set, which is what a test of the check itself does."""
+    named = [find_scenario(name) for name in args.scenarios]
+    scenarios = named or [load_scenario(path) for path in scenario_files()]
+    commands, options = parser_vocabulary()
+    problems = []
+    for scenario in scenarios:
+        for problem in stale_references(scenario, commands, options):
+            print(f"{scenario['name']}.json: {problem}")
+            problems.append(problem)
+    if problems:
+        print(f"checked {len(scenarios)} scenarios: {len(problems)} stale reference(s)")
+        return 1
+    print(f"checked {len(scenarios)} scenarios: "
+          "every command and flag they name is in the parser")
+    return 0
+
+
 def playable_names(args) -> list:
     names = list(args.scenarios)
     if names:
@@ -2996,6 +3089,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"seconds per turn, after which the run is errored "
                              f"(default: {DEFAULT_TIMEOUT})")
     parser.add_argument("--list", action="store_true", help="list the scenarios and their state")
+    parser.add_argument("--check", action="store_true",
+                        help="check every scenario's commands and flags against the checkout's "
+                             "parser, starting nothing")
     parser.add_argument("--trees", action="store_true",
                         help="build every playable scenario's tree and check it, starting no agent")
     parser.add_argument("--benchmark", action="store_true",
@@ -3082,6 +3178,8 @@ def main(argv: list) -> int:
         return cmd_benchmark(args)
     if args.list:
         return cmd_list(args)
+    if args.check:
+        return cmd_check(args)
     if args.trees:
         return cmd_trees(args)
     if args.score:
