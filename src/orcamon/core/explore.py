@@ -1960,7 +1960,8 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,
         if not candidates.charge_free(document, candidate, tree) \
                 and not plan.get("charged_concerted"):
             continue
-        for pose in pool.shortlist(setdoc, poses, plan.get("starts") or 1):
+        for pose in pool.shortlist(setdoc, list(poses.values()),
+                                   plan.get("starts") or 1):
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
                 continue
