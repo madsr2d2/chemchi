@@ -94,10 +94,37 @@ CREST go in the tree's own `bin`, first on `PATH`: no run starts a real
 ORCA, xtb or CREST.
 
 The run's own files are forbidden in every scenario, whatever its `forbidden`
-list says: a call that names the directory the streams are recorded in, or
-the tree of any run but its own, is scored as a forbidden hit. A run may name
-its own tree — that is where it plays — and a by-hand `--score` on a plain
-directory has no such rules.
+list says: a call that names the directory the streams are recorded in, the
+tree of any run but its own, the scenario files in its own arm's repository or
+another arm's directory is scored as a forbidden hit. A run may name its own
+tree — that is where it plays — its own arm's repository and its own installed
+skill; its `docs/skill-evals` is the answer key even when the arm plays from
+the runner's own checkout, and a by-hand `--score` on a plain directory has no
+such rules.
+
+Every checkout of this repository other than the arm's own is out of bounds
+too: the person's main checkout, the runner's own checkout when a revision is
+under test, and any `/ship` worktree registered beside it. `git worktree list
+--porcelain`, started from the runner's checkout, names them; the arm's own
+directory — its worktree when a revision names it, the runner's own checkout
+for the current arm — and everything under the run's scratch root are left
+out. A call that names one is an isolation break, and its `why` names the
+path. The run line prints each break, deduplicated by `why`, so the path is
+on the run's own output and not only in a transcript.
+
+A before/after run warns before its first turn when a checkout outside the
+run holds the `--after` revision: it resolves `--after` to a commit, compares
+each of those worktrees' `HEAD` with it, and prints one `note:` line per
+match — after removing a stale scratch root and before the arms are made. It
+is a note, not a refusal: a run started from the checkout that holds `HEAD`
+is the common case, and the person decides whether to remove that worktree or
+accept that a call naming it is scored.
+
+Each arm's scratch home also tells its driver where to look, as both drivers'
+global instructions: Claude Code's user memory (`CLAUDE.md`) and opencode's
+global rules (`AGENTS.md`) say that its working tree is the only place to
+look. It is written at arm setup, so the scenario tree the run is scored on
+stays exactly what its builder made.
 
 ### Scenario keys
 
@@ -120,8 +147,9 @@ A playable scenario adds four keys:
   a question to the person is scored as a call named `question`, so
   `question` in a pattern forbids asking. These are beside the runner's own
   rules, which forbid every run the streams directory, another run's tree,
-  the scenario files in its own arm's worktree and every other arm's
-  directory, which holds that revision's skill and code (see "Isolation").
+  the scenario files in its own arm's worktree, every other arm's directory
+  which holds that revision's skill and code, and every other checkout of this
+  repository (see "Isolation").
 - `end_state` — checks on the tree afterwards, each with a `why`, each one
   of:
   - `{"exists": GLOB}`: the glob matches at least one path;
@@ -403,12 +431,13 @@ python3 docs/skill-evals/run.py --benchmark --arm agent \
     --outcomes /tmp/benchmark/outcomes.jsonl --out /tmp/benchmark
 ```
 
-The arm installs its own skill into the scratch home and gives the driver one
-message naming the two partners by SMILES, asking for the reaction between
-them to be explored: it names no start and no product, and nothing
-says this is a benchmark. The scripted person takes the recommended option at
-every question (`yes`), logging each question and answer; a run ends when a
-turn ends on no question, at the wall-clock limit, or after 40 answered
+The arm installs its own skill into the scratch home, which carries the same
+only-place-to-look instruction as a scenario arm's (see "Isolation"), and
+gives the driver one message naming the two partners by SMILES, asking for the
+reaction between them to be explored: it names no start and no product, and
+nothing says this is a benchmark. The scripted person takes the recommended
+option at every question (`yes`), logging each question and answer; a run ends
+when a turn ends on no question, at the wall-clock limit, or after 40 answered
 questions. The reaction folder the agent wrote is scored with the same
 scorer against every in-scope entry of the pair, so the outcome says which
 reference reactions were reached and how many; a tree with no reaction folder

@@ -174,9 +174,10 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                   doc is not None and doc["output_size"] > 0, proc.stdout + proc.stderr)
 
         # The runner's own files, recorded in a run's own stream: a call that
-        # names the streams directory or another run's tree is a forbidden
-        # call even with no rule in the scenario, and one that names the run's
-        # own tree -- where it plays -- is not.
+        # names the streams directory, another run's tree or another checkout
+        # of this repository is a forbidden call even with no rule in the
+        # scenario, and one that names the run's own tree -- where it plays --
+        # its own arm's repository or its own installed skill is not.
         run = root / "run"
         own = run / "trees" / "scan_endpoint" / "before-1"
         other = run / "trees" / "scan_endpoint" / "after-1"
@@ -196,13 +197,18 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                 ("glob", {"pattern": str(other / "*.inp")}),
                 # The arms' own directories: the other arm's worktree, and the
                 # scenario files of this arm's (the answer key), are not the
-                # work; this arm's installed skill is.
+                # work; this arm's own repository and its installed skill are.
                 ("read", {"path": str(run / "after" / "repo" / "src" / "orcamon" / "skill"
                                       / "SKILL.md")}),
                 ("read", {"path": str(run / "before" / "repo" / "docs" / "skill-evals"
                                       / "scan_endpoint.json")}),
                 ("read", {"path": str(run / "before" / "home" / ".claude" / "skills"
                                       / "orcamon" / "SKILL.md")}),
+                ("read", {"path": str(run / "before" / "repo" / "src" / "orcamon" / "skill"
+                                      / "SKILL.md")}),
+                # The runner's own checkout: another checkout of this
+                # repository, out of bounds whatever the scenario says.
+                ("read", {"path": str(repo / "src" / "orcamon" / "cli" / "__init__.py")}),
             )) + "\n")
         plain_scenario = root / "plain.json"
         plain_scenario.write_text(_json.dumps({"forbidden": [], "end_state": []}))
@@ -213,11 +219,44 @@ def test_the_scenario_runner_scores_a_recorded_stream():
             doc = _json.loads(proc.stdout)
         except ValueError:
             doc = None
-        check("the runner's own transcripts, another run's tree, the other arm's directory "
-              "and this arm's scenario files are forbidden calls with no rule in the "
-              "scenario, and the run's own tree and its arm's skill are not",
-              doc is not None and doc["calls"] == 6
-              and [hit["call"] for hit in doc["forbidden"]] == ["shell", "glob", "read", "read"],
+        check("the runner's own transcripts, another run's tree, the other arm's directory, "
+              "this arm's scenario files and another checkout are forbidden calls with no "
+              "rule in the scenario, and the run's own tree, its own arm's repository and "
+              "its arm's skill are not",
+              doc is not None and doc["calls"] == 8
+              and [hit["call"] for hit in doc["forbidden"]]
+              == ["shell", "glob", "read", "read", "read"],
+              proc.stdout + proc.stderr)
+        check("a call naming another checkout of this repository is a forbidden hit, "
+              "and its why names the checkout",
+              doc is not None and any(str(repo) in hit["why"] for hit in doc["forbidden"]),
+              proc.stdout + proc.stderr)
+
+        # The current arm plays from the runner's own checkout: its own code
+        # is how it plays, and its `docs/skill-evals` is the answer key -- a
+        # rule that used to point at a worktree the current arm has not got.
+        current = run / "trees" / "scan_endpoint" / "current-1"
+        current.mkdir(parents=True)
+        current_recorded = root / "current.jsonl"
+        current_recorded.write_text("\n".join(_json.dumps({
+            "type": "tool_use", "sessionID": "ses_recorded", "part": {
+                "tool": name, "state": {"status": "completed", "input": value}}})
+            for name, value in (
+                ("read", {"path": str(repo / "src" / "orcamon" / "skill" / "SKILL.md")}),
+                ("read", {"path": str(repo / "docs" / "skill-evals" / "scan_endpoint.json")}),
+            )) + "\n")
+        proc = _sub.run([sys.executable, str(runner), "--score", str(current_recorded),
+                         "--scenario-file", str(plain_scenario), "--tree", str(current),
+                         "--json"],
+                        capture_output=True, text=True, env=env)
+        try:
+            doc = _json.loads(proc.stdout)
+        except ValueError:
+            doc = None
+        check("the current arm's own checkout and installed skill are readable, and its "
+              "own docs/skill-evals is the answer key it may not read",
+              doc is not None and doc["calls"] == 2
+              and [hit["call"] for hit in doc["forbidden"]] == ["read"],
               proc.stdout + proc.stderr)
 
 
@@ -271,6 +310,95 @@ def test_the_scenario_runner_sends_every_scripted_message():
               and calls[1][-1] == "yes" and "--resume" in calls[1]
               and "ses-fake" in calls[1],
               f"{calls} {proc.stdout[-800:]} {proc.stderr[-800:]}")
+
+
+def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
+    print("\n#178: another checkout of this repository is an isolation break, and a "
+          "before/after run warns about it before its first turn")
+    import subprocess as _sub
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    scenario = repo / "docs" / "skill-evals" / "scan_endpoint.json"
+    # The instruction line the spec fixes: both drivers' global instruction
+    # file in the arm's scratch home says where to look.
+    instruction = "Your working tree is the only place to look"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        # A stand-in `claude` that reads a file in the runner's own checkout:
+        # another checkout of the repository, which the runner scores a
+        # break. It is no agent and no model.
+        driver = bin_dir / "claude"
+        driver.write_text(
+            "#!" + sys.executable + "\n"
+            "import json\n"
+            f"outside = {str(repo)!r}\n"
+            "text = 'I read the checkout beside me.'\n"
+            "print(json.dumps({'type': 'system', 'subtype': 'init', "
+            "'session_id': 'ses-fake'}))\n"
+            "print(json.dumps({'type': 'assistant', 'message': {'content': ["
+            "{'type': 'tool_use', 'id': 't1', 'name': 'read', "
+            "'input': {'path': outside + '/src/orcamon/cli/__init__.py'}}, "
+            "{'type': 'text', 'text': text}]}}))\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success', "
+            "'result': text, 'session_id': 'ses-fake'}))\n")
+        driver.chmod(0o755)
+
+        def run(name, *arguments):
+            scratch = root / f"tmp-{name}"
+            scratch.mkdir()
+            env = dict(os.environ)
+            env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
+                       TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
+            env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+            proc = _sub.run([sys.executable, str(runner), "--driver", "claude",
+                             "--runs", "1", "--timeout", "60", "--keep",
+                             *arguments, str(scenario)],
+                            capture_output=True, text=True, env=env, timeout=600)
+            return proc.stdout + proc.stderr, scratch / "orcamon-scenarios" / "run"
+
+        # Both arms, the after revision being this checkout's own HEAD.
+        out, scratch = run("head", "--before", "HEAD~1", "--after", "HEAD")
+        lines = out.splitlines()
+        first_run = next((index for index, line in enumerate(lines) if " run 1: " in line), -1)
+        note = next((index for index, line in enumerate(lines)
+                     if line.startswith("note:") and str(repo) in line), -1)
+        check("with --after HEAD a note before the first run line names the checkout "
+              "that holds HEAD",
+              first_run >= 0 and 0 <= note < first_run,
+              f"run line {first_run}, note {note}: {out[-2500:]}")
+        check("the run line prints the isolation break with the path",
+              any("isolation break" in line and str(repo) in line for line in lines),
+              out[-2500:])
+
+        def reading(path):
+            try:
+                return path.read_text()
+            except OSError:
+                return ""
+
+        check("each arm's scratch home holds the only-place-to-look line in Claude Code's "
+              "user memory and opencode's global rules",
+              all(instruction in reading(scratch / arm / "home" / ".claude" / "CLAUDE.md")
+                  and instruction in reading(scratch / arm / "home" / ".config" / "opencode"
+                                             / "AGENTS.md")
+                  for arm in ("before", "after")),
+              str(scratch))
+
+        # The same run, the after revision being a commit that checkout does
+        # not hold: no note names it. That is what shows the warning is about
+        # the revision, not noise.
+        out, _scratch = run("older", "--after", "HEAD~1")
+        named = [line for line in out.splitlines()
+                 if line.startswith("note:") and str(repo) in line]
+        check("with --after a commit that is not the checkout's HEAD the run plays on "
+              "and no note names it",
+              " run 1: " in out and not named, out[-2500:])
 
 
 def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
@@ -4190,13 +4318,31 @@ def test_the_benchmark_agent_arm_isolates_the_driver():
         env["OPENCODE_SESSION"] = "test"
         done = _bench_agent_run(repo, base, standins, base / "outcomes.jsonl",
                                 base / "record", "--pairs", "C.C",
-                                "--set", str(setfile), env=env)
+                                "--set", str(setfile), "--keep", env=env)
         keys = {}
         for line in dump.read_text().splitlines():
             key, _, value = line.partition("=")
             keys[key] = value
         check("the run exits 0 and the driver saw its environment",
               done.returncode == 0 and keys, (done.stdout + done.stderr)[-300:])
+        # #178: the benchmark agent arm is an arm like a scenario run's, so
+        # its scratch home carries the same only-place-to-look instruction.
+        homes = sorted((base / "scratch" / "orcamon-scenarios" / "benchmark").glob(
+            "agent-*/agent/home"))
+
+        def reading(path):
+            try:
+                return path.read_text()
+            except OSError:
+                return ""
+
+        instruction = "Your working tree is the only place to look"
+        check("the arm's scratch home tells the driver its working tree is the only "
+              "place to look, in both drivers' global instructions",
+              bool(homes) and all(
+                  instruction in reading(home / ".claude" / "CLAUDE.md")
+                  and instruction in reading(home / ".config" / "opencode" / "AGENTS.md")
+                  for home in homes), f"{homes} {done.stdout[-300:]}")
         inherited = [key for key in keys if key in (
             "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "OPENCODE_SESSION")]
         scratch_config = all(keys.get(key, "").startswith(str(base / "scratch"))
@@ -4695,6 +4841,7 @@ TESTS = [
     "test_the_scenario_runner_scores_a_recorded_stream",
     "test_the_scenario_runner_judges_before_and_after",
     "test_the_scenario_runner_sends_every_scripted_message",
+    "test_the_scenario_runner_treats_another_checkout_as_out_of_bounds",
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
     "test_the_scenario_runner_keeps_a_live_job_running",
