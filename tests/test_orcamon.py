@@ -8916,6 +8916,186 @@ def test_the_input_popup_notices_what_it_cannot_show():
         asyncio.run(unreadable(root))
 
 
+def _drawn_border(value):
+    """What a border's read-back markup draws: `border_subtitle` and
+    `border_title` return console markup, which Textual parses when it
+    paints -- the same read the #234 notice test makes."""
+    from textual.content import Content
+
+    return Content.from_markup(str(value or ""))
+
+
+def test_a_markup_like_job_label_draws_as_written_on_the_geometry_border():
+    print("\n#417: a job label's brackets draw as written on the geometry "
+          "pane's bottom border")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "a[red]b")
+            await _wait_parsed(app, pilot, "a[red]b")
+            geometry = app.query_one("#geometry")
+            drawn = _drawn_border(geometry.border_subtitle)
+            check("the geometry pane's bottom border draws a[red]b as written, "
+                  "with no style parsed from it",
+                  drawn.plain == "a[red]b" and not drawn.spans,
+                  f"{geometry.border_subtitle!r} {drawn.plain!r} {drawn.spans}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "a[red]b")
+        asyncio.run(drive(root))
+
+
+def test_the_pair_view_draws_markup_like_labels_as_written():
+    print("\n#417: the pair view draws both job labels as written on its title "
+          "and bottom border, with a bracket label as either partner")
+    import asyncio
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            geometry = app.query_one("#geometry")
+            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+                                       "--no-cache", *a])
+
+            async def until(cond, seconds=5):
+                deadline = _time.monotonic() + seconds
+                while not cond() and _time.monotonic() < deadline:
+                    await pilot.pause(0.05)
+                return cond()
+
+            await _wait_for_jobs(app, pilot)
+            # A bracket label as the first partner and as the second: both
+            # borders join the labels, so either side could eat one.
+            for first, second in (("a[red]b", "c[blue]d"),
+                                  ("c[blue]d", "a[red]b")):
+                code, out, err = cli("focus", first, "--beside", second,
+                                     "--timeout", "0")
+                paired = code == 0 and await until(
+                    lambda: geometry.session.pair is not None
+                    and geometry.session.pair.labels == (first, second))
+                title = _drawn_border(geometry.border_title)
+                subtitle = _drawn_border(geometry.border_subtitle)
+                joined = f"{first} | {second}"
+                check(f"{first} beside {second}: the title and bottom border "
+                      "draw both labels as written",
+                      paired and title.plain.startswith(joined)
+                      and subtitle.plain == joined
+                      and not title.spans and not subtitle.spans,
+                      f"{code} {out!r} {err!r} {title.plain!r} "
+                      f"{subtitle.plain!r} {title.spans} {subtitle.spans}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "a[red]b")
+        _water_job(root, "c[blue]d")
+        asyncio.run(drive(root))
+
+
+def test_a_markup_like_root_path_draws_as_written_on_the_status_line():
+    print("\n#417: a root whose path holds markup draws as written on the jobs "
+          "pane's resting bottom border")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            table = app.query_one("#job_table")
+            drawn = _drawn_border(table.border_subtitle)
+            check("the jobs pane's resting bottom border draws the root path "
+                  "as written, with no style parsed from it",
+                  drawn.plain == str(root.resolve()) and not drawn.spans,
+                  f"{table.border_subtitle!r} {drawn.plain!r} {drawn.spans}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root[red]"
+        root.mkdir()
+        _water_job(root, "water")
+        asyncio.run(drive(root))
+
+
+def test_a_quiet_tick_rewrites_no_border():
+    print("\n#417: two quiet refreshes write no border again, and an unchanged "
+          "border keeps its stored Content")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from textual.widget import _BorderTitle
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "a[red]b")
+            await _wait_parsed(app, pilot, "a[red]b")
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.2)
+            geometry = app.query_one("#geometry")
+
+            # No public observable sees "not rewritten", so this pins the
+            # repaint-economy invariant itself: the border setter is never
+            # called on a quiet tick and the stored Content is the same
+            # object, not an equal replacement (#417).
+            writes = []
+            real_set = _BorderTitle.__set__
+
+            def counted(descriptor, widget, value):
+                writes.append(descriptor._internal_name)
+                return real_set(descriptor, widget, value)
+
+            _BorderTitle.__set__ = counted
+            try:
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                await pilot.pause(0.2)
+                first = len(writes)
+                stored = geometry._border_subtitle
+
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                await pilot.pause(0.2)
+                second = len(writes)
+
+                app.refresh_all()
+                await app.workers.wait_for_complete()
+                await pilot.pause(0.2)
+                third = len(writes)
+            finally:
+                _BorderTitle.__set__ = real_set
+            check("two quiet refreshes call no border setter, and the stored "
+                  "Content is the same object across them",
+                  second == first and third == second
+                  and geometry._border_subtitle is stored,
+                  f"{writes} {first} {second} {third} "
+                  f"{geometry._border_subtitle is stored}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root[red]"
+        root.mkdir()
+        _water_job(root, "a[red]b")
+        asyncio.run(drive(root))
+
+
 def test_the_input_popup_shows_the_file_as_written():
     print("\nthe input pop-up shows a TOML's markup literally and never wraps a long line (#232)")
     import asyncio
@@ -48521,6 +48701,10 @@ TESTS = [
     "test_the_key_panel_is_compact_and_complete",
     "test_the_keys_fit_a_narrow_pane",
     "test_the_tui_opens_the_selected_jobs_input",
+    "test_a_markup_like_job_label_draws_as_written_on_the_geometry_border",
+    "test_the_pair_view_draws_markup_like_labels_as_written",
+    "test_a_markup_like_root_path_draws_as_written_on_the_status_line",
+    "test_a_quiet_tick_rewrites_no_border",
     "test_the_input_popup_notices_what_it_cannot_show",
     "test_the_input_popup_shows_the_file_as_written",
     "test_the_input_popup_truncates_a_huge_file",

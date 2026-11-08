@@ -667,6 +667,20 @@ def edit_removed_notice(remaining: int, newest_live: bool) -> str:
     return notice
 
 
+def _border_content(content) -> Content:
+    """One border's content as Content, taken literally (#417).
+
+    A plain string is what Textual would parse as markup, so a job label or a
+    root path holding brackets would draw as a style instead of as written.
+    `Content(...)` takes a string as its text, never as markup; a notice's
+    `Text` carries its severity style across."""
+    if isinstance(content, Content):
+        return content
+    if isinstance(content, Text):
+        return Content.from_rich_text(content)
+    return Content(content)
+
+
 def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
@@ -3162,10 +3176,25 @@ class MonitorApp(App):
 
     def _write_border(self, widget, content) -> None:
         """Write a bottom border only when it differs, so a quiet tick does
-        not dirty the pane."""
-        markup = content.markup if isinstance(content, Text) else content
-        if widget.border_subtitle != markup:
-            widget.border_subtitle = content
+        not dirty the pane.
+
+        Both sides are compared as the Content the border draws: the getter
+        returns console markup, and comparing a markup-like label's markup
+        with its content would rewrite the border every tick (#417). A
+        notice's severity style is part of the content, so it still counts as
+        a change."""
+        wanted = _border_content(content)
+        shown = Content.from_markup(str(widget.border_subtitle or ""))
+        if shown != wanted:
+            widget.border_subtitle = wanted
+
+    def _write_title(self, widget, content) -> None:
+        """The title's half of `_write_border`, with the same comparison and
+        the same reason (#417)."""
+        wanted = _border_content(content)
+        shown = Content.from_markup(str(widget.border_title or ""))
+        if shown != wanted:
+            widget.border_title = wanted
 
     async def on_event(self, event) -> None:
         """A key that raises no notice clears the one on the line (#204,
@@ -4857,13 +4886,12 @@ class MonitorApp(App):
                 picked = ""
             if picked:
                 title += f" · {picked}"
-            if geometry.border_title != title:
-                geometry.border_title = title
-            self._geometry_label = f"{pair.labels[0]} | {pair.labels[1]}"
+            self._write_title(geometry, title)
+            self._geometry_label = _border_content(
+                f"{pair.labels[0]} | {pair.labels[1]}")
             if self._status_message is not None and self.maximized:
                 return
-            if geometry.border_subtitle != self._geometry_label:
-                geometry.border_subtitle = self._geometry_label
+            self._write_border(geometry, self._geometry_label)
             return
         _, shown = geometry_shown(job, point)
         atoms = geometry.session.atoms_for(job, point)
@@ -4915,13 +4943,12 @@ class MonitorApp(App):
         if geometry.border_title != title:
             geometry.border_title = title
         label = job.label if job is not None else ""
-        self._geometry_label = label
+        self._geometry_label = _border_content(label)
         # A maximized pane carries the status line's notice on its bottom
         # border until the notice clears (#206).
         if self._status_message is not None and self.maximized:
             return
-        if geometry.border_subtitle != label:
-            geometry.border_subtitle = label
+        self._write_border(geometry, self._geometry_label)
 
 
 def run(root: Path, args=None) -> None:
