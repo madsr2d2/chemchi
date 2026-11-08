@@ -3178,22 +3178,22 @@ class MonitorApp(App):
         """Write a bottom border only when it differs, so a quiet tick does
         not dirty the pane.
 
-        Both sides are compared as the Content the border draws: the getter
-        returns console markup, and comparing a markup-like label's markup
-        with its content would rewrite the border every tick (#417). A
-        notice's severity style is part of the content, so it still counts as
-        a change."""
+        The two sides are compared by the markup each holds, not by parsing
+        the getter's markup back: `Content.markup` leaves a tag-like label
+        (`[Fe]`) or a stray `[/` unescaped, so the round trip would change the
+        text or raise, and `Content` equality compares text alone and would
+        drop a notice's severity (#417). The content a quiet tick builds has
+        the same markup as the one the border stores, so it writes nothing,
+        while a new severity's markup differs and is written."""
         wanted = _border_content(content)
-        shown = Content.from_markup(str(widget.border_subtitle or ""))
-        if shown != wanted:
+        if widget.border_subtitle != wanted.markup:
             widget.border_subtitle = wanted
 
     def _write_title(self, widget, content) -> None:
         """The title's half of `_write_border`, with the same comparison and
         the same reason (#417)."""
         wanted = _border_content(content)
-        shown = Content.from_markup(str(widget.border_title or ""))
-        if shown != wanted:
+        if widget.border_title != wanted.markup:
             widget.border_title = wanted
 
     async def on_event(self, event) -> None:
@@ -4940,8 +4940,7 @@ class MonitorApp(App):
             # a result, and the border always says so -- at the end, so no
             # measurement or group can come after it.
             title += " · running · provisional (not a result)"
-        if geometry.border_title != title:
-            geometry.border_title = title
+        self._write_title(geometry, title)
         label = job.label if job is not None else ""
         self._geometry_label = _border_content(label)
         # A maximized pane carries the status line's notice on its bottom

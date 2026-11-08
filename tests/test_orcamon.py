@@ -8953,6 +8953,40 @@ def test_a_markup_like_job_label_draws_as_written_on_the_geometry_border():
         asyncio.run(drive(root))
 
 
+def test_a_markup_like_source_name_draws_as_written_on_the_geometry_title():
+    print("\n#417: a coords file named with markup draws as written on the "
+          "geometry pane's title")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _wait_for_jobs(app, pilot)
+            await _select(app, pilot, "job")
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.2)
+            geometry = app.query_one("#geometry")
+            drawn = _drawn_border(geometry.border_title)
+            check("the title draws the input's source file as written, with "
+                  "no style parsed from it",
+                  drawn.plain.endswith("input geometry, geom[red].xyz")
+                  and not drawn.spans,
+                  f"{geometry.border_title!r} {drawn.plain!r} {drawn.spans}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "job"
+        job.mkdir()
+        (job / "job.inp").write_text("! B97-3c\n* xyzfile 0 1 geom[red].xyz\n")
+        (job / "geom[red].xyz").write_text(
+            "3\nwater\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
+        asyncio.run(drive(root))
+
+
 def test_the_pair_view_draws_markup_like_labels_as_written():
     print("\n#417: the pair view draws both job labels as written on its title "
           "and bottom border, with a bracket label as either partner")
@@ -9046,8 +9080,8 @@ def test_a_quiet_tick_rewrites_no_border():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_for_jobs(app, pilot)
-            await _select(app, pilot, "a[red]b")
-            await _wait_parsed(app, pilot, "a[red]b")
+            await _select(app, pilot, "[Fe]")
+            await _wait_parsed(app, pilot, "[Fe]")
             await app.workers.wait_for_complete()
             await pilot.pause(0.2)
             geometry = app.query_one("#geometry")
@@ -9085,14 +9119,17 @@ def test_a_quiet_tick_rewrites_no_border():
             check("two quiet refreshes call no border setter, and the stored "
                   "Content is the same object across them",
                   second == first and third == second
-                  and geometry._border_subtitle is stored,
+                  and geometry._border_subtitle is stored
+                  and stored.plain == "[Fe]",
                   f"{writes} {first} {second} {third} "
-                  f"{geometry._border_subtitle is stored}")
+                  f"{geometry._border_subtitle is stored} {stored.plain!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root[red]"
         root.mkdir()
-        _water_job(root, "a[red]b")
+        # `[Fe]` is tag-like: `Content.markup` leaves it unescaped, so reading
+        # the border back by parsing its markup loses the label entirely.
+        _water_job(root, "[Fe]")
         asyncio.run(drive(root))
 
 
@@ -41859,6 +41896,21 @@ def test_the_status_line_carries_each_notice_and_no_toast():
                   "red" in (second or "") and "red" not in (first or ""),
                   f"{first!r} {second!r}")
 
+            app.notify("the same notice")
+            await pilot.pause(0.1)
+            same_plain = table.border_subtitle
+            app.notify("the same notice", severity="error")
+            await pilot.pause(0.1)
+            same_error = table.border_subtitle
+            app.notify("the same notice")
+            await pilot.pause(0.1)
+            same_again = table.border_subtitle
+            check("the same text at another severity restyles the line, and "
+                  "back again",
+                  "red" not in (same_plain or "") and "red" in (same_error or "")
+                  and "red" not in (same_again or ""),
+                  f"{same_plain!r} -> {same_error!r} -> {same_again!r}")
+
             table.focus()
             await pilot.press("down")
             await pilot.pause(0.2)
@@ -41879,6 +41931,20 @@ def test_the_status_line_carries_each_notice_and_no_toast():
                 check("and clears after STATUS_MESSAGE_S with no key",
                       table.border_subtitle == str(root.resolve()),
                       f"{table.border_subtitle!r}")
+
+                # The getter's markup is never parsed back (#417): a notice
+                # holding `[/` is not valid markup, and parsing it would
+                # raise on the next paint.
+                app.notify("cannot read a[/b.inp: nope", severity="error")
+                await pilot.pause(0.05)
+                check("a notice holding [/ is shown as written, not parsed",
+                      "a[/b.inp" in (table.border_subtitle or ""),
+                      f"{table.border_subtitle!r}")
+                await pilot.pause(0.4)
+                check("and clears on its timer without re-parsing its text",
+                      table.border_subtitle == str(root.resolve())
+                      and app._status_message is None,
+                      f"{table.border_subtitle!r} {app._status_message!r}")
             finally:
                 tui_app.STATUS_MESSAGE_S = saved
 
@@ -48702,6 +48768,7 @@ TESTS = [
     "test_the_keys_fit_a_narrow_pane",
     "test_the_tui_opens_the_selected_jobs_input",
     "test_a_markup_like_job_label_draws_as_written_on_the_geometry_border",
+    "test_a_markup_like_source_name_draws_as_written_on_the_geometry_title",
     "test_the_pair_view_draws_markup_like_labels_as_written",
     "test_a_markup_like_root_path_draws_as_written_on_the_status_line",
     "test_a_quiet_tick_rewrites_no_border",
