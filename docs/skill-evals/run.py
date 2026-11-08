@@ -32,12 +32,14 @@ facts a model needs to answer the agent's questions; without it the scripted
 person's answer is "yes" (the recommended option is always first).
 
 Beside a scenario's own `forbidden` list, every worktree of this repository
-that `git worktree list --porcelain` names from the runner's own checkout is
-out of bounds, other than the arm's own directory and the run's own scratch:
-a call naming one is scored as an isolation break whose `why` names the
-checkout, and the run prints it. A before/after run also warns before its
-first turn, naming each checkout on disk that holds the `--after` revision,
-which is the exposure #169 hit; the note is not a refusal.
+on disk that `git worktree list --porcelain` names from the runner's own
+checkout is out of bounds -- a deleted worktree that is still registered is
+no checkout a run can read -- other than the arm's own directory and the
+run's own scratch: a call naming one is scored as an isolation break whose
+`why` names the checkout, and the run prints it. A before/after run also
+warns before its first turn, naming each checkout on disk that holds the
+`--after` revision, which is the exposure #169 hit; the note is not a
+refusal.
 """
 from __future__ import annotations
 
@@ -289,9 +291,11 @@ def ends_on_question(driver: str, text: str) -> bool:
 
 
 def repository_worktrees() -> list:
-    """Every worktree of this repository, as `git worktree list --porcelain`
-    names it from the runner's own checkout: `[{"path", "head"}]`, the main
-    checkout and any `/ship` worktree among them. None when the runner's
+    """Every worktree of this repository on disk, as `git worktree list
+    --porcelain` names it from the runner's own checkout: `[{"path",
+    "head"}]`, the main checkout and any `/ship` worktree among them. A
+    deleted worktree that is still registered -- git calls it prunable -- is
+    no checkout a run can read, so no note is owed it. None when the runner's
     checkout is no repository, as a copy of this file alone is."""
     listed = subprocess.run(["git", "worktree", "list", "--porcelain"],
                             cwd=CHECKOUT, capture_output=True, text=True)
@@ -302,7 +306,8 @@ def repository_worktrees() -> list:
         if line.startswith("worktree "):
             path = line[len("worktree "):]
         elif line.startswith("HEAD ") and path is not None:
-            found.append({"path": path, "head": line[len("HEAD "):]})
+            if Path(path).is_dir():
+                found.append({"path": path, "head": line[len("HEAD "):]})
             path = None
     return found
 
@@ -416,10 +421,11 @@ def internal_paths(tree) -> list:
 def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     """The four numbers: the tool calls (a question-ending turn counts as one
     call named `question`), the calls a forbidden pattern matched, which
-    end_state checks hold, and the agent's output size. No model, no clock,
-    nothing but the stream and the tree. `internal_paths` are forbidden in
-    every scenario, the runner's own files being no part of the work; a hit
-    a rule marks `isolation` is another checkout of this repository."""
+    end_state checks hold, and the agent's output size. No model and no clock:
+    the stream, the tree, and the checkouts the runner's repository registers
+    once per call set. `internal_paths` are forbidden in every scenario, the
+    runner's own files being no part of the work; a hit a rule marks
+    `isolation` is another checkout of this repository."""
     driver = detect_driver(text)
     calls, texts, questions = [], [], 0
     size = 0
@@ -432,9 +438,12 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
             questions += 1
             calls.append({"name": "question", "input": ""})
     hits = []
+    # The runner's own rules are read once: `git worktree list` is a process,
+    # and a long stream would run one per call.
+    rules = list(scenario.get("forbidden") or []) + internal_paths(tree)
     for call in calls:
         subject = f"{call['name']} {call['input']}"
-        for rule in list(scenario.get("forbidden") or []) + internal_paths(tree):
+        for rule in rules:
             text = subject
             if rule.get("except"):
                 text = text.replace(rule["except"], "")

@@ -102,15 +102,17 @@ skill; its `docs/skill-evals` is the answer key even when the arm plays from
 the runner's own checkout, and a by-hand `--score` on a plain directory has no
 such rules.
 
-Every checkout of this repository other than the arm's own is out of bounds
-too: the person's main checkout, the runner's own checkout when a revision is
-under test, and any `/ship` worktree registered beside it. `git worktree list
---porcelain`, started from the runner's checkout, names them; the arm's own
-directory — its worktree when a revision names it, the runner's own checkout
-for the current arm — and everything under the run's scratch root are left
-out. A call that names one is an isolation break, and its `why` names the
-path. The run line prints each break, deduplicated by `why`, so the path is
-on the run's own output and not only in a transcript.
+Every checkout of this repository on disk other than the arm's own is out of
+bounds too: the person's main checkout, the runner's own checkout when a
+revision is under test, and any `/ship` worktree registered beside it. `git
+worktree list --porcelain`, started from the runner's checkout, names them; a
+deleted worktree that is still registered — git calls it prunable — is no
+checkout a run can read and is left out. The arm's own directory — its
+worktree when a revision names it, the runner's own checkout for the current
+arm — and everything under the run's scratch root are left out as well. A
+call that names one is an isolation break, and its `why` names the path. The
+run line prints each break, deduplicated by `why`, so the path is on the
+run's own output and not only in a transcript.
 
 A before/after run warns before its first turn when a checkout outside the
 run holds the `--after` revision: it resolves `--after` to a commit, compares

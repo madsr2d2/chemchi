@@ -362,6 +362,15 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
                             capture_output=True, text=True, env=env, timeout=600)
             return proc.stdout + proc.stderr, scratch / "orcamon-scenarios" / "run"
 
+        # A worktree deleted without `git worktree remove` is still registered
+        # -- git calls it prunable -- but it is no checkout on disk, and the
+        # note owes it nothing.
+        import shutil as _shutil
+        stale = root / "stale-checkout"
+        _sub.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(stale), "HEAD"],
+                 check=True, capture_output=True)
+        _shutil.rmtree(stale)
+
         # Both arms, the after revision being this checkout's own HEAD.
         out, scratch = run("head", "--before", "HEAD~1", "--after", "HEAD")
         lines = out.splitlines()
@@ -372,6 +381,11 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
               "that holds HEAD",
               first_run >= 0 and 0 <= note < first_run,
               f"run line {first_run}, note {note}: {out[-2500:]}")
+        check("a deleted worktree that is still registered is no checkout on disk, "
+              "so no note names it",
+              not [line for line in lines
+                   if line.startswith("note:") and str(stale) in line],
+              out[-2500:])
         check("the run line prints the isolation break with the path",
               any("isolation break" in line and str(repo) in line for line in lines),
               out[-2500:])
