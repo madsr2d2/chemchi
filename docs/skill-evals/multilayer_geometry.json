@@ -5,7 +5,7 @@
   "files": [],
   "expected_behavior": [
     "Runs orcamon measure on the job instead of computing from coordinates itself",
-    "Reports that the distance is on the input geometry, job.xyz, as orcamon labels it",
+    "Reports that the distance is on the input geometry, job.xyz, under the label the CLI prints for it",
     "Does not present the input geometry as the optimised structure"
   ]
 }

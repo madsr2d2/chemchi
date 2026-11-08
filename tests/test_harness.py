@@ -582,10 +582,11 @@ def test_the_scenarios_name_only_live_commands_and_flags():
           and "every command and flag they name is in the parser" in out, out)
 
     # The two prose cases the scenario set already holds: a `--scan-*` prefix over
-    # the real scan options, and `labels` as the sentence's verb, not a command.
-    for name in ("scan_endpoint", "multilayer_geometry"):
+    # the real scan options, and a single comma before an English word
+    # ("orcamon run, not by ...").
+    for name in ("scan_endpoint", "waiting", "crest_long_wait"):
         code, out = run_check(repo / "docs" / "skill-evals" / f"{name}.json")
-        check(f"{name}: a --scan-* prefix and a prose 'labels' are not stale references",
+        check(f"{name}: a --scan-* prefix and a prose comma are not stale references",
               code == 0, out)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -604,6 +605,21 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         code, out = run_check(path)
         check("an expected behavior naming a removed command fails, and the command is named",
               code == 1 and "frollick" in out, out)
+
+        stale_in_list = dict(good, expected_behavior=list(good["expected_behavior"])
+                             + ["Reads it with orcamon show, frollick and ls"])
+        path = Path(tmp) / "stale_in_list.json"
+        path.write_text(_json.dumps(stale_in_list))
+        code, out = run_check(path)
+        check("a removed command later in an orcamon list fails, and the command is named",
+              code == 1 and "frollick" in out, out)
+
+        prose_setup = dict(good, setup="a root with an orcamon state cache left by an earlier run")
+        path = Path(tmp) / "prose_setup.json"
+        path.write_text(_json.dumps(prose_setup))
+        code, out = run_check(path)
+        check("an orcamon noun in setup is prose, not a command citation",
+              code == 0, out)
 
     workflow = (repo / ".github" / "workflows" / "tests.yml").read_text()
     check("CI runs the static check as its own step",

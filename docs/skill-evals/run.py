@@ -2356,13 +2356,41 @@ def build_tree(name: str, root: Path) -> dict:
 
 # A scenario's prose. `files` lists paths and `messages` are the person's
 # turns; neither claims what the command line offers, and a `why` is a
-# reason for a check, not a citation of a command.
+# reason for a check, not a citation of a command. A flag is checked in all
+# three fields; a command only in the two that say what an agent runs, since
+# `setup` describes a tree and "a root with an orcamon state cache" is prose.
 SCENARIO_FIELDS = ("setup", "query", "expected_behavior")
+COMMAND_FIELDS = ("query", "expected_behavior")
 
-# `orcamon <word>` is a command citation except where `orcamon` is the
-# subject of the sentence: "as orcamon labels it" (multilayer_geometry) and
-# "no orcamon record" (explore_one_supplied) are prose, not stale references.
-PROSE_AFTER_ORCAMON = frozenset({"labels", "record"})
+# A command citation is `orcamon CMD`, then a list: `, B and C`, `, B or C`,
+# two or more comma items (`show, geom, ls`), or ` or B` with no comma. A
+# single comma and an English word ("orcamon run, not by calling ...") is
+# prose, not a list.
+_CITATION = re.compile(r"\borcamon\s+([a-z][\w-]*)\s*")
+_COMMA_ITEM = re.compile(r",\s*(?!orcamon\b)([a-z][\w-]*)\s*")
+_CONJUNCTION_ITEM = re.compile(r"(and|or)\s+(?!orcamon\b)([a-z][\w-]*)\s*")
+
+
+def cited_commands(text: str) -> list:
+    """The command words `text` cites after `orcamon`, list continuations
+    included."""
+    words = []
+    for match in _CITATION.finditer(text):
+        words.append(match.group(1))
+        rest = text[match.end():]
+        items = []
+        while True:
+            item = _COMMA_ITEM.match(rest)
+            if not item:
+                break
+            items.append(item.group(1))
+            rest = rest[item.end():]
+        conjunction = _CONJUNCTION_ITEM.match(rest)
+        if conjunction and (items or conjunction.group(1) == "or"):
+            words.extend(items + [conjunction.group(2)])
+        elif len(items) >= 2:
+            words.extend(items)
+    return words
 
 
 def scenario_prose(scenario: dict) -> list:
@@ -2406,11 +2434,11 @@ def stale_references(scenario: dict, commands: set, options: set) -> list:
     every other flag is an option the parser must carry."""
     problems = []
     for field, text in scenario_prose(scenario):
-        for match in re.finditer(r"\borcamon\s+([a-z][\w-]*)", text):
-            command = match.group(1)
-            if command not in commands and command not in PROSE_AFTER_ORCAMON:
-                problems.append(f"{field} names the command {command!r}, "
-                                "which the parser does not have")
+        if field in COMMAND_FIELDS:
+            for command in cited_commands(text):
+                if command not in commands:
+                    problems.append(f"{field} names the command {command!r}, "
+                                    "which the parser does not have")
         for match in re.finditer(r"--[A-Za-z][\w-]*\*?", text):
             flag = match.group(0)
             if flag.endswith("*"):

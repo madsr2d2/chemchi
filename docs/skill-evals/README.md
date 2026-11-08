@@ -31,7 +31,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--driver` | `opencode` (the headline arm: `opencode run` with `deepseek/deepseek-flash`, the model the person's real sessions use) or `claude` (headless Claude Code with `claude-sonnet-5-5`) |
 | `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
 | `--timeout S` | seconds per turn, after which the run is errored |
-| `--check` | check every scenario's `setup`, `query` and `expected_behavior` against the checkout's parser: a command or flag it no longer has fails, and nothing starts |
+| `--check` | check the scenarios against the checkout's parser: a flag named in `setup`, `query` or `expected_behavior`, or a command named in `query` or `expected_behavior`, that the parser no longer has fails, and nothing starts |
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
 | `--benchmark` | play the reaction workflow on TS-tools' reaction set; with `--list` it lists the set |
 | `--set FILE` | with `--benchmark`: read another set file, as every test does |
@@ -199,10 +199,15 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    `--rerun` when the job has already run) and not the machine's, the fresh
    tree does not already meet the end state, and each live job reads as
    running.
-4. `python3 docs/skill-evals/run.py --check` reads the scenario's `setup`,
-   `query` and `expected_behavior` and fails on a command or flag the
-   parser no longer has, so a scenario cannot rot into naming a removed
-   option. CI runs it on every change.
+4. `python3 docs/skill-evals/run.py --check` reads the scenario's prose and
+   fails on a command or flag the parser no longer has, so a scenario
+   cannot rot into naming a removed option. A flag is checked in `setup`,
+   `query` and `expected_behavior`; a command only in `query` and
+   `expected_behavior`, since `setup` describes a tree and may use
+   `orcamon` as a noun. A citation is `orcamon CMD`, then a list: `, B and
+   C`, `, B or C`, two or more comma items, or ` or B` alone. A single
+   comma before an English word ("orcamon run, not by calling ...") is
+   prose. CI runs it on every change.
 
 ### Live jobs
 
