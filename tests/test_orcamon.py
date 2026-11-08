@@ -25839,6 +25839,174 @@ def test_a_charged_candidate_reads_charged_no_concerted_nested_scan():
               f"{code} {(out + err)[-500:]}")
 
 
+def _xtb_scan_folder(root, params=1, steps=5):
+    """A synthetic finished xtb RELAXED SCAN job: its command, scan input,
+    job out and multi-frame xtbscan.log."""
+    from pathlib import Path
+
+    folder = Path(root) / "scan-job"
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = ["$constrain", "  force constant=1.0",
+            "  distance: 1, 2, auto"]
+    if params > 1:
+        rows.append("  distance: 1, 3, auto")
+    rows += ["$scan", "  mode=concerted"]
+    rows.append("  1: 1.500000, 0.900000, 5")
+    if params > 1:
+        rows.append("  2: 1.000000, 2.000000, 5")
+    rows.append("$end")
+    (folder / "scan.inp").write_text("\n".join(rows) + "\n")
+    (folder / "job.xyz").write_text(
+        "3\nstart\nO 0.0 0.0 0.0\nH 1.5 0.0 0.0\nH 0.0 1.0 0.0\n")
+    (folder / "job.xtb").write_text(
+        "xtb job.xyz --opt --input scan.inp --gfn2 --chrg 0 --uhf 0\n")
+    (folder / "job.out").write_text(
+        "* xtb version 6.7.1 (fake, scan)\n"
+        "program call               : xtb job.xyz --opt --input scan.inp "
+        "--gfn2 --chrg 0 --uhf 0\n"
+        "         ************************************************\n"
+        "         *               RELAXED SCAN                   *\n"
+        "         ************************************************\n"
+        "     | TOTAL ENERGY  -20.000000 Eh |\n"
+        "normal termination of xtb\n")
+    frames = []
+    for index in range(steps):
+        distance = 1.5 - index * 0.15
+        energy = -20.0 - 0.001 * abs(index - steps // 2)
+        frames.append(
+            f"3\nenergy: {energy:.10f}\n"
+            f"O 0.00000000 0.00000000 0.00000000\n"
+            f"H {distance:.8f} 0.00000000 0.00000000\n"
+            f"H 0.00000000 1.00000000 0.00000000\n")
+    (folder / "xtbscan.log").write_text("".join(frames))
+    return folder
+
+
+def test_show_labels_an_xtb_scan_and_shows_its_steps():
+    print("\n#422: show labels an xtb RELAXED SCAN and shows step i/N")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _xtb_scan_folder(root)
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, out, err = _orcamon([*args, "show", "scan-job"])
+        code_json, document, err_json = _json([*args, "show", "scan-job",
+                                               "--json"])
+        job = (document or {}).get("job") or {}
+        check("the run line says the job is a scan",
+              code == 0 and "xtb \u00b7 Scan" in out,
+              f"{code} {(out + err)[:500]}")
+        check("the status shows the last step of the scan",
+              "scan step 5/5" in out, out[:600])
+        check("show --json names the scan's run type and steps",
+              code_json == 0 and job.get("run_types") == ["Scan"]
+              and job.get("scan_step") == 5 and job.get("scan_total") == 5,
+              f"{code_json} {job.get('run_types')} {job.get('scan_step')} "
+              f"{job.get('scan_total')}")
+
+
+def test_show_shows_a_one_parameter_scan_distance_per_step():
+    print("\n#422: a one-parameter scan reports each frame's scanned distance")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _xtb_scan_folder(root, params=1)
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        rows = (document or {}).get("rows") or []
+        distances = [row.get("coordinate") for row in rows]
+        check("every step carries the scanned distance from its frame",
+              code == 0 and len(rows) == 5
+              and all(value is not None for value in distances)
+              and abs(distances[0] - 1.5) < 1e-6
+              and abs(distances[-1] - 0.9) < 1e-6,
+              f"{code} {rows} {err[-200:]}")
+        code, out, err = _orcamon([*args, "show", "scan-job"])
+        check("show's energy line names the scan's maximum",
+              code == 0 and "scan max" in out, f"{code} {out[:600]}")
+
+
+def test_show_shows_a_multi_parameter_scan_by_step_and_energy():
+    print("\n#422: a multi-parameter scan reports step and energy, not a "
+          "distance")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _xtb_scan_folder(root, params=2)
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        rows = (document or {}).get("rows") or []
+        check("rows carry step and energy and no coordinate",
+              code == 0 and len(rows) == 5
+              and all(row.get("coordinate") is None for row in rows)
+              and all(row.get("step") == index + 1
+                      for index, row in enumerate(rows)),
+              f"{code} {rows} {err[-200:]}")
+        code, out, err = _orcamon([*args, "energies", "scan-job"])
+        check("the text has no distance column for a multi-parameter scan",
+              code == 0 and "B(" not in out and "step" in out,
+              f"{code} {out[:500]}")
+
+
+def test_energies_shows_an_xtb_scan_profile():
+    print("\n#422: energies reads an xtb scan's profile from xtbscan.log, "
+          "not the job's optimisation cycles")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _xtb_scan_folder(root)
+        # A cycle the scan's profile must not show.
+        with (folder / "job.out").open("a") as handle:
+            handle.write(" CYCLE    1\n")
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        rows = (document or {}).get("rows") or []
+        check("energies reports the scan's five steps, mode scan",
+              code == 0 and (document or {}).get("mode") == "scan"
+              and [row.get("step") for row in rows] == [1, 2, 3, 4, 5],
+              f"{code} {(document or {}).get('mode')} {rows} {err[-200:]}")
+        code, out, err = _orcamon([*args, "energies", "scan-job"])
+        check("the text is a scan profile, not a cycle table",
+              code == 0 and "step" in out and "cycle" not in out,
+              f"{code} {out[:500]}")
+
+
+def test_an_xtb_optimisation_still_reads_as_an_optimisation():
+    print("\n#422: an xtb job without RELAXED SCAN keeps its optimisation "
+          "reading")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import XTB_OPT_LOG
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "opt-job"
+        folder.mkdir()
+        (folder / "xtb.out").write_text(XTB_OPT_LOG)
+        (folder / "job.xtb").write_text("xtb job.xyz --opt\n")
+        args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, document, err = _json([*args, "show", "opt-job", "--json"])
+        job = (document or {}).get("job") or {}
+        code_e, energies, err_e = _json([*args, "energies", "opt-job",
+                                         "--json"])
+        check("show keeps the optimisation run type",
+              code == 0 and "Opt" in (job.get("run_types") or [])
+              and "Scan" not in (job.get("run_types") or []),
+              f"{code} {job.get('run_types')} {err[-200:]}")
+        check("energies keeps the optimisation mode",
+              code_e == 0 and (energies or {}).get("mode") == "opt",
+              f"{code_e} {(energies or {}).get('mode')} {err_e[-200:]}")
+
+
 def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_scan():
     print("\n#419: a proton-moving Candidate gets Proton-transfer scans, not "
           "a Concerted scan, while a Candidate with no H transfer keeps one")
@@ -48241,6 +48409,11 @@ TESTS = [
     "test_the_seed_set_names_the_scan_kind",
     "test_the_known_limits_name_linear_interpolation",
     "test_a_charged_candidate_reads_charged_no_concerted_nested_scan",
+    "test_show_labels_an_xtb_scan_and_shows_its_steps",
+    "test_show_shows_a_one_parameter_scan_distance_per_step",
+    "test_show_shows_a_multi_parameter_scan_by_step_and_energy",
+    "test_energies_shows_an_xtb_scan_profile",
+    "test_an_xtb_optimisation_still_reads_as_an_optimisation",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
     "test_ts_active_uses_the_answering_candidate_atoms",
