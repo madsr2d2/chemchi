@@ -28,3 +28,8 @@ TAIL_CAP = 400
 POINT_HELP = ("a point on an IRC or NEB path, a CREST ensemble or an ORCA-DOCKER pose set: "
               "the signed IRC point (0 is the TS, negative is backward), the NEB image, the "
               "conformer (1 is the lowest), or the DOCKER pose (1 is the lowest by energy)")
+
+# The xtb build an xtb docking needs, from the ticket that measured it: no
+# version is parsed, so `dock` writes it in each job's header and the plan's
+# note, and `run` names it for a docking killed by a signal.
+XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"

@@ -30933,6 +30933,53 @@ def test_default_docks_at_most_ten_per_partner():
           f"{points}")
 
 
+def test_the_plans_dock_line_parses_as_orcamon_dock():
+    print("\n#426: the dock line a plan prints parses with dock's own parser")
+    import shlex
+    from pathlib import Path
+
+    from orcamon.cli import build_parser
+    from orcamon.cli.commands import explore
+    from orcamon.core import chain
+
+    class Draft:
+        rigid = False
+
+        def __init__(self, count):
+            self.count = count
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "reaction"
+        folder.mkdir()
+
+        class View:
+            tree = folder
+
+            def finished(self, job):
+                return True
+
+            def scan(self, job):
+                return [{} for _ in range(20 if job.endswith("/A") else 3)]
+
+        plan = chain.Plan({"solvent": "water"}, {},
+                          {"A": Draft(20), "B": Draft(3)}, View(), 1,
+                          conformers=4)
+        lines = explore._plan_dock_lines(plan, poses=7)
+        dock_lines = [line for line in lines if line.startswith("orcamon dock")]
+        check("the plan prints one dock line", len(dock_lines) == 1, f"{lines}")
+        line = dock_lines[0] if dock_lines else ""
+        check("the line carries the poses and solvent the plan decided",
+              "--poses 7" in line and "--solvent water" in line, line)
+        parsed, why = False, "no dock line"
+        if line:
+            try:
+                build_parser().parse_args(shlex.split(line)[1:])
+                parsed, why = True, ""
+            except SystemExit as exc:
+                why = f"exit {exc.code}"
+        check(f"`{line}` parses as `orcamon dock`", parsed, why)
+
+
 def test_both_flexible_partners_dock():
     print("\n#377: N+N docking jobs, the two-lowest pair once, and a rigid "
           "partner adds none")
@@ -49211,6 +49258,7 @@ TESTS = [
     "test_a_wider_region_runs_only_the_new_scans",
     "test_conformers_spread_through_the_ensemble",
     "test_default_docks_at_most_ten_per_partner",
+    "test_the_plans_dock_line_parses_as_orcamon_dock",
     "test_both_flexible_partners_dock",
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",

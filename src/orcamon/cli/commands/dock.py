@@ -12,6 +12,7 @@ from pathlib import Path
 from ...core import draft
 from ...core.paths import PathPoint
 from ...core.report import describe_point
+from ..constants import XTB_DOCK_BUILD
 from ._shared import (
     Address, Command, Result, UsageError, _draft_exit, _draft_loader, _load, _point_doc,
     _requested_point, draft_target, no_focus, output, read_common,
@@ -19,13 +20,8 @@ from ._shared import (
 
 NAME = "dock"
 HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job with "
-        "--orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)")
+        f"--orca-docker (the xtb form needs {XTB_DOCK_BUILD})")
 EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
-
-
-# The xtb build the docking command needs, from the ticket that measured it:
-# no version is parsed, and a run killed by a signal names this.
-XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
 
 
 def add_arguments(p) -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 from ...core import cache, commandjob, envfile, inputcheck, runner, steer
 from ...core.resolve import ResolveError
 from ...core.status import Status
-from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
+from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, XTB_DOCK_BUILD
 from ._shared import (
     Command, Common, Result, UsageError, _load, job_argument, no_focus, output, read_common,
 )
@@ -293,8 +293,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
             # No version is parsed: a docking killed by a signal is the build
             # without the fix, and the message names the requirement (#358).
             message = (f"{name}'s docking was killed by signal "
-                       f"{-outcome.exited}: it needs xtb 6.7.0 or a build "
-                       "containing PR #1089")
+                       f"{-outcome.exited}: it needs {XTB_DOCK_BUILD}")
         return Result(doc=doc, lines=lines, capped=False, code=EXIT_JOB_BAD,
                       error=message)
     if req.program == "orca":

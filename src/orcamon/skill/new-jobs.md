@@ -3,6 +3,7 @@
 ## Contents
 
 - Choosing the ORCA module
+- Docking
 - Deriving a job
 - Scanning a coordinate
 - Checking an input
@@ -17,6 +18,20 @@ reaction path. Before building such a workflow from CREST runs, scripts or
 hand-placed geometries, check whether the installed ORCA has a module for
 the task (search its manual for the keyword), and tell the person which
 you chose and why.
+
+## Docking
+
+`orcamon dock HOST GUEST --draft DIR` writes one xtb docking job per guest
+conformer under `DIR/g<N>/`, as `job.xtb` running `xtb dock host.xyz
+guest.xyz --gfn2 --nfinal N` with the complex's charge, multiplicity and ALPB
+solvent; `--host-points` docks the host's conformers under `DIR/h<N>/`,
+`--add` writes only the missing jobs, and `--poses N` sets the `--nfinal`
+(default 15). It needs xtb 6.7.0 or a build containing PR #1089.
+`--orca-docker` writes the ORCA-DOCKER job instead, with `--host-atom` and
+`--guest-atom` biasing it guest atom first and `--no-topology-check` keeping
+a pose whose bonds changed while DOCKER optimised it: what a pair that
+reacts as it docks needs, and the pose DOCKER otherwise discards (a failed
+job then reports `docker_topology`). It never starts the job.
 
 ## Deriving a job
 

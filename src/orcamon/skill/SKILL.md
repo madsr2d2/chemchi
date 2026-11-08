@@ -89,7 +89,7 @@ ask them before reporting it stopped.
 | `freq_missing` | a finished job that asked for frequencies has no final frequency block (the negative-eigenvalue count is the optimizer's) | `orcamon show JOB`, `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
-| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (explore.md) |
+| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (new-jobs.md) |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted, and every one is reported, however small. Whether a
@@ -215,12 +215,9 @@ roles or where its geometry came from, instead of opening the raw `.inp`
 yourself.
 
 `orcamon dock HOST GUEST --draft DIR` writes one xtb docking job per guest
-conformer under `DIR/g<N>/`, as `job.xtb` running `xtb dock host.xyz guest.xyz
---gfn2 --nfinal N` with the complex's charge, multiplicity and ALPB solvent;
-`--host-points` docks the host's conformers under `DIR/h<N>/`, and `--add`
-writes only the missing jobs. It needs xtb 6.7.0 or a build containing
-PR #1089. `--orca-docker` writes the ORCA-DOCKER job instead, with
-`--host-atom` and `--guest-atom` biasing it guest atom first. Read [new-jobs.md](new-jobs.md).
+conformer under `DIR/g<N>/`, or with `--orca-docker` an ORCA-DOCKER job. It
+needs xtb 6.7.0 or a build containing PR #1089, and `--no-topology-check`
+keeps a pose that reacts as it docks. Read [new-jobs.md](new-jobs.md).
 Before changing anything:
 - ask the person before `--replace`, and pass `--yes` only after their explicit yes;
 - let `orcamon edit` and `orcamon select` compute coordinates and assemble atom lists;

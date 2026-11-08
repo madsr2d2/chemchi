@@ -36,7 +36,7 @@ from ...core import (
 )
 from ...core.geometry import read_xyz
 from ...core.units import EH_TO_KJ_PER_MOL
-from ..constants import EXIT_OK
+from ..constants import EXIT_OK, XTB_DOCK_BUILD
 from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point,
     _root_environment, output, read_common,
@@ -935,9 +935,6 @@ def _xtb_dock_finished(job: Path) -> bool:
                for line in text.splitlines())
 
 
-DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
-
-
 def _docked_nfinal(base: Path) -> int | None:
     """The `--nfinal` a finished docking's own job line asks for, or None."""
     for job in [job for pattern in ("g*", "h*")
@@ -1699,7 +1696,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                      or plan.dock)
             if any(failure.kind == "killed"
                    for failure in dock_failures):
-                notes.append(f"the docking needs {DOCK_BUILD}")
+                notes.append(f"the docking needs {XTB_DOCK_BUILD}")
             detail = "; ".join(notes)
             raise UsageError(
                 f"explore --plan: the docking did not finish "
