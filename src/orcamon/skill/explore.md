@@ -53,8 +53,7 @@ folder:
 - `--plan` builds the Start pool (a conformer search where one is needed, the
   docking for two partners), makes the reference, re-marks the ceiling and
   writes `plan.json`: the poses, the planned one-bond, concerted and
-  proton-transfer scans, and the Nested fallback's bound. It starts no ORCA
-  job;
+  proton-transfer scans and the Nested bound. It starts no ORCA job;
 - `--ts` runs the planned scans, both OptTS stages, the gate, the merge and
   one IRC per distinct saddle. A folder with no `plan.json` gets the planning
   tier's steps first;
@@ -225,23 +224,21 @@ The person's three approvals are:
    approval. A one-molecule folder has one search, A:
    `--crest-ok B` and `--refresh-crest B` are usage errors naming A. Ask this
    approval once per search, never again on a resume.
-3. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
-   scans, concerted scans and proton-transfer scans the run will make, the
-   Nested fallback's upper bound, and how many are new. The person approves
-   that count before any ORCA job starts. `--starts N`
+3. **The plan's counts**, after `--plan`: how many poses, one-bond, concerted
+   and proton-transfer scans the run will make, the Nested bound, and how many
+   are new. The person approves that count before any ORCA job starts. `--starts N`
    (default 2, or 3 for one molecule) sets how many of a Candidate's closest
    distinct poses it scans; `--poses N` sets the docking's `--nfinal`
    (default 15) and `--conformers N` the conformers docked per flexible
    partner (default 10). Both are two-partner settings: a one-molecule plan
    reads its pool directly and docks nothing.
 
-A Candidate above the ceiling stays in `candidates.json`, marked
-`above_ceiling`, and is never scanned or deleted: releasing it later needs no
-rerun. The ceiling judges the value the table shows, so once `reference.json`
-exists a Candidate near the line can cross it: the plan names it, it reads
-`above the ceiling` with no scan, and `--ts --ceiling X` releases it. A
-Candidate whose product has unpaired electrons is kept and marked but not run
-unless the person allowed open-shell products at the screen.
+A Candidate above the ceiling stays marked `above_ceiling` in
+`candidates.json` and is never scanned or deleted: releasing it needs no
+rerun. Once `reference.json` exists a Candidate near the line can cross it;
+the plan names it, it reads `above the ceiling` with no scan, and `--ts
+--ceiling X` releases it. An open-shell product is kept and marked but not
+run unless the screen allowed it.
 
 ## The screen
 
@@ -310,21 +307,19 @@ The plan shows the poses and each Candidate's planned scans:
   gets none unless `--charged-concerted` is given, and is listed when skipped,
   with `charged, no concerted/nested scan`.
 - **proton-transfer scan**: xtb `$scan` for a Candidate whose step breaks a
-  bond to H and forms one from the same H while a heavy bond changes. One
-  changed heavy bond is held at the nearest frame of its One-bond scan near
-  the TS separation (the covalent sum plus 0.3, 0.5 or 0.7 A), while the
-  transferring H moves from its donor to its acceptor. It replaces that
-  Candidate's Concerted scan; a pose, transferring H and held separation is
-  one shared scan, and its highest interior frame is the TS guess. A charged
-  Candidate may get one.
-- **nested scan**: after the first pass's IRCs, a Candidate with at least two
-  changed heavy-atom bonds and no verified saddle of its own gets one held
-  bond (the one whose One-bond scan has no interior peak, or ends highest),
-  the next changed heavy bond scanned and the rest relaxed. It runs once, at
-  no more than the plan's `nested_bound`, and never under `--no-irc`.
+  bond to H and forms one from the same H while a heavy bond changes. A
+  changed heavy bond is held at its One-bond frame nearest the TS separation
+  (covalent sum + 0.3, 0.5 or 0.7 A) while the H moves donor to acceptor. It
+  replaces that Candidate's Concerted scan, is shared by pose, H and hold,
+  and its highest interior frame is the TS guess. A charged Candidate may
+  get one.
+- **nested scan**: after the first pass's IRCs, a Candidate with two or more
+  changed heavy-atom bonds and no verified saddle of its own holds its most
+  asynchronous bond, scans the next and relaxes the rest. It runs once,
+  within the plan's `nested_bound`, and never under `--no-irc`.
 
-The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
-no version; a docking killed by a signal names that requirement.
+The docking needs xtb 6.7.0 or a build with PR #1089; a docking killed by a
+signal names that requirement.
 
 A conformer search is reused only when the one in `crest/<name>` is the search
 this plan would derive now: the partner's own geometry, its charge and
@@ -349,13 +344,12 @@ mismatch line, and `--refresh-crest A` archives the old search as
 
 ## The start rule and duplicates
 
-The same shortlist and duplicate rule apply to one molecule and to two
-partners. A Candidate whose set forms a bond shortlists the 3 lowest sums of
-the forming bonds' distances in the pool, ties by energy; a set that forms no
-bond shortlists the 3 lowest energies. `--starts N` overrides the count: the
-default is 3 for one molecule and 2 for two partners. Both go through the
-same scans; the Aligned stage does not exist for either, because the plan's
-scans are the start (ADR 0024).
+The same shortlist and duplicate rule apply to one molecule and two
+partners. A set that forms a bond shortlists the 3 lowest sums of forming
+distances, ties by energy; one that forms none shortlists the 3 lowest
+energies. `--starts N` overrides the count (default 3 for one molecule, 2 for
+two partners). Both go through the same scans; there is no Aligned stage
+(ADR 0024).
 
 A one-molecule set is read on the atoms it names: its pool — `crest/A`, its
 `conf/` ensemble or a supplied search — is in the molecule's own atom order.
@@ -365,11 +359,9 @@ later image is marked `· symmetry image of cN` in `--status` and the route
 table's `cN (symmetry image of cM)`.
 
 Two starts are one, and two Candidates are duplicates, at the same
-thresholds for one molecule and for two: energies within 0.4 kJ/mol and
-sorted heavy-atom distances agreeing within 0.15 Å. For two partners those
-distances are partner-to-partner contacts; for one molecule they are every
-heavy-atom distance inside the molecule, per element pair, so a differently
-shaped conformer is kept even at the same energy.
+thresholds: energies within 0.4 kJ/mol and sorted heavy-atom distances
+within 0.15 Å -- partner-to-partner contacts, or every inside distance for
+one molecule, per element pair.
 
 ## The scans and the saddle
 
@@ -386,17 +378,13 @@ second's 300.
   the answering Candidate's changed atoms. ORCA widens its bond detection for
   those atoms and their neighbours, so a forming bond longer than a normal one
   becomes an internal coordinate instead of a non-bonded contact, and the
-  stage's Hessian is taken over those atoms only (`%freq Hybrid_Hess { … }
-  end`). The host's soft modes therefore never enter its curvature, and it
-  costs a fraction of a full Hessian. That surface is a modified one (an
-  Almloef model Hessian for the rest) and its in-job `Freq` is silently
-  skipped: the stage is a **guess**, never a saddle, and it prints no
-  `VIBRATIONAL FREQUENCIES` block. It stops at 100 cycles, because a guess
-  still running then is a failed one.
-- **full OptTS** starts from the TS-active stage's final geometry with no
+  Hessian is taken over those atoms only (`%freq Hybrid_Hess { … } end`).
+  The host's soft modes never enter its curvature, and it costs a fraction
+  of a full Hessian. That modified surface's in-job `Freq` is silently
+  skipped: the stage is a **guess**, never a saddle. It stops at 100 cycles.
+- **full OptTS** starts from the TS-active final geometry with no
   active-atom limit and takes the exact Hessian of every atom, so its saddle
-  is a saddle of the whole molecule rather than of the chosen bonds. The gate
-  and the IRC read this stage, and only its frequencies are quoted.
+  is the whole molecule's. The gate and IRC read this stage.
 
 A TS-active stage that ran out of cycles is no guess: its last geometry can be
 the product, so the full stage starts from the scan's top frame instead and
@@ -413,23 +401,20 @@ the TS Hessian, `DE_Init_Displ 0.1`), and both ends are minimised with
 **first step** when the partners are at one end. `--no-irc` stops at the
 merge and marks its saddles **unverified**.
 
-A **verified** saddle has both IRC ends minimised and identified. `orcamon
-changes JOB --against SET` reads a job's bond graph against a set when the
-person asks. A **hit** is
-a verified saddle whose reaction is the set of any Candidate whose guess is
-that saddle -- its scan's answer or a guess the merge folded into it -- up to
-symmetry. A
-saddle whose end loses a lone H atom is listed under `H atom lost` and left
-out of the reactions. A same-graph reaction is counted and marked.
+A **verified** saddle has both IRC ends minimised and identified; `orcamon
+changes JOB --against SET` reads a graph against a set when asked. A **hit**
+is a verified saddle whose reaction is the set of any Candidate whose guess
+is that saddle -- its scan's answer or a merge fold -- up to symmetry. A
+saddle losing a lone H is listed under `H atom lost`; a same-graph reaction
+is counted and marked.
 
 A Candidate whose scans all finished without a guess reads `no peak`; one
-waiting on a scan reads `scans waiting`, or `proton-transfer scan waiting`
-when only Proton-transfer scans are unfinished; a Candidate whose first pass
-found no saddle of its own and has a pending Nested scan reads `nested scan
-waiting`. One whose guesses all died reads `job failed`, while a job still
-running reads `running` and one the run stopped reads `stopped`, which the
-next `--ts` reruns. The saddle table's `scan` column and the seed set name
-each saddle's kind.
+waiting on a scan reads `scans waiting` or, with only Proton-transfer scans
+unfinished, `proton-transfer scan waiting`; one with a pending Nested scan
+after a first pass with no hit reads `nested scan waiting`. Guesses that all
+died read `job failed`; `running` and `stopped` keep their precedence and
+the next `--ts` reruns a stopped job. The table's `scan` column and the seed
+set name each saddle's kind.
 
 Each tier skips finished work, so a cut exploration resumes where it stopped.
 A refused or failed job ends only its own guess. A failed IRC retries on the
@@ -448,40 +433,35 @@ the barriers (`E(TS) − E(RC)` from the xtb-minimised ends, and each height
 `E(TS) − E(separated partners)`), and the reactions. ΔG‡ appears only if an
 ORCA `Opt Freq` ran; the route itself never runs one.
 
-Each reaction is headed by its bond changes, its lowest height, `first step`,
-`same graph` and `hit` or `not the set's reaction`. Every saddle is listed
-with its Candidate, height, IRC-local barrier, the ends' electronic energies,
-every imaginary mode, whether it is verified, and its reaction. Under
-`Unverified saddles (--no-irc)`, `H atom lost` and `No change of bonds` are
-the saddles that section names. `## Reactions seen while docking` lists a
-pose that reacted before a scan, once per reaction, as `barrierless`.
+Each reaction is headed by its bond changes, lowest height, `first step`,
+`same graph` and `hit` or `not the set's reaction`. Every saddle lists its
+Candidate, `scan` kind, height, IRC-local barrier, end energies, imaginary
+modes, verification and reaction. `Unverified saddles (--no-irc)`, `H atom
+lost` and `No change of bonds` name their sections; a pose that reacted
+before a scan is listed once as `barrierless`.
 `## Known limits` closes the file with the list below.
 
-Every height and IRC-local barrier is a starting point for a refinement, not
-a result: name `ts-multilevel.md`, a DFT `OptTS Freq` derived from the seed
-TS, and `barrier.md`'s single points on the existing IRC ends as the routes,
-and start none unless the person asks. The table holds facts only; put your
-interpretation in the conversation, since the next tier rewrites the file.
+Every height and IRC-local barrier is a starting point, not a result: name
+`ts-multilevel.md`, a DFT `OptTS Freq` from the seed TS, and `barrier.md`'s
+single points as the routes, and start none unless asked. The table holds
+facts; put interpretation in the conversation.
 
 ## Cores, and what is written
 
 At most `max(1, cores // 2)` jobs run at once, each with two threads
-(`OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, `OMP_STACKSIZE=1G`, and ORCA
-`%pal nprocs 2`; a lone core gets one thread and no `%pal`). Scans finish
-before any OptTS, and gate results before any IRC. Docking, CREST and the
-reference use all cores, one job at a time. `--cores N` caps the count.
+(`OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`, `OMP_STACKSIZE=1G`, ORCA `%pal
+nprocs 2`; a lone core gets one thread and no `%pal`). Scans finish before any
+OptTS, gate results before any IRC. Docking, CREST and the reference use all
+cores, one at a time; `--cores N` caps the count.
 
-Every job is an ordinary folder the TUI shows, so the person can read the
-work. The Reaction folder holds the partner jobs under `partners/`;
-`candidates.json`; `crest/A` and `crest/B`, a flexible partner's conformer
-search and the ensemble it found; `dock/`, with the guest's `g<N>` and the
-host's `h<N>` poses and the `request.json` the plan asked for; `plan.json`;
-each Candidate's `c<N>/set.json`; `scans/<name>/` (its scan, both OptTS
-stages, one IRC and both minimised ends); `reference.json`; `timings.jsonl`
-once `--ts` starts a scan; and `explore.md`. A one-molecule folder has
-`partners/A`; a flexible one's search is `crest/A`, a rigid one's members
-are `conf/<N>/`, and a supplied pool is `pool/conformers.xyz` with its
-`pool/provenance.json`, with no `dock/`; its `request.json` sits in the folder.
+Every job is an ordinary folder the TUI shows. The Reaction folder holds
+`partners/`; `candidates.json`; `crest/A` and `crest/B`; `dock/` with the
+guest's `g<N>` and host's `h<N>` poses and `request.json`; `plan.json`; each
+Candidate's `c<N>/set.json`; `scans/<name>/` (scan, both OptTS stages, one
+IRC and both ends); `reference.json`; `timings.jsonl`; and `explore.md`. A
+one-molecule folder has `partners/A`; a flexible one's search is `crest/A`,
+a rigid one's members are `conf/<N>/`, and a supplied pool is
+`pool/conformers.xyz` with `pool/provenance.json`, no `dock/`.
 
 ## Known limits
 
@@ -493,9 +473,8 @@ are `conf/<N>/`, and a supplied pool is `pool/conformers.xyz` with its
 - Charged pairs have never been run on this route. All measurements are on
   neutral singlets.
 - The conformer search takes hours on a large partner.
-- A reused ensemble is only what that search found: its conformer count and
-  energy window are the search's, not a promise about the whole
-  conformational space.
+- A reused ensemble is what that search found, not the whole conformational
+  space.
 - The 10-conformer default is chosen for cost, not proven.
 - A one-molecule entry is a Unimolecular reaction; its pool is its conformers,
   so a rigid molecule's `conf/` ensemble is only as good as RDKit's embedding,
