@@ -17,13 +17,15 @@ line into the existing `JobInput` (D7), so `show`, the summary and the flags
 use their existing code."""
 from __future__ import annotations
 
+import math
 import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .geometry import read_xyz_frames
 from .orca_input import JobInput
-from .parser import JobState
+from .parser import GeometryPoint, JobState
 
 _COMMAND_RE = re.compile(r"^\s*program call\s*:\s*(.+?)\s*$")
 _COORDINATE_RE = re.compile(r"^\s*coordinate file\s*:\s*(\S+)\s*$")
@@ -50,6 +52,12 @@ _WALL_TIME_RE = re.compile(
 _NORMAL_END_RE = re.compile(r"^\s*normal termination of xtb\s*$")
 _ABNORMAL_END_RE = re.compile(r"^\s*abnormal termination of xtb\s*$")
 _ERROR_RE = re.compile(r"^\[ERROR\]")
+# The program's own marker that this run is a relaxed surface scan; the
+# optimisation cycles around it are not the scan's steps.
+_RELAXED_SCAN_RE = re.compile(r"RELAXED SCAN")
+_SCAN_LINE_RE = re.compile(r"^\s*\d+\s*:")
+_SCAN_DISTANCE_RE = re.compile(r"^\s*distance\s*:\s*(\d+)\s*,\s*(\d+)")
+_ENERGY_RE = re.compile(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
 # A fatal error prints [ERROR] and then numbered lines naming its cause; the
 # next line that is not one of them ends the error block.
 _ERROR_DETAIL_RE = re.compile(r"^-\d+-\s")
@@ -83,6 +91,9 @@ class XtbState(JobState):
     omp_threads: int | None = None
     log_charge: int | None = None
     log_uhf: int | None = None
+    # The log printed the program's own `RELAXED SCAN` line: the run is a
+    # scan, and its steps are `xtbscan.log`'s frames, not its cycles.
+    scan: bool = False
     _in_freqs: bool = False
     _freq_values: list = field(default_factory=list)
     _in_error: bool = False
@@ -120,6 +131,9 @@ class XtbState(JobState):
                 at = tokens.index("--namespace")
                 if at + 1 < len(tokens):
                     self.namespace = tokens[at + 1]
+
+        if _RELAXED_SCAN_RE.search(line):
+            self.scan = True
 
         m = _COORDINATE_RE.match(line)
         if m:
@@ -366,11 +380,130 @@ def xtb_input(state: XtbState) -> JobInput | None:
 
     method = _method(tokens)
     solvent = _solvent(tokens)
+    types = _run_types(tokens)
+    if state.scan:
+        # The run is a relaxed surface scan: its steps are the scan's, not
+        # the optimisation cycles around them.
+        types = ["Scan"]
     return JobInput(
         keywords=[method] + ([solvent] if solvent else []),
-        run_types=_run_types(tokens),
+        run_types=types,
         charge=charge,
         mult=unpaired + 1,
         nprocs=nprocs,
         coords_file=coords_file,
     )
+
+
+def _scan_input_text(state: XtbState) -> str | None:
+    """The text of the input a scan read: `--input`'s file, else the run's
+    own job file. A scan written by orcamon keeps its `$scan` block in
+    `scan.inp`; a hand-written one may keep it in `job.xtb`."""
+    tokens = _tokens(state.command_line or "")
+    names = []
+    if "--input" in tokens:
+        at = tokens.index("--input")
+        if at + 1 < len(tokens):
+            names.append(tokens[at + 1])
+    names += [f"{state.stem}.xtb", "job.xtb"]
+    for name in dict.fromkeys(names):
+        try:
+            return (state.path / name).read_text(errors="replace")
+        except OSError:
+            continue
+    return None
+
+
+def _scan_parameters(state: XtbState) -> tuple[int | None, tuple[int, int] | None]:
+    """How many coordinates a scan moves, and for a one-parameter scan the
+    two atoms it measures, 0-based: the `$scan` block's numbered lines count
+    the parameters and the first `$constrain distance:` line names the pair.
+    None when no input states them."""
+    text = _scan_input_text(state)
+    if text is None:
+        return None, None
+    lines = text.splitlines()
+    tries = 0
+    pair = None
+    for line in lines:
+        m = _SCAN_DISTANCE_RE.match(line)
+        if m and pair is None:
+            pair = (int(m.group(1)) - 1, int(m.group(2)) - 1)
+        if line.strip().startswith("$scan"):
+            tries = 0
+            continue
+        if line.strip().startswith("$end") and tries:
+            break
+        if _SCAN_LINE_RE.match(line):
+            tries += 1
+    return (tries or None), pair
+
+
+def scan_trajectory(state: XtbState):
+    """A RELAXED SCAN's steps from `xtbscan.log`: `GeometryPoint` per frame,
+    the parameter count, the measured pair and each step's distance, and the
+    coordinate's label. Empty when the run wrote no trajectory."""
+    name = (f"{state.namespace}.xtbscan.log" if state.namespace
+            else "xtbscan.log")
+    frames = read_xyz_frames(state.path / name)
+    profile = []
+    for comment, atoms in frames:
+        match = _ENERGY_RE.search(comment)
+        if match is None or not atoms:
+            continue
+        profile.append((float(match.group(1)), atoms))
+    if not profile:
+        return [], None, None, {}
+    params, pair = _scan_parameters(state)
+    if params is None:
+        params = 1
+    if params == 1 and pair is None:
+        pair = _most_changing_pair(profile)
+    points = [GeometryPoint(scan_step=index + 1, cycle=0, atoms=atoms,
+                            energy=energy)
+              for index, (energy, atoms) in enumerate(profile)]
+    values = {}
+    if params == 1 and pair is not None:
+        first, second = pair
+        for point in points:
+            if len(point.atoms) <= max(first, second):
+                continue
+            values[point.scan_step] = math.dist(
+                point.atoms[first][1:], point.atoms[second][1:])
+    label = (f"B({pair[0] + 1},{pair[1] + 1})"
+             if params == 1 and pair is not None else None)
+    return points, params, pair, (values if params == 1 else {}), label
+
+
+def _most_changing_pair(profile) -> tuple[int, int] | None:
+    """The atom pair whose distance changes most between a scan's first and
+    last frame: the scanned coordinate when the input did not name it."""
+    first, last = profile[0][1], profile[-1][1]
+    if not first or len(first) != len(last):
+        return None
+    best = None
+    for one in range(len(first)):
+        for other in range(one + 1, len(first)):
+            change = abs(math.dist(first[one][1:], first[other][1:])
+                         - math.dist(last[one][1:], last[other][1:]))
+            if best is None or change > best[0]:
+                best = (change, one, other)
+    return (best[1], best[2]) if best else None
+
+
+def attach_scan(state: XtbState) -> None:
+    """Give a RELAXED SCAN its steps, from `xtbscan.log`, on the same fields
+    an ORCA scan fills: `scan_points`, `scan_total`, `scan_params`,
+    `scan_values` and `scan_step` at the last step."""
+    points, params, _pair, values, label = scan_trajectory(state)
+    if not points:
+        return
+    state.scan_points = {point.scan_step: point for point in points}
+    state.scan_total = len(points)
+    state.scan_params = params
+    state.scan_values = values
+    state.scan_label = label
+    state.scan_step = points[-1].scan_step
+    # The cycles are the inner optimisations, not the scan's steps: show
+    # neither the cycle nor its limit for this job.
+    state.cycle = 0

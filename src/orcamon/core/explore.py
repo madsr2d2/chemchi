@@ -583,10 +583,14 @@ def pool_poses(plan) -> list:
     return poses
 
 
-PLAN_SCHEMA = 4
+PLAN_SCHEMA = 5
 PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "pool", "poses", "scans",
-             "charged_skipped", "charged_concerted", "conformers", "crest")
+             "charged_skipped", "charged_concerted", "conformers", "crest",
+             "nested_bound")
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
+PROTON_SCAN_KEYS = SCAN_KEYS + ("held", "proton", "held_separation")
+NESTED_SCAN_KEYS = SCAN_KEYS + ("held", "scanned", "held_separation")
+NESTED_SCHEMA = 1
 
 
 def plan_path(tree):
@@ -603,6 +607,20 @@ def read_plan(tree) -> dict | None:
     if not isinstance(document, dict) or document.get("schema") != PLAN_SCHEMA:
         return None
     return document
+
+
+def plan_schema(tree) -> int | None:
+    """The schema an existing `plan.json` names, or None when the file is
+    absent or unreadable. A schema this orcamon does not read is why a route
+    asks for a new plan rather than silently planning over it."""
+    try:
+        document = json.loads(plan_path(tree).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    schema = document.get("schema")
+    return schema if isinstance(schema, int) else None
 
 
 def write_plan(tree, plan: dict) -> None:
@@ -779,7 +797,118 @@ def pose_entries(poses) -> list:
 
 def _scan_key(scan: dict) -> tuple:
     bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
-    return (scan["kind"], scan["pose"], bonds)
+    held = round(float(scan.get("held_separation") or 0.0), 6)
+    return (scan["kind"], scan["pose"], bonds, held)
+
+
+def _set_signature(changes) -> str:
+    """A Candidate's changes as one stable string, for a Nested folder's
+    identity: a Nested attempt answers to one Candidate, so two Candidates
+    with the same changed heavy bonds but different H bonds must not collide."""
+    return json.dumps(
+        sorted(changes or [], key=lambda change: json.dumps(change,
+                                                            sort_keys=True)),
+        sort_keys=True, separators=(",", ":"))
+
+
+def _is_hydrogen(element: str) -> bool:
+    return element == "H"
+
+
+def _heavy_changes(changes: list, atoms) -> list:
+    """The changed bonds with a heavy atom at each end."""
+    return [change for change in changes
+            if not any(_is_hydrogen(atoms[atom][0])
+                       for atom in change["bond"])]
+
+
+def _proton_transfers(changes: list, atoms) -> list:
+    """Each transferring hydrogen in a resolved set: `(h, donor, acceptor)`
+    for a broken bond to H and a formed bond from the same H. A Candidate
+    with no such pair moves no proton."""
+    donors: dict = {}
+    acceptors: dict = {}
+    for change in changes:
+        first, second = change["bond"]
+        for h, other in ((first, second), (second, first)):
+            if not _is_hydrogen(atoms[h][0]):
+                continue
+            table = donors if change["kind"] == cgr.BROKEN else acceptors
+            table.setdefault(h, []).append(other)
+    found = []
+    for h in sorted(donors):
+        if h not in acceptors:
+            continue
+        found.append((h, sorted(donors[h])[0], sorted(acceptors[h])[0]))
+    return found
+
+
+def _held_heavy_bond(changes: list, atoms, h: int, donor: int,
+                     acceptor: int):
+    """The heavy bond a proton scan holds: the forming heavy bond sharing a
+    heavy atom with the H's donor or acceptor, the largest pose-to-target
+    change on a tie; a set with no such forming bond holds the changed heavy
+    bond with the largest change."""
+    heavy = _heavy_changes(changes, atoms)
+    if not heavy:
+        return None
+
+    def change_size(change: dict) -> float:
+        first, second = change["bond"]
+        begin = math.dist(atoms[first][1:], atoms[second][1:])
+        target = _scan_target([atom[0] for atom in atoms], change)
+        return abs(begin - target)
+
+    forming = [change for change in heavy if change["kind"] == cgr.FORMED]
+    sharing = [change for change in forming
+               if donor in change["bond"] or acceptor in change["bond"]]
+    chosen = sharing or heavy
+    best = max(chosen, key=lambda change: (change_size(change),
+                                           tuple(sorted(change["bond"]))))
+    return sorted(best["bond"])
+
+
+def _proton_scans(changes: list, atoms, pose, rank: int, candidate: dict):
+    """The Proton-transfer scans one pose plans: one per transferring H and
+    held separation, each holding a heavy bond near its TS separation while
+    the proton moves from donor to acceptor."""
+    scans = []
+    for h, donor, acceptor in _proton_transfers(changes, atoms):
+        held = _held_heavy_bond(changes, atoms, h, donor, acceptor)
+        if held is None:
+            continue
+        covalent = bondset.covalent_sum(atoms[held[0]][0], atoms[held[1]][0])
+        for extra in PROTON_HOLDS:
+            scan = {"kind": "proton-transfer", "pose": pose.index,
+                    "bonds": sorted([held, sorted([h, acceptor])]),
+                    "held": held, "proton": sorted([h, acceptor]),
+                    "held_separation": round(covalent + extra, 6),
+                    "answer": rank, "atoms": sorted({atom for change in changes
+                                                     for atom in change["bond"]}),
+                    "changes": changes, "set": candidate["changes"]}
+            scans.append(scan)
+    return scans
+
+
+def _set_heavy_changes(setdoc: dict) -> list:
+    """A set's changed bonds with a heavy atom at each end."""
+    return [change for change in setdoc["changes"]
+            if all(not _is_hydrogen(bondset.element(setdoc, atom))
+                   for atom in change["atoms"])]
+
+
+def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
+    """The Nested fallback's worst case: three holds for every shortlisted
+    pose of a Candidate with at least two changed heavy-atom bonds."""
+    count = 0
+    for candidate in document["candidates"]:
+        setdoc = sets.get(candidate["rank"])
+        if setdoc is None:
+            continue
+        if len(_set_heavy_changes(setdoc)) < 2:
+            continue
+        count += len(pool.shortlist(setdoc, poses, starts))
+    return NESTED_HOLDS * count
 
 
 def plan_scans(document: dict, sets: dict, poses: list, starts: int,
@@ -788,12 +917,15 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
 
     Every kept Candidate's shortlisted pose is mapped onto its set. A
     one-bond scan is planned for each changed bond, except a breaking bond to
-    hydrogen; a concerted scan is planned for a charge-free Candidate, over
-    all its changed bonds. A pose and bond (or pose and bond list) is one
-    scan, whichever Candidates share it, and it answers to the first in rank
-    order that planned it. Its `bonds` are the scanned bonds; its `atoms` and
-    `changes` are that Candidate's whole resolved set, so the TS-active OptTS
-    and the gate read one Candidate's set (#358)."""
+    hydrogen. A proton-transfer Candidate -- one whose step breaks a bond to
+    H and forms one from the same H while a heavy bond changes -- gets
+    Proton-transfer scans in place of its Concerted scan; every other
+    charge-free Candidate gets the Concerted scan over all its changed bonds.
+    A pose and bond (or pose and bond list) is one scan, whichever Candidates
+    share it, and it answers to the first in rank order that planned it. Its
+    `bonds` are the scanned bonds; its `atoms` and `changes` are that
+    Candidate's whole resolved set, so the TS-active OptTS and the gate read
+    one Candidate's set (#358)."""
     scans, seen, skipped = [], set(), []
     for candidate in document["candidates"]:
         rank = candidate["rank"]
@@ -804,8 +936,6 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
         if not shortlist:
             continue
         free = candidates.charge_free(document, candidate, tree)
-        if not free and not charged_concerted and rank not in skipped:
-            skipped.append(rank)
         for pose in shortlist:
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
@@ -828,7 +958,22 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                     continue
                 seen.add(key)
                 scans.append(scan)
+            protons = _proton_scans(changes, pose.atoms, pose, rank, candidate)
+            if protons:
+                # A proton-moving Candidate's linear Concerted path is the
+                # asynchronous one the Proton-transfer scans exist to
+                # replace. A proton transfer is allowed for a charged
+                # Candidate, so the charge-free rule does not gate it.
+                for scan in protons:
+                    key = _scan_key(scan)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    scans.append(scan)
+                continue
             if not free and not charged_concerted:
+                if rank not in skipped:
+                    skipped.append(rank)
                 continue
             scan = {"kind": "concerted", "pose": pose.index,
                     "bonds": [list(pair) for pair in sorted(pairs)],
@@ -867,6 +1012,16 @@ ROUTE_ENERGY = 0.4      # kJ/mol, the merge's energy
 ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 SCAN_POINTS = 19
 
+# A held heavy bond is tried at the covalent sum plus these extra lengths,
+# and a Nested scan allows at most this many holds per Candidate-pose.
+PROTON_HOLDS = (0.3, 0.5, 0.7)
+NESTED_HOLDS = 3
+# A One-bond scan's frame is the held geometry only when its held bond is
+# this close to the hold; past it the pose is used.
+HOLD_FRAME_TOLERANCE = 0.2
+# xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
+BOHR_PER_ANGSTROM = 1.8897
+
 
 def _same_saddle(one: dict, other: dict) -> bool:
     """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
@@ -883,10 +1038,23 @@ def _same_saddle(one: dict, other: dict) -> bool:
 def scan_folder_name(scan: dict) -> str:
     """A scan's folder, named by its pose and atoms, never by a rank: a
     one-bond scan `p<pose>-<i>-<j>` (0-based, lower first), a concerted one
-    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`."""
+    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`, a
+    proton-transfer one `p<pose>-proton-<digest>` and a nested one
+    `p<pose>-nested-<digest>`, the digest over the full spec."""
     if scan["kind"] == "one-bond":
         first, second = sorted(scan["bonds"][0])
         return f"p{scan['pose']}-{first}-{second}"
+    if scan["kind"] in ("proton-transfer", "nested"):
+        scanned = scan.get("proton") if scan["kind"] == "proton-transfer" \
+            else scan.get("scanned")
+        spec = (scan["pose"], tuple(sorted(scan["held"])),
+                tuple(sorted(scanned or ())),
+                round(float(scan.get("held_separation") or 0.0), 6))
+        if scan["kind"] == "nested":
+            spec += (_set_signature(scan.get("set")),)
+        digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
+        word = "proton" if scan["kind"] == "proton-transfer" else "nested"
+        return f"p{scan['pose']}-{word}-{digest}"
     bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
     digest = hashlib.sha1(repr(bonds).encode("utf-8")).hexdigest()[:8]
     return f"p{scan['pose']}-all-{digest}"
@@ -910,14 +1078,43 @@ def _scan_target(elements, change: dict) -> float:
     return length if change["kind"] == cgr.FORMED else length * bondset.TARGET_BROKEN
 
 
-def scan_input(scan: dict, atoms) -> str:
-    """The measured xtb `$scan` input: `$constrain` holds each scanned bond,
-    and `$scan` moves it from the pose's own distance to its target in 19
-    points. A concerted scan moves every bond together."""
+def scan_input(scan: dict, atoms, held_value: float | None = None,
+               held_auto: bool = False) -> str:
+    """The measured xtb `$scan` input: `$constrain` holds each scanned
+    coordinate, and `$scan` moves each bond from its start to its target in
+    19 points. A Concerted scan moves every bond together. A held bond is a
+    `mode=concerted` line with start = end; its `$constrain` value is `auto`
+    on a One-bond frame and the held separation in Bohr on the pose."""
     elements = [atom[0] for atom in atoms]
     changes = {tuple(sorted(change["bond"])): change
                for change in scan["changes"]}
     lines = ["$constrain", "  force constant=1.0"]
+    if scan["kind"] in ("proton-transfer", "nested"):
+        held = sorted(scan["held"])
+        if held_auto:
+            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, auto")
+        else:
+            stored = (scan["held_separation"] if held_value is None
+                      else held_value)
+            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, "
+                         f"{stored * BOHR_PER_ANGSTROM:.6f}")
+        scanned = (scan["proton"] if scan["kind"] == "proton-transfer"
+                   else scan["scanned"])
+        first, second = sorted(scanned)
+        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+        held_start = scan["held_separation"] if held_value is None else held_value
+        lines.append("$scan")
+        lines.append("  mode=concerted")
+        lines.append(f"  1: {held_start:.6f}, {held_start:.6f}, "
+                     f"{SCAN_POINTS}")
+        begin = math.dist(atoms[first][1:], atoms[second][1:])
+        if scan["kind"] == "proton-transfer":
+            target = bondset.covalent_sum(atoms[first][0], atoms[second][0])
+        else:
+            target = _scan_target(elements, changes[tuple(sorted((first, second)))])
+        lines.append(f"  2: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
+        lines.append("$end")
+        return "\n".join(lines) + "\n"
     for bond in scan["bonds"]:
         first, second = sorted(bond)
         lines.append(f"  distance: {first + 1}, {second + 1}, auto")
@@ -1326,6 +1523,29 @@ def route_marks(tree, document: dict, record: dict,
     }
 
 
+def _linear_limit(document: dict, saddles: list, ranks: dict,
+                  members: dict, marks: dict, tree) -> str | None:
+    """The linear-interpolation Known limit when a planned Candidate still
+    has no saddle of its own after the fallback, or None when every planned
+    Candidate found one (or the route has not started)."""
+    if not any((Path(tree) / "scans").glob("*/scan/job.out")):
+        return None
+    planned = {rank for rank in ranks.values() if rank is not None}
+    for record in saddles:
+        planned |= set(members.get(record.get("scan")) or ())
+    found = set()
+    for record in saddles:
+        if not record.get("verified"):
+            continue
+        if (marks.get(record.get("scan")) or {}).get("hit"):
+            found |= set(members.get(record.get("scan")) or ())
+    if not planned or planned <= found:
+        return None
+    return ("A Concerted scan interpolates every changed bond linearly, so "
+            "an asynchronous proton transfer can be missed; a Candidate "
+            "still without its own saddle after the fallback may be one.")
+
+
 def route_groups(tree, document: dict, saddles: list,
                  precomputed: dict | None = None) -> dict:
     """The saddles split as the table shows them: reactions grouped by their
@@ -1408,10 +1628,27 @@ def _changes_words(changes: dict) -> str:
     return " \u00b7 ".join(words) or "no bonds change"
 
 
+def _scan_kind(record: dict) -> str:
+    """A saddle's scan kind, from its record or, on an older record, its
+    folder name."""
+    kind = record.get("kind")
+    if kind:
+        return kind
+    name = record.get("scan") or ""
+    if "-proton-" in name:
+        return "proton-transfer"
+    if "-nested-" in name:
+        return "nested"
+    if "-all-" in name:
+        return "concerted"
+    return "one-bond"
+
+
 def _saddle_rows(records: list, images: dict | None = None) -> list:
-    lines = ["| saddle | candidate | height (kJ/mol) | IRC barrier (kJ/mol) | "
-             "E(RC) (Eh) | E(PC) (Eh) | imaginary (cm-1) | verified | reaction |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| saddle | scan | candidate | height (kJ/mol) | "
+             "IRC barrier (kJ/mol) | E(RC) (Eh) | E(PC) (Eh) | "
+             "imaginary (cm-1) | verified | reaction |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for record in records:
         shown = (record.get("reaction") or {})
         changes = shown.get("changes") or shown
@@ -1433,7 +1670,8 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
             shown_candidate += (f" (symmetry image of "
                                 f"c{images[candidate]})")
         lines.append(
-            f"| {record.get('job')} | {shown_candidate} | "
+            f"| {record.get('job')} | {_scan_kind(record)} | "
+            f"{shown_candidate} | "
             f"{_number(record.get('height_kj'), '+')} | "
             f"{_number(record.get('barrier_kj'), '+')} | "
             f"{_number(record.get('rc_energy_eh'))} | "
@@ -1508,6 +1746,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,
                  members.get(record.get("scan")))
              for record in saddles}
     groups = route_groups(tree, document, saddles, precomputed=marks)
+    linear_limit = _linear_limit(document, saddles, ranks, members, marks, tree)
     funnel = route_funnel(tree, document, plan, saddles=saddles)
     lines = ["# The exploration route", ""]
     lines += [f"Candidates {funnel['candidates']} \u2192 stable "
@@ -1519,7 +1758,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,
               f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
     skipped = (plan or {}).get("charged_skipped") or []
     if skipped:
-        lines += ["Charged, no concerted scan: "
+        lines += ["Charged, no concerted/nested scan: "
                   + ", ".join(f"c{rank}" for rank in skipped)
                   + " (--charged-concerted includes them)", ""]
     lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) from the "
@@ -1584,10 +1823,13 @@ def render_route_table(document: dict, plan: dict, saddles: list,
                 end_text = f"`{ends['rc']}.xyz`, `{ends['pc']}.xyz`"
             else:
                 end_text = "no IRC"
-            lines.append(f"- `{scan}`: pose {pose} \u00b7 TS "
+            lines.append(f"- `{scan}`: pose {pose} \u00b7 "
+                         f"{_scan_kind(record)} \u00b7 TS "
                          f"`{record.get('job')}` \u00b7 ends {end_text}")
         lines.append("")
     lines += ["## Known limits", ""]
+    if linear_limit is not None:
+        lines.append(f"- {linear_limit}")
     lines += [f"- {limit}" for limit in ROUTE_LIMITS]
     lines.append("")
     for note in notes or []:
@@ -1613,6 +1855,180 @@ def _job_converged(view, job: str) -> bool:
     except Exception:  # noqa: BLE001 -- an unreadable job is no convergence
         return False
     return bool((shown.get("job") or {}).get("opt_converged"))
+
+
+def _one_bond_entry(entries: list, pose: int, bond) -> dict | None:
+    """The planned one-bond scan of `pose` and `bond`, whichever Candidate
+    planned it."""
+    wanted = tuple(sorted(bond))
+    for entry in entries:
+        if entry.get("kind") != "one-bond" or entry.get("pose") != pose:
+            continue
+        if tuple(sorted(entry["bonds"][0])) == wanted:
+            return entry
+    return None
+
+
+def _one_bond_profile(tree, entries: list, pose: int, bond) -> list:
+    """The frames of a pose and bond's One-bond scan, or an empty list when
+    that scan has no profile yet."""
+    entry = _one_bond_entry(entries, pose, bond)
+    if entry is None:
+        return []
+    return read_scan_profile(route_scan_paths(tree, entry) / "scan"
+                             / "xtbscan.log")
+
+
+def _nearest_frame(profile: list, first: int, second: int, separation: float):
+    """The frame nearest a held separation, as `(atoms, separation)`, or None
+    when no frame is within `HOLD_FRAME_TOLERANCE`."""
+    best = None
+    for _energy, atoms in profile:
+        if len(atoms) <= max(first, second):
+            continue
+        found = math.dist(atoms[first][1:], atoms[second][1:])
+        gap = abs(found - separation)
+        if best is None or gap < best[0]:
+            best = (gap, atoms, found)
+    if best is None or best[0] > HOLD_FRAME_TOLERANCE:
+        return None
+    return best[1], best[2]
+
+
+def _held_geometry(tree, entries: list, scan: dict, pose):
+    """A held scan's starting geometry: the nearest frame of the held bond's
+    One-bond scan, else the pose. Returns `(atoms, held separation, auto)`."""
+    held = sorted(scan["held"])
+    profile = _one_bond_profile(tree, entries, scan["pose"], held)
+    near = _nearest_frame(profile, held[0], held[1],
+                          float(scan["held_separation"]))
+    if near is not None:
+        return near[0], near[1], True
+    return pose.atoms, float(scan["held_separation"]), False
+
+
+def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
+    """Whether a reaction is the Candidate's own set or its reverse."""
+    if reaction is None:
+        return False
+    graph = candidate_graph(document, candidate)
+    if graph_mapping(graph, reaction["graph"]) is not None:
+        return True
+    reverse = reaction.get("reverse")
+    return (reverse is not None
+            and graph_mapping(graph, reverse) is not None)
+
+
+def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,
+                       members: dict, entries: list, sets: dict,
+                       poses: dict) -> bool:
+    """The existing hit for one Candidate: a verified saddle of its own set
+    whose guess is that saddle through the merge, including a scan shared
+    with another Candidate."""
+    rank = candidate["rank"]
+    for record in saddles:
+        if not record.get("verified"):
+            continue
+        name = record.get("scan")
+        reaction = _record_reaction(tree, record)[0]
+        if reaction is None:
+            continue
+        if rank not in (members.get(name) or set()):
+            entry = next((item for item in entries
+                          if scan_folder_name(item) == name), None)
+            if entry is None or not _scan_shared_with(
+                    tree, entry, candidate, sets=sets, poses=poses):
+                continue
+        if _reaction_hits(document, candidate, reaction):
+            return True
+    return False
+
+
+def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
+    """The Nested fallback's order for one changed heavy bond: no interior
+    peak first, then the highest end above its own start, then the largest
+    pose-to-target change."""
+    profile = _one_bond_profile(tree, entries, pose.index, change["bond"])
+    rise = (profile[-1][0] - profile[0][0]) if profile else 0.0
+    first, second = change["bond"]
+    begin = math.dist(pose.atoms[first][1:], pose.atoms[second][1:])
+    target = _scan_target([atom[0] for atom in pose.atoms], change)
+    return (1.0 if scan_guess(profile) is None else 0.0, rise,
+            abs(begin - target))
+
+
+def nested_attempts(tree, document: dict, plan: dict, entries: list,
+                    saddles: list, members: dict, sets: dict,
+                    poses: dict) -> list:
+    """The Nested scans this run may start: one held bond, one scanned bond
+    and the rest relaxed, for each Candidate with at least two changed
+    heavy-atom bonds and no hit after the first pass. At most the plan's
+    `nested_bound` attempts are returned."""
+    attempts = []
+    for candidate in document["candidates"]:
+        setdoc = sets.get(candidate["rank"])
+        if setdoc is None or len(_set_heavy_changes(setdoc)) < 2:
+            continue
+        if _candidate_has_hit(tree, document, candidate, saddles, members,
+                              entries, sets, poses):
+            continue
+        if not candidates.charge_free(document, candidate, tree) \
+                and not plan.get("charged_concerted"):
+            continue
+        for pose in pool.shortlist(setdoc, list(poses.values()),
+                                   plan.get("starts") or 1):
+            found = pool.resolve(setdoc, pose.atoms)
+            if found is None:
+                continue
+            pairs = [tuple(sorted(pair)) for pair in found.changes]
+            changes = [{"bond": list(pair), "kind": change["kind"]}
+                       for pair, change in zip(pairs, setdoc["changes"])]
+            heavy = _heavy_changes(changes, pose.atoms)
+            if len(heavy) < 2:
+                continue
+            ranked = sorted(heavy, key=lambda change: _nested_rank(
+                tree, entries, pose, change), reverse=True)
+            held, scanned = ranked[0], ranked[1]
+            held_bond = sorted(held["bond"])
+            profile = _one_bond_profile(tree, entries, pose.index, held_bond)
+            peak = scan_guess(profile)
+            if peak is not None:
+                separations = [round(math.dist(peak[held_bond[0]][1:],
+                                               peak[held_bond[1]][1:]), 6)]
+            else:
+                covalent = bondset.covalent_sum(pose.atoms[held_bond[0]][0],
+                                                pose.atoms[held_bond[1]][0])
+                separations = [round(covalent + extra, 6)
+                               for extra in PROTON_HOLDS]
+            atoms = sorted({atom for change in changes
+                            for atom in change["bond"]})
+            for separation in separations:
+                attempts.append({
+                    "kind": "nested", "pose": pose.index,
+                    "bonds": sorted([held_bond, sorted(scanned["bond"])]),
+                    "held": held_bond, "scanned": sorted(scanned["bond"]),
+                    "held_separation": separation, "answer": candidate["rank"],
+                    "atoms": atoms, "changes": changes,
+                    "set": candidate["changes"]})
+    return attempts[:max(0, int(plan.get("nested_bound") or 0))]
+
+
+def write_nested(tree, attempts: list) -> None:
+    (Path(tree) / "nested.json").write_text(json.dumps(
+        {"schema": NESTED_SCHEMA, "attempts": attempts}, indent=1) + "\n")
+
+
+def read_nested(tree) -> list | None:
+    """The Nested attempts this folder's route recorded, or None when it
+    recorded none."""
+    try:
+        document = json.loads((Path(tree) / "nested.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(document, dict) \
+            or document.get("schema") != NESTED_SCHEMA:
+        return None
+    return document.get("attempts") or []
 
 
 def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
@@ -1727,10 +2143,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             if pose is None:
                 notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
                 return
+            if scan["kind"] in ("proton-transfer", "nested"):
+                geometry, held_value, held_auto = _held_geometry(
+                    tree, entries, scan, pose)
+            else:
+                geometry, held_value, held_auto = pose.atoms, None, False
             if not (job / "pose.xyz").is_file():
-                (job / "pose.xyz").write_text(scan_xyz(pose.atoms, pose.label))
+                (job / "pose.xyz").write_text(scan_xyz(geometry, pose.label))
             if not (job / "scan.inp").is_file():
-                (job / "scan.inp").write_text(scan_input(scan, pose.atoms))
+                (job / "scan.inp").write_text(scan_input(
+                    scan, geometry, held_value, held_auto))
             command = scan_command(binaries["xtb"], plan.get("solvent") or None,
                                    charge, mult)
             (job / "job.xtb").write_text(" ".join(command) + "\n")
@@ -1746,8 +2168,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             profile = read_scan_profile(job / "xtbscan.log")
             scans[entry["folder"]] = scan_guess(profile)
 
-        with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            list(pool.map(run_scan, entries))
+        # One-bond and Concerted scans run first: a Proton-transfer or Nested
+        # scan reads the held bond's One-bond frames.
+        first = [entry for entry in entries
+                 if entry.get("kind") not in ("proton-transfer", "nested")]
+        later = [entry for entry in entries
+                 if entry.get("kind") in ("proton-transfer", "nested")]
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_scan, first))
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_scan, later))
 
         guesses = {name: guess for name, guess in scans.items() if guess is not None}
         passes = []
@@ -1838,8 +2268,8 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             (folder / "pass.json").write_text(json.dumps(pass_record, indent=1) + "\n")
             passes.append(pass_record)
 
-        with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            list(pool.map(run_stages, sorted(guesses)))
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_stages, sorted(guesses)))
 
         existing = read_saddles(tree)
         kept = []
@@ -1983,8 +2413,67 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             }
             _write_saddle(tree, scan, record)
 
-        with ThreadPoolExecutor(max_workers=worker_count) as pool:
-            list(pool.map(run_irc, kept))
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_irc, kept))
+
+        # The Nested fallback: one second phase, after the first pass's
+        # IRCs, for a concerted Candidate with no hit of its own. One held
+        # bond, one scanned bond and the rest relaxed, never a grid, and
+        # never under --no-irc (which returned above).
+        attempts = []
+        if not stop.is_set() and (plan.get("nested_bound") or 0) > 0:
+            # Only a Candidate the plan kept may spend the bound: a folder
+            # replanned to a lower ceiling leaves the dropped Candidate's
+            # `set.json` behind, and its work is work the plan never showed.
+            kept_ranks = {candidate["rank"] for candidate in chosen(
+                document, plan.get("ceiling"),
+                bool(document.get("open_shell")), read_reference(tree))}
+            sets = {}
+            for candidate in document["candidates"]:
+                if candidate["rank"] not in kept_ranks:
+                    continue
+                try:
+                    setdoc = bondset.read(
+                        tree / f"c{candidate['rank']}" / "set.json")
+                except (OSError, bondset.SetFileError):
+                    continue
+                if setdoc.get("changes") == candidate.get("changes"):
+                    sets[candidate["rank"]] = setdoc
+            saddles = read_saddles(tree)
+            members = saddle_members(tree, document, saddles)
+            attempts = nested_attempts(tree, document, plan, entries, saddles,
+                                       members, sets, poses)
+            for attempt in attempts:
+                attempt["folder"] = scan_folder_name(attempt)
+            if attempts:
+                write_nested(tree, attempts)
+                entries.extend(attempts)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_scan, attempts))
+                guesses.update({name: guess for name, guess in scans.items()
+                                if guess is not None and name not in guesses})
+                fresh = {name: guesses[name] for name in
+                         (attempt["folder"] for attempt in attempts)
+                         if guesses.get(name) is not None}
+                before = len(passes)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_stages, sorted(fresh)))
+                nested_passes = passes[before:]
+                existing = read_saddles(tree)
+                accepted = []
+                for pass_record in sorted(
+                        nested_passes,
+                        key=lambda item: (item["energy_eh"], item["scan"])):
+                    same = [record for record in [*existing, *accepted]
+                            if _same_saddle(pass_record, record)]
+                    if same:
+                        if any(record.get("scan") == pass_record["scan"]
+                               for record in same):
+                            accepted.append(pass_record)
+                        continue
+                    accepted.append(pass_record)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_irc, accepted))
 
         return {"saddles": read_saddles(tree), "guesses": len(guesses),
                 "scans": len(entries), "notes": notes}
@@ -4431,7 +4920,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
                      members: dict | None = None,
                      sets: dict | None = None, poses: dict | None = None,
                      bonds: dict | None = None,
-                     set_keys: dict | None = None) -> dict:
+                     set_keys: dict | None = None,
+                     kept: set | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -4476,9 +4966,20 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     elif not all(_scan_ended(tree, scan_folder_name(scan))
                  for scan in scans):
         # A scan not yet ended never started or is in flight: no job died,
-        # so a crashed route's scans still wait (#358, review 5).
-        stage = ("stopped" if _route_owner(tree) == "stopped"
-                 else "scans waiting")
+        # so a crashed route's scans still wait (#358, review 5). A route
+        # that is running or stopped keeps precedence over the scan kind.
+        owner = _route_owner(tree)
+        unfinished = [scan for scan in scans
+                      if not _scan_ended(tree, scan_folder_name(scan))]
+        if owner == "running":
+            stage = "running"
+        elif owner == "stopped":
+            stage = "stopped"
+        elif unfinished and all(scan.get("kind") == "proton-transfer"
+                                for scan in unfinished):
+            stage = "proton-transfer scan waiting"
+        else:
+            stage = "scans waiting"
     elif not guesses:
         unfinished = [scan for scan in scans
                       if not _scan_finished(tree,
@@ -4527,6 +5028,28 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
                 stages.append("another reaction")
         stage = ("hit" if "hit" in stages else stages[0] if stages
                  else "gate failed")
+    # The Nested phase is a second pass of the same --ts. While a derived
+    # Nested scan is pending, the Candidate says what it waits on; once every
+    # Nested scan has finished, the ordinary stage returns. `running` and
+    # `stopped` keep their precedence. A Candidate the plan no longer keeps
+    # gets no Nested work, so an attempt an earlier ceiling recorded is not
+    # pending work now.
+    if kept is not None and rank not in kept:
+        nested = []
+    else:
+        nested = [attempt for attempt in (read_nested(tree) or [])
+                  if attempt.get("answer") == rank]
+    if nested and stage != "hit":
+        pending = [attempt for attempt in nested
+                   if not _scan_finished(tree, scan_folder_name(attempt))]
+        if pending:
+            owner = _route_owner(tree)
+            if owner == "running":
+                stage = "running"
+            elif owner == "stopped":
+                stage = "stopped"
+            else:
+                stage = "nested scan waiting"
     first = mine[0] if mine else {}
     return {
         "rank": rank, "stage": stage, "scans": len(scans),
@@ -4557,10 +5080,12 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         "reactions": 0, "neb": 0,
     }
     ceiling = document.get("ceiling")
+    kept_ranks = None
     if ceiling is not None or one_consent(document):
-        counts["kept"] = len(chosen(
-            document, ceiling, bool(document["open_shell"]),
-            read_reference(tree)))
+        kept = chosen(document, ceiling, bool(document["open_shell"]),
+                      read_reference(tree))
+        counts["kept"] = len(kept)
+        kept_ranks = {candidate["rank"] for candidate in kept}
     plan = read_plan(tree)
     if plan is None:
         counts["candidates"] = [
@@ -4605,6 +5130,6 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         set_keys=set_keys)
+                         set_keys=set_keys, kept=kept_ranks)
         for candidate in document["candidates"]]
     return counts

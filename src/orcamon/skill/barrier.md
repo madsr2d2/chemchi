@@ -44,7 +44,7 @@ Ask two things:
   IRC-first path. The step size of the quick path defaults to a large initial
   displacement and can be raised.
 
-Write the path with `orcamon derive --irc --draft irc` into an `irc/` child of
+Write the path with `orcamon derive JOB --irc --draft irc` into an `irc/` child of
 the TS folder, with `--keywords` naming IRC at the TS's own level; the step
 count (`--irc-steps`) and the initial displacement (`--irc-step-size`) come
 from the answers. Start it only when the person says so, then `orcamon wait`.
@@ -60,7 +60,7 @@ reports its own forward and reverse barriers from the endpoints it builds.
 ## Build the endpoints
 
 From the path's two endpoint geometries, write an `opt freq` job for each with
-`orcamon derive --point N --draft RC --inhess TS` (and `--draft PC` for the
+`orcamon derive JOB --point N --draft RC --inhess TS` (and `--draft PC` for the
 other), at the TS's own level (`--keywords` naming `Opt Freq` where the TS
 named `OptTS Freq`), seeded from the TS Hessian by `--inhess`. Do this before
 the temporary IRC is deleted. Put them in `RC/` and `PC/`
@@ -88,8 +88,8 @@ region's method, so RC and TS stay comparable.
 
 Ask for the single-point level **including solvent**, proposing the likeliest
 from the TS job's own method and solvent and the folder's levels
-(`orcamon ls --levels`). Write `orcamon derive --single-point` at that level,
-into `sp/` in the TS folder and into `RC/sp/` and `PC/sp/`: it keeps the
+(`orcamon ls --levels`). Write `orcamon derive JOB --single-point --draft sp`
+at that level, into `sp/` in the TS folder and into `RC/sp/` and `PC/sp/`: it keeps the
 multilayer layer, the charge and the multiplicity, and drops the run-type
 blocks so the input is a clean single point.
 

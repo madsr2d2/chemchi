@@ -32,7 +32,7 @@ the TS barrier computed on it.
 Write one bounded CREST `imtd-gc` job (Mode 1) with GFN-FF dynamics, the
 ensemble optimised at GFN2, and the QM region held:
 
-`orcamon derive SRC --crest imtd-gc --method gfn2 --md-method gfnff --hold <QM region> --quick-mode mquick`
+`orcamon derive SRC --crest imtd-gc --method gfn2 --md-method gfnff --hold HOLD --quick-mode mquick --draft DIR`
 
 `mquick` is the recommended bound: one metadynamics iteration, which fits the
 half-hour this step is meant to take. The person may choose `quick` or
@@ -45,7 +45,7 @@ with `orcamon wait`.
 
 A held coordinate that moved means the conformer is a different species, not
 the one whose host is being relaxed. Check every conformer's held coordinate
-with `orcamon measure --point N` and discard the conformers whose coordinate
+with `orcamon measure JOB I J --point N` and discard the conformers whose coordinate
 moved more than 0.1 Å from the input's; say how many were dropped and which.
 A dropped conformer is archived, never promoted, however low its energy.
 

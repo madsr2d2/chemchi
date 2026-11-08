@@ -84,7 +84,7 @@ What it costs is the person's call. Before writing one, tell them, and wait for 
 
 - `ancopt`: a plain ORCA optimization gives the same result faster, because CREST starts ORCA
   again for every step; offer `orcamon derive SRC --keywords "! … Opt" --draft DIR`, or
-  `orcamon new FILE` from a structure file.
+  `orcamon new FILE --charge C --mult M --draft DIR` from a structure file.
 - a search, `entropy`, a protonation runtype or `dynamics`: thousands of ORCA calculations. The
   usual route is the search at a GFN method, then ORCA jobs on the lowest structures
   (`orcamon geom DIR --point N` into a file, then `orcamon new` on it).

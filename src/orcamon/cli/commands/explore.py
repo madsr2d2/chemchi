@@ -426,7 +426,7 @@ def _status_lines(document: dict, counts: dict) -> list:
             lines.append(explore.crest_line(name, record))
         skipped = plan.get("charged_skipped") or []
         if skipped:
-            lines.append("charged, no concerted scan: "
+            lines.append("charged, no concerted/nested scan: "
                          + ", ".join(f"c{r}" for r in skipped)
                          + " (--charged-concerted includes them)")
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
@@ -973,6 +973,14 @@ def _plan_pose_count(held: dict, poses) -> int:
     return len(held.get("poses") or []) if held else len(poses)
 
 
+def _nested_line(bound: int) -> str:
+    """The plan's Nested-fallback bound, as the consent line prints it."""
+    if not bound:
+        return "nested: none"
+    return (f"nested: up to {bound} extra scans (3 per Candidate "
+            "shortlisted pose) if the first pass has no hit")
+
+
 def _dock_jobs(folder: Path, dock: str) -> list:
     """Every written docking job under `folder/dock`."""
     base = folder / dock
@@ -1188,6 +1196,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     ceiling = None
     reference = None
     merged, fresh, poses = [], 0, []
+    bound = 0
 
     def prepare(launcher, state):
         reader_arm = explore.Arm(launcher[0], launcher[1])
@@ -1273,6 +1282,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
                 notes.append(f"c{candidate['rank']}: {exc}")
         scans, skipped = explore.plan_scans(
             document, sets, poses, starts, charged_concerted, tree=folder)
+        bound = explore.nested_bound(document, sets, poses, starts)
         old = explore.read_plan(folder) or {"scans": []}
         merged, fresh = explore.merged_scans(old["scans"], scans)
         explore.write_plan(folder, {
@@ -1287,6 +1297,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
             "charged_concerted": charged_concerted,
             "conformers": len(poses),
             "crest": crest_records,
+            "nested_bound": bound,
         })
         _render_summary(arm, folder, document, cores, chosen=kept,
                         reference=reference)
@@ -1297,17 +1308,21 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         fresh = 0
         poses = kept_plan.get("poses") or poses
     record = explore.pool_record(folder, pool_source)
+    bound = kept_plan.get("nested_bound", bound)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
-    concerted = len(merged) - one_bond
+    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
+    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
                   else [explore.pool_line(record)])
     lines = [*pool_lines,
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
-             f"concerted) · {_plan_pose_count(kept_plan, poses)} poses "
+             f"concerted, {proton} proton-transfer) · "
+             f"{_plan_pose_count(kept_plan, poses)} poses "
              f"· {len(kept)} Candidates",
-             f"new scans: {fresh}"]
+             f"new scans: {fresh}",
+             _nested_line(bound)]
     if skipped:
-        lines.append("charged, no concerted scan: "
+        lines.append("charged, no concerted/nested scan: "
                      + ", ".join(f"c{rank}" for rank in skipped)
                      + " (--charged-concerted includes them)")
     if crossed:
@@ -1322,7 +1337,8 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
-             "pool": record, "crest": crest_records}
+             "pool": record, "crest": crest_records,
+             "nested_bound": bound}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
@@ -1575,6 +1591,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     rewrite_dock = ((flags.poses is not None and docked is None)
                     or (lower_cap and not any_dock_finished))
     merged, fresh, poses = [], 0, []
+    bound = 0
     kept, skipped, crossed = [], [], []
     ceiling, reference = None, None
     crest_reports: list = []
@@ -1708,6 +1725,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
         poses = explore.dock_pool(folder / plan.dock)
         scans, skipped = explore.plan_scans(
             document, sets, poses, starts, charged_concerted)
+        bound = explore.nested_bound(document, sets, poses, starts)
         old = explore.read_plan(folder) or {"scans": []}
         merged, fresh = explore.merged_scans(old["scans"],
                                             scans)
@@ -1723,6 +1741,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
             "charged_concerted": charged_concerted,
             "conformers": conformers,
             "crest": crest_records,
+            "nested_bound": bound,
         })
         _render_summary(arm, folder, document, cores,
                         chosen=kept, reference=reference)
@@ -1732,15 +1751,19 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
         merged = kept_plan.get("scans") or merged
         fresh = 0
         poses = kept_plan.get("poses") or poses
+    bound = kept_plan.get("nested_bound", bound)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
-    concerted = len(merged) - one_bond
+    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
+    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
     lines = [*crest_reports,
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
-             f"concerted) \u00b7 {_plan_pose_count(kept_plan, poses)} poses "
+             f"concerted, {proton} proton-transfer) \u00b7 "
+             f"{_plan_pose_count(kept_plan, poses)} poses "
              f"\u00b7 {len(kept)} Candidates",
-             f"new scans: {fresh}"]
+             f"new scans: {fresh}",
+             _nested_line(bound)]
     if skipped:
-        lines.append("charged, no concerted scan: "
+        lines.append("charged, no concerted/nested scan: "
                      + ", ".join(f"c{rank}" for rank in skipped)
                      + " (--charged-concerted includes them)")
     if crossed:
@@ -1755,7 +1778,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
-             "crest": crest_records}
+             "crest": crest_records,
+             "nested_bound": bound}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
@@ -1941,6 +1965,13 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     planning tier's lines are shown with the route's (#373)."""
     folder = Path(flags.folder)
     plan = explore.read_plan(folder)
+    if plan is None:
+        stale = explore.plan_schema(folder)
+        if stale is not None and stale != explore.PLAN_SCHEMA:
+            raise UsageError(
+                f"explore --ts: plan.json is schema {stale}, not "
+                f"{explore.PLAN_SCHEMA}: rerun --plan so the new scans and "
+                "the nested bound are shown before ORCA starts")
     replan = (plan is None or flags.starts is not None
               or flags.charged_concerted or flags.ceiling is not None
               or flags.poses is not None or flags.conformers is not None

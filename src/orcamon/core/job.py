@@ -21,7 +21,7 @@ from .paths import frames
 from .status import (
     PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
 )
-from .xtblog import xtb_input
+from .xtblog import attach_scan, xtb_input
 
 # The most of an input file the pop-up reads, and the line a cut file ends
 # with. A file of exactly this size is whole.
@@ -210,6 +210,8 @@ class Job:
                 namespace = self.state.namespace
                 name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
                 self._attach_xtb_frames(name)
+                if self.state.scan:
+                    attach_scan(self.state)
             elif self.state.program == "crest" and self.state.points:
                 self._attach_xtb_frames("crestopt.log")
             # An xtb or CREST run with no command line in its log has never

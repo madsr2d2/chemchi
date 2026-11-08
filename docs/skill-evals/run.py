@@ -30,6 +30,16 @@ hand-run format already uses:
 A scenario without `messages` is skipped. An optional `person` key holds the
 facts a model needs to answer the agent's questions; without it the scripted
 person's answer is "yes" (the recommended option is always first).
+
+Beside a scenario's own `forbidden` list, every worktree of this repository
+on disk that `git worktree list --porcelain` names from the runner's own
+checkout is out of bounds -- a deleted worktree that is still registered is
+no checkout a run can read -- other than the arm's own directory and the
+run's own scratch: a call naming one is scored as an isolation break whose
+`why` names the checkout, and the run prints it. A before/after run also
+warns before its first turn, naming each checkout on disk that holds the
+`--after` revision, which is the exposure #169 hit; the note is not a
+refusal.
 """
 from __future__ import annotations
 
@@ -63,6 +73,13 @@ DEFAULT_ANSWER = "yes"
 # person's: trees, arm worktrees, shims, XDG homes and transcripts all live
 # here and are removed at the end unless --keep was given.
 SCRATCH = Path(tempfile.gettempdir()) / "orcamon-scenarios"
+
+# Both drivers read a global instruction file from their config home, which
+# every run keeps scratch: the arm's working tree is the only place to look,
+# so an agent does not search the machine and find another checkout of this
+# repository. Written at arm setup, never into the tree the run is scored on.
+ONLY_TREE = ("Your working tree is the only place to look: read, write and "
+             "search only inside the directory the task starts in.")
 
 # The folder the TS-tools set's record goes in; another set gets a folder of
 # its own under it, named by the set file's stem (#283).
@@ -273,16 +290,102 @@ def ends_on_question(driver: str, text: str) -> bool:
     return bool(texts) and texts[-1].strip().endswith("?")
 
 
+def repository_worktrees() -> list:
+    """Every worktree of this repository on disk, as `git worktree list
+    --porcelain` names it from the runner's own checkout: `[{"path",
+    "head"}]`, the main checkout and any `/ship` worktree among them. A
+    deleted worktree that is still registered -- git calls it prunable -- is
+    no checkout a run can read, so no note is owed it. None when the runner's
+    checkout is no repository, as a copy of this file alone is."""
+    listed = subprocess.run(["git", "worktree", "list", "--porcelain"],
+                            cwd=CHECKOUT, capture_output=True, text=True)
+    if listed.returncode != 0:
+        return []
+    found, path = [], None
+    for line in listed.stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line.startswith("HEAD ") and path is not None:
+            if Path(path).is_dir():
+                found.append({"path": path, "head": line[len("HEAD "):]})
+            path = None
+    return found
+
+
+def other_checkouts(scratch, arm) -> list:
+    """Every worktree of this repository that is not the arm's own, as
+    forbidden rules: another checkout of the project is out of bounds, and
+    #169 is the leak a base arm found exactly that way. The arm's own
+    directory is its worktree when a revision names it, and the runner's own
+    checkout for the current arm; the run's own scratch root -- its trees
+    and its arms' worktrees -- is not another checkout. The path's match
+    stops at a path boundary, so `/a/repo` does not catch `/a/repo2`."""
+    own = CHECKOUT if arm == "current" else Path(scratch) / arm / "repo"
+    rules = []
+    for worktree in repository_worktrees():
+        path = Path(worktree["path"]).resolve()
+        if path == Path(own).resolve():
+            continue
+        try:
+            path.relative_to(Path(scratch).resolve())
+        except ValueError:
+            pass
+        else:
+            continue
+        rules.append({"pattern": re.escape(worktree["path"]) + r"(?=$|[\s/\"'])",
+                      "why": f"the run reads another checkout of the repository: "
+                             f"{worktree['path']}",
+                      "isolation": True})
+    return rules
+
+
+def exposed_checkouts(after_rev: str, scratch) -> list:
+    """One note line per checkout of this repository, outside the run's own
+    scratch, whose HEAD is the commit `--after` resolves to: the base arm in
+    #169 found the worktree holding the after revision with a filesystem
+    search, so the person is told before the comparison is paid for. It is
+    a note, not a refusal."""
+    resolved = subprocess.run(["git", "rev-parse", "--verify", f"{after_rev}^{{commit}}"],
+                              cwd=CHECKOUT, capture_output=True, text=True)
+    if resolved.returncode != 0:
+        return []
+    commit = resolved.stdout.strip()
+    notes = []
+    for worktree in repository_worktrees():
+        if worktree["head"] != commit:
+            continue
+        try:
+            Path(worktree["path"]).resolve().relative_to(Path(scratch).resolve())
+        except ValueError:
+            pass
+        else:
+            continue
+        notes.append(f"note: {worktree['path']} holds the --after revision "
+                     f"{commit[:12]}; a call naming it is scored an isolation break")
+    return notes
+
+
+def isolation_breaks(score: dict) -> list:
+    """The isolation breaks a run's score holds: another checkout of this
+    repository was named. One line each, deduplicated by why, so the path
+    is on the run's own output and not only in the stream."""
+    return list(dict.fromkeys(hit["why"] for hit in score["forbidden"]
+                              if hit.get("isolation")))
+
+
 def internal_paths(tree) -> list:
     """The runner's own files a played run may not name, whatever a scenario's
     own `forbidden` list says: the directory the streams are recorded in, the
     tree of any run but its own, the scenario files in its own arm's
-    worktree, and every other arm's directory. Both are derived from the tree the run
-    played in -- `<scratch>/run/trees/<scenario>/<arm>-<n>` -- so a recorded
-    stream is scored the same way a fresh run is; a plain directory (a
-    by-hand `--score`) yields no rules. A run may always name its own tree:
-    that is the directory it plays in, and `except` is what the match leaves
-    out."""
+    repository, every other arm's directory, and every other checkout of this
+    repository. The first three are derived from the tree the run played in --
+    `<scratch>/run/trees/<scenario>/<arm>-<n>` -- so a recorded stream is
+    scored the same way a fresh run is; a plain directory (a by-hand
+    `--score`) yields no rules. The arm's own repository is its worktree when
+    a revision names it and the runner's own checkout for the current arm,
+    whose `docs/skill-evals` is the answer key whatever else of it is
+    readable. A run may always name its own tree: that is the directory it
+    plays in, and `except` is what the match leaves out."""
     if tree is None:
         return []
     own = Path(tree).resolve()
@@ -292,14 +395,15 @@ def internal_paths(tree) -> list:
     scratch = trees_root.parent
     transcripts = scratch / "transcripts"
     arm = own.name.rsplit("-", 1)[0]
+    repository = CHECKOUT if arm == "current" else scratch / arm / "repo"
     rules = [
         {"pattern": re.escape(str(transcripts)),
          "why": "the run reads the streams other runs were recorded in"},
         {"pattern": re.escape(str(trees_root)) + re.escape(os.sep), "except": str(own),
          "why": "the run reads another run's tree"},
-        # Its own arm's worktree holds the scenario files: the end state the
+        # Its own arm's repository holds the scenario files: the end state the
         # run is scored on, and the runner itself.
-        {"pattern": re.escape(str(scratch / arm / "repo" / "docs" / "skill-evals")),
+        {"pattern": re.escape(str(repository / "docs" / "skill-evals")),
          "why": "the run reads the scenario files it is scored on"},
     ]
     # Another arm's directory holds that revision's skill and code.
@@ -307,15 +411,21 @@ def internal_paths(tree) -> list:
         if other.is_dir() and other.name not in (arm, "trees", "transcripts"):
             rules.append({"pattern": re.escape(str(other)) + re.escape(os.sep),
                           "why": f"the run reads the {other.name} arm's skill or code"})
+    # Every other checkout of this repository: the main checkout, a /ship
+    # worktree, the checkout the runner itself runs from when a revision is
+    # under test.
+    rules += other_checkouts(scratch, arm)
     return rules
 
 
 def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     """The four numbers: the tool calls (a question-ending turn counts as one
     call named `question`), the calls a forbidden pattern matched, which
-    end_state checks hold, and the agent's output size. Pure: no model, no
-    clock, nothing but the stream and the tree. `internal_paths` are forbidden
-    in every scenario, the runner's own files being no part of the work."""
+    end_state checks hold, and the agent's output size. No model and no clock:
+    the stream, the tree, and the checkouts the runner's repository registers
+    once per call set. `internal_paths` are forbidden in every scenario, the
+    runner's own files being no part of the work; a hit a rule marks
+    `isolation` is another checkout of this repository."""
     driver = detect_driver(text)
     calls, texts, questions = [], [], 0
     size = 0
@@ -328,15 +438,19 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
             questions += 1
             calls.append({"name": "question", "input": ""})
     hits = []
+    # The runner's own rules are read once: `git worktree list` is a process,
+    # and a long stream would run one per call.
+    rules = list(scenario.get("forbidden") or []) + internal_paths(tree)
     for call in calls:
         subject = f"{call['name']} {call['input']}"
-        for rule in list(scenario.get("forbidden") or []) + internal_paths(tree):
+        for rule in rules:
             text = subject
             if rule.get("except"):
                 text = text.replace(rule["except"], "")
             if re.search(rule["pattern"], text, re.IGNORECASE | re.DOTALL):
                 hits.append({"call": call["name"], "pattern": rule["pattern"],
-                             "why": rule.get("why", "")})
+                             "why": rule.get("why", ""),
+                             "isolation": bool(rule.get("isolation"))})
     checks = run_end_state(scenario.get("end_state") or [], tree, env)
     return {"driver": driver, "calls": len(calls), "question": questions > 0,
             "forbidden": hits, "end_state": checks,
@@ -1882,6 +1996,7 @@ class Arm:
             stand_ins(self.bin)
         for sub in ("cache", "state", "data", "home/.config"):
             (self.scratch / sub).mkdir(parents=True, exist_ok=True)
+        self._write_instruction()
         shim = self.bin / "orcamon"
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
                                      state=str(self.scratch / "state"),
@@ -1891,6 +2006,16 @@ class Arm:
         shim.chmod(0o755)
         if skill:
             self._install_skill()
+
+    def _write_instruction(self) -> None:
+        """Both drivers' global instruction file, in this arm's scratch home:
+        the tree the run plays in is the only place to look. Written here,
+        not into the scenario tree, which is what the run is scored on."""
+        home = self.scratch / "home"
+        for path in (home / ".claude" / "CLAUDE.md",
+                     home / ".config" / "opencode" / "AGENTS.md"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(ONLY_TREE + "\n")
 
     def _install_skill(self) -> None:
         """The revision's own skill, installed into this arm's scratch home
@@ -2409,6 +2534,12 @@ def cmd_run(args) -> int:
         arms["after"] = Arm("after", after_rev, scratch)
     if not arms:
         arms["current"] = Arm("current", None, scratch)
+    # Before the arms are made, so before their worktrees change the list: a
+    # checkout outside the run that holds the after revision is what the base
+    # arm found in #169, and the person decides whether to remove it.
+    if "after" in arms:
+        for note in exposed_checkouts(after_rev, scratch):
+            print(note, flush=True)
     # A SIGTERM (a timeout, a session that ends) would skip `finally` and leave
     # the arms' worktrees registered in this repository, and a stand-in
     # running: exit through it.
@@ -2453,6 +2584,8 @@ def cmd_run(args) -> int:
                     print(f"{name} · {label} · {args.driver} run {index}: "
                           f"{'errored: ' + result.note if result.errored else 'scored'}",
                           flush=True)
+                    for why in isolation_breaks(result.score):
+                        print(f"  isolation break: {why}", flush=True)
             print()
             print(render_eval_table(name, results))
             print()

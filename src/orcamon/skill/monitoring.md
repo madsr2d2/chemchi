@@ -34,7 +34,7 @@ one imaginary mode.
 On a multilayer (QM/MM, QM/XTB, ONIOM) job the energy is the combined total,
 labelled `QM/QM2`, never the high-level region alone.
 
-`orcamon show JOB` and `orcamon wait JOB` print a `phase` line for a running
+`orcamon show JOB` and `orcamon wait JOB --until COND` print a `phase` line for a running
 job — `SCF`, `Optimization`, `Hessian`, `IRC` or `DLPNO triples` — read from
 the last stage banner ORCA printed, so a long silent step (a big SCF, a DLPNO
 triples pass) does not look hung. It is omitted when no banner can be read

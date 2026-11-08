@@ -160,7 +160,7 @@ and the path question is answered by *The second round* and the IRC offer.
 
 The trigger is the step-3 seed Hessian and the coordinate drift, not an
 energy threshold. After step 2.3, start step 3 and read its seed Hessian at
-cycle 1: `orcamon wait --until cycle>=1`, then `orcamon show`.
+cycle 1: `orcamon wait JOB --until cycle>=1`, then `orcamon show`.
 
 - **One negative eigenvalue, and the scanned coordinate within 0.1 Å of the
   scan maximum.** The job runs on, and it is step 3.
