@@ -26039,6 +26039,27 @@ def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_
               f"{[scan.get('held') for scan in plan['scans']]}")
 
 
+def test_a_charged_proton_candidate_still_gets_proton_transfer_scans():
+    print("\n#419: a Proton-transfer scan is allowed for a charged Candidate "
+          "without --charged-concerted")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "[O-]C=O", "charge": -1,
+                                "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        kinds = [scan["kind"] for scan in plan["scans"]]
+        check("the charged proton Candidate gets Proton-transfer scans",
+              "proton-transfer" in kinds and "concerted" not in kinds,
+              f"{kinds}")
+        check("it is not in the charged-skipped list",
+              plan["charged_skipped"] == [], f"{plan['charged_skipped']}")
+
+
 def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
     print("\n#419: scan.inp declares both coordinates, holds the heavy bond "
           "with start = end, and scans the proton donor -> acceptor")
@@ -48386,6 +48407,7 @@ TESTS = [
     "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
     "test_the_route_runs_a_saddle_end_to_end",
     "test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_scan",
+    "test_a_charged_proton_candidate_still_gets_proton_transfer_scans",
     "test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton",
     "test_the_proton_scan_starts_from_the_nearest_one_bond_frame",
     "test_proton_scans_run_after_the_one_bond_scans_they_read",

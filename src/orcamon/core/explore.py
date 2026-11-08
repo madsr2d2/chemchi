@@ -924,8 +924,6 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
         if not shortlist:
             continue
         free = candidates.charge_free(document, candidate, tree)
-        if not free and not charged_concerted and rank not in skipped:
-            skipped.append(rank)
         for pose in shortlist:
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
@@ -948,8 +946,6 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                     continue
                 seen.add(key)
                 scans.append(scan)
-            if not free and not charged_concerted:
-                continue
             protons = _proton_scans(changes, pose.atoms, pose, rank, candidate)
             if protons:
                 # A proton-moving Candidate's linear Concerted path is the
@@ -962,6 +958,10 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,
                         continue
                     seen.add(key)
                     scans.append(scan)
+                continue
+            if not free and not charged_concerted:
+                if rank not in skipped:
+                    skipped.append(rank)
                 continue
             scan = {"kind": "concerted", "pose": pose.index,
                     "bonds": [list(pair) for pair in sorted(pairs)],

@@ -52,8 +52,9 @@ folder:
   solvent, and records whether it held its bond graph and its reaction energy;
 - `--plan` builds the Start pool (a conformer search where one is needed, the
   docking for two partners), makes the reference, re-marks the ceiling and
-  writes `plan.json`: the poses and the planned one-bond and concerted scans.
-  It starts no ORCA job;
+  writes `plan.json`: the poses, the planned one-bond, concerted and
+  proton-transfer scans, and the Nested fallback's bound. It starts no ORCA
+  job;
 - `--ts` runs the planned scans, both OptTS stages, the gate, the merge and
   one IRC per distinct saddle. A folder with no `plan.json` gets the planning
   tier's steps first;
@@ -225,8 +226,9 @@ The person's three approvals are:
    `--crest-ok B` and `--refresh-crest B` are usage errors naming A. Ask this
    approval once per search, never again on a resume.
 3. **The plan's counts**, after `--plan`. It prints how many poses, one-bond
-   scans and concerted scans the run will make, and how many are new. The
-   person approves that count before any ORCA job starts. `--starts N`
+   scans, concerted scans and proton-transfer scans the run will make, the
+   Nested fallback's upper bound, and how many are new. The person approves
+   that count before any ORCA job starts. `--starts N`
    (default 2, or 3 for one molecule) sets how many of a Candidate's closest
    distinct poses it scans; `--poses N` sets the docking's `--nfinal`
    (default 15) and `--conformers N` the conformers docked per flexible
@@ -305,7 +307,21 @@ The plan shows the poses and each Candidate's planned scans:
   partners' own: an anion keeping its −1 or a bonded opposite pair (CO, an
   N-oxide) qualifies, an ion pair or remote zwitterion does not. A Candidate
   whose changed bond list is that list shares the scan. A charged Candidate
-  gets none unless `--charged-concerted` is given, and is listed when skipped.
+  gets none unless `--charged-concerted` is given, and is listed when skipped,
+  with `charged, no concerted/nested scan`.
+- **proton-transfer scan**: xtb `$scan` for a Candidate whose step breaks a
+  bond to H and forms one from the same H while a heavy bond changes. One
+  changed heavy bond is held at the nearest frame of its One-bond scan near
+  the TS separation (the covalent sum plus 0.3, 0.5 or 0.7 A), while the
+  transferring H moves from its donor to its acceptor. It replaces that
+  Candidate's Concerted scan; a pose, transferring H and held separation is
+  one shared scan, and its highest interior frame is the TS guess. A charged
+  Candidate may get one.
+- **nested scan**: after the first pass's IRCs, a Candidate with at least two
+  changed heavy-atom bonds and no verified saddle of its own gets one held
+  bond (the one whose One-bond scan has no interior peak, or ends highest),
+  the next changed heavy bond scanned and the rest relaxed. It runs once, at
+  no more than the plan's `nested_bound`, and never under `--no-irc`.
 
 The docking needs xtb 6.7.0 or a build containing PR #1089. The code parses
 no version; a docking killed by a signal names that requirement.
@@ -407,9 +423,13 @@ saddle whose end loses a lone H atom is listed under `H atom lost` and left
 out of the reactions. A same-graph reaction is counted and marked.
 
 A Candidate whose scans all finished without a guess reads `no peak`; one
-waiting on a scan reads `scans waiting`; one whose guesses all died reads
-`job failed`, while a job still running reads `running` and one the run
-stopped reads `stopped`, which the next `--ts` reruns.
+waiting on a scan reads `scans waiting`, or `proton-transfer scan waiting`
+when only Proton-transfer scans are unfinished; a Candidate whose first pass
+found no saddle of its own and has a pending Nested scan reads `nested scan
+waiting`. One whose guesses all died reads `job failed`, while a job still
+running reads `running` and one the run stopped reads `stopped`, which the
+next `--ts` reruns. The saddle table's `scan` column and the seed set name
+each saddle's kind.
 
 Each tier skips finished work, so a cut exploration resumes where it stopped.
 A refused or failed job ends only its own guess. A failed IRC retries on the
