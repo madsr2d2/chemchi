@@ -25613,6 +25613,232 @@ def test_nested_scans_stay_within_the_plans_bound():
               f"{[scan['kind'] for scan in plan['scans']]}")
 
 
+def _finish_scan(tree, scan):
+    """A scan's finished output without a profile: the scan ran and ended."""
+    from orcamon.core import explore
+
+    job = tree / "scans" / explore.scan_folder_name(scan) / "scan"
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.out").write_text("normal termination of xtb\n")
+
+
+def test_status_names_a_proton_transfer_scan_waiting():
+    print("\n#421: a Candidate whose only unfinished scans are "
+          "Proton-transfer scans reads `proton-transfer scan waiting`")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+
+        def stage():
+            return explore.read_status(folder, document)["candidates"][0]["stage"]
+
+        check("with a One-bond scan unfinished it reads scans waiting",
+              stage() == "scans waiting", stage())
+        for scan in plan["scans"]:
+            if scan["kind"] != "proton-transfer":
+                _finish_scan(folder, scan)
+        check("with every One-bond scan finished it reads proton-transfer "
+              "scan waiting", stage() == "proton-transfer scan waiting",
+              stage())
+        explore.write_route_pid(folder)
+        check("a running route keeps running's precedence",
+              stage() == "running", stage())
+        (folder / "route.pid").unlink()
+        explore.write_route_stopped(folder)
+        check("a stopped route keeps stopped's precedence",
+              stage() == "stopped", stage())
+        (folder / "route.stopped").unlink()
+
+
+def test_status_names_a_nested_scan_waiting():
+    print("\n#421: after a first pass with no hit, a pending Nested scan "
+          "reads `nested scan waiting`; a finished one returns the stage")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        _route_saddle(folder, "p1-0-5", _heavy_pair_atoms(3.0),
+                      _heavy_pair_atoms(1.52))
+        for scan in plan["scans"]:
+            _finish_scan(folder, scan)
+        (folder / "scans" / "p1-0-5" / "ts-active").mkdir(
+            parents=True, exist_ok=True)
+        attempts = _nested_attempts(folder, plan)
+        explore.write_nested(folder, attempts)
+        document = json.loads((folder / "candidates.json").read_text())
+        check("a pending Nested scan reads nested scan waiting",
+              explore.read_status(folder, document)["candidates"][0]["stage"]
+              == "nested scan waiting",
+              explore.read_status(folder, document)["candidates"][0]["stage"])
+        for attempt in attempts:
+            _finish_scan(folder, attempt)
+        check("once every Nested scan finishes the ordinary stage returns",
+              explore.read_status(folder, document)["candidates"][0]["stage"]
+              == "another reaction",
+              explore.read_status(folder, document)["candidates"][0]["stage"])
+
+
+def test_a_proton_transfer_scan_with_no_peak_reads_no_peak():
+    print("\n#421: a Proton-transfer scan whose profile has no interior peak "
+          "leaves the Candidate at no peak")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        for scan in plan["scans"]:
+            _finish_scan(folder, scan)
+            if scan["kind"] == "proton-transfer":
+                job = (folder / "scans" / explore.scan_folder_name(scan)
+                       / "scan")
+                energies = [-20.0 - 0.001 * (18 - index)
+                            for index in range(19)]
+                (job / "xtbscan.log").write_text("".join(
+                    _bench_frame(_bench_pair_at(2.0),
+                                 f"energy: {energy:.10f}")
+                    for energy in energies))
+        document = json.loads((folder / "candidates.json").read_text())
+        check("the Candidate reads no peak", 
+              explore.read_status(folder, document)["candidates"][0]["stage"]
+              == "no peak",
+              explore.read_status(folder, document)["candidates"][0]["stage"])
+
+
+def test_the_route_table_has_a_scan_column():
+    print("\n#421: the saddle table's header places `scan` after `saddle`, "
+          "and a row names the job's kind")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        plan = _route_plan()
+        kinds = ["one-bond", "concerted", "proton-transfer", "nested"]
+        saddles = [{"scan": f"p1-{kind}", "kind": kind, "answer": 1,
+                    "job": f"scans/p1-{kind}/full", "energy_eh": -75.0,
+                    "imaginary": -460.0, "imaginary_modes": [-460.0],
+                    "height_kj": 40.0, "verified": True, "no_irc": False,
+                    "reaction": {"formed": [], "broken": []}, "ends": None,
+                    "rc_energy_eh": None, "pc_energy_eh": None,
+                    "barrier_kj": None} for kind in kinds]
+        text = explore.render_route_table(document, plan, saddles, tree=folder)
+        header = ("| saddle | scan | candidate | height (kJ/mol) | "
+                  "IRC barrier (kJ/mol) | E(RC) (Eh) | E(PC) (Eh) | "
+                  "imaginary (cm-1) | verified | reaction |")
+        check("the header is `| saddle | scan | candidate | ...`",
+              header in text, text[:700])
+        check("each row names its scan kind",
+              all(f"| scans/p1-{kind}/full | {kind} |" in text
+                  for kind in kinds), text[:1200])
+
+
+def test_the_seed_set_names_the_scan_kind():
+    print("\n#421: each seed-set entry names its scan kind beside its pose "
+          "and TS")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        plan = _route_plan()
+        saddles = [{"scan": "p1-0-5", "kind": "proton-transfer", "answer": 1,
+                    "job": "scans/p1-0-5/full", "energy_eh": -75.0,
+                    "imaginary": -460.0, "imaginary_modes": [-460.0],
+                    "height_kj": 40.0, "verified": True, "no_irc": False,
+                    "reaction": {"formed": [], "broken": []}, "ends": None,
+                    "rc_energy_eh": None, "pc_energy_eh": None,
+                    "barrier_kj": None}]
+        text = explore.render_route_table(document, plan, saddles, tree=folder)
+        check("the seed-set entry names the scan kind",
+              "`p1-0-5`: pose 1 \u00b7 proton-transfer \u00b7 TS "
+              "`scans/p1-0-5/full`" in text, text[-700:])
+
+
+def test_the_known_limits_name_linear_interpolation():
+    print("\n#421: a Candidate still without its own saddle after the fallback "
+          "adds the linear-interpolation limitation; a found saddle does not")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    limitation = ("A Concerted scan interpolates every changed bond linearly, "
+                  "so an asynchronous proton transfer can be missed")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        plan = _route_plan(scans=1, poses=1)
+        _finish_scan(folder, plan["scans"][0])
+        missing = explore.render_route_table(document, plan, [], tree=folder)
+        check("a started route with no own saddle names the limitation",
+              limitation in missing, missing[-900:])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        plan = _route_plan(scans=1, poses=1)
+        _finish_scan(folder, plan["scans"][0])
+        _route_saddle(folder, "p1-0-5", _bench_pair_at(2.0),
+                      _bench_pair_at(1.52))
+        found = explore.render_route_table(
+            document, plan, explore.read_saddles(folder), tree=folder)
+        check("a found own saddle does not add the limitation",
+              limitation not in found, found[-900:])
+
+
+def test_a_charged_candidate_reads_charged_no_concerted_nested_scan():
+    print("\n#421: a charged concerted Candidate's skipped line is exactly "
+          "`charged, no concerted/nested scan`")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _entries = _plan_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "[O-]C=O", "charge": -1,
+                                "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        standins = _bench_arm_standins(root)
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(standins["xtb"]),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        check("the skipped line is the nested wording",
+              code == 0 and
+              "charged, no concerted/nested scan: c1 "
+              "(--charged-concerted includes them)" in out,
+              f"{code} {(out + err)[-500:]}")
+
+
 def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_scan():
     print("\n#419: a proton-moving Candidate gets Proton-transfer scans, not "
           "a Concerted scan, while a Candidate with no H transfer keeps one")
@@ -48008,6 +48234,13 @@ TESTS = [
     "test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries",
     "test_a_charged_candidate_gets_no_nested_scan",
     "test_nested_scans_stay_within_the_plans_bound",
+    "test_status_names_a_proton_transfer_scan_waiting",
+    "test_status_names_a_nested_scan_waiting",
+    "test_a_proton_transfer_scan_with_no_peak_reads_no_peak",
+    "test_the_route_table_has_a_scan_column",
+    "test_the_seed_set_names_the_scan_kind",
+    "test_the_known_limits_name_linear_interpolation",
+    "test_a_charged_candidate_reads_charged_no_concerted_nested_scan",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
     "test_ts_active_uses_the_answering_candidate_atoms",
