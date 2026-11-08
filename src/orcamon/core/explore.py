@@ -588,6 +588,8 @@ PLAN_KEYS = ("schema", "solvent", "ceiling", "starts", "pool", "poses", "scans",
              "charged_skipped", "charged_concerted", "conformers", "crest",
              "nested_bound")
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
+PROTON_SCAN_KEYS = SCAN_KEYS + ("held", "proton", "held_separation")
+NESTED_SCAN_KEYS = SCAN_KEYS + ("held", "scanned", "held_separation")
 NESTED_SCHEMA = 1
 
 
@@ -797,6 +799,16 @@ def _scan_key(scan: dict) -> tuple:
     bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
     held = round(float(scan.get("held_separation") or 0.0), 6)
     return (scan["kind"], scan["pose"], bonds, held)
+
+
+def _set_signature(changes) -> str:
+    """A Candidate's changes as one stable string, for a Nested folder's
+    identity: a Nested attempt answers to one Candidate, so two Candidates
+    with the same changed heavy bonds but different H bonds must not collide."""
+    return json.dumps(
+        sorted(changes or [], key=lambda change: json.dumps(change,
+                                                            sort_keys=True)),
+        sort_keys=True, separators=(",", ":"))
 
 
 def _is_hydrogen(element: str) -> bool:
@@ -1038,6 +1050,8 @@ def scan_folder_name(scan: dict) -> str:
         spec = (scan["pose"], tuple(sorted(scan["held"])),
                 tuple(sorted(scanned or ())),
                 round(float(scan.get("held_separation") or 0.0), 6))
+        if scan["kind"] == "nested":
+            spec += (_set_signature(scan.get("set")),)
         digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
         word = "proton" if scan["kind"] == "proton-transfer" else "nested"
         return f"p{scan['pose']}-{word}-{digest}"
@@ -2407,8 +2421,16 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         # never under --no-irc (which returned above).
         attempts = []
         if not stop.is_set() and (plan.get("nested_bound") or 0) > 0:
+            # Only a Candidate the plan kept may spend the bound: a folder
+            # replanned to a lower ceiling leaves the dropped Candidate's
+            # `set.json` behind, and its work is work the plan never showed.
+            kept_ranks = {candidate["rank"] for candidate in chosen(
+                document, plan.get("ceiling"),
+                bool(document.get("open_shell")), read_reference(tree))}
             sets = {}
             for candidate in document["candidates"]:
+                if candidate["rank"] not in kept_ranks:
+                    continue
                 try:
                     setdoc = bondset.read(
                         tree / f"c{candidate['rank']}" / "set.json")

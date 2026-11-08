@@ -23796,34 +23796,37 @@ def test_plan_runs_in_order():
 
 def test_plan_json_keys_are_stable():
     print("\n#358: plan.json's keys and schema are the contract")
-    import json
-    import tempfile
     from pathlib import Path
+    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder, _entries = _plan_folder(
+        folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        code, out, err = _explore(root, folder, "--plan", "--json",
-                                  "--orca", str(standins["orca"]),
-                                  "--xtb", str(standins["xtb"]),
-                                  "--crest", str(standins["crest"]),
-                                  "--cores", "1")
-        plan = json.loads((folder / "plan.json").read_text())
         check("the plan's top-level keys are exactly these",
-              code == 0 and plan["schema"] == 5
+              plan["schema"] == 5
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "pool", "poses", "scans", "charged_skipped",
                                  "charged_concerted", "conformers", "crest",
                                  "nested_bound"],
-              f"{code} {list(plan)} {(out + err)[:300]}")
-        check("a scan's keys are exactly these",
+              f"{list(plan)}")
+        plain = [scan for scan in plan["scans"]
+                 if scan["kind"] != "proton-transfer"]
+        proton = [scan for scan in plan["scans"]
+                  if scan["kind"] == "proton-transfer"]
+        check("a one-bond or Concerted scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
-                                 "changes", "set"] for scan in plan["scans"]),
-              f"{[list(scan) for scan in plan['scans']]}")
+                                 "changes", "set"] for scan in plain),
+              f"{[list(scan) for scan in plain]}")
+        check("a Proton-transfer scan adds the held bond, the proton and "
+              "its separation",
+              bool(proton) and all(set(scan) == set(explore.PROTON_SCAN_KEYS)
+                                   for scan in proton),
+              f"{[list(scan) for scan in proton]}")
 
 
 # --------------------------------------------------------------------------
@@ -25633,6 +25636,127 @@ def test_nested_scans_stay_within_the_plans_bound():
         check("the plan's scans hold no nested entry",
               all(scan["kind"] != "nested" for scan in plan["scans"]),
               f"{[scan['kind'] for scan in plan['scans']]}")
+
+
+def _same_heavy_bonds_entry(entry_id, remove, added):
+    """`_two_heavy_entry`'s two changed heavy bonds with `remove` replaced by
+    `added`: a different set with the same changed heavy-atom bonds."""
+    base = _two_heavy_entry()
+    atoms = [(atom["map"], atom["element"], atom["partner"])
+             for atom in base["atoms"]]
+    triples = [(bond["atoms"][0], bond["atoms"][1], bond["state"])
+               for bond in base["bonds"]
+               if sorted(bond["atoms"]) != sorted(remove)]
+    triples.extend(added)
+    return _bench_entry(entry_id, atoms, triples, smiles=("C", "C"),
+                        forming=[[1, 6]])
+
+
+def test_two_candidates_never_share_a_nested_folder():
+    print("\n#420: two Candidates with the same changed heavy bonds but "
+          "different sets get their own Nested folders and answers")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    second = _same_heavy_bonds_entry(
+        "c2", (1, 3), [(1, 3, "broken"), (3, 7, "formed")])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": second,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "4")
+        nested = explore.read_nested(folder) or []
+        names = [explore.scan_folder_name(attempt) for attempt in nested]
+        answers = {}
+        for name in set(names):
+            path = folder / "scans" / name / "answer.json"
+            if path.is_file():
+                answers[name] = json.loads(path.read_text())["answer"]
+        nested_calls = []
+        if calls.is_file():
+            for line in calls.read_text().splitlines():
+                if "--input scan.inp" not in line or " @ " not in line:
+                    continue
+                name = Path(line.rsplit(" @ ", 1)[1]).parent.name
+                if "-nested-" in name:
+                    nested_calls.append(name)
+        check("the route exits 0", code == 0, f"{code} {(out + err)[-400:]}")
+        check("every Nested attempt has a folder of its own",
+              bool(nested) and len(nested) == len(set(names)),
+              f"{[(a['answer'], name) for a, name in zip(nested, names)]}")
+        check("each folder's answer is the Candidate that planned it",
+              all(answers.get(name) == attempt["answer"]
+                  for attempt, name in zip(nested, names)),
+              f"{answers}")
+        check("no Nested folder is scanned twice in one run",
+              len(nested_calls) == len(set(nested_calls)),
+              f"{nested_calls}")
+
+
+def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
+    print("\n#420: a lower ceiling's replan leaves the dropped Candidate's "
+          "set behind; its Nested work never starts")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    dropped = _same_heavy_bonds_entry("c2", (2, 7), [(2, 6, "formed")])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": dropped,
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        document = json.loads((folder / "candidates.json").read_text())
+        document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _explore(root, folder, "--plan", "--ceiling",
+                                      "250", "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        plan = json.loads((folder / "plan.json").read_text())
+        _write_heavy_profile(folder, plan, [0, 5], "interior")
+        _write_heavy_profile(folder, plan, [1, 6], "interior")
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        nested = explore.read_nested(folder) or []
+        dropped_work = [attempt for attempt in nested
+                        if attempt["answer"] == 2]
+        check("the replan keeps only c1",
+              code == 0
+              and sorted({scan["answer"] for scan in plan["scans"]}) == [1],
+              f"{code} {plan['scans']} {(out + err)[-300:]}")
+        check("the dropped Candidate gets no Nested scan",
+              not dropped_work,
+              f"{[(a['answer'], explore.scan_folder_name(a)) for a in nested]}")
 
 
 def _finish_scan(tree, scan):
@@ -48448,6 +48572,8 @@ TESTS = [
     "test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries",
     "test_a_charged_candidate_gets_no_nested_scan",
     "test_nested_scans_stay_within_the_plans_bound",
+    "test_two_candidates_never_share_a_nested_folder",
+    "test_a_candidate_the_plan_dropped_gets_no_nested_scan",
     "test_status_names_a_proton_transfer_scan_waiting",
     "test_status_names_a_nested_scan_waiting",
     "test_a_proton_transfer_scan_with_no_peak_reads_no_peak",
