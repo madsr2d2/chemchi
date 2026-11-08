@@ -23401,12 +23401,14 @@ def _explore(root, folder, *extra):
                      "explore", str(folder), *extra])
 
 
-def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True):
+def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,
+                 partner_atoms=None):
     """A screened Reaction folder with a finished xtb pool and, by default,
     a reference: the starting point a `--plan` test reads."""
     import json
 
-    folder, written = _explore_folder(root, entries, None)
+    folder, written = _explore_folder(root, entries, None,
+                                      partner_atoms=partner_atoms)
     products = [item.get("product") or {"smiles": "CC", "charge": 0,
                                         "unpaired": 0} for item in written]
     # The partners are two methanes at -20 Eh each, so a product at -40 Eh is
@@ -23463,7 +23465,7 @@ def test_plan_starts_no_orca():
                 os.environ["ORCAMON_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 4, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 5, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -23597,7 +23599,7 @@ def test_charged_candidates_get_no_concerted_scan():
                      if scan["kind"] == "concerted"]
         check("the charged Candidate is skipped and named",
               code == 0 and first["charged_skipped"] == [2]
-              and "charged, no concerted scan: c2" in out
+              and "charged, no concerted/nested scan: c2" in out
               and {scan["answer"] for scan in concerted} == {1},
               f"{code} {first['charged_skipped']} "
               f"{[(s['kind'], s['answer']) for s in first['scans']]} "
@@ -23812,10 +23814,11 @@ def test_plan_json_keys_are_stable():
                                   "--cores", "1")
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan's top-level keys are exactly these",
-              code == 0 and plan["schema"] == 4
+              code == 0 and plan["schema"] == 5
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "pool", "poses", "scans", "charged_skipped",
-                                 "charged_concerted", "conformers", "crest"],
+                                 "charged_concerted", "conformers", "crest",
+                                 "nested_bound"],
               f"{code} {list(plan)} {(out + err)[:300]}")
         check("a scan's keys are exactly these",
               all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
@@ -23888,7 +23891,7 @@ def test_plan_reuses_a_matching_crest_search():
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
         check("plan.json carries crest under the unchanged schema",
-              plan.get("schema") == 4
+              plan.get("schema") == 5
               and set(plan.get("crest") or {}) == {"A", "B"}
               and all(list(record) == ["state", "atoms", "levels", "solvent",
                                        "conformers", "lowest_eh",
@@ -24863,7 +24866,7 @@ args = sys.argv[1:]
 log = os.environ.get("ROUTE_XTB_CALLS")
 if log:
     with open(log, "a") as handle:
-        handle.write(" ".join(args) + "\n")
+        handle.write(" ".join(args) + " @ " + os.getcwd() + "\n")
 if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
@@ -24990,12 +24993,13 @@ def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):
                 os.environ[key] = value
 
 
-def _route_folder(root, entries, poses):
+def _route_folder(root, entries, poses, partner_atoms=None):
     """A planned folder: the screen, the reference, the xtb pool and
     `plan.json`."""
     import json
 
-    folder, _entries = _plan_folder(root, entries, poses=poses)
+    folder, _entries = _plan_folder(root, entries, poses=poses,
+                                    partner_atoms=partner_atoms)
     xtb = _route_xtb(root)
     standins = _bench_arm_standins(root)
     prepared = root / "prepared"
@@ -25041,6 +25045,505 @@ def _route_prepare(root, folder, plan, modes, full=None):
                     handle.write("TOTAL RUN TIME: 0 days 0 hours 0 minutes "
                                  "0 seconds 0 msec\n")
     return prepared
+
+
+def _proton_entry():
+    """The c9 hydration shape: C0-C5 forms while H1 moves from C0 to C5.
+    Two methanes at the bench pair's geometry."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
+             (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
+             (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 2, "broken"), (1, 3, "kept"), (1, 4, "kept"),
+             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+             (6, 9, "kept"), (6, 10, "kept"),
+             (1, 6, "formed"), (2, 6, "formed")]
+    return _bench_entry("c9", atoms, bonds, smiles=("C", "C"),
+                        forming=[[1, 6]])
+
+
+def _heavy_pair_atoms(distance=2.0):
+    """A ten-atom pair with two heavy atoms per partner: C0-C5 and O1-O6 are
+    the changed heavy bonds."""
+    return [("C", 0.0, 0.0, 0.0), ("O", -1.20, 0.0, 0.0),
+            ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0),
+            ("H", 0.0, 0.0, 1.09),
+            ("C", distance, 0.0, 0.0), ("O", distance + 1.20, 0.0, 0.0),
+            ("H", distance, 0.0, -1.09), ("H", distance, 0.0, 1.09),
+            ("H", distance, 1.09, 0.0)]
+
+
+def _two_heavy_entry():
+    """A Candidate with two changed heavy-atom bonds, the shape the Nested
+    fallback is bounded for."""
+    atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0),
+             (5, "H", 0), (6, "C", 1), (7, "O", 1), (8, "H", 1),
+             (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
+             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+             (6, 9, "kept"), (6, 10, "kept"),
+             (1, 6, "formed"), (2, 7, "formed")]
+    return _bench_entry("c1", atoms, bonds, smiles=("C", "C"),
+                        forming=[[1, 6]])
+
+
+def _write_one_bond_profile(folder, plan, bond, distances):
+    """A finished One-bond scan's frames, at the test's own separations."""
+    from orcamon.core import explore
+
+    scan = next(scan for scan in plan["scans"]
+                if scan["kind"] == "one-bond"
+                and sorted(scan["bonds"][0]) == sorted(bond))
+    job = folder / "scans" / explore.scan_folder_name(scan) / "scan"
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.out").write_text("normal termination of xtb\n")
+    frames = "".join(
+        _bench_frame(_bench_pair_at(distance),
+                     f"energy: {-20.0 - 0.001 * index:.10f}")
+        for index, distance in enumerate(distances))
+    (job / "xtbscan.log").write_text(frames)
+
+
+def _proton_irc_ends():
+    """The c9 reactant and product geometries: C0-H1 and no C0-C5 at one
+    end, C0-C5 and C5-H1 with no C0-H1 at the other."""
+    reactant = _bench_pair_at(3.00)
+    product = _bench_pair_at(1.52)
+    product[1] = ("H", 2.20, 0.0, 0.0)
+    return reactant, product
+
+
+def _proton_route_prepare(root, folder, plan, modes):
+    """The ORCA and xtb outputs the proton scans need, with IRC ends that
+    match the c9 set."""
+    from orcamon.core import explore
+
+    prepared = _route_prepare(root, folder, plan, modes)
+    reactant, product = _proton_irc_ends()
+    for scan in plan["scans"]:
+        if scan["kind"] != "proton-transfer":
+            continue
+        name = explore.scan_folder_name(scan)
+        irc = prepared / "scans" / name / "irc"
+        irc.mkdir(parents=True, exist_ok=True)
+        (irc / "job.out").write_text(_BENCH_IRC_OUT)
+        (irc / "job_IRC_F_trj.xyz").write_text(
+            _bench_frame(product, "IRC forward")
+            + _bench_frame(reactant, "IRC forward"))
+        (irc / "job_IRC_B_trj.xyz").write_text(
+            _bench_frame(reactant, "IRC backward")
+            + _bench_frame(product, "IRC backward"))
+        for side, atoms, energy in (("F", reactant, -20.0),
+                                    ("B", product, -20.0)):
+            (irc / f"min{side}.xtbopt.xyz").write_text(
+                _bench_frame(atoms, f"energy: {energy:.10f} gnorm: 0.001"))
+    return prepared
+
+
+def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_scan():
+    print("\n#419: a proton-moving Candidate gets Proton-transfer scans, not "
+          "a Concerted scan, while a Candidate with no H transfer keeps one")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False, "c2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        first = [scan["kind"] for scan in plan["scans"] if scan["answer"] == 1]
+        second = [scan["kind"] for scan in plan["scans"] if scan["answer"] == 2]
+        check("the proton Candidate plans Proton-transfer scans and no "
+              "Concerted scan",
+              "proton-transfer" in first and "concerted" not in first,
+              f"{first}")
+        check("the Candidate with no H transfer keeps its Concerted scan",
+              "concerted" in second, f"{second}")
+        check("the Proton-transfer scan is named by pose and a digest",
+              all(explore_name.startswith("p1-proton-")
+                  for explore_name in [
+                      __import__("orcamon.core.explore", fromlist=["explore"])
+                      .scan_folder_name(scan)
+                      for scan in plan["scans"]
+                      if scan["kind"] == "proton-transfer"]),
+              f"{[scan.get('held') for scan in plan['scans']]}")
+
+
+def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
+    print("\n#419: scan.inp declares both coordinates, holds the heavy bond "
+          "with start = end, and scans the proton donor -> acceptor")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(3.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        proton = [scan for scan in plan["scans"]
+                  if scan["kind"] == "proton-transfer"]
+        texts = {}
+        for scan in proton:
+            name = explore.scan_folder_name(scan)
+            texts[name] = (folder / "scans" / name / "scan" / "scan.inp")
+        lines = {name: path.read_text().splitlines()
+                 for name, path in texts.items()}
+        every = all(
+            sum(1 for line in text if line.strip().startswith("distance:")) == 2
+            and any(line.strip() == "$scan" for line in text)
+            and any(line.strip() == "mode=concerted" for line in text)
+            for text in lines.values())
+        held_ok = True
+        proton_ok = True
+        for scan in proton:
+            text = lines[explore.scan_folder_name(scan)]
+            held = sorted(scan["held"])
+            index = text.index("$scan")
+            first = text[index + 2].split(":")[1].split(",")
+            second = text[index + 3].split(":")[1].split(",")
+            held_ok = held_ok and abs(float(first[0]) - float(first[1])) < 1e-9
+            held_ok = held_ok and abs(float(first[0])
+                                      - scan["held_separation"]) < 1e-6
+            proton_ok = proton_ok and float(second[0]) > float(second[1])
+            proton_ok = proton_ok and any(
+                f"{held[0] + 1}, {held[1] + 1}" in line
+                and f"{scan['held_separation'] * 1.8897:.6f}" in line
+                for line in text)
+        command = (folder / "scans" / explore.scan_folder_name(proton[0])
+                   / "scan" / "job.xtb").read_text()
+        check("the route exits 0 and writes every proton scan", code == 0
+              and len(proton) == 3, f"{code} {len(proton)} {(out + err)[:300]}")
+        check("the constraint block declares both scanned coordinates",
+              every, f"{ {name: text for name, text in lines.items()} }")
+        check("the held line starts and ends at the held separation",
+              held_ok, f"{[scan['held_separation'] for scan in proton]}")
+        check("the proton line runs from its pose distance to the covalent sum",
+              proton_ok, f"{lines}")
+        check("the job keeps the route's method and charge",
+              "--gfn2" in command and "--chrg 0" in command
+              and "--uhf 0" in command, command)
+
+
+def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
+    print("\n#419: a near One-bond frame is the held geometry with `auto`; "
+          "with no near frame the pose is used with the separation in Bohr")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
+        _write_one_bond_profile(folder, plan, [0, 5], distances)
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        low = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "proton-transfer"
+                   and abs(scan["held_separation"] - 1.82) < 1e-6)
+        name = explore.scan_folder_name(low)
+        pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        inp = (folder / "scans" / name / "scan" / "scan.inp").read_text()
+        frame = min(distances, key=lambda distance: abs(distance - 1.82))
+        check("the route exits 0", code == 0, f"{code} {(out + err)[:300]}")
+        constrain = inp.split("$scan", 1)[0]
+        check("the pose is the nearest One-bond frame, not the pool pose",
+              f"C {frame:.8f}" in pose_text,
+              f"{frame} {pose_text.splitlines()[2:4]}")
+        check("the held constraint uses auto on that frame",
+              "distance: 1, 6, auto" in constrain
+              and "1.820000" not in constrain, inp)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(3.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        low = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "proton-transfer"
+                   and abs(scan["held_separation"] - 1.82) < 1e-6)
+        inp = (folder / "scans" / explore.scan_folder_name(low) / "scan"
+               / "scan.inp").read_text()
+        bohr = 1.82 * 1.8897
+        constrain = inp.split("$scan", 1)[0]
+        check("no frame is near the hold, so the constraint is in Bohr",
+              f"{bohr:.6f}" in constrain and "1.820000" not in constrain,
+              inp)
+        check("the route still runs", code == 0, f"{code} {(out + err)[:300]}")
+
+
+def test_proton_scans_run_after_the_one_bond_scans_they_read():
+    print("\n#419: every One-bond and Concerted scan runs before a "
+          "Proton-transfer scan that reads its frames")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False, "c2"),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        log = calls.read_text().splitlines() if calls.is_file() else []
+        order = []
+        for line in log:
+            if "--input scan.inp" not in line or " @ " not in line:
+                continue
+            path = line.rsplit(" @ ", 1)[1]
+            order.append(Path(path).parent.name)
+        proton = {explore.scan_folder_name(scan) for scan in plan["scans"]
+                  if scan["kind"] == "proton-transfer"}
+        last_read = max((order.index(name) for name in order
+                         if name not in proton), default=-1)
+        first_proton = min((order.index(name) for name in order
+                            if name in proton), default=len(order))
+        check("the route exits 0", code == 0, f"{code} {(out + err)[:300]}")
+        check("a One-bond and a Concerted scan ran before the Proton-transfer "
+              "scans", last_read >= 0 and last_read < first_proton,
+              f"{order} {sorted(proton)}")
+
+
+def test_two_candidates_with_the_same_proton_transfer_share_a_scan():
+    print("\n#419: two Candidates with the same transfer and pose share one "
+          "Proton-transfer folder and one xtb call")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        proton = [scan for scan in plan["scans"]
+                  if scan["kind"] == "proton-transfer"]
+        names = {explore.scan_folder_name(scan) for scan in proton}
+        modes = {name: "last" for name in
+                 (explore.scan_folder_name(scan) for scan in plan["scans"])}
+        with _route_env(root, folder, root / "prepared", modes) as calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        log = calls.read_text().splitlines() if calls.is_file() else []
+        proton_calls = [line for line in log
+                        if Path(line.rsplit(" @ ", 1)[-1]).parent.name
+                        in names]
+        from orcamon.core import explore as core
+        document = json.loads((folder / "candidates.json").read_text())
+        status = core.read_status(folder, document)
+        rows = {row["rank"]: row for row in status["candidates"]}
+        check("the plan holds three Proton-transfer scans, not six",
+              len(proton) == 3 and len(names) == 3,
+              f"{[(scan['answer'], scan['held_separation']) for scan in proton]}")
+        check("one xtb call serves each shared Proton-transfer scan",
+              len(proton_calls) == 3, f"{proton_calls}")
+        check("both Candidates answer to the shared scans",
+              rows[1]["scans"] == 5 and rows[2]["scans"] == 5,
+              f"{ {rank: row['scans'] for rank, row in rows.items()} }")
+
+
+def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
+    print("\n#419: the plan line counts Proton-transfer scans and the "
+          "Nested bound prints, or `nested: none` at zero")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        check("a proton Candidate's plan line counts three Proton-transfer "
+              "scans", code == 0 and "2 one-bond, 0 concerted, 3 proton-transfer"
+              in out, f"{code} {(out + err)[:500]}")
+        check("the nested bound reads none at zero",
+              "nested: none" in out, out)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        code, out, err = _explore(root, folder, "--plan",
+                                  "--orca", str(standins["orca"]),
+                                  "--xtb", str(xtb),
+                                  "--crest", str(standins["crest"]),
+                                  "--cores", "1")
+        check("a two-heavy Candidate's bound is three per shortlisted pose",
+              code == 0 and "nested: up to 3 extra scans (3 per Candidate "
+              "shortlisted pose) if the first pass has no hit" in out,
+              f"{code} {(out + err)[:500]}")
+
+
+def test_plan_json_is_schema_five_with_the_nested_bound():
+    print("\n#419: plan.json is schema 5 and nested_bound is three times the "
+          "shortlisted poses with two changed heavy-atom bonds")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_heavy_pair_atoms(2.0)],
+            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                           _heavy_pair_atoms(2.0)[5:]))
+        written = json.loads((folder / "plan.json").read_text())
+        check("the plan is schema 5 and carries nested_bound",
+              written["schema"] == 5 and written["nested_bound"] == 3,
+              f"{written.get('schema')} {written.get('nested_bound')}")
+        check("the nested bound is three per shortlisted two-heavy pose",
+              written["nested_bound"] == 3 * 1,
+              f"{written['nested_bound']}")
+        check("the scans keep the one-bond and concerted kinds",
+              {scan["kind"] for scan in written["scans"]}
+              == {"one-bond", "concerted"},
+              f"{[scan['kind'] for scan in written['scans']]}")
+
+
+def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
+    print("\n#419: --ts on a schema-4 plan stops with `rerun --plan` and "
+          "starts no job")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        path = folder / "plan.json"
+        old = json.loads(path.read_text())
+        old["schema"] = 4
+        old.pop("nested_bound", None)
+        path.write_text(json.dumps(old, indent=1) + "\n")
+        calls = root / "route-xtb-calls.log"
+        orca_calls = root / "orca-calls.log"
+        before = calls.stat().st_size if calls.is_file() else 0
+        with _route_env(root, folder, root / "prepared", {}) as _calls:
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        text = out + err
+        started = list((folder / "scans").glob("*/scan/job.out"))
+        after = calls.stat().st_size if calls.is_file() else 0
+        check("the route refuses the schema-4 plan and says rerun --plan",
+              code != 0 and "rerun --plan" in text,
+              f"{code} {text[-500:]}")
+        check("it starts no xtb or ORCA job",
+              not started and after == before and not orca_calls.exists(),
+              f"{started} xtb {before}->{after} orca {orca_calls.exists()}")
+
+
+def test_the_route_finds_the_c9_hydration_saddle():
+    print("\n#419: the c9 hydration Candidate's Proton-transfer scan finds "
+          "its own saddle, and the table names the scan")
+    import json
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        modes = {explore.scan_folder_name(scan):
+                 ("interior" if scan["kind"] == "proton-transfer" else "last")
+                 for scan in plan["scans"]}
+        prepared = _proton_route_prepare(root, folder, plan, modes)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _explore(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        saddles = explore.read_saddles(folder)
+        own = [record for record in saddles if record.get("verified")]
+        table = (folder / "explore.md").read_text()
+        document = json.loads((folder / "candidates.json").read_text())
+        row = explore.read_status(folder, document)["candidates"][0]
+        check("the route exits 0 and records a verified proton-transfer saddle",
+              code == 0 and any(record.get("kind") == "proton-transfer"
+                                for record in own),
+              f"{code} {[(r.get('kind'), r.get('verified')) for r in saddles]} "
+              f"{(out + err)[-500:]}")
+        check("the saddle's reaction is the c9 set",
+              any(record.get("reaction") is not None
+                  and sorted(tuple(sorted(pair)) for pair in
+                             record["reaction"]["formed"]) == [("C", "C"), ("C", "H")]
+                  and sorted(tuple(sorted(pair)) for pair in
+                             record["reaction"]["broken"]) == [("C", "H")]
+                  for record in own),
+              f"{[record.get('reaction') for record in own]}")
+        check("explore.md has the scan column and a proton-transfer row",
+              "| saddle | scan | candidate |" in table
+              and "| proton-transfer |" in table, table[:800])
+        check("the Candidate's stage is hit", row["stage"] == "hit",
+              f"{row}")
 
 
 def _one_molecule_rigid_folder(root, smiles="C1CC1"):
@@ -26613,7 +27116,8 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 4, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 5, "solvent": None, "ceiling": 250.0, "starts": 2,
+            "nested_bound": 0,
             "poses": [{"point": index + 1} for index in range(poses)],
             "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
                        "answer": 1, "atoms": [0, 5], "changes": [],
@@ -28605,9 +29109,10 @@ def test_the_route_table_marks_a_symmetry_image():
         later = f"scans/{explore.scan_folder_name(plan['scans'][0])}/full"
         earlier = f"scans/{explore.scan_folder_name(plan['scans'][1])}/full"
         check("the later image's candidate cell reads cN (symmetry image of cM)",
-              f"| {later} | c2 (symmetry image of c1) |" in text, text[:900])
+              f"| {later} | one-bond | c2 (symmetry image of c1) |" in text,
+              text[:900])
         check("the earlier Candidate's cell is unmarked",
-              f"| {earlier} | c1 |" in text
+              f"| {earlier} | one-bond | c1 |" in text
               and "c1 (symmetry image" not in text, text[:900])
 
 
@@ -29981,7 +30486,8 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         table = explore.render_route_table(
             document, plan, explore.read_saddles(folder), tree=folder)
         check("its reaction stays in the table under no Candidate",
-              f"| scans/{name}/full | \u2014 |" in table, table[:800])
+              f"| scans/{name}/full | one-bond | \u2014 |" in table,
+              table[:800])
 
 
 def test_point_reads_the_pinned_numbers():
@@ -31969,7 +32475,7 @@ def test_ts_plans_first():
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 4 and plan.get("scans"),
+              code == 0 and plan.get("schema") == 5 and plan.get("scans"),
               f"{code} {plan} {(out + err)[-400:]}")
 
 
@@ -32351,19 +32857,22 @@ def _explore_prepare(root, ranks, entries, pushes=None, starts=None, poses=None)
     return prepared
 
 
-def _explore_folder(root, entries, products, source=None):
+def _explore_folder(root, entries, products, source=None, partner_atoms=None):
     """A Reaction folder: the partners' jobs, each Candidate's partner set,
     and candidates.json with the screen not yet run. Each entry is a dict:
     `entry` (a `_bench_entry`), `product`, and `second` for its target.
     `source` is the document's: the enumeration by default, a mapped
-    reaction or a product when the line gave one."""
+    reaction or a product when the line gave one. `partner_atoms` is the two
+    partners' geometries when a test's atoms are not the bench pair's."""
     import json
     from pathlib import Path
 
     folder = Path(root) / "reaction"
     folder.mkdir(parents=True, exist_ok=True)
     halves = _bench_pair_atoms(2.00)
-    for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
+    if partner_atoms is None:
+        partner_atoms = (halves[:5], halves[5:])
+    for name, atoms in zip(("A", "B"), partner_atoms):
         job = _bench_job(folder, f"partners/{name}", "! XTB Opt", atoms)
         (job / "job.out").write_text(_bench_out(atoms))
         (job / "job.xyz").write_text(_bench_xyz(atoms))
@@ -47008,6 +47517,15 @@ TESTS = [
     "test_sigterm_during_a_one_molecule_conf_build_stops_the_member",
     "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
     "test_the_route_runs_a_saddle_end_to_end",
+    "test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_scan",
+    "test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton",
+    "test_the_proton_scan_starts_from_the_nearest_one_bond_frame",
+    "test_proton_scans_run_after_the_one_bond_scans_they_read",
+    "test_two_candidates_with_the_same_proton_transfer_share_a_scan",
+    "test_the_plan_prints_the_proton_scans_and_the_nested_bound",
+    "test_plan_json_is_schema_five_with_the_nested_bound",
+    "test_a_schema_four_plan_makes_ts_ask_for_a_new_plan",
+    "test_the_route_finds_the_c9_hydration_saddle",
     "test_the_scan_input_is_the_measured_one",
     "test_a_scan_peak_at_either_end_gives_no_guess",
     "test_ts_active_uses_the_answering_candidate_atoms",
