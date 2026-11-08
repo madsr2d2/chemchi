@@ -473,8 +473,8 @@ a rigid one's members are `conf/<N>/`, and a supplied pool is
 - Charged pairs have never been run on this route. All measurements are on
   neutral singlets.
 - The conformer search takes hours on a large partner.
-- A reused ensemble is what that search found, not the whole conformational
-  space.
+- A reused ensemble is only what that search found, not the whole
+  conformational space.
 - The 10-conformer default is chosen for cost, not proven.
 - A one-molecule entry is a Unimolecular reaction; its pool is its conformers,
   so a rigid molecule's `conf/` ensemble is only as good as RDKit's embedding,
