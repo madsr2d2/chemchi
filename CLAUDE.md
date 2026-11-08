@@ -79,7 +79,11 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   `HERDR_ENV=0`, or it draws over the pane it runs in. Manual runs set
   `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
   directories, so they never read the person's cache or settings, or steer
-  the person's TUI.
+  the person's TUI. A test or manual run that invokes `orcamon skill install`
+  or `orcamon skill --check` also sets `HOME` to a scratch directory, or
+  passes `--project <temp>`: the installed skill's default target is under
+  `HOME`, which the XDG directories do not cover, and `skill install` prunes
+  the `*.md` files the package does not ship.
 - **No part of ORCA, xtb or CREST ships, and nothing fetches one.** No binary,
   no vendored module, no downloader, in the package, the tests, a container
   recipe or an install helper: the ORCA licence (§3a) forbids making the
