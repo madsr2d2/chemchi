@@ -402,7 +402,7 @@ the TS Hessian, `DE_Init_Displ 0.1`), and both ends are minimised with
 merge and marks its saddles **unverified**.
 
 A **verified** saddle has both IRC ends minimised and identified; `orcamon
-changes JOB --against SET` reads a graph against a set when asked. A **hit**
+changes JOB JOB_END --against SET` reads a graph against a set when asked. A **hit**
 is a verified saddle whose reaction is the set of any Candidate whose guess
 is that saddle -- its scan's answer or a merge fold -- up to symmetry. A
 saddle losing a lone H is listed under `H atom lost`; a same-graph reaction

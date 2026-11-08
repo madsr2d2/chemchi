@@ -19119,8 +19119,62 @@ def test_the_tui_watches_a_remote_root():
 
 # --- the shipped skill -------------------------------------------------------
 
-_SKILL_PLACEHOLDERS = {"JOB": "opt_done", "REGEX": "FINAL", "COND": "done", "N": "3"}
+# The one mapping from the skill's placeholders to the values a run uses: both
+# the fenced examples and the inline commands below read it.
+_SKILL_PLACEHOLDERS = {
+    "JOB": "opt_done", "REGEX": "FINAL", "COND": "done", "N": "3",
+    "DIR": "draft_out", "SRC": "source_job", "FILE": "structure.xyz",
+    "PARTNER": "partner", "PARTNER_A": "partner_a", "PARTNER_B": "partner_b",
+    "SMILES": "O", "SMILES_A": "O", "SMILES_B": "C",
+    "C": "0", "M": "1", "JOB_END": "other_job", "SET": "set.json",
+    "TS": "ts_job", "RC": "rc_job", "PC": "pc_job",
+    "I": "0", "J": "1", "DEG": "60", "END": "2.1", "SPEC": "0:1", "D": "0.5",
+    "ATOM_I": "0", "ATOM_J": "1", "FOLDER": "folder", "NAME": "water",
+    "TEXT": "B97-3c", "HOST": "cluster", "GUEST": "guest_job",
+    "PRODUCT_SMILES": "CCO", "REACTION": "[C:1][O:2]>>[C:1][O:2]",
+    "HOLD": "0:2", "A": "first_job", "B": "second_job",
+}
 _SHELL_OPERATORS = {">", ">>", "|", "&&", ";", "&", "2>&1"}
+
+# The inline commands that cannot be run, with the reason each is excluded.
+# The table holds only what the acceptance criteria name: a command named in
+# prose, an option named without its invocation, metasyntax that substitution
+# leaves behind, and `tui`, which draws and blocks.
+_SKILL_EXCLUDED = {
+    **{name: "a command-name mention, not an invocation" for name in (
+        "barrier", "build", "check", "clean", "compare", "connectivity",
+        "derive", "edit", "energies", "errors", "files", "focus", "freqs",
+        "geom", "input", "ls", "measure", "new", "notes", "run", "select",
+        "show", "sites", "snapshot", "stop", "view", "wait")},
+    "tui": "it draws over the pane it runs in and blocks",
+    "derive --note": "an option reference, not an invocation",
+    "derive --scan-distance": "an option reference, not an invocation",
+    "freqs --mode": "an option reference, not an invocation",
+    "dock --no-topology-check": "an option reference, not an invocation",
+    "edit --draft": "an option reference, not an invocation",
+    "CMD --help": "metasyntax after substitution: CMD",
+    "build JOB --at I [J] --fragment SMILES":
+        "metasyntax after substitution: [J]",
+    "derive SCAN --step N --keywords ! … Opt --draft DIR":
+        "metasyntax after substitution: …",
+    "derive SRC --crest RUNTYPE --method M --draft DIR":
+        "metasyntax after substitution: RUNTYPE",
+    "derive SRC --keywords ! … Opt --draft DIR":
+        "metasyntax after substitution: …",
+    "derive SRC --step S --cycle C --like TEMPLATE --qm-atoms SPEC "
+    "--keywords ! … --draft DIR": "metasyntax after substitution: …",
+    "explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N] "
+    "[--conformers N] [--crest-ok A|B|all] [--crest-floor N] "
+    "[--refresh-crest A|B|all]": "metasyntax after substitution: [...]",
+    "explore FOLDER --ts [--no-irc]":
+        "metasyntax after substitution: [--no-irc]",
+    "focus JOB --group ...": "metasyntax after substitution: ...",
+    "measure JOB I J [K [L]]": "metasyntax after substitution: [K [L]]",
+    "propose partners/A --enumerate --atoms ...":
+        "metasyntax after substitution: ...",
+    "propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
+        "metasyntax after substitution: ...",
+}
 
 
 def _skill_mentions(text):
@@ -19161,6 +19215,108 @@ def _skill_examples(text, placeholders=None):
         argv = [placeholders.get(w, w) for w in words[1:cut]]
         found.append((line.strip(), argv, int(m.group(1)) if m else 0))
     return found
+
+
+def _skill_prose(text):
+    """The lines outside a fenced block: the fenced examples have their own
+    test, and their ``` would otherwise read as inline backticks."""
+    lines, in_block = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            in_block = not in_block
+            continue
+        if not in_block:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _skill_inline_commands(text):
+    """Every `orcamon` command the prose writes inside backticks, as the words
+    after `orcamon`. A span may be one whole shell line, so it is split into
+    segments at `&&` and `;`, and each segment's command is taken; a
+    redirection ends the command, so its target is not an argument. A span
+    that names `orcamon` in a comment or as a single word is not a command."""
+    import re
+    import shlex
+
+    found = []
+    for span in re.findall(r"`([^`]+)`", _skill_prose(text), re.S):
+        if "orcamon" not in span:
+            continue
+        lexer = shlex.shlex(" ".join(span.split()), posix=True, punctuation_chars=";")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        segments, segment = [], []
+        for word in lexer:
+            if word in ("&&", ";", "|", "&"):
+                if segment:
+                    segments.append(segment)
+                segment = []
+            else:
+                segment.append(word)
+        if segment:
+            segments.append(segment)
+        for segment in segments:
+            if "orcamon" not in segment:
+                continue
+            at = segment.index("orcamon")
+            if any(word.startswith("#") for word in segment[:at]):
+                continue
+            rest = segment[at + 1:]
+            cut = next((i for i, word in enumerate(rest)
+                        if word in (">", ">>", "<", "2>&1") or word.startswith("#")),
+                       len(rest))
+            if rest[:cut]:
+                found.append(" ".join(rest[:cut]))
+    return found
+
+
+def _skill_fill(words, placeholders=None):
+    """The words with every placeholder replaced, including one inside a path
+    (`partners/PARTNER_A`). A name is matched whole, so `PARTNER` does not
+    eat `PARTNER_A`."""
+    import re
+
+    placeholders = _SKILL_PLACEHOLDERS if placeholders is None else placeholders
+    filled = []
+    for word in words:
+        for name in sorted(placeholders, key=len, reverse=True):
+            word = re.sub(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])",
+                          placeholders[name], word)
+        filled.append(word)
+    return filled
+
+
+def _skill_unfilled_placeholders(words, placeholders=None):
+    """The placeholder-shaped words in a command that the table does not
+    map: an uppercase name with no value would reach the command as it is."""
+    import re
+
+    placeholders = _SKILL_PLACEHOLDERS if placeholders is None else placeholders
+    missing = set()
+    for word in words:
+        for match in re.finditer(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]*)(?![A-Za-z0-9_])",
+                                 word):
+            if match.group(1) not in placeholders:
+                missing.add(match.group(1))
+    return missing
+
+
+def _skill_usage_failure(code, text):
+    """Whether a command's answer is a usage error: exit 2 with argparse's own
+    words, or a handler's own missing-argument refusal. A missing job, no TUI
+    and the other semantic refusals are not usage errors."""
+    import re
+
+    lowered = text.lower()
+    if code != 2:
+        return False
+    if ("usage:" in lowered or "unrecognized arguments" in lowered
+            or "the following arguments are required" in lowered
+            or "expected one argument" in lowered
+            or re.search(r"expected \d+ arguments", lowered) is not None):
+        return True
+    return "orcamon:" in lowered and "is required" in lowered
 
 
 def test_the_skill_names_every_command():
@@ -19209,6 +19365,107 @@ def test_the_skill_examples_run():
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = saved_state
+
+
+def test_every_inline_skill_command_passes_argument_checking():
+    print("\nevery inline `orcamon` command in the shipped skill runs past argument checking")
+    import re
+
+    from orcamon.cli import skill
+
+    # The classifier is pinned directly: no command-level observable sees why
+    # an answer counts as a usage error, only whether it does.
+    cases = [
+        (2, "usage: orcamon wait ...\norcamon wait: error: --until is required", True),
+        (2, "orcamon: error: unrecognized arguments: --nope", True),
+        (2, "orcamon: error: the following arguments are required: JOB", True),
+        (2, "orcamon: error: argument --scan-distance: expected 4 arguments", True),
+        (2, "orcamon: error: argument --draft: expected one argument", True),
+        (2, "orcamon: --until COND is required without --report", True),
+        (2, "orcamon: no such job 'opt_done'", False),
+        (2, "orcamon: no orcamon TUI is running for this user", False),
+        (1, "usage: orcamon ...", False),
+    ]
+    wrong = [(code, text) for code, text, expected in cases
+             if _skill_usage_failure(code, text) is not expected]
+    check("the usage classifier tells a usage error from a semantic refusal",
+          not wrong, f"{wrong}")
+
+    # The extractor is pinned directly too: no command's answer shows how its
+    # span was split, and the turn-1 line is the one span that carries five.
+    turn_one = next(span for span in re.findall(r"`([^`]+)`", skill.files()["explore.md"])
+                    if "mkdir -p PARTNER_A-PARTNER_B" in span)
+    turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
+    check("the extractor splits explore.md's turn-1 line into its five commands",
+          [command.split()[0] for command in turn_one_commands]
+          == ["new", "new", "sites", "sites", "focus"],
+          f"{turn_one_commands}")
+    redirected = _skill_inline_commands(
+        "`mkdir -p out && orcamon show JOB > geometry.xyz; orcamon tail JOB --grep REGEX`")
+    check("the extractor keeps neither a shell operator nor a redirect in an argument",
+          redirected == ["show JOB", "tail JOB --grep REGEX"],
+          f"{redirected}")
+
+    files = skill.files()
+    check("the inline commands come from all eleven hand-written files",
+          len(files) == 11, f"{sorted(files)}")
+    extracted = set()
+    for text in files.values():
+        extracted.update(_skill_inline_commands(text))
+    runs = extracted - set(_SKILL_EXCLUDED)
+    check("every extracted command is either run or named in the exclusion table",
+          extracted == runs | set(_SKILL_EXCLUDED), f"{sorted(extracted - runs - set(_SKILL_EXCLUDED))}")
+    check("the exclusion table names nothing the skill does not write",
+          set(_SKILL_EXCLUDED) <= extracted,
+          f"{sorted(set(_SKILL_EXCLUDED) - extracted)}")
+    uncovered = {signature: sorted(_skill_unfilled_placeholders(signature.split()))
+                 for signature in runs}
+    uncovered = {signature: names for signature, names in uncovered.items() if names}
+    check("the placeholder table covers every placeholder a run command uses",
+          not uncovered, f"{uncovered}")
+    leftovers = {signature: [word for word in _skill_fill(signature.split())
+                             if word in _SKILL_PLACEHOLDERS]
+                 for signature in runs}
+    leftovers = {signature: words for signature, words in leftovers.items() if words}
+    check("no run command keeps a placeholder after substitution", not leftovers,
+          f"{leftovers}")
+
+    with _Tree() as t:
+        base = t.root.parent
+        binaries = base / "bin"
+        _fake_program(binaries, "xtb")
+        saved = {key: os.environ.get(key) for key in ("PATH", "ORCAMON_SSH")}
+        os.environ["PATH"] = str(binaries) + os.pathsep + os.environ.get("PATH", "")
+        # `connect` opens ssh; a failing stand-in keeps the test off the network.
+        os.environ["ORCAMON_SSH"] = "/bin/false"
+        try:
+            for number, signature in enumerate(sorted(runs)):
+                work = t.root / "_skill_work" / f"{number:03d}"
+                work.mkdir(parents=True)
+                (work / "partners").mkdir()
+                (work / "structure.xyz").write_text(
+                    "3\nskill structure\n"
+                    "O 0.000 0.000 0.000\nH 0.000 0.000 0.960\nH 0.000 0.900 -0.300\n")
+                argv = _skill_fill(signature.split())
+                previous = os.getcwd()
+                os.chdir(work)
+                try:
+                    try:
+                        code, out, err = _orcamon([*t.args, *argv])
+                    except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
+                        check(f"`orcamon {signature}` runs", False, repr(exc))
+                        continue
+                finally:
+                    os.chdir(previous)
+                check(f"`orcamon {signature}` is not refused by argument checking",
+                      not _skill_usage_failure(code, out + err),
+                      f"exit {code}: {(out + err)[:300]}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 def test_the_skill_describes_like_and_levels():
@@ -48387,6 +48644,7 @@ TESTS = [
     "test_the_tui_watches_a_remote_root",
     "test_the_skill_names_every_command",
     "test_the_skill_examples_run",
+    "test_every_inline_skill_command_passes_argument_checking",
     "test_the_skill_describes_like_and_levels",
     "test_the_skill_reference_matches_the_parser",
     "test_every_command_module_is_registered",
