@@ -41262,14 +41262,51 @@ def _python_code_rows(text):
                 index = after_options(0)
                 if index < len(tokens):
                     index = after_options(index + 1)  # skip the host
-                    words = tokens[index:]
-                    # `sudo`, `env` and `VAR=…` prefixes are not part of the
-                    # command the producer sees.
-                    while words and (words[0] in {"sudo", "env", "command",
-                                                  "exec"}
-                                     or re.match(r"^[A-Za-z_]\w*=", words[0])):
+                    # A quoted remote command carries its quotes on the
+                    # first and last words, so strip every word's quotes
+                    # before reading a wrapper off the front.
+                    words = [word.strip("'\"") for word in tokens[index:]]
+                    # `sudo`, `env`, `command`, `exec` and `VAR=…` prefixes
+                    # are not part of the command the producer sees. Each
+                    # wrapper has short options that take a value, and long
+                    # ones either attached (`--user=root`) or apart
+                    # (`--user root`).
+                    prefix_options = {
+                        "sudo": (set("ugpChrtUTRD"),
+                                 {"--user", "--group", "--prompt",
+                                  "--close-from", "--host", "--role", "--type",
+                                  "--other-user", "--command-timeout",
+                                  "--chroot", "--chdir"}),
+                        "env": (set("uCS"), {"--unset", "--chdir",
+                                             "--split-string", "--argv0"}),
+                        "command": (set(), set()),
+                        "exec": (set("a"), set()),
+                    }
+                    while words:
+                        if re.match(r"^[A-Za-z_]\w*=", words[0]):
+                            words = words[1:]
+                            continue
+                        if words[0] not in prefix_options:
+                            break
+                        letters, longs = prefix_options[words[0]]
                         words = words[1:]
-                    command = " ".join(words).strip("'\"")
+                        while words and words[0].startswith("-"):
+                            flag = words[0]
+                            if flag == "--":
+                                words = words[1:]
+                                break
+                            words = words[1:]
+                            if flag.startswith("--"):
+                                if "=" not in flag and flag in longs and words:
+                                    words = words[1:]
+                                continue
+                            for position, letter in enumerate(flag[1:]):
+                                if letter not in letters:
+                                    continue
+                                if position + 1 == len(flag) - 1 and words:
+                                    words = words[1:]
+                                break
+                    command = " ".join(words)
                     if command and not command.startswith("-"):
                         return feeds_tar(command)
                 # No remote command, or one that starts with a flag: let the
@@ -41661,7 +41698,11 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--out', help='ssh -o BatchMode=yes to ORCA nodes "
             "| tar each job')\n"
             "p.add_argument('--out', help='ssh -l orca to ORCA nodes | "
-            "tar each job')\n")
+            "tar each job')\n"
+            "CMD76 = \"ssh -t host 'sudo cat /tmp/pkg' | tar xvp -C "
+            "/opt/orca\"\n"
+            "CMD77 = \"ssh -t host 'sudo -u root cat /tmp/pkg' | "
+            "tar xvp -C /opt/orca\"\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41686,7 +41727,8 @@ def test_the_package_source_can_fetch_no_orca():
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
                             137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
-                            153, 154, 155, 156, 157, 158, 159)), f"{found}")
+                            153, 154, 155, 156, 157, 158, 159, 162,
+                            163)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
