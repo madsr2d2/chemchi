@@ -41153,6 +41153,7 @@ def _python_code_rows(text):
     import ast
     import io
     import re
+    import shlex
     import tokenize
 
     skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
@@ -41223,6 +41224,9 @@ def _python_code_rows(text):
             r"zstdcat|7z|pv|openssl|dd|tee|curl|wget|ssh)\b")
 
         def feeds_tar(piece):
+            # A producer may be called by a path (`/usr/bin/cat`), in the line
+            # or inside an ssh remote command.
+            piece = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", piece)
             if starter.match(piece):
                 return True
             match = data.match(piece)
@@ -41235,7 +41239,13 @@ def _python_code_rows(text):
                 # before and after the host, so the host is the first word
                 # left after the first run of options, and the command starts
                 # at the first word left after the second run.
-                tokens = ssh.group(1).split()
+                # A shell reads the remote command with its quotes, so split
+                # its words the way a shell does: a quoted value with spaces
+                # stays one word.
+                try:
+                    tokens = shlex.split(ssh.group(1))
+                except ValueError:
+                    tokens = ssh.group(1).split()
                 # The short options that take a value, as OpenSSH documents
                 # them. A value may be attached to its letter (`-p2222`,
                 # `-oStrictHostKeyChecking=no`) or be the next word (`-p 2222`).
@@ -41262,29 +41272,39 @@ def _python_code_rows(text):
                 index = after_options(0)
                 if index < len(tokens):
                     index = after_options(index + 1)  # skip the host
-                    # A quoted remote command carries its quotes on the
-                    # first and last words, so strip every word's quotes
-                    # before reading a wrapper off the front.
-                    words = [word.strip("'\"") for word in tokens[index:]]
+                    words = [word for word in tokens[index:] if word]
                     # `sudo`, `env`, `command`, `exec` and `VAR=…` prefixes
                     # are not part of the command the producer sees. Each
                     # wrapper has short options that take a value, and long
                     # ones either attached (`--user=root`) or apart
-                    # (`--user root`).
+                    # (`--user root`); `env -S`'s value is the command itself.
                     prefix_options = {
-                        "sudo": (set("ugpChrtUTRD"),
+                        "sudo": (set("augpCrtUTRD"),
                                  {"--user", "--group", "--prompt",
                                   "--close-from", "--host", "--role", "--type",
                                   "--other-user", "--command-timeout",
                                   "--chroot", "--chdir"}),
-                        "env": (set("uCS"), {"--unset", "--chdir",
-                                             "--split-string", "--argv0"}),
+                        "env": (set("uC"), {"--unset", "--chdir", "--argv0"}),
                         "command": (set(), set()),
                         "exec": (set("a"), set()),
                     }
+
+                    def is_wrapper(word):
+                        return re.match(r"^[A-Za-z_]\w*=", word) or (
+                            word in prefix_options)
+
                     while words:
                         if re.match(r"^[A-Za-z_]\w*=", words[0]):
                             words = words[1:]
+                            continue
+                        # A wholly quoted remote command is one word; read it
+                        # as the words it holds when a wrapper starts it.
+                        head = words[0].split()
+                        if " " in words[0] and head and is_wrapper(head[0]):
+                            try:
+                                words = shlex.split(words[0]) + words[1:]
+                            except ValueError:
+                                break
                             continue
                         if words[0] not in prefix_options:
                             break
@@ -41702,7 +41722,20 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD76 = \"ssh -t host 'sudo cat /tmp/pkg' | tar xvp -C "
             "/opt/orca\"\n"
             "CMD77 = \"ssh -t host 'sudo -u root cat /tmp/pkg' | "
-            "tar xvp -C /opt/orca\"\n")
+            "tar xvp -C /opt/orca\"\n"
+            "CMD78 = 'ssh host /usr/bin/cat /tmp/pkg | tar xvp -C "
+            "/opt/orca'\n"
+            "CMD79 = \"ssh host '/bin/cat /tmp/pkg' | tar xvp -C "
+            "/opt/orca\"\n"
+            "CMD80 = 'ssh -t host env -S cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD81 = 'ssh -t host sudo -p \"Password: \" cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n"
+            "CMD82 = 'ssh -t host sudo -D \"/opt/my dir\" cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n"
+            "CMD83 = 'ssh -t host env -u \"MY VAR\" cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n"
+            "CMD84 = 'ssh -t host sudo -a pam cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41728,7 +41761,8 @@ def test_the_package_source_can_fetch_no_orca():
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
                             137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
                             153, 154, 155, 156, 157, 158, 159, 162,
-                            163)), f"{found}")
+                            163, 164, 165, 166, 167, 168, 169,
+                            170)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
