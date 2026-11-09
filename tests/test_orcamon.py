@@ -41214,10 +41214,18 @@ def _python_code_rows(text):
         """The line, trimmed of a prompt, `sudo`, `VAR=…` prefixes, a path to
         the command and a shell prefix, starts with an install command."""
         line = line.replace("<(", "$(")
+        data = re.compile(
+            r"^(?:cat|xz|unxz|gunzip|gzip|zcat|bzcat|bzip2|lzma|unlzma|dd|"
+            r"tee|curl|wget|ssh)\b", re.IGNORECASE)
         after_pipe = False
+        previous = ""
         for piece in re.split(r"(\|\||&&|;|\||\$\()", line):
             if piece in ("|", "||", "&&", ";", "$("):
-                after_pipe = piece == "|"
+                # A pipe feeds tar only when the piece before it produces data;
+                # `ORCA outputs | Tar each job` is prose.
+                after_pipe = (piece == "|" and bool(previous)
+                              and bool(data.match(previous)
+                                       or starter.match(previous)))
                 continue
             segment = piece.strip()
             # sudo and VAR=… prefixes may sit on any piece, not only the line.
@@ -41227,6 +41235,7 @@ def _python_code_rows(text):
             segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", segment)
             if is_tar_command(segment, after_pipe) or starter.match(segment):
                 return True
+            previous = segment
             after_pipe = False
         return False
 
@@ -41489,7 +41498,12 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--x', help='Tar it for ORCA users')\n"
             "p.add_argument('--x', help='Tar or zip the ORCA outputs')\n"
             "p.add_argument('--x', help='Tar for ORCA users to read')\n"
-            "p.add_argument('--x', help='Tar after ORCA finishes')\n")
+            "p.add_argument('--x', help='Tar after ORCA finishes')\n"
+            "p.add_argument('--out', help='ORCA outputs | Tar each job folder')\n"
+            "p.add_argument('--out', help='ORCA outputs | Tar them first')\n"
+            "p.add_argument('--out', help='ORCA outputs | Tar bundle of the job')\n"
+            "p.add_argument('--out', help='ORCA outputs | Tar this folder')\n"
+            "raise SystemExit('ORCA failed | Tar not found')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41520,8 +41534,8 @@ def test_the_package_source_can_fetch_no_orca():
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
-                                81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97)),
-              f"{found}")
+                                81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
+                                98, 99, 100, 101, 102)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
