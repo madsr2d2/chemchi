@@ -41106,7 +41106,7 @@ _ORCA_INSTALL_COMMAND = (
 # are named orca_6_1_1_…, so `\borca\b` would miss them. `ORCA_ENV` is a
 # variable, not the word ORCA, and `orcamon` still is not either.
 _ORCA_WORD = (r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9_])"
-              r"|(?<![A-Za-z0-9])orca(?=[-_][0-9])")
+              r"|(?<![A-Za-z0-9])orca(?=[-_](?:[0-9]|\{))")
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
 # A line is a command when a string in it starts with a command word or a
@@ -41115,12 +41115,15 @@ _PYTHON_SUFFIXES = {".py", ".pyi"}
 # with a prose word, so it is not a command.
 _ORCA_STARTERS = (
     r"(?:pip3?\s+(?:install|download|wheel|uninstall)\b"
-    r"|conda\s+(?:(?:install|create|update)\b|(?:env|run)\s+-)"
+    r"|conda\s+(?:(?:install|create|update)\b"
+    r"|env\s+(?:create|update|remove|list|export)\b|env\s+-"
+    r"|run\s+(?:[-\w]+\s+)*(?:pip3?|python3?|bash|sh)\b)"
     r"|(?:apt(?:-get)?|dnf|yum|brew)\s+"
     r"(?:install|localinstall|reinstall|upgrade|create|update|remove)\b"
-    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*/\S*)"
-    r"|tar\s+(?:-\S|(?=[A-Za-z]*[cxtrudA])(?=[A-Za-z]*f)"
-    r"[A-Za-z]+(?![A-Za-z]))"
+    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*/\S*|"
+    r"\S*(?:orca|\.tar|\.tgz|\.txz))"
+    r"|tar\s+(?:-\S|[A-Za-z]*[cxtrudA][A-Za-z]*"
+    r"(?=\s+(?:-f\b|--file\b|\S*(?:orca|\.tar|\.tgz|\.txz))))"
     r"|git\s+clone\b"
     r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c\b|-|--|<\(|\S+\.sh\b)"
     r"|python3?\s+(?:-c\b|-m\b|-|--|\S+\.py\b))")
@@ -41187,8 +41190,16 @@ def _python_code_rows(text):
         line = re.sub(r"^(?:\$\s*)?(?:sudo\s+)+", "", line.strip())
         line = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", line)
         line = line.replace("<(", "$(")
+        pipeline = "|" in line
         for segment in re.split(r"&&|\|\||;|\||\$\(", line):
-            segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", segment.strip())
+            segment = segment.strip()
+            # A pipeline feeds tar from stdin, so `tar x` has no archive
+            # argument of its own.
+            if pipeline and re.match(
+                    r"^tar\s+[A-Za-z]*[cxtrudA][A-Za-z]*(?:\s|$)",
+                    segment, re.IGNORECASE):
+                return True
+            segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", segment)
             if starter.match(segment):
                 return True
         return False
@@ -41207,10 +41218,17 @@ def _python_code_rows(text):
     rows = set()
 
     def token_lines(token):
-        lines = lines_of(token)
-        if token.start[0] == token.end[0]:
-            return [(token.start[0], line) for line in lines]
-        return [(token.start[0] + offset, line) for offset, line in enumerate(lines)]
+        # Number a command by the raw source line that holds it, not by its
+        # position in the decoded value: an escaped \n adds a decoded line
+        # without adding a file line, and a backslash continuation removes one.
+        rows = []
+        for index, raw in enumerate(token.string.splitlines() or [token.string]):
+            for line in raw.replace("\\n", "\n").splitlines():
+                line = line.strip().strip("'\"")
+                if starts_command(line) or orca.search(line):
+                    rows.append((token.start[0] + index, line))
+                    break
+        return rows
 
     def finish():
         if not group:
@@ -41409,7 +41427,20 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD23 = f'{PIP} download orca'\n"
             "p.add_argument('--env', help='Conda env that holds ORCA')\n"
             "p.add_argument('--env', help='Conda run prefix used for ORCA jobs')\n"
-            "p.add_argument('--x', help='Curl e.g. the ORCA forum yourself')\n")
+            "p.add_argument('--x', help='Curl e.g. the ORCA forum yourself')\n"
+            "CMD24 = 'xz -dc orca_6_1_1.tar.xz | tar x'\n"
+            "CMD25 = 'tar xJ -f orca_6_1_1.tar.xz'\n"
+            "CMD26 = 'conda env create -n orca -f env.yml'\n"
+            "CMD27 = 'conda run pip install orca'\n"
+            "CMD28 = 'wget orca_6_1_1.tar.xz'\n"
+            "raise SystemExit('Tar failed to unpack the ORCA outputs')\n"
+            "p.add_argument('--fmt', help='Tar format for ORCA output bundles')\n"
+            "SCRIPT4 = \"\"\"#!/bin/bash\n"
+            "tar xJf orca_6_1_1.tar.xz\n"
+            "\"\"\"\n"
+            "SCRIPT5 = \"\"\"#!/bin/bash\\nset -e\\ncd /opt\n"
+            "tar xJf orca_6_1_1.tar.xz\n"
+            "\"\"\"\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41429,8 +41460,8 @@ def test_the_package_source_can_fetch_no_orca():
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
                   for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30,
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
-                            51, 52, 53, 54, 55, 57, 58, 59, 60, 61)),
-              f"{found}")
+                            51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
+                            68, 69, 73, 76)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41438,7 +41469,7 @@ def test_the_package_source_can_fetch_no_orca():
               "a match",
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
-                                41, 44, 45, 46, 47, 56, 62, 63, 64)),
+                                41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71)),
               f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
