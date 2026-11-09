@@ -20200,6 +20200,40 @@ def test_a_foreign_skill_md_raises_no_warning():
         check("a copy without the stamp prints nothing", err == "", err)
 
 
+def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
+    print("\n#136: `skill install` and `skill --check` do not warn about the "
+          "copy they act on")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon",
+                                           version="0.0.1")
+        with _skill_home(home, base / "state"):
+            code, out, err = _orcamon(["--root", str(root), "skill", "install"])
+            check("skill install repairs the copy without telling the person to "
+                  "run itself",
+                  code == 0 and err == "" and "orcamon_version: " in
+                  (directory / "SKILL.md").read_text(), f"{code} {err!r}")
+
+            _write_installed_skill(directory, version="0.0.1")
+            code, out, err = _orcamon(["--root", str(root), "skill", "--check"])
+            check("skill --check reports the gap itself and does not also warn",
+                  code == 1 and err == "" and "0.0.1" in out,
+                  f"{code} {out!r} {err!r}")
+
+            _write_installed_skill(directory, version="0.0.1")
+            code, out, err = _orcamon(["--root", str(root), "skill"])
+            check("printing the skill still warns about a stale copy",
+                  code == 0 and _skill_version_line(
+                      "~/.claude/skills/orcamon", "0.0.1") in err, err)
+
+
 def test_the_skill_is_general():
     print("\nthe shipped skill says nothing about this repository")
     from orcamon.cli import build_parser, skill
@@ -51206,6 +51240,7 @@ TESTS = [
     "test_the_project_copy_is_found_walking_up_and_the_user_copy_once",
     "test_the_line_is_printed_once_a_day",
     "test_a_foreign_skill_md_raises_no_warning",
+    "test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_explores_two_partners",
