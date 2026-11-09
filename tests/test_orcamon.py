@@ -25513,12 +25513,14 @@ def _route_prepare(root, folder, plan, modes, full=None):
         if modes.get(name, "last") != "interior":
             continue
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
+        imaginary_modes = ((imaginary,) if isinstance(imaginary, (int, float))
+                           else tuple(imaginary))
         _bench_ts(prepared, f"scans/{name}/ts-active", _bench_pair_at(1.60),
                   imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
         (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
             "$hessian\n$end\n")
         _bench_ts(prepared, f"scans/{name}/full", _bench_pair_at(1.55),
-                  imaginary=(imaginary,), amplitudes=_BENCH_TS_MODE,
+                  imaginary=imaginary_modes, amplitudes=_BENCH_TS_MODE,
                   energy=energy)
         (prepared / "scans" / name / "full" / "job.hess").write_text(
             "$hessian\n$end\n")
@@ -29607,6 +29609,53 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
               f"{[s['scan'] for s in saddles]} {(t_out + t_err + t2_out + t2_err)[-300:]}")
         check("the table counts one saddle", len(saddles) == 1,
               f"{len(saddles)} saddles")
+
+
+def test_a_merged_ts_stays_readable_in_explore_md():
+    print("\n#345: a merged TS keeps both jobs and every folded mode in "
+          "explore.md")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        check("the plan holds two scans, one per pose", len(names) >= 2,
+              f"{names}")
+        if len(names) < 2:
+            return
+        modes = {name: "interior" for name in names}
+        # Every full OptTS is one saddle: equal optimised energies and the
+        # same stiff mode. Each also has a soft imaginary mode, so a matched
+        # pass carries two modes and the folded line must keep both.
+        full = {name: (-75.0, (-460.0, -20.0)) for name in names}
+        prepared = _route_prepare(root, folder, plan, modes, full=full)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        saddles = explore.read_saddles(folder)
+        passes = explore._pass_records(folder)
+        text = ((folder / "explore.md").read_text()
+                if (folder / "explore.md").is_file() else "")
+        kept = saddles[0]["scan"] if saddles else None
+        folded = next((name for name, _record in passes if name != kept), None)
+        check("the guesses wrote one saddle", code == 0 and len(saddles) == 1,
+              f"{code} {[s['scan'] for s in saddles]} {(out + err)[-400:]}")
+        check("explore.md holds both TS jobs",
+              kept is not None and f"scans/{kept}/full" in text
+              and folded is not None and f"scans/{folded}/full" in text,
+              f"kept {kept} folded {folded} {text[:400]}")
+        line = next((line for line in text.splitlines()
+                     if line.startswith("- ") and folded is not None
+                     and f"scans/{folded}/full" in line), "")
+        check("a non-table line names the folded job and every one of its modes",
+              folded is not None and f"scans/{kept}/full" in line
+              and "-460.00" in line and "-20.00" in line,
+              line or text[-600:])
 
 
 def test_a_planned_scan_answers_after_renumbering():
@@ -35199,7 +35248,7 @@ def test_explore_duplicate_rule_reads_a_high_start_number():
         def exists(self, job):
             return job in ("c1/ec-7/ts", "c1/ec-33/ts")
 
-        def energy(self, job):
+        def final_energy(self, job):
             return -75.0
 
         def imaginary(self, job):
@@ -35216,6 +35265,60 @@ def test_explore_duplicate_rule_reads_a_high_start_number():
     check("and ec-7 is a duplicate of ec-33 when it is the one searched second",
           chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7") == "ec-33",
           chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7"))
+
+
+def test_the_duplicate_rule_compares_the_ts_not_the_path_end():
+    print("\n#345: the duplicate rule reads each NEB-TS's optimised saddle, "
+          "not its path's last image")
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from orcamon.core import chain
+
+    # The two jobs' two quantities. `show` gives each NEB-TS's final single
+    # point (the optimised TS); `energies` gives its path's last image. The
+    # old rule read the second; the new rule must read the first.
+    ts = {"c1/ec-1/ts": -75.0, "c1/ec-2/ts": -75.0}
+    path_end = {"c1/ec-1/ts": -75.0, "c1/ec-2/ts": -75.0}
+
+    class Reader:
+        def __init__(self, tree):
+            self.tree = tree
+
+        def json(self, *argv):
+            if argv[0] == "show":
+                return {"job": {"energy_eh": ts[argv[1]]}}
+            if argv[0] == "energies":
+                return {"rows": [{"energy_eh": path_end[argv[1]]}]}
+            if argv[0] == "freqs":
+                return {"mode": {"atoms": [{"atom": 0}, {"atom": 5}]}}
+            return {"value": 1.52}
+
+    class View(chain.View):
+        def exists(self, job):
+            return job in ts
+
+        def imaginary(self, job):
+            return [{"cm1": -150.0, "mode": 6}]
+
+        def measure(self, job, one, other):
+            return 1.52
+
+    # 1.6 kJ/mol, from the spec's checked pair, against the rule's 0.4.
+    apart = 1.6 / 2625.4996
+    with tempfile.TemporaryDirectory() as tmp:
+        plan = SimpleNamespace(view=View(Reader(Path(tmp))), numbers=[1, 2],
+                               set_pairs=lambda ec: [(0, 5)])
+        path_end["c1/ec-2/ts"] = -75.0 + apart
+        check("path ends 1.6 kJ/mol apart, TS energies equal: one saddle",
+              chain.duplicate(plan, "c1/ec-2/ts", 2, "c1/ec-2") == "ec-1",
+              f"{chain.duplicate(plan, 'c1/ec-2/ts', 2, 'c1/ec-2')}")
+
+        path_end["c1/ec-2/ts"] = -75.0
+        ts["c1/ec-2/ts"] = -75.0 + apart
+        check("path ends agree, TS energies 1.6 kJ/mol apart: not one saddle",
+              chain.duplicate(plan, "c1/ec-2/ts", 2, "c1/ec-2") is None,
+              f"{chain.duplicate(plan, 'c1/ec-2/ts', 2, 'c1/ec-2')}")
 
 
 def _starts_folder(root, starts):
@@ -49578,6 +49681,7 @@ TESTS = [
     "test_a_reaction_and_its_reverse_are_one_group",
     "test_a_first_step_reads_from_the_partners",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
+    "test_a_merged_ts_stays_readable_in_explore_md",
     "test_a_planned_scan_answers_after_renumbering",
     "test_the_seed_set_is_in_the_table",
     "test_status_before_a_plan_prints",
@@ -49764,6 +49868,7 @@ TESTS = [
     "test_the_screen_counts_read_the_reference",
     "test_explore_screen_takes_and_records_the_solvent",
     "test_explore_duplicate_rule_reads_a_high_start_number",
+    "test_the_duplicate_rule_compares_the_ts_not_the_path_end",
     "test_an_open_exploration_starts_at_two",
     "test_a_mapped_reaction_runs_two_starts",
     "test_a_known_reaction_reports_its_hit",

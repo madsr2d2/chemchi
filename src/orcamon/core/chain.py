@@ -787,9 +787,12 @@ class View:
         document = self.reader.json(*argv, "--json")
         return None if document is None else document.get("value")
 
-    def energy(self, job: str):
-        rows = self.scan(job)
-        return rows[-1].get("energy_eh") if rows else None
+    def final_energy(self, job: str):
+        """A job's final single point energy as `show` reads it: for a
+        NEB-TS the optimised saddle, not the last image of its path."""
+        document = self.reader.json("show", job, "--json") or {}
+        energy = (document.get("job") or {}).get("energy_eh")
+        return float(energy) if isinstance(energy, (int, float)) else None
 
     def imaginary(self, job: str):
         return self.reader.imaginary(job)
@@ -1145,15 +1148,15 @@ def passing_ts(view: View, ec: str, pairs):
 
 
 def duplicate(plan: Plan, job: str, number: int, ec: str):
-    """The EC whose passing TS this one repeats, or None: the energy within
-    0.4 kJ/mol, the imaginary frequency within 5 cm-1 and every changed bond
-    in the set within 0.02 A. Each EC's pairs are measured on its own TS
-    (#283), so two ECs that resolved the set to different symmetry-equivalent
-    atoms still merge. Only a TS that passed the gate is compared; an EC the
+    """The EC whose passing TS this one repeats, or None: the optimised TS
+    energies within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and
+    every changed bond in the set within 0.02 A. Each EC's pairs are measured
+    on its own TS (#283), so two ECs that resolved the set to different
+    symmetry-equivalent atoms still merge. Only a TS that passed the gate is compared; an EC the
     pool did not shortlist is none. The comparison is over the plan's actual
     EC numbers -- a Start pool's poses are 7 and 33, not 1 and 2 (#350)."""
     view = plan.view
-    energy = view.energy(job)
+    energy = view.final_energy(job)
     imaginary = stiff_modes(view.imaginary(job))
     pairs = plan.set_pairs(ec)
     if energy is None or not imaginary or not pairs:
@@ -1169,7 +1172,7 @@ def duplicate(plan: Plan, job: str, number: int, ec: str):
         earlier = passing_ts(view, lower_ec, lower_pairs)
         if earlier is None:
             continue
-        other_energy = view.energy(earlier)
+        other_energy = view.final_energy(earlier)
         other_imaginary = stiff_modes(view.imaginary(earlier))
         if other_energy is None or not other_imaginary:
             continue

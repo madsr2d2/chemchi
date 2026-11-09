@@ -3093,7 +3093,7 @@ def test_the_benchmark_duplicate_measures_each_ecs_own_pairs():
                       (3, 1): 2.9, (2, 3): 0.97}}
 
     class View:
-        def energy(self, job):
+        def final_energy(self, job):
             return -20.0
 
         def imaginary(self, job):

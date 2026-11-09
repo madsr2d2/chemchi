@@ -1683,6 +1683,33 @@ def _scan_kind(record: dict) -> str:
     return "one-bond"
 
 
+def _folded_passes(saddles: list, passes: list) -> dict:
+    """Each saddle's scan name mapped to the passes the merge folded into it,
+    as `(scan name, pass record)`: a guess that is the same saddle as the
+    table row but whose own TS job the row does not show (#345)."""
+    found = {}
+    for saddle in saddles:
+        kept = saddle.get("scan")
+        found[kept] = [(name, record) for name, record in passes
+                       if name != kept and _same_saddle(record, saddle)]
+    return found
+
+
+def _folded_lines(records: list, folded: dict) -> list:
+    """The non-table lines naming each folded TS and every imaginary mode it
+    found, so a merge hides no job and no mode (#345)."""
+    lines = []
+    for record in records:
+        kept = record.get("scan")
+        for name, pass_record in folded.get(kept) or ():
+            modes = ", ".join(f"{mode:.2f}" for mode in
+                              pass_record.get("imaginary_modes") or ())
+            lines.append(f"- `scans/{name}/full` merged into "
+                         f"`scans/{kept}/full` \u00b7 imaginary "
+                         f"{modes or 'none'} cm-1")
+    return lines
+
+
 def _saddle_rows(records: list, images: dict | None = None) -> list:
     lines = ["| saddle | scan | candidate | height (kJ/mol) | "
              "IRC barrier (kJ/mol) | E(RC) (Eh) | E(PC) (Eh) | "
@@ -1779,7 +1806,9 @@ def render_route_table(document: dict, plan: dict, saddles: list,
     ranks = answer_ranks(tree, document, [*scans, *saddle_scans], answers)
     saddles = [{**record, "candidate": ranks.get(record.get("scan"))}
                for record in saddles]
-    members = saddle_members(tree, document, saddles, answers)
+    passes = _pass_records(tree)
+    members = saddle_members(tree, document, saddles, answers, passes=passes)
+    folded = _folded_passes(saddles, passes)
     marks = {record.get("scan"): route_marks(
                  tree, document, record, answers,
                  members.get(record.get("scan")))
@@ -1824,22 +1853,26 @@ def render_route_table(document: dict, plan: dict, saddles: list,
         heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
         lines += [heading, ""]
         lines += _saddle_rows(group["saddles"], images)
+        lines += _folded_lines(group["saddles"], folded)
         lines.append("")
     if groups["unverified"]:
         lines += ["## Unverified saddles (--no-irc)", "",
                   "These ran both OptTS stages and stopped at the merge; no "
                   "IRC read their reactions.", ""]
         lines += _saddle_rows(groups["unverified"], images)
+        lines += _folded_lines(groups["unverified"], folded)
         lines.append("")
     if groups["h_lost"]:
         lines += ["## H atom lost", "",
                   "These saddles' IRC ends hold a lone hydrogen, so they are "
                   "left out of the reactions.", ""]
         lines += _saddle_rows(groups["h_lost"], images)
+        lines += _folded_lines(groups["h_lost"], folded)
         lines.append("")
     if groups["no_change"]:
         lines += ["## No change of bonds", ""]
         lines += _saddle_rows(groups["no_change"], images)
+        lines += _folded_lines(groups["no_change"], folded)
         lines.append("")
     if docking:
         lines += ["## Reactions seen while docking", "",
@@ -2290,7 +2323,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
             if full_atoms:
                 (full / "ts.xyz").write_text(scan_xyz(full_atoms, "the full OptTS geometry"))
-            energy = view.energy(str(full.relative_to(tree)))
+            energy = view.final_energy(str(full.relative_to(tree)))
             imaginary = view.imaginary(str(full.relative_to(tree))) or []
             stiff = chain.stiff_modes(imaginary)
             view.reader.close()
@@ -3131,11 +3164,6 @@ def _endpoint(reader, ts_job: str, side: str):
     return None
 
 
-def _energy(reader, job: str):
-    rows = reader.scan_rows(job)
-    return rows[-1].get("energy_eh") if rows else None
-
-
 def passing(reader, ec: str, pairs) -> list:
     """Every TS job of the EC that passed the gate, NEB-TS first: the chain's
     gate decides, so the table and the scorer agree (#313)."""
@@ -3221,8 +3249,8 @@ def _changed_bonds(reader, record: dict) -> dict | None:
 
 
 def duplicate(reader, first: dict, other: dict) -> bool:
-    """The chain's duplicate rule across Candidates: energy within
-    0.4 kJ/mol, imaginary frequency within 5 cm-1, and every bond the
+    """The chain's duplicate rule across Candidates: optimised TS energies
+    within 0.4 kJ/mol, imaginary frequency within 5 cm-1, and every bond the
     observed reaction changes within 0.02 A. The caller compares only TSs
     of one observed reaction, and the bonds are matched by their change and
     their elements, not by either Candidate's set, so a TS that Candidates
@@ -3423,11 +3451,9 @@ def ts_records(arm, tree, document: dict, candidates: list, cores: int) -> list:
                     # the height is E(TS) - E(partners), as `barrier` reads it
                     # (#342).
                     "energy": final_energy(reader, job),
-                    # What the duplicate rule compares: a job's last row, for
-                    # a NEB-TS its path's last image. `energy` above is the
-                    # TS's own, which would merge near-identical TSs that
-                    # nothing shows are one saddle (#330).
-                    "compared_energy": _energy(reader, job),
+                    # The duplicate rule compares the same optimised TS, so a
+                    # NEB-TS and an OptTS are judged on one quantity (#345).
+                    "compared_energy": final_energy(reader, job),
                     # The reaction mode is the stiffest, not whichever a
                     # job's block lists first; every mode is kept beside it
                     # (#336).
@@ -4237,7 +4263,7 @@ def lowest_docked(reader, tree) -> float | None:
         job = str(path.parent.relative_to(tree))
         if not view.finished(job):
             continue
-        energies.append(_energy(reader, job))
+        energies.append(final_energy(reader, job))
     energies = [value for value in energies if value is not None]
     return min(energies) if energies else None
 
@@ -4510,7 +4536,7 @@ def _build_steps(reader, document: dict, records: list,
         step.barrier = representative.get("barrier")
         rc = representative["reaction"]["rc"]
         pc = representative["reaction"]["pc"]
-        step.energies = (_energy(reader, rc), _energy(reader, pc))
+        step.energies = (final_energy(reader, rc), final_energy(reader, pc))
         for record in group:
             value = reaction_energy(document, record["reaction"], reference)
             if value is not None:

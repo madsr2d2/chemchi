@@ -104,7 +104,6 @@ another molecule is refused, naming both formulae. The barrier is then
 measured from the supplied pool's lowest conformer, so say which conformer
 that is; it need not be the one an earlier production run started from.
 
-
 ## Present the partners
 
 This step confirms the molecules. It takes two turns, a show and a proposal,
@@ -392,11 +391,12 @@ the product, so the full stage starts from the scan's top frame instead and
 the run's notes say so.
 
 A full stage that refines a saddle the TS-active stage found elsewhere fails
-the gate (`gate failed`): that says no admissible saddle came from this
-guess, not that the reaction has no barrier. `chain.gate` reads the full
-stage: exactly one imaginary mode of 50 cm⁻¹ or more, softer ones allowed,
-and it moves the set. Saddles within 0.4 kJ/mol and 5 cm⁻¹ across the pair
-are one. Each distinct saddle gets one IRC (`MaxIter 50`, both directions,
+the gate (`gate failed`): no admissible saddle came from this guess, not that
+the reaction has no barrier. `chain.gate` reads the full stage: exactly one
+imaginary mode of 50 cm⁻¹ or more, softer ones allowed, and it moves the set.
+Saddles compare their optimised TS energies and
+imaginary modes within 0.4 kJ/mol and 5 cm⁻¹; a folded guess stays named
+with its modes. Each distinct saddle gets one IRC (`MaxIter 50`, both directions,
 the TS Hessian, `DE_Init_Displ 0.1`), and both ends are minimised with
 `xtb --opt tight` before their bond graphs are read. That reaction is a
 **first step** when the partners are at one end. `--no-irc` stops at the
