@@ -8261,6 +8261,87 @@ def test_the_header_bar_is_gone():
         asyncio.run(drive(root))
 
 
+def test_the_tui_shows_the_stale_skill_line_at_start():
+    print("\n#136: the TUI shows the stale-skill line on its status line at start")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.15)
+            shown = app.query_one("#job_table").border_subtitle or ""
+            severity = (app._status_message or ("", ""))[1]
+            resting = app.sub_title
+        return shown, severity, resting
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _water_job(root, "water")
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        with _skill_home(home, base / "state_stale"):
+            shown, severity, resting = asyncio.run(drive(root))
+        line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        check("with a stale copy the version-gap line is on the status line at start",
+              line in shown, shown)
+        check("the notice uses the warning severity", severity == "warning", severity)
+        check("the resting status line still names the root",
+              resting == str(root.resolve()), resting)
+
+        current = base / "current_home"
+        current.mkdir()
+        current_root = current / "tree"
+        current_root.mkdir()
+        _water_job(current_root, "water")
+        _write_installed_skill(current / ".claude" / "skills" / "orcamon")
+        with _skill_home(current, base / "state_current"):
+            shown, severity, resting = asyncio.run(drive(current_root))
+        check("with a current copy the status line at start is the root alone",
+              shown == str(current_root.resolve()) and severity == "", shown)
+
+
+def test_the_tui_warns_on_every_start_unless_silenced():
+    print("\n#136: the TUI warns on every start and stays silent when asked")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(root, silenced=False):
+        if silenced:
+            os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.15)
+            return app.query_one("#job_table").border_subtitle or ""
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _water_job(root, "water")
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        with _skill_home(home, base / "state"):
+            first = asyncio.run(drive(root))
+            second = asyncio.run(drive(root))
+            silenced = asyncio.run(drive(root, silenced=True))
+        check("two starts in a row both show the line",
+              line in first and line in second, f"{first!r} {second!r}")
+        check("ORCAMON_NO_SKILL_CHECK=1 shows nothing and leaves the root",
+              silenced == str(root.resolve()), silenced)
+
+
 def test_the_geometry_pane_names_its_job():
     print("\nthe geometry pane's bottom border names the job it draws (D3)")
     import asyncio
@@ -50965,6 +51046,8 @@ TESTS = [
     "test_the_job_table_fits_its_pane",
     "test_the_header_names_orcamon_and_the_root",
     "test_the_header_bar_is_gone",
+    "test_the_tui_shows_the_stale_skill_line_at_start",
+    "test_the_tui_warns_on_every_start_unless_silenced",
     "test_the_geometry_pane_names_its_job",
     "test_the_pane_draws_an_input_qm_region",
     "test_summary_rows_wrap_under_their_value",

@@ -3295,6 +3295,7 @@ class MonitorApp(App):
         else:
             # No mirror: the subtitle names the tree this TUI watches (D9).
             self._set_status_line(str(self.root))
+        self._show_skill_warning()
         # D7: a theme change re-themes what this app wrote from the palette.
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
         # D10: a pane the multiplexer closes gets SIGHUP before Textual can
@@ -3310,6 +3311,21 @@ class MonitorApp(App):
                 except (NotImplementedError, RuntimeError, ValueError):
                     continue
                 self._signal_handlers.append((loop, sig))
+
+    def _show_skill_warning(self) -> None:
+        """#136: put the stale-or-edited-skill line on the status line at
+        start, every start. It is the same line the CLI prints on stderr, at
+        the warning severity the app's other warnings use; the CLI's
+        once-a-day cap does not apply to the TUI. A remote root checks the
+        user install only, and two copies are joined on the one line."""
+        try:
+            from ..cli import build_parser, skill
+            root = None if self.mirror is not None else self.root
+            lines = skill.warning_lines(root, build_parser())
+        except Exception:  # noqa: BLE001 -- a failed check never breaks the TUI
+            return
+        if lines:
+            self.notify(" ".join(lines), severity="warning")
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still
