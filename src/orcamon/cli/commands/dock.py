@@ -67,7 +67,7 @@ def add_arguments(p) -> None:
     draft_target(p, required=True,
                  help_="the folder to write: one g<N> job per guest geometry, or with "
                        "--orca-docker the job directory; it must not exist")
-    no_focus(p, help_="do not show the new job in the person's TUI")
+    no_focus(p)
     output(p, lines=False)
 
 

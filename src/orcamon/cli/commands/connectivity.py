@@ -1,6 +1,6 @@
 """`orcamon connectivity`: the bonds a run formed and broke. Everything about
-this command lives here. It prints every line whatever `--max-lines` says, so
-its result asks for no line cap."""
+this command lives here. It prints every line -- a complete bond list is the
+answer -- so it does not take `--max-lines`."""
 from __future__ import annotations
 
 import math
@@ -24,7 +24,7 @@ def add_arguments(p) -> None:
     p.add_argument("--list", action="store_true",
                    help="also list every bond of the geometry compared, with its distance")
     geometry_address(p)
-    output(p)
+    output(p, lines=False)
 
 
 @dataclass(frozen=True)

@@ -16845,6 +16845,24 @@ def test_check_finds_what_would_fail():
               and doc["electrons"] == 10, f"{code} {doc} {err}")
 
 
+def test_check_and_connectivity_refuse_max_lines():
+    print("\ncheck and connectivity refuse --max-lines: neither report is ever capped")
+    import tempfile
+    from pathlib import Path
+
+    water = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "water"
+        job.mkdir()
+        (job / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + water + "*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        for command in ("check", "connectivity"):
+            code, out, err = _orcamon([*argv, command, "water", "--max-lines", "1"])
+            check(f"{command} --max-lines is a usage error, naming the flag",
+                  code == 2 and "--max-lines" in err, f"{code} {out!r} {err!r}")
+
+
 def test_check_reads_physical_cores():
     print("\ncheck: physical cores come from cpuinfo's pairs, then lscpu, then cpu_count")
     # The sources cannot be supplied through `check`: its declared-machine
@@ -50796,6 +50814,7 @@ TESTS = [
     "test_edit_replaces_the_seed_in_place",
     "test_the_rerun_hint_names_the_job",
     "test_check_finds_what_would_fail",
+    "test_check_and_connectivity_refuse_max_lines",
     "test_check_reads_physical_cores",
     "test_check_names_a_missing_hessian_and_the_freq_cost",
     "test_check_counts_the_seed_hessian_of_an_optimization",

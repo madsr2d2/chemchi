@@ -19,7 +19,7 @@ from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
 from ._shared import (
-    Address, Command, Common, NEW_DIR_HELP, Result, UsageError, _draft_exit, _draft_loader,
+    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader,
     _load,
     _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint,
     _root_environment, _seed_hessian,
@@ -39,9 +39,8 @@ def add_arguments(p) -> None:
     # parser's action list for argparse to render it as one exclusive group,
     # and `--note` -- which `draft_target` adds to the parser, not the group,
     # because a note is not another way to write the job -- follows both.
-    replace_target(out, help_="overwrite the source job's seed in place instead of making a "
-                              "new directory; needs --yes")
-    draft_target(out, help_=NEW_DIR_HELP, note_on=p)
+    replace_target(out, noun="seed")
+    draft_target(out, note_on=p)
     confirm(p)
     p.add_argument("--crest", choices=cresttoml.RUNTYPES_WRITTEN,
                    help="write a CREST input file (job.toml) instead of an ORCA job: "
@@ -149,7 +148,7 @@ def add_arguments(p) -> None:
     qm.add_argument("--remove-qm", metavar="SPEC",
                     help="remove these atoms from QMAtoms (in QM/XTB: put them in the "
                          "xtb layer)")
-    no_focus(p, help_="do not show the new job in the person's TUI")
+    no_focus(p)
     geometry_address(p)
     output(p, lines=False)
 

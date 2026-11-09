@@ -213,7 +213,8 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
                      prefix: str = "", help_map: dict | None = None) -> None:
     """`--cycle`, `--step` and `--point`, in `order`. `prefix` makes the A and
     B form `compare` uses (`a-`, `b-`); `help_map` overrides a help line whose
-    wording differs there."""
+    wording differs there. `focus` lists `--point` first on purpose: a point
+    is its primary address, so that difference is deliberate."""
     for key in order:
         metavar, help_ = _GEOMETRY_ARGUMENTS[key]
         if help_map is not None and key in help_map:
@@ -221,19 +222,18 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
         parser.add_argument(f"--{prefix}{key}", type=int, metavar=metavar, help=help_)
 
 
-# The draft target and the replace pair. Each argument is declared once here;
+# The draft target and the replace pair. Each option is declared once here;
 # a command adds it to the parser or to the mutually-exclusive group its
-# arguments hold today, with the help wording that differs passed in, so every
-# `--help` stays byte-identical.
-DRAFT_HELP = ("write a new job instead: DIR/<stem>.inp (the job's input, its geometry "
-              "line pointing at the new XYZ) and DIR/<stem>.xyz; check it and show it "
-              "in the TUI")
+# arguments hold today. Only `dock` passes its own `--draft` help, because
+# with `--add` its folder may already exist; `run` names the started job
+# rather than a new one.
+DRAFT_HELP = ("write a new job into DIR, which must not exist: DIR/<stem>.inp "
+              "and DIR/<stem>.xyz")
 NOTE_HELP = ("the draft's own Note: one comment line per line of TEXT (at most two "
              "lines), written after its Provenance lines and before its keywords; the "
              "source's Note is not copied")
-NEW_DIR_HELP = "the new job directory; it must not exist"
-NO_FOCUS_HELP = "with --draft: do not show the draft in the person's TUI"
-REPLACE_HELP = ("replace the source job's geometry in place (needs --yes)")
+NO_FOCUS_HELP = "do not show the {noun} job in the person's TUI"
+REPLACE_HELP = "replace the source job's {noun} in place (needs --yes)"
 YES_HELP = "with --replace: confirm the overwrite"
 
 
@@ -250,14 +250,14 @@ def draft_target(container, *, required: bool = False, help_: str | None = None,
         "--note", metavar="TEXT", help=NOTE_HELP)
 
 
-def no_focus(container, *, help_: str | None = None) -> None:
+def no_focus(container, *, noun: str = "new") -> None:
     container.add_argument("--no-focus", action="store_true",
-                           help=NO_FOCUS_HELP if help_ is None else help_)
+                           help=NO_FOCUS_HELP.format(noun=noun))
 
 
-def replace_target(container, *, help_: str | None = None) -> None:
+def replace_target(container, *, noun: str = "geometry") -> None:
     container.add_argument("--replace", action="store_true",
-                           help=REPLACE_HELP if help_ is None else help_)
+                           help=REPLACE_HELP.format(noun=noun))
 
 
 def confirm(container, *, help_: str | None = None) -> None:

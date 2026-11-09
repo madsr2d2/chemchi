@@ -40,9 +40,7 @@ def add_arguments(p) -> None:
     out.add_argument("-o", "--output", metavar="FILE",
                      help="write the displaced XYZ to FILE instead of stdout; "
                           "an existing file is refused")
-    draft_target(out, help_="write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from "
-                            "the displaced geometry; check it and show it in the TUI",
-                 note_on=p)
+    draft_target(out, note_on=p)
     no_focus(p)
     output(p, lines=False)
 

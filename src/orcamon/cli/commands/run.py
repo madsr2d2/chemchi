@@ -69,7 +69,7 @@ def add_arguments(p) -> None:
     p.add_argument("--env-file", metavar="FILE",
                    help="a KEY=VALUE environment file the job inherits (default: "
                         "<root>/.orcamon.env); the process environment wins on a clash")
-    no_focus(p, help_="do not show the started job in the person's TUI")
+    no_focus(p, noun="started")
     output(p, lines=False)
 
 

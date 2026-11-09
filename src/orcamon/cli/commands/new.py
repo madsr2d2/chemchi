@@ -10,7 +10,7 @@ from ...core import draft
 from ...core.geometry import read_structure, structure_suffix
 from ..constants import EXIT_USAGE
 from ._shared import (
-    Command, Common, NEW_DIR_HELP, Result, _draft_exit, _draft_loader, draft_target, no_focus,
+    Command, Common, Result, _draft_exit, _draft_loader, draft_target, no_focus,
     output, read_common,
 )
 
@@ -42,12 +42,12 @@ def add_arguments(p) -> None:
     p.add_argument("--mult", type=int, metavar="M",
                    help="the multiplicity (required with FILE; read from the SMILES with "
                         "--smiles)")
-    draft_target(p, required=True, help_=NEW_DIR_HELP)
+    draft_target(p, required=True)
     p.add_argument("--keywords", metavar="LINE", default="! XTB Opt",
                    help='the input\'s keywords line (default: "%(default)s")')
     p.add_argument("--stem", metavar="STEM", default="job",
                    help="the files' stem (default: %(default)s)")
-    no_focus(p, help_="do not show the new job in the person's TUI")
+    no_focus(p)
     output(p, lines=False)
 
 

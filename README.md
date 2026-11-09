@@ -1197,13 +1197,12 @@ options:
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
   --replace             replace the source job's geometry in place (needs --yes)
-  --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
-                        geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
-                        it and show it in the TUI
+  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
+                        and DIR/<stem>.xyz
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
-  --no-focus            with --draft: do not show the draft in the person's TUI
+  --no-focus            do not show the new job in the person's TUI
   --yes                 with --replace: confirm the overwrite
   --move ATOM           move the side of this atom: one of the edited bond's, or an
                         angle's outer atom (default: the smaller side)
@@ -1256,9 +1255,9 @@ options:
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --replace             overwrite the source job's seed in place instead of making a new
-                        directory; needs --yes
-  --draft DIR           the new job directory; it must not exist
+  --replace             replace the source job's seed in place (needs --yes)
+  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
+                        and DIR/<stem>.xyz
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1442,7 +1441,8 @@ options:
                         does not guess; read from the SMILES with --smiles)
   --mult M              the multiplicity (required with FILE; read from the SMILES with
                         --smiles)
-  --draft DIR           the new job directory; it must not exist
+  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
+                        and DIR/<stem>.xyz
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1481,13 +1481,12 @@ options:
   --fragment SMILES     the fragment, with [*:1] (and [*:2]) where it bonds
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
-  --draft DIR           write a new job instead: DIR/<stem>.inp (the job's input, its
-                        geometry line pointing at the new XYZ) and DIR/<stem>.xyz; check
-                        it and show it in the TUI
+  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
+                        and DIR/<stem>.xyz
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
-  --no-focus            with --draft: do not show the draft in the person's TUI
+  --no-focus            do not show the new job in the person's TUI
   --cycle C             optimization cycle (within --step for a scan)
   --step S              scan step (its last cycle unless --cycle)
   --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
@@ -1542,12 +1541,12 @@ options:
   -o FILE, --output FILE
                         write the displaced XYZ to FILE instead of stdout; an existing
                         file is refused
-  --draft DIR           write a new job instead: DIR/<stem>.inp and DIR/<stem>.xyz from
-                        the displaced geometry; check it and show it in the TUI
+  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
+                        and DIR/<stem>.xyz
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
-  --no-focus            with --draft: do not show the draft in the person's TUI
+  --no-focus            do not show the new job in the person's TUI
   --json                print one JSON document instead of text
 ```
 
@@ -1555,7 +1554,7 @@ options:
 
 ```
 usage: orcamon check [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
+                     [--quiet-after S] [--no-cache] [--json]
                      JOB
 
 what in a job's input would fail or mislead before it runs
@@ -1575,7 +1574,6 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --json                print one JSON document instead of text
-  --max-lines N         cap on text output lines (default: 60)
 ```
 
 ### `orcamon connectivity`
@@ -1583,7 +1581,7 @@ options:
 ```
 usage: orcamon connectivity [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                             [--quiet-after S] [--no-cache] [--list] [--cycle C]
-                            [--step S] [--point N] [--json] [--max-lines N]
+                            [--step S] [--point N] [--json]
                             JOB
 
 the bonds a run formed and broke
@@ -1610,7 +1608,6 @@ options:
                         backward), the NEB image, the conformer (1 is the lowest), or
                         the DOCKER pose (1 is the lowest by energy)
   --json                print one JSON document instead of text
-  --max-lines N         cap on text output lines (default: 60)
 ```
 
 ### `orcamon sites`

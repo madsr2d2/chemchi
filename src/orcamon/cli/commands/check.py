@@ -1,6 +1,6 @@
 """`orcamon check`: what in a job's input would fail or mislead before it
-runs. Everything about this command lives here. It prints every line whatever
-`--max-lines` says, so its result asks for no line cap."""
+runs. Everything about this command lives here. It prints every line -- a cap
+would hide the errors it exists to show -- so it does not take `--max-lines`."""
 from __future__ import annotations
 
 from ...core import commandjob, inputcheck
@@ -17,7 +17,7 @@ EXAMPLE = "orcamon check opt/ts"
 
 def add_arguments(p) -> None:
     job_argument(p)
-    output(p)
+    output(p, lines=False)
 
 
 def handler(args, job) -> Result:
