@@ -31029,6 +31029,153 @@ def test_status_is_quick_on_a_large_route():
               len(started) <= 5, f"{len(started)} {started[:8]}")
 
 
+def test_status_starts_no_process_with_crest_searches():
+    print("\n#314: --status reads a CREST search's own output and starts no "
+          "process")
+    import re
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3)
+        code, out, err = _crest_plan(root, folder)
+        # Change each search's own log after the plan: only a fresh file read
+        # can report these values, and the plan's stored record cannot (#314).
+        wanted = {}
+        for name, conformers, lowest in (("A", 11, -13.25), ("B", 5, -14.5)):
+            path = folder / "crest" / name / "job.out"
+            text = path.read_text().replace("-12.51000", f"{lowest:.5f}")
+            text = re.sub(r"(number of unique conformers for further calc\s+)\d+",
+                          rf"\g<1>{conformers}", text)
+            path.write_text(text)
+            wanted[name] = (conformers, lowest)
+        started = []
+
+        def refused(*args, **kwargs):
+            started.append(args[0] if args else kwargs.get("args"))
+            raise AssertionError("--status started a process: "
+                                 f"{started}")
+
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                "explore", str(folder), "--status"]
+        with mock.patch.object(subprocess, "run", refused), \
+                mock.patch.object(subprocess, "Popen", refused):
+            code, status, err = _json(argv)
+        crest = (status or {}).get("crest") or {}
+        check("--status exits 0 and starts no process",
+              code == 0 and not started,
+              f"{code} {started[:4]} {err[-300:]}")
+        check("it reports each search's own conformer count and lowest energy",
+              all(name in crest
+                  and crest[name]["conformers"] == conformers
+                  and abs(crest[name]["lowest_eh"] - lowest) < 1e-9
+                  for name, (conformers, lowest) in wanted.items()),
+              f"{crest} wanted {wanted}")
+
+
+def _status_record_cases(folder):
+    """Each record #314 makes --status read strictly, with a scan name."""
+    from orcamon.core import explore
+
+    plan = json.loads((folder / "plan.json").read_text())
+    name = explore.scan_folder_name(plan["scans"][0])
+    scan = folder / "scans" / name
+    return (("plan.json", folder / "plan.json"),
+            ("reference.json", folder / "reference.json"),
+            ("nested.json", folder / "nested.json"),
+            ("scans/" + name + "/saddle.json", scan / "saddle.json"),
+            ("scans/" + name + "/answer.json", scan / "answer.json"),
+            ("scans/" + name + "/pass.json", scan / "pass.json"))
+
+
+def test_status_fails_on_an_unreadable_record():
+    print("\n#314: --status fails, naming the file, when a record it reads "
+          "does not parse")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        for name, path in _status_record_cases(folder):
+            saved = path.read_text() if path.is_file() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{not json\n")
+            try:
+                code, _status, err = _json([
+                    "--root", str(root), "--liveness", "mtime", "--no-cache",
+                    "explore", str(folder), "--status"])
+            finally:
+                if saved is None:
+                    path.unlink()
+                else:
+                    path.write_text(saved)
+            check(f"a malformed {name} fails and is named",
+                  code != 0 and name in err,
+                  f"{code} {name!r} {err[-300:]!r}")
+
+
+def test_status_reads_a_missing_record_as_absent():
+    print("\n#314: a missing record is a normal absence, not a --status "
+          "failure")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0)])
+        document = json.loads((folder / "candidates.json").read_text())
+        for _name, path in _status_record_cases(folder):
+            if path.is_file():
+                path.unlink()
+        code, status, err = _json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        rows = (status or {}).get("candidates") or []
+        check("--status exits 0 with the no-plan counts",
+              code == 0 and status.get("candidate_count")
+              == len(document["candidates"])
+              and [row["stage"] for row in rows]
+              == ["no plan"] * len(document["candidates"]),
+              f"{code} {status and status.get('candidate_count')} "
+              f"{[row['stage'] for row in rows]} {err[-300:]}")
+
+
+def test_status_reads_nested_once():
+    print("\n#314: --status reads nested.json once for 200 Candidates")
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _status_cost_folder(root, 200, 10)
+        (folder / "nested.json").write_text(json.dumps(
+            {"schema": 1, "attempts": []}))
+        reads = []
+        real = Path.read_text
+
+        def counted(path, *args, **kwargs):
+            if path.name == "nested.json":
+                reads.append(str(path))
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", counted):
+            explore.read_status(folder, document)
+        check("nested.json is read once per status", len(reads) == 1,
+              f"{len(reads)} reads: {reads[:4]}")
+
+
 def _route_ts(root, folder, standins, xtb, *extra):
     return _explore(root, folder, "--ts",
                     "--orca", str(standins["orca"]),
@@ -49411,6 +49558,10 @@ TESTS = [
     "test_the_route_table_marks_a_symmetry_image",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
+    "test_status_starts_no_process_with_crest_searches",
+    "test_status_fails_on_an_unreadable_record",
+    "test_status_reads_a_missing_record_as_absent",
+    "test_status_reads_nested_once",
     "test_push_is_gone",
     "test_ts_plans_first",
     "test_the_skill_states_the_niche",

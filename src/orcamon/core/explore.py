@@ -34,6 +34,7 @@ from pathlib import Path
 from . import bondset, candidates, chain, crestsearch, liveness, paths, pool, runner
 from . import graph as cgr
 from .geometry import read_xyz, read_xyz_frames
+from .parser import new_state, update_job
 from .units import EH_TO_KJ_PER_MOL
 
 # A ceiling and every energy `explore` prints and `candidates.json` stores
@@ -100,6 +101,11 @@ def plan_timeout(name: str) -> str:
 class ExploreError(Exception):
     """An exploration step cannot run: a missing file, a partner it cannot
     read, or a job that failed."""
+
+
+class StatusRecordError(ExploreError):
+    """A route record `--status` cannot read: the file exists but does not
+    parse. Only `--status` is strict; a render and the TUI skip it."""
 
 
 @dataclass(frozen=True)
@@ -597,13 +603,41 @@ def plan_path(tree):
     return Path(tree) / "plan.json"
 
 
-def read_plan(tree) -> dict | None:
-    """The folder's `plan.json`, or None when it holds none or it does not
-    read as this schema."""
+def _record_name(tree, path) -> str:
+    """A record's path as `--status` reports it: relative to the route."""
     try:
-        document = json.loads(plan_path(tree).read_text())
-    except (OSError, ValueError):
+        return str(Path(path).relative_to(Path(tree)))
+    except ValueError:
+        return str(path)
+
+
+def _read_record(tree, path, strict: bool):
+    """The JSON document at `path`, or None when the file is absent or does
+    not parse. With `strict`, a file that exists but cannot be read or does
+    not parse raises `StatusRecordError` naming it, and an absent file is
+    still None (#314)."""
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        if strict:
+            raise StatusRecordError(
+                f"{_record_name(tree, path)}: {exc.strerror or exc}") from None
+        return None
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        if strict:
+            raise StatusRecordError(
+                f"{_record_name(tree, path)}: {exc}") from None
+        return None
+
+
+def read_plan(tree, *, strict: bool = False) -> dict | None:
+    """The folder's `plan.json`, or None when it holds none or it does not
+    read as this schema. `--status` reads it strictly (#314)."""
+    document = _read_record(tree, plan_path(tree), strict)
     if not isinstance(document, dict) or document.get("schema") != PLAN_SCHEMA:
         return None
     return document
@@ -1264,15 +1298,13 @@ def saddle_path(tree, scan: dict) -> Path:
     return route_scan_paths(tree, scan) / "saddle.json"
 
 
-def read_saddles(tree) -> list:
+def read_saddles(tree, *, strict: bool = False) -> list:
     """Every saddle the route finished, from each scan folder's
-    `saddle.json`, ordered by energy."""
+    `saddle.json`, ordered by energy. `--status` reads them strictly
+    (#314)."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/saddle.json")):
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+        record = _read_record(tree, path, strict)
         if isinstance(record, dict):
             found.append(record)
     found.sort(key=lambda item: (item.get("energy_eh") is None,
@@ -1287,14 +1319,23 @@ def _write_saddle(tree, scan: dict, record: dict) -> None:
     path.write_text(json.dumps(record, indent=1) + "\n")
 
 
-def _recorded_answer(tree, scan_name: str) -> dict | None:
-    """The Candidate a finished scan answered to, from its `answer.json`."""
+def _recorded_answer(tree, scan_name: str, *, strict: bool = False) -> dict | None:
+    """The Candidate a finished scan answered to, from its `answer.json`.
+    `--status` reads it strictly (#314)."""
     path = Path(tree) / "scans" / scan_name / "answer.json"
-    try:
-        found = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
+    found = _read_record(tree, path, strict)
     return found if isinstance(found, dict) else None
+
+
+def read_answers(tree, *, strict: bool = False) -> dict:
+    """Every scan folder's `answer.json`, keyed by folder name, read once
+    each. `--status` reads them strictly (#314)."""
+    found = {}
+    for path in sorted(Path(tree).glob("scans/*/answer.json")):
+        record = _read_record(tree, path, strict)
+        if isinstance(record, dict):
+            found[path.parent.name] = record
+    return found
 
 
 def _rank_of_set(document: dict, wanted) -> int | None:
@@ -1396,17 +1437,14 @@ def _answering_candidate(tree, document: dict, record: dict,
     return None
 
 
-def _pass_records(tree) -> list:
+def _pass_records(tree, *, strict: bool = False) -> list:
     """Every gate pass the route recorded, as `(scan name, pass record)`.
     A guess that merged into another Candidate's saddle still holds its own
     pass, which is how a saddle knows every Candidate it belongs to
-    (#358, gate 41)."""
+    (#358, gate 41). `--status` reads them strictly (#314)."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/pass.json")):
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
+        record = _read_record(tree, path, strict)
         if isinstance(record, dict):
             found.append((record.get("scan") or path.parent.name, record))
     return found
@@ -2018,13 +2056,11 @@ def write_nested(tree, attempts: list) -> None:
         {"schema": NESTED_SCHEMA, "attempts": attempts}, indent=1) + "\n")
 
 
-def read_nested(tree) -> list | None:
+def read_nested(tree, *, strict: bool = False) -> list | None:
     """The Nested attempts this folder's route recorded, or None when it
-    recorded none."""
-    try:
-        document = json.loads((Path(tree) / "nested.json").read_text())
-    except (OSError, ValueError):
-        return None
+    recorded none. `--status` reads it strictly (#314) and once per status
+    (#314)."""
+    document = _read_record(tree, Path(tree) / "nested.json", strict)
     if not isinstance(document, dict) \
             or document.get("schema") != NESTED_SCHEMA:
         return None
@@ -4027,13 +4063,11 @@ def reference_path(tree):
     return Path(tree) / "reference.json"
 
 
-def read_reference(tree) -> dict | None:
+def read_reference(tree, *, strict: bool = False) -> dict | None:
     """The folder's `reference.json`, or None when it holds none or cannot
-    be read. `--status` and a re-render only read it (#338)."""
-    try:
-        data = json.loads(reference_path(tree).read_text())
-    except (OSError, ValueError):
-        return None
+    be read. `--status` and a re-render only read it (#338); `--status`
+    reads it strictly (#314)."""
+    data = _read_record(tree, reference_path(tree), strict)
     if not isinstance(data, dict) or data.get("schema") != REFERENCE_SCHEMA \
             or not isinstance(data.get("energy_eh"), (int, float)) \
             or not isinstance(data.get("partners"), list):
@@ -4096,19 +4130,34 @@ def crest_spread(folder) -> float | None:
     return (max(energies) - min(energies)) * EH_TO_KJ_PER_MOL
 
 
+def _crest_facts(folder) -> tuple[int | None, float | None]:
+    """A search's conformer count and lowest energy, read from its own
+    `job.out` through the CREST log parser: no process starts (#314)."""
+    state = new_state(Path(folder), "job", "crest", "job.out")
+    update_job(state)
+    conformers = getattr(state, "conformer_count", None)
+    lowest = state.final_energy
+    return (conformers if isinstance(conformers, int) else None,
+            float(lowest) if isinstance(lowest, (int, float)) else None)
+
+
 def crest_record(name: str, identity: dict, reader, tree, state: str,
                  floor: int | None) -> dict:
     """One `plan.json` `crest` entry: what the search is and what it found.
 
     The identity is the one the plan compared; the conformer count and lowest
-    energy come from `show crest/<name> --json`, the spread from the
-    ensemble's own frames, and the version from the first `Version` line of
-    `job.out` -- reported, never compared."""
+    energy come from the search's own `job.out` when no reader is given
+    (`--status`, #314), else from `show crest/<name> --json`; the spread from
+    the ensemble's own frames, and the version from the first `Version` line
+    of `job.out` -- reported, never compared."""
     job = f"crest/{name}"
-    document = reader.json("show", job, "--json") or {}
-    info = document.get("job") or {}
-    conformers = info.get("conformers")
-    lowest = info.get("energy_eh")
+    if reader is None:
+        conformers, lowest = _crest_facts(Path(tree) / job)
+    else:
+        document = reader.json("show", job, "--json") or {}
+        info = document.get("job") or {}
+        conformers = info.get("conformers")
+        lowest = info.get("energy_eh")
     return {
         "state": state,
         "atoms": len(identity.get("elements") or []),
@@ -4142,33 +4191,23 @@ def crest_line(name: str, record: dict) -> str:
     return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
 
 
-def _status_crest(tree, plan: dict, arm, reader) -> dict:
-    """The plan's crest records, read again from each search's own files when
-    a reader can answer: `--status` audits what is there now, not a stored
-    summary. A reader that is already open is reused; a folder whose arm is
-    not known keeps the plan's record."""
+def _status_crest(tree, plan: dict) -> dict:
+    """The plan's crest records, read again from each search's own `job.out`:
+    `--status` audits what is there now, not a stored summary, and starts no
+    process (#314)."""
     records = plan.get("crest") or {}
-    if not records or (arm is None and reader is None):
-        return records
-    own = reader is None
-    if own:
-        reader = chain.Reader(arm, tree, no_cache=True)
-    try:
-        fresh = {}
-        for name, record in records.items():
-            identity = {
-                "elements": [""] * int(record.get("atoms") or 0),
-                "levels": [{"method": method,
-                            "solvent": record.get("solvent")}
-                           for method in record.get("levels") or []],
-            }
-            fresh[name] = crest_record(name, identity, reader, tree,
-                                       record.get("state") or "reused",
-                                       record.get("floor"))
-        return fresh
-    finally:
-        if own:
-            reader.close()
+    fresh = {}
+    for name, record in records.items():
+        identity = {
+            "elements": [""] * int(record.get("atoms") or 0),
+            "levels": [{"method": method,
+                        "solvent": record.get("solvent")}
+                       for method in record.get("levels") or []],
+        }
+        fresh[name] = crest_record(name, identity, None, tree,
+                                   record.get("state") or "reused",
+                                   record.get("floor"))
+    return fresh
 
 
 
@@ -4699,11 +4738,13 @@ def _ec_stages(reader, ecs: list) -> list:
 
 def _route_counts(tree, document: dict, counts: dict,
                   saddles: list | None = None,
-                  marks: dict | None = None) -> None:
+                  marks: dict | None = None,
+                  plan: dict | None = None) -> None:
     """The route's plan, scans, saddles, funnel and reactions on a status
     document. A folder with no `plan.json` is the old route's and gains
-    nothing."""
-    plan = read_plan(tree)
+    nothing. `plan` is the reader's one read (#314)."""
+    if plan is None:
+        plan = read_plan(tree)
     if plan is None:
         return
     counts["plan"] = {
@@ -4921,7 +4962,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
                      sets: dict | None = None, poses: dict | None = None,
                      bonds: dict | None = None,
                      set_keys: dict | None = None,
-                     kept: set | None = None) -> dict:
+                     kept: set | None = None,
+                     nested: list | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -5035,12 +5077,14 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     # gets no Nested work, so an attempt an earlier ceiling recorded is not
     # pending work now.
     if kept is not None and rank not in kept:
-        nested = []
+        attempts = []
     else:
-        nested = [attempt for attempt in (read_nested(tree) or [])
-                  if attempt.get("answer") == rank]
-    if nested and stage != "hit":
-        pending = [attempt for attempt in nested
+        if nested is None:
+            nested = read_nested(tree)
+        attempts = [attempt for attempt in (nested or [])
+                    if attempt.get("answer") == rank]
+    if attempts and stage != "hit":
+        pending = [attempt for attempt in attempts
                    if not _scan_finished(tree, scan_folder_name(attempt))]
         if pending:
             owner = _route_owner(tree)
@@ -5059,14 +5103,20 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
 
 
 def read_status(tree, document: dict, arm=None, cores: int = 1,
-                records: list | None = None, reader=None) -> dict:
+                records: list | None = None, reader=None,
+                *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the
     screen's counts; its rows carry the route's keys with nothing run.
 
     A render reads each `answer.json` and `saddle.json` once: the plan's
     scans and the saddles are read here and passed to every row (#358,
-    finding 17)."""
+    finding 17). `nested.json` is read once here and passed to every row
+    (#314). With `strict`, a record that exists but does not parse raises
+    `StatusRecordError` naming it; a missing record is a normal absence
+    (#314). `arm`, `cores`, `records` and `reader` are accepted for callers
+    that still pass them and are unused: the status path builds no launcher
+    and no `Arm`."""
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document["candidates"]
                if candidate["screen"] is not None]
@@ -5081,12 +5131,16 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     }
     ceiling = document.get("ceiling")
     kept_ranks = None
+    reference = read_reference(tree, strict=strict)
     if ceiling is not None or one_consent(document):
         kept = chosen(document, ceiling, bool(document["open_shell"]),
-                      read_reference(tree))
+                      reference)
         counts["kept"] = len(kept)
         kept_ranks = {candidate["rank"] for candidate in kept}
-    plan = read_plan(tree)
+    plan = read_plan(tree, strict=strict)
+    nested = read_nested(tree, strict=strict)
+    saddles = read_saddles(tree, strict=strict)
+    passes = _pass_records(tree, strict=strict)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
@@ -5094,10 +5148,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             for candidate in document["candidates"]]
         return counts
     all_scans = plan.get("scans") or []
-    saddles = read_saddles(tree)
-    names = {scan_folder_name(scan) for scan in all_scans}
-    names |= {record.get("scan") for record in saddles if record.get("scan")}
-    answers = {name: _recorded_answer(tree, name) for name in names}
+    answers = read_answers(tree, strict=strict)
     ranks = answer_ranks(tree, document, all_scans, answers)
     sets: dict = {}
     set_keys: dict = {}
@@ -5117,19 +5168,19 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     pool_poses_list = source_poses(tree, source)
     poses = {pose.index: pose for pose in pool_poses_list}
     bonds: dict = {}
-    passes = _pass_records(tree)
     members = saddle_members(tree, document, saddles, answers, passes=passes)
     marks = {record.get("scan"): route_marks(
                  tree, document, record, answers,
                  members.get(record.get("scan")))
              for record in saddles}
-    _route_counts(tree, document, counts, saddles=saddles, marks=marks)
-    counts["crest"] = _status_crest(tree, plan, arm, reader)
+    _route_counts(tree, document, counts, saddles=saddles, marks=marks,
+                  plan=plan)
+    counts["crest"] = _status_crest(tree, plan)
     counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         set_keys=set_keys, kept=kept_ranks)
+                         set_keys=set_keys, kept=kept_ranks, nested=nested)
         for candidate in document["candidates"]]
     return counts

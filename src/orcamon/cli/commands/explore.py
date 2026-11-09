@@ -2079,9 +2079,11 @@ def handler(args) -> Result:
                            "ceiling": _ceiling_kj(document), **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     if flags.status:
-        with explore.launcher() as launcher:
-            arm = explore.Arm(launcher[0], launcher[1])
-            counts = explore.read_status(Path(flags.folder), document, arm)
+        try:
+            counts = explore.read_status(Path(flags.folder), document,
+                                         strict=True)
+        except explore.StatusRecordError as exc:
+            raise UsageError(str(exc)) from None
         lines = _status_lines(document, counts, flags.all_rows)
         return Result(doc={"schema": STATUS_SCHEMA,
                            "folder": str(Path(flags.folder)), "tier": "status",
