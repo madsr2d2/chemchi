@@ -227,8 +227,10 @@ def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "p
 # arguments hold today. Only `dock` passes its own `--draft` help, because
 # with `--add` its folder may already exist; `run` names the started job
 # rather than a new one.
-DRAFT_HELP = ("write a new job into DIR, which must not exist: DIR/<stem>.inp "
-              "and DIR/<stem>.xyz")
+# No file names: `derive --crest` writes `job.toml`, `job.xyz` and maybe
+# `job.xcontrol` into the same kind of new directory, and one sentence has to
+# be true for every mode of every command that takes `--draft`.
+DRAFT_HELP = "write a new job into DIR, which must not exist"
 NOTE_HELP = ("the draft's own Note: one comment line per line of TEXT (at most two "
              "lines), written after its Provenance lines and before its keywords; the "
              "source's Note is not copied")

@@ -1197,8 +1197,7 @@ options:
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
   --replace             replace the source job's geometry in place (needs --yes)
-  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
-                        and DIR/<stem>.xyz
+  --draft DIR           write a new job into DIR, which must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1256,8 +1255,7 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --replace             replace the source job's seed in place (needs --yes)
-  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
-                        and DIR/<stem>.xyz
+  --draft DIR           write a new job into DIR, which must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1441,8 +1439,7 @@ options:
                         does not guess; read from the SMILES with --smiles)
   --mult M              the multiplicity (required with FILE; read from the SMILES with
                         --smiles)
-  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
-                        and DIR/<stem>.xyz
+  --draft DIR           write a new job into DIR, which must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1481,8 +1478,7 @@ options:
   --fragment SMILES     the fragment, with [*:1] (and [*:2]) where it bonds
   -o FILE, --output FILE
                         the XYZ file to write; an existing file is refused
-  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
-                        and DIR/<stem>.xyz
+  --draft DIR           write a new job into DIR, which must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1541,8 +1537,7 @@ options:
   -o FILE, --output FILE
                         write the displaced XYZ to FILE instead of stdout; an existing
                         file is refused
-  --draft DIR           write a new job into DIR, which must not exist: DIR/<stem>.inp
-                        and DIR/<stem>.xyz
+  --draft DIR           write a new job into DIR, which must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
