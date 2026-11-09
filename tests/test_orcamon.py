@@ -29658,6 +29658,56 @@ def test_a_merged_ts_stays_readable_in_explore_md():
               line or text[-600:])
 
 
+def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
+    print("\n#345: a pass within the merge thresholds of two kept saddles is "
+          "named under the one the merge kept, never both")
+    import tempfile
+    from pathlib import Path
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
+        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        modes = {name: "interior" for name in names}
+        # 0.25 kJ/mol apart: the merge keeps the first and third passes and
+        # folds the second into the first, though it is also within 0.25 of
+        # the third.
+        step = 0.25 / explore.EH_TO_KJ_PER_MOL
+        full = {name: (-75.0 + index * step, (-460.0, -20.0))
+                for index, name in enumerate(names)}
+        prepared = _route_prepare(root, folder, plan, modes, full=full)
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        saddles = explore.read_saddles(folder)
+        passes = explore._pass_records(folder)
+        kept = {record["scan"] for record in saddles}
+        folded = [name for name, _record in passes if name not in kept]
+        ordered = [name for name, _value in sorted(full.items(),
+                                                   key=lambda item: item[1][0])]
+        text = ((folder / "explore.md").read_text()
+                if (folder / "explore.md").is_file() else "")
+        lines = [line for line in text.splitlines() if "merged into" in line]
+        check("the run keeps two saddles and folds the other two passes",
+              code == 0 and len(saddles) == 2 and len(folded) == 2,
+              f"{code} {[s['scan'] for s in saddles]} {folded} "
+              f"{(out + err)[-400:]}")
+        check("each folded pass is named on exactly one line",
+              len(lines) == 2
+              and all(sum(f"scans/{name}/full" in line for line in lines) == 1
+                      for name in folded),
+              f"{lines}")
+        between = ordered[1] if len(ordered) > 1 else None
+        check("the pass between two kept saddles names the lower one",
+              between is not None and any(
+                  f"scans/{between}/full" in line
+                  and f"scans/{ordered[0]}/full" in line for line in lines),
+              f"{between} {ordered[:2]} {lines}")
+
+
 def test_a_planned_scan_answers_after_renumbering():
     print("\n#358: a scan planned before a widening answers to the set the "
           "plan recorded")
@@ -49682,6 +49732,7 @@ TESTS = [
     "test_a_first_step_reads_from_the_partners",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_explore_md",
+    "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",
     "test_a_planned_scan_answers_after_renumbering",
     "test_the_seed_set_is_in_the_table",
     "test_status_before_a_plan_prints",

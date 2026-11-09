@@ -1686,12 +1686,24 @@ def _scan_kind(record: dict) -> str:
 def _folded_passes(saddles: list, passes: list) -> dict:
     """Each saddle's scan name mapped to the passes the merge folded into it,
     as `(scan name, pass record)`: a guess that is the same saddle as the
-    table row but whose own TS job the row does not show (#345)."""
+    table row but whose own TS job the row does not show (#345).
+
+    A pass names the saddle that absorbed it, so a pass within the rule's
+    thresholds of two saddles is shown under the one the merge kept, not
+    both. A record written before that field names the first saddle it
+    matches in the table's order, which is the merge's order within one run.
+    """
+    kept = {saddle.get("scan") for saddle in saddles}
     found = {}
-    for saddle in saddles:
-        kept = saddle.get("scan")
-        found[kept] = [(name, record) for name, record in passes
-                       if name != kept and _same_saddle(record, saddle)]
+    for name, record in passes:
+        if name in kept:
+            continue
+        into = record.get("merged_into")
+        if into not in kept:
+            into = next((saddle.get("scan") for saddle in saddles
+                         if _same_saddle(record, saddle)), None)
+        if into is not None:
+            found.setdefault(into, []).append((name, record))
     return found
 
 
@@ -2343,6 +2355,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
 
         existing = read_saddles(tree)
         kept = []
+        merged_into = {}
         for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
                                                           item["scan"])):
             same = [record for record in existing
@@ -2354,10 +2367,29 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                 if any(record.get("scan") == candidate["scan"]
                        for record in same):
                     kept.append(candidate)
+                else:
+                    merged_into[candidate["scan"]] = same[0].get("scan")
                 continue
-            if any(_same_saddle(candidate, known) for known in kept):
+            absorbed = next((known for known in kept
+                             if _same_saddle(candidate, known)), None)
+            if absorbed is not None:
+                merged_into[candidate["scan"]] = absorbed.get("scan")
                 continue
             kept.append(candidate)
+        # Record the saddle each folded pass was absorbed by, so a render
+        # names it under that one saddle even when it is within the rule's
+        # thresholds of another (#345, review 1).
+        for name, into in merged_into.items():
+            if into is None:
+                continue
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            path = route_scan_paths(tree, scan) / "pass.json"
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            record["merged_into"] = into
+            path.write_text(json.dumps(record, indent=1) + "\n")
 
         reference = read_reference(tree)
 
