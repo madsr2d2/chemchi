@@ -5154,6 +5154,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
     nested = read_nested(tree, strict=strict)
     saddles = read_saddles(tree, strict=strict)
     passes = _pass_records(tree, strict=strict)
+    answers = read_answers(tree, strict=strict)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
@@ -5161,7 +5162,6 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
             for candidate in document["candidates"]]
         return counts
     all_scans = plan.get("scans") or []
-    answers = read_answers(tree, strict=strict)
     ranks = answer_ranks(tree, document, all_scans, answers)
     sets: dict = {}
     set_keys: dict = {}

@@ -31092,7 +31092,7 @@ def _status_record_cases(folder):
 
 def test_status_fails_on_an_unreadable_record():
     print("\n#314: --status fails, naming the file, when a record it reads "
-          "does not parse")
+          "does not parse, with or without a plan")
     import tempfile
     from pathlib import Path
 
@@ -31102,7 +31102,8 @@ def test_status_fails_on_an_unreadable_record():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[_bench_pair_at(2.0)])
-        for name, path in _status_record_cases(folder):
+
+        def malformed(name, path, label):
             saved = path.read_text() if path.is_file() else None
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{not json\n")
@@ -31115,9 +31116,25 @@ def test_status_fails_on_an_unreadable_record():
                     path.unlink()
                 else:
                     path.write_text(saved)
-            check(f"a malformed {name} fails and is named",
+            check(f"a malformed {name} fails and is named {label}",
                   code != 0 and name in err,
                   f"{code} {name!r} {err[-300:]!r}")
+
+        cases = _status_record_cases(folder)
+        for name, path in cases:
+            malformed(name, path, "with a plan")
+        # A folder whose plan.json is gone still reads its scan records
+        # strictly; the plan's absence must not hide a broken answer.json
+        # (#314, review).
+        plan = folder / "plan.json"
+        saved_plan = plan.read_text()
+        plan.unlink()
+        try:
+            for name, path in cases:
+                if name != "plan.json":
+                    malformed(name, path, "with no plan")
+        finally:
+            plan.write_text(saved_plan)
 
 
 def test_status_reads_a_missing_record_as_absent():
