@@ -31150,30 +31150,130 @@ def test_status_reads_a_missing_record_as_absent():
 
 
 def test_status_reads_nested_once():
-    print("\n#314: --status reads nested.json once for 200 Candidates")
+    print("\n#314: --status reads nested.json once for 200 Candidates, "
+          "present or absent")
     import tempfile
     from pathlib import Path
     from unittest import mock
 
     from orcamon.core import explore
 
+    for present in (True, False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder, document = _status_cost_folder(root, 200, 10)
+            nested = folder / "nested.json"
+            if present:
+                nested.write_text(json.dumps({"schema": 1, "attempts": []}))
+            reads = []
+            real = Path.read_text
+
+            def counted(path, *args, **kwargs):
+                if path.name == "nested.json":
+                    reads.append(str(path))
+                return real(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", counted):
+                explore.read_status(folder, document)
+            state = "present" if present else "absent"
+            check(f"a {state} nested.json is tried once per status",
+                  len(reads) == 1, f"{len(reads)} reads: {reads[:4]}")
+
+
+def test_status_reads_a_record_that_is_not_utf8():
+    print("\n#314: a record whose bytes are not UTF-8 fails --status by name "
+          "and is skipped by a render")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, document = _status_cost_folder(root, 200, 10)
-        (folder / "nested.json").write_text(json.dumps(
-            {"schema": 1, "attempts": []}))
-        reads = []
-        real = Path.read_text
+        tree = Path(tmp)
+        records = [("plan.json", tree / "plan.json",
+                    lambda: explore.read_plan(tree, strict=True),
+                    lambda: explore.read_plan(tree)),
+                   ("reference.json", tree / "reference.json",
+                    lambda: explore.read_reference(tree, strict=True),
+                    lambda: explore.read_reference(tree)),
+                   ("nested.json", tree / "nested.json",
+                    lambda: explore.read_nested(tree, strict=True),
+                    lambda: explore.read_nested(tree))]
+        scan = tree / "scans" / "p1-0-5"
+        scan.mkdir(parents=True)
+        records += [
+            ("saddle.json", scan / "saddle.json",
+             lambda: explore.read_saddles(tree, strict=True),
+             lambda: explore.read_saddles(tree)),
+            ("answer.json", scan / "answer.json",
+             lambda: explore.read_answers(tree, strict=True),
+             lambda: explore.read_answers(tree)),
+            ("pass.json", scan / "pass.json",
+             lambda: explore._pass_records(tree, strict=True),
+             lambda: explore._pass_records(tree))]
+        for name, path, strict, tolerant in records:
+            path.write_bytes(b"\xff\xfe not UTF-8")
+            try:
+                tolerant()
+            except Exception as exc:  # noqa: BLE001
+                check(f"a render skips a non-UTF-8 {name}", False,
+                      f"{type(exc).__name__}: {exc}")
+            else:
+                check(f"a render skips a non-UTF-8 {name}", True)
+            try:
+                strict()
+            except explore.StatusRecordError as exc:
+                check(f"--status names a non-UTF-8 {name}", name in str(exc),
+                      str(exc))
+            except Exception as exc:  # noqa: BLE001
+                check(f"--status names a non-UTF-8 {name}", False,
+                      f"{type(exc).__name__}: {exc}")
+            else:
+                check(f"--status names a non-UTF-8 {name}", False, "no error")
 
-        def counted(path, *args, **kwargs):
-            if path.name == "nested.json":
-                reads.append(str(path))
-            return real(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_text", counted):
-            explore.read_status(folder, document)
-        check("nested.json is read once per status", len(reads) == 1,
-              f"{len(reads)} reads: {reads[:4]}")
+def test_a_crest_output_that_cannot_be_read_is_named():
+    print("\n#314: a CREST output that exists but cannot be read is a named "
+          "record error, and a render keeps drawing")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        job = tree / "crest" / "A"
+        job.mkdir(parents=True)
+        (job / "job.out").mkdir()
+        identity = {"elements": ["C"] * 2, "levels": [{"method": "gfn2"}]}
+        try:
+            record = explore.crest_record("A", identity, None, tree,
+                                          "reused", None)
+        except Exception as exc:  # noqa: BLE001
+            check("a render skips an unreadable CREST output", False,
+                  f"{type(exc).__name__}: {exc}")
+        else:
+            check("a render skips an unreadable CREST output",
+                  record["conformers"] is None and record["lowest_eh"] is None,
+                  f"{record}")
+        try:
+            explore.crest_record("A", identity, None, tree, "reused", None,
+                                 strict=True)
+        except explore.StatusRecordError as exc:
+            check("--status names an unreadable CREST output",
+                  "crest/A/job.out" in str(exc), str(exc))
+        except Exception as exc:  # noqa: BLE001
+            check("--status names an unreadable CREST output", False,
+                  f"{type(exc).__name__}: {exc}")
+        else:
+            check("--status names an unreadable CREST output", False,
+                  "no error")
+        (job / "job.out").rmdir()
+        record = explore.crest_record("A", identity, None, tree, "reused",
+                                      None, strict=True)
+        check("a missing CREST output is still a normal absence",
+              record["conformers"] is None and record["lowest_eh"] is None,
+              f"{record}")
 
 
 def _route_ts(root, folder, standins, xtb, *extra):
@@ -49562,6 +49662,8 @@ TESTS = [
     "test_status_fails_on_an_unreadable_record",
     "test_status_reads_a_missing_record_as_absent",
     "test_status_reads_nested_once",
+    "test_status_reads_a_record_that_is_not_utf8",
+    "test_a_crest_output_that_cannot_be_read_is_named",
     "test_push_is_gone",
     "test_ts_plans_first",
     "test_the_skill_states_the_niche",

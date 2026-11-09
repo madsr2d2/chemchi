@@ -620,10 +620,11 @@ def _read_record(tree, path, strict: bool):
         text = Path(path).read_text()
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         if strict:
             raise StatusRecordError(
-                f"{_record_name(tree, path)}: {exc.strerror or exc}") from None
+                f"{_record_name(tree, path)}: "
+                f"{getattr(exc, 'strerror', None) or exc}") from None
         return None
     try:
         return json.loads(text)
@@ -4130,11 +4131,22 @@ def crest_spread(folder) -> float | None:
     return (max(energies) - min(energies)) * EH_TO_KJ_PER_MOL
 
 
-def _crest_facts(folder) -> tuple[int | None, float | None]:
+def _crest_facts(tree, name: str, strict: bool = False):
     """A search's conformer count and lowest energy, read from its own
-    `job.out` through the CREST log parser: no process starts (#314)."""
-    state = new_state(Path(folder), "job", "crest", "job.out")
-    update_job(state)
+    `job.out` through the CREST log parser: no process starts (#314).
+
+    An output that exists but cannot be read is a named record error with
+    `strict` and `(None, None)` otherwise, as a missing one is (#314)."""
+    folder = Path(tree) / "crest" / name
+    try:
+        state = new_state(folder, "job", "crest", "job.out")
+        update_job(state)
+    except OSError as exc:
+        if strict:
+            raise StatusRecordError(
+                f"{_record_name(tree, folder / 'job.out')}: "
+                f"{getattr(exc, 'strerror', None) or exc}") from None
+        return None, None
     conformers = getattr(state, "conformer_count", None)
     lowest = state.final_energy
     return (conformers if isinstance(conformers, int) else None,
@@ -4142,17 +4154,17 @@ def _crest_facts(folder) -> tuple[int | None, float | None]:
 
 
 def crest_record(name: str, identity: dict, reader, tree, state: str,
-                 floor: int | None) -> dict:
+                 floor: int | None, strict: bool = False) -> dict:
     """One `plan.json` `crest` entry: what the search is and what it found.
 
     The identity is the one the plan compared; the conformer count and lowest
     energy come from the search's own `job.out` when no reader is given
     (`--status`, #314), else from `show crest/<name> --json`; the spread from
     the ensemble's own frames, and the version from the first `Version` line
-    of `job.out` -- reported, never compared."""
+    of `job.out` -- reported, never compared. `strict` is `--status`'s (#314)."""
     job = f"crest/{name}"
     if reader is None:
-        conformers, lowest = _crest_facts(Path(tree) / job)
+        conformers, lowest = _crest_facts(tree, name, strict)
     else:
         document = reader.json("show", job, "--json") or {}
         info = document.get("job") or {}
@@ -4191,10 +4203,11 @@ def crest_line(name: str, record: dict) -> str:
     return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
 
 
-def _status_crest(tree, plan: dict) -> dict:
+def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
     """The plan's crest records, read again from each search's own `job.out`:
     `--status` audits what is there now, not a stored summary, and starts no
-    process (#314)."""
+    process (#314). `strict` makes an output that exists but cannot be read a
+    named record error (#314)."""
     records = plan.get("crest") or {}
     fresh = {}
     for name, record in records.items():
@@ -4206,7 +4219,7 @@ def _status_crest(tree, plan: dict) -> dict:
         }
         fresh[name] = crest_record(name, identity, None, tree,
                                    record.get("state") or "reused",
-                                   record.get("floor"))
+                                   record.get("floor"), strict=strict)
     return fresh
 
 
@@ -5175,12 +5188,13 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,
              for record in saddles}
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
                   plan=plan)
-    counts["crest"] = _status_crest(tree, plan)
+    counts["crest"] = _status_crest(tree, plan, strict=strict)
     counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         set_keys=set_keys, kept=kept_ranks, nested=nested)
+                         set_keys=set_keys, kept=kept_ranks,
+                         nested=nested or [])
         for candidate in document["candidates"]]
     return counts
