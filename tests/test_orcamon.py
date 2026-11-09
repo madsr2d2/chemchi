@@ -41231,29 +41231,49 @@ def _python_code_rows(text):
             ssh = re.match(r"^ssh\s+(.+)$", piece)
             if ssh:
                 # Skip ssh's options (and the value of those that take one),
-                # then test its remote command as the producer.
+                # then test its remote command as the producer. Options come
+                # before and after the host, so the host is the first word
+                # left after the first run of options, and the command starts
+                # at the first word left after the second run.
                 tokens = ssh.group(1).split()
-                takes_value = {"-p", "-i", "-o", "-l", "-F", "-J", "-L", "-R",
-                               "-D", "-W", "-b", "-c", "-E", "-e", "-m", "-O",
-                               "-Q", "-S", "-w"}
-                value_letters = "piolFJL RDWbcEemOQSw".replace(" ", "")
-                index = 0
-                while index < len(tokens) and tokens[index].startswith("-"):
-                    flag = tokens[index]
-                    index += 1
-                    if flag in takes_value and index < len(tokens):
+                # The short options that take a value, as OpenSSH documents
+                # them. A value may be attached to its letter (`-p2222`,
+                # `-oStrictHostKeyChecking=no`) or be the next word (`-p 2222`).
+                takes_value = set("bcDEeFIiJLlOoPpQRSWwB")
+
+                def after_options(index):
+                    while index < len(tokens):
+                        flag = tokens[index]
+                        if flag == "--":
+                            return index + 1
+                        if not flag.startswith("-") or flag == "-":
+                            return index
                         index += 1
-                    elif (len(flag) > 2 and not flag.startswith("--")
-                          and flag[1:][-1] in value_letters
-                          and index < len(tokens)):
-                        # A combined short flag whose last letter takes a value.
-                        index += 1
-                if index + 1 < len(tokens):
-                    command = " ".join(tokens[index + 1:]).strip("'\"")
-                    if command.startswith("-"):
-                        pass  # let the shell checks below see the flags
-                    else:
+                        if flag.startswith("--"):
+                            continue
+                        for position, letter in enumerate(flag[1:]):
+                            if letter not in takes_value:
+                                continue
+                            if position + 1 == len(flag) - 1:
+                                index += 1  # the next word is the value
+                            break  # otherwise the rest is the attached value
+                    return index
+
+                index = after_options(0)
+                if index < len(tokens):
+                    index = after_options(index + 1)  # skip the host
+                    words = tokens[index:]
+                    # `sudo`, `env` and `VAR=…` prefixes are not part of the
+                    # command the producer sees.
+                    while words and (words[0] in {"sudo", "env", "command",
+                                                  "exec"}
+                                     or re.match(r"^[A-Za-z_]\w*=", words[0])):
+                        words = words[1:]
+                    command = " ".join(words).strip("'\"")
+                    if command and not command.startswith("-"):
                         return feeds_tar(command)
+                # No remote command, or one that starts with a flag: let the
+                # shell checks below see the flags.
             if re.match(r"^\S+\s+orca\s*$", piece, re.IGNORECASE):
                 return True
             if re.match(r"^\S+\s+(?:\S*/\S*orca|\.\S*orca)\b", piece,
@@ -41634,7 +41654,14 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD70 = 'ssh -tp 2222 host cat /tmp/pkg | tar xvp -C /opt/orca'\n"
             "CMD71 = \"ssh -t host 'cat /tmp/pkg' | tar xvp -C /opt/orca\"\n"
             "CMD72 = 'dd if=ORCA.run | tar xvp -C /opt'\n"
-            "CMD73 = 'cat ORCA.part1 ORCA.part2 | tar xvp -C /opt'\n")
+            "CMD73 = 'cat ORCA.part1 ORCA.part2 | tar xvp -C /opt'\n"
+            "CMD74 = 'ssh -oStrictHostKeyChecking=no host cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n"
+            "CMD75 = 'ssh -t host sudo cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "p.add_argument('--out', help='ssh -o BatchMode=yes to ORCA nodes "
+            "| tar each job')\n"
+            "p.add_argument('--out', help='ssh -l orca to ORCA nodes | "
+            "tar each job')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41659,7 +41686,7 @@ def test_the_package_source_can_fetch_no_orca():
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
                             137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
-                            153, 154, 155, 156, 157)), f"{found}")
+                            153, 154, 155, 156, 157, 158, 159)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41671,7 +41698,8 @@ def test_the_package_source_can_fetch_no_orca():
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
                                 98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
                                 115, 121, 122, 123, 124, 125, 126, 132, 133,
-                                134, 139, 140, 141, 142, 151, 152)),
+                                134, 139, 140, 141, 142, 151, 152, 160,
+                                161)),
               f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
