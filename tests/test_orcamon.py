@@ -41114,23 +41114,27 @@ _PYTHON_SUFFIXES = {".py", ".pyi"}
 # text or an error message says "we never run pip install orca", which starts
 # with a prose word, so it is not a command.
 _ORCA_STARTERS = (
-    r"(?:pip3?\s+(?:install\b|-\S|--\S)"
-    r"|conda\s+(?:install\b|-\S|--\S)"
-    r"|(?:apt(?:-get)?|dnf|yum|brew)\s+(?:install\b|-\S|--\S)"
-    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://)"
-    r"|tar\s+(?:-\S|\w*x\w*|\w*f\w*)"
+    r"(?:pip3?\s+(?:install|download|wheel|uninstall)\b"
+    r"|conda\s+(?:install|create|update|env|run)\b"
+    r"|(?:apt(?:-get)?|dnf|yum|brew)\s+"
+    r"(?:install|localinstall|reinstall|upgrade|create|update|remove)\b"
+    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*[./]\S*)"
+    r"|tar\s+(?:-\S|[cxtzjv]*[xf][cxtzjv]*(?![A-Za-z]))"
     r"|git\s+clone\b"
     r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c\b|-|--|<\(|\S+\.sh\b)"
     r"|python3?\s+(?:-c\b|-m\b|-|--|\S+\.py\b))")
 _ORCA_RUNNER = (
     r"(?:^|_)(?:run|exec|spawn|system|popen|shell|call|check|subprocess)(?:$|_)")
 # An f-string whose placeholder is the command name and whose next word is
-# `install`: f'{PIP} install orca'. A placeholder that is prose, or an f-string
-# message that merely says `install`, is not this.
+# `install`: f'{PIP} install orca', rf'{PIP} install orca',
+# f'{self.pip} install orca'. A prose placeholder, or an f-string message that
+# merely says `install`, is not this.
 _ORCA_FSTRING = (
-    r"\bf(?:['\"])\s*\{\s*"
-    r"(?:pip3?|python3?|conda|apt(?:-get)?|dnf|yum|brew|wget|curl|tar|"
-    r"bash|sh|zsh|fish|pwsh|powershell)(?:_\w+)?\s*\}\s*install\b")
+    r"\b[rRbBuUfF]*f[rRbBuUfF]*(?:['\"])\s*\{\s*"
+    r"(?:[A-Za-z_]\w*\s*\.\s*)*"
+    r"(?:pip3?|python3?|executable|conda|apt(?:-get)?|dnf|yum|brew|wget|curl|"
+    r"tar|bash|sh|zsh|fish|pwsh|powershell)(?:_\w+)?\s*\}\s*"
+    r"(?:-m\s+pip3?\s+install\b|install\b)")
 
 
 def _python_code_rows(text):
@@ -41382,7 +41386,16 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--orca', help='Path to ORCA; pip cannot install orca')\n"
             "raise SystemExit('ORCA not found | curl and pip never fetch ORCA here')\n"
             "p.add_argument('--orca', help=f'{NOTE} install ORCA yourself')\n"
-            "p.add_argument('--env', help='Conda environment that holds ORCA')\n")
+            "p.add_argument('--env', help='Conda environment that holds ORCA')\n"
+            "CMD12 = 'curl mirror.example/orca_6_1_1.tar.xz -o orca.tar.xz'\n"
+            "CMD13 = 'conda create -n orca -c conda-forge orca'\n"
+            "CMD14 = 'pip download orca'\n"
+            "CMD15 = 'yum localinstall orca.rpm'\n"
+            "CMD16 = 'brew reinstall orca'\n"
+            "CMD17 = f'{self.pip} install orca'\n"
+            "CMD18 = rf'{PIP} install orca'\n"
+            "CMD19 = f'{sys.executable} -m pip install orca'\n"
+            "p.add_argument('--archive', help='Tar file of ORCA outputs to unpack')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41401,14 +41414,16 @@ def test_the_package_source_can_fetch_no_orca():
               "named with their file, line and §3a",
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
                   for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30,
-                            31, 32, 33, 34, 35, 36, 37, 42, 43)), f"{found}")
+                            31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
+                            51, 52, 53, 54, 55)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
-              "Conda or a command after a semicolon or pipe, or sits beside a "
-              "RUN_ name), or a line that merely names orcamon is not a match",
+              "Conda or Tar, or a command after a semicolon or pipe, or sits "
+              "beside a RUN_ name), or a line that merely names orcamon is not "
+              "a match",
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
-                                41, 44, 45, 46, 47)), f"{found}")
+                                41, 44, 45, 46, 47, 56)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
