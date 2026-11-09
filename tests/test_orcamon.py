@@ -41107,7 +41107,7 @@ _ORCA_INSTALL_COMMAND = (
 # variable, not the word ORCA, and `orcamon` still is not either.
 _ORCA_WORD = (r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9_])"
               r"|(?<![A-Za-z0-9])orca(?=[-_](?:[0-9]|\{))"
-              r"|(?<=\$)\{?orca\}?")
+              r"|(?<=\$)\{?orca(?!MON|_ENV)\}?")
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
 # A line is a command when a string in it starts with a command word or a
@@ -41230,9 +41230,9 @@ def _python_code_rows(text):
                 return True
             rest = piece[match.end():]
             return bool(re.search(
-                r"(?:\s-\S|\s/|\w+://|\$\S|"
-                r"\.(?:tar|tgz|txz|gz|xz|bz2|zst|zip|7z)\b|orca[_0-9-])",
-                rest, re.IGNORECASE))
+                r"(?:\s-\S|\s[.~/]|\w+://|\$\S|"
+                r"\.(?:tar|tgz|txz|gz|xz|bz2|zst|zip|7z|lz4|lzma|tzst|tbz2?|"
+                r"tlz)\b|orca[_0-9.-])", rest, re.IGNORECASE))
 
         after_pipe = False
         previous = ""
@@ -41533,7 +41533,14 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD45 = 'zcat orca | tar xvp -C /opt'\n"
             "p.add_argument('--out', help='SSH host, e.g. the ORCA node | Tar each job')\n"
             "p.add_argument('--out', help='Cat the ORCA outputs (.out) | Tar them first')\n"
-            "p.add_argument('--out', help='SSH host/cluster for ORCA | Tar each job')\n")
+            "p.add_argument('--out', help='SSH host/cluster for ORCA | Tar each job')\n"
+            "CMD46 = 'lz4cat orca.lz4 | tar xvp -C /opt'\n"
+            "CMD47 = 'zstdcat orca.tzst | tar xvp -C /opt'\n"
+            "CMD48 = 'cat orca.tbz2 | tar xvp -C /opt'\n"
+            "CMD49 = 'cat ./orca | tar xvp -C /opt'\n"
+            "CMD50 = 'cat ~/orca.run | tar xvp -C /opt'\n"
+            "CMD51 = 'tar czf \"$ORCAMON_ROOT/archive.tgz\" jobs'\n"
+            "subprocess.run(['bash', '-c', 'echo $ORCAMON_ROOT'])\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41555,8 +41562,8 @@ def test_the_package_source_can_fetch_no_orca():
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
                             51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
-                            92, 103, 104, 105, 109, 110, 111, 112)),
-              f"{found}")
+                            92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
+                            118, 119, 120)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41567,7 +41574,7 @@ def test_the_package_source_can_fetch_no_orca():
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
                                 98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
-                                115)), f"{found}")
+                                115, 121, 122)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
