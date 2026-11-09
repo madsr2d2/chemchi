@@ -98,11 +98,16 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
 - **The skill is package data** (`src/orcamon/skill/`): every file in it is
-  package data, `reference.md` is generated from argparse. Never put an
-  `orcamon …` line in a fenced block there — `test_the_skill_examples_run`
-  executes them. A new command must be named in the skill's prose
-  (`test_the_skill_names_every_command`). Scenario evaluations live in
-  `docs/skill-evals/`; update them when the skill's workflow changes.
+  package data, `reference.md` is generated from argparse. An `orcamon …`
+  command there is run by one of two tests: `test_the_skill_examples_run`
+  runs every line in a fenced block with the exit code it states, and
+  `test_every_inline_skill_command_passes_argument_checking` runs every
+  backticked inline span past argument checking. An illustrative span either
+  writes its placeholders, which `_SKILL_PLACEHOLDERS` fills, or goes into
+  `_SKILL_EXCLUDED` with the reason it cannot run. A new command must be
+  named in the skill's prose (`test_the_skill_names_every_command`). Scenario
+  evaluations live in `docs/skill-evals/`; update them when the skill's
+  workflow changes.
 - **JSON documents are a contract**: never change an existing key set or
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`); adding
   a report key bumps `REPORT_SCHEMA`, as the README's schema history says.
