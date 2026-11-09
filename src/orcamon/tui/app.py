@@ -112,10 +112,11 @@ SIDE_WIDTH_MIN = 24
 SIDE_WIDTH_MAX = 72
 SIDE_WIDTH_STEP = 4
 # Below these terminal heights the side column takes the compact layout
-# (#237): 29 rows is search 1 + a ten-row jobs list (eight content rows) +
-# an eight-row summary + a ten-row chart, and 24 is the first height where
-# the compact chart still fits beside the list and the summary.
-COMPACT_BELOW_ROWS = 29
+# (#237): 30 rows is search 1 + an eleven-row jobs list (eight job rows below
+# its border and header) + an eight-row summary + a ten-row chart, and 24 is
+# the first height where the compact chart and a six-row summary still fit
+# beside that list.
+COMPACT_BELOW_ROWS = 30
 TINY_BELOW_ROWS = 24
 GEOMETRY_MIN_WIDTH = 40
 
@@ -2850,7 +2851,8 @@ class MonitorApp(App):
     }
     #job_table {
         height: 1fr;
-        min-height: 10;
+        /* Eight job rows below the round border and the column header. */
+        min-height: 11;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
         overflow-x: hidden;
@@ -2896,9 +2898,9 @@ class MonitorApp(App):
         border-title-color: $text-muted;
     }
     /* Short terminals (#237): the chart shrinks first, then the summary
-       yields so the jobs list keeps its eight content rows, and below 24
-       rows the chart goes rather than take them. */
-    Screen.compact #summary { max-height: 7; }
+       yields so the jobs list keeps its eight job rows, and below 24 rows
+       the chart goes rather than take them. */
+    Screen.compact #summary { max-height: 6; }
     Screen.compact #chart { height: 6; }
     Screen.compact.tiny #chart { display: none; }
     #chart:focus {
@@ -3955,7 +3957,10 @@ class MonitorApp(App):
 
     def action_toggle_chart(self) -> None:
         """`C`: hide the convergence chart so the job list grows into its
-        rows (D6)."""
+        rows (D6). A tiny terminal already hides the chart, so the key must
+        not record a hide the person never saw (#237)."""
+        if self.screen.has_class("tiny"):
+            return
         self.screen.toggle_class("no-chart")
 
     def action_show_keys(self) -> None:

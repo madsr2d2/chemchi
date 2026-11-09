@@ -43597,11 +43597,16 @@ def test_a_long_attention_message_keeps_the_job_rows():
                   job is not None and job.label == "j00"
                   and len("! " + message) > content_width,
                   f"{job and job.label!r} {len(message)} > {content_width}")
-            check("the jobs list keeps eight content rows",
-                  table.scrollable_content_region.height >= 8,
-                  f"{table.scrollable_content_region} in {table.region}")
+            # `scrollable_content_region` holds the header line too: the job
+            # rows are what the person counts.
+            job_rows = (table.scrollable_content_region.height
+                        - table.header_height)
+            check("the jobs list keeps eight job rows",
+                  job_rows >= 8,
+                  f"{table.scrollable_content_region} in {table.region}, "
+                  f"header {table.header_height}")
             check("and the summary is capped rather than taking them",
-                  summary.region.height <= 7,
+                  summary.region.height <= 6,
                   f"{summary.region}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -43612,7 +43617,7 @@ def test_a_long_attention_message_keeps_the_job_rows():
 
 
 def test_a_short_terminal_gives_the_rows_to_the_job_list():
-    print("\nthe layout: below 29 rows the chart shrinks first and the summary "
+    print("\nthe layout: below 30 rows the chart shrinks first and the summary "
           "yields, and below 24 rows the chart goes (#237)")
     import asyncio
     import tempfile
@@ -43634,31 +43639,54 @@ def test_a_short_terminal_gives_the_rows_to_the_job_list():
                 size=size,
                 compact=app.screen.has_class("compact"),
                 tiny=app.screen.has_class("tiny"),
-                table=table.scrollable_content_region.height,
+                job_rows=(table.scrollable_content_region.height
+                          - table.header_height),
                 summary=summary.region.height,
                 chart=chart.region.height,
                 chart_shown=chart.display,
             )
         return seen
 
+    async def hide_then_grow(root):
+        # `C` must not record a hide the person cannot see: on a tiny
+        # terminal the layout already hides the chart (#237).
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 22)) as pilot:
+            await _until(lambda: bool(app.jobs) and all(
+                job.status_known for job in app.jobs), 10, pilot)
+            await pilot.press("C")
+            await pilot.pause(0.2)
+            no_chart = app.screen.has_class("no-chart")
+            await pilot.resize_terminal(120, 50)
+            await pilot.pause(0.3)
+            return no_chart, app.query_one("#chart").display
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _water_job(root, "water")
         tall = asyncio.run(drive(root, (120, 50)))
-        short = asyncio.run(drive(root, (120, 28)))
+        edge = asyncio.run(drive(root, (120, 30)))
+        short = asyncio.run(drive(root, (120, 29)))
         tiny = asyncio.run(drive(root, (120, 22)))
+        recorded, chart_back = asyncio.run(hide_then_grow(root))
 
     check("120x50 is not compact: ten chart rows, an eight-row summary and "
-          "at least eight list rows",
+          "eight job rows",
           not tall["compact"] and tall["chart"] == 10 and tall["summary"] == 8
-          and tall["table"] >= 8, f"{tall}")
-    check("a 28-row terminal is compact: the chart six, the summary seven, "
-          "the list at least eight",
+          and tall["job_rows"] >= 8, f"{tall}")
+    check("30 rows is the last height that is not compact",
+          not edge["compact"] and edge["chart"] == 10 and edge["summary"] == 8
+          and edge["job_rows"] >= 8, f"{edge}")
+    check("a 29-row terminal is compact: the chart six, the summary six, "
+          "eight job rows",
           short["compact"] and not short["tiny"] and short["chart"] == 6
-          and short["summary"] == 7 and short["table"] >= 8, f"{short}")
+          and short["summary"] == 6 and short["job_rows"] >= 8, f"{short}")
     check("a 22-row terminal hides the chart first",
           tiny["compact"] and tiny["tiny"] and tiny["chart_shown"] is False
-          and tiny["summary"] == 7 and tiny["table"] >= 8, f"{tiny}")
+          and tiny["summary"] == 6 and tiny["job_rows"] >= 8, f"{tiny}")
+    check("C on a tiny terminal records no hide: the chart is back when the "
+          "terminal grows", recorded is False and chart_back is True,
+          f"no-chart={recorded} shown={chart_back}")
 
 
 def test_the_tui_starts_on_an_empty_root():
