@@ -41182,50 +41182,43 @@ def _python_code_rows(text):
             value = value.decode("utf-8", "replace")
         return str(value).splitlines() or [""]
 
+    tar_prose = {"the", "that", "data", "file", "failed", "format", "folder",
+                 "filed", "tar", "to", "and", "at", "has", "was", "all", "job",
+                 "jobs", "output", "outputs"}
+
     def is_tar_command(segment):
-        """A short tar flag group that starts with an operation and has no
-        vowel but `a` (so an English word is not a flag group), and an archive
-        flag in the group or later (a variable, `-`, or `-C`/`-f`)."""
+        """A short tar flag word with an operation letter anywhere, and either
+        an archive or compression letter, two letters or fewer, or a later
+        `-f`/`--file`. A word that reads as English is not a flag word."""
         match = re.match(
-            r"^tar\s+(--?[A-Za-z][\w-]*|[A-Za-z]{1,8})(?:\s|$)(.*)$",
+            r"^tar\s+(--?[A-Za-z][\w-]*|[A-Za-z]{1,6})(?:\s|$)(.*)$",
             segment, re.IGNORECASE)
         if not match:
             return False
         flag, rest = match.group(1), match.group(2)
         if flag.startswith("-"):
             return True
-        if re.search(r"[eiouEIOU]", flag):
+        if flag.lower() in tar_prose:
             return False
-        if not re.match(r"^[cxtrudA]", flag):
+        if not re.search(r"[cxtrudA]", flag):
             return False
         return bool("f" in flag.lower()
                     or re.search(r"[zjJ]", flag)
-                    or re.search(r"(?:^|\s)(?:-f\b|--file\b)", rest)
-                    or re.search(r"(?:orca|\.tar|\.tgz|\.txz)", rest,
-                                 re.IGNORECASE))
+                    or len(flag) <= 2
+                    or re.search(r"(?:^|\s)(?:-f\b|--file\b)", rest))
 
     def starts_command(line):
         """The line, trimmed of a prompt, `sudo`, `VAR=…` prefixes, a path to
         the command and a shell prefix, starts with an install command."""
-        line = re.sub(r"^(?:\$\s*)?(?:sudo\s+)+", "", line.strip())
-        line = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", line)
         line = line.replace("<(", "$(")
-        pipeline = "|" in line
         for segment in re.split(r"&&|\|\||;|\||\$\(", line):
-            segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "",
-                             segment.strip())
-            if is_tar_command(segment):
-                return True
-            # A pipeline feeds tar from stdin, so `tar x` has no archive
-            # argument of its own.
-            if pipeline:
-                match = re.match(r"^tar\s+(--?[A-Za-z][\w-]*|[A-Za-z]{1,8})"
-                                 r"(?:\s|$)", segment, re.IGNORECASE)
-                if (match and not match.group(1).startswith("-")
-                        and match.group(1)[0] in "cxtrudA"
-                        and not re.search(r"[eiouEIOU]", match.group(1))):
-                    return True
-            if starter.match(segment):
+            segment = segment.strip()
+            # sudo and VAR=… prefixes may sit on any piece, not only the line.
+            segment = re.sub(r"^(?:\$\s*)?(?:sudo\s+)+", "", segment)
+            segment = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "",
+                             segment)
+            segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", segment)
+            if is_tar_command(segment) or starter.match(segment):
                 return True
         return False
 
@@ -41477,7 +41470,12 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD33 = 'tar xvzpsf orca_6_1_1.tar.gz'\n"
             "p.add_argument('--out', help='ORCA outputs | Tar file of the job')\n"
             "p.add_argument('--x', help='Tar the job folder before sending it "
-            "to ORCA users')\n")
+            "to ORCA users')\n"
+            "CMD34 = 'tar zxvf orca_6_1_1.tar.gz'\n"
+            "CMD35 = 'tar xof orca_6_1_1.tar.xz'\n"
+            "CMD36 = 'cd /opt && sudo tar xJf orca_6_1_1.tar.xz'\n"
+            "p.add_argument('--x', help='Tar that ORCA folder first')\n"
+            "p.add_argument('--x', help='Tar data of ORCA jobs')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41498,7 +41496,7 @@ def test_the_package_source_can_fetch_no_orca():
                   for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30,
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
                             51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
-                            68, 69, 73, 76, 78, 79, 80, 83, 84)),
+                            68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89)),
               f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
@@ -41508,7 +41506,7 @@ def test_the_package_source_can_fetch_no_orca():
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
-                                81, 82, 85, 86)), f"{found}")
+                                81, 82, 85, 86, 90, 91)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
