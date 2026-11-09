@@ -44,7 +44,7 @@ def handler(args, job) -> Result:
         # found from its log alone says it in the log, and one whose first
         # output is not written yet keeps the fixed name `run` writes (D6).
         tokens = commandjob.read_job_file(
-            commandjob.job_file(job.state.path, stem, program), program)
+            commandjob.job_file(job.state.path, job.state.file_stem, program), program)
         coordinate = tokens[1] if tokens is not None else (
             getattr(job.state, "coordinate_file", None) or "job.xyz")
         roots = runner.program_pids(job.state.path, program, coordinate)

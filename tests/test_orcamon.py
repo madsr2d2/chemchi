@@ -20437,7 +20437,7 @@ def test_a_directory_names_its_runs():
         (d / "xtbrestart").write_text("")
         got = other_runs(d, os.listdir(d), [])
         check("a CREST log under any name is the directory's one CREST run",
-              got == [("crest", "crest", "crest.out")], f"{got}")
+              got == [("crest", "crest", "crest.out", None)], f"{got}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -20446,7 +20446,7 @@ def test_a_directory_names_its_runs():
         (d / ".xtboptok").write_text("")
         got = other_runs(d, os.listdir(d), [])
         check("an xtb log named by SLURM is the directory's xtb run",
-              got == [("xtb", "slurm-123", "slurm-123.out")], f"{got}")
+              got == [("xtb", "slurm-123", "slurm-123.out", None)], f"{got}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -20455,7 +20455,7 @@ def test_a_directory_names_its_runs():
         (d / "xtbopt.xyz").write_text(WATER_XYZ)
         got = other_runs(d, os.listdir(d), [])
         check("without a log, xtb's fixed-name files give one run per namespace",
-              got == [("xtb", "fast", None), ("xtb", "xtb", None)], f"{got}")
+              got == [("xtb", "fast", None, None), ("xtb", "xtb", None, None)], f"{got}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -20477,7 +20477,7 @@ def test_a_directory_names_its_runs():
         (d / "run.sh").write_text(script)
         without_coord = other_runs(d, os.listdir(d), [])
     check("a launcher naming a program and an existing structure is a not-run job",
-          with_coord == [("crest", "crest", None)] and without_coord == [],
+          with_coord == [("crest", "crest", None, None)] and without_coord == [],
           f"{with_coord} {without_coord}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -20489,14 +20489,14 @@ def test_a_directory_names_its_runs():
         os.utime(d / "new.out", (now, now))
         got = other_runs(d, os.listdir(d), [])
         check("the newest CREST log is the run, an older one is ignored",
-              got == [("crest", "new", "new.out")], f"{got}")
+              got == [("crest", "new", "new.out", None)], f"{got}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         (d / "run.log").write_text(XTB_OPT_LOG)
         got = other_runs(d, os.listdir(d), ["run"])
         check("a run whose stem is an ORCA stem gains its program",
-              got == [("xtb", "run.xtb", "run.log")], f"{got}")
+              got == [("xtb", "run.xtb", "run.log", None)], f"{got}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -20509,7 +20509,7 @@ def test_a_directory_names_its_runs():
         (d / "xtbopt.log").write_text(XTB_OPT_LOG)
         got = other_runs(d, os.listdir(d), [])
         check("xtbopt.log is a program file, never a log",
-              got == [("xtb", "xtb", None)], f"{got}")
+              got == [("xtb", "xtb", None, None)], f"{got}")
 
 
 def _runs_tree(root):
@@ -39570,6 +39570,80 @@ def test_a_job_file_is_a_job():
               f"{code} {doc} {err}")
 
 
+def test_a_renamed_run_carries_its_job_file():
+    print("\na run discovery renamed still reports the stem its job file is named by")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.discovery import refs_in
+    from test_monitor import WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "opt.xyz").write_text(WATER_XYZ)
+        (pair / "opt.crest").write_text("crest opt.xyz --gfn2\n")
+        (pair / "opt.xtb").write_text("xtb opt.xyz --opt --chrg 0 --uhf 0\n")
+
+        refs = refs_in(pair, root)
+        by_label = {ref.label: ref for ref in refs}
+        xtb = by_label.get("pair/opt.xtb")
+        crest = by_label.get("pair/opt")
+        detail = f"{[(r.label, r.stem, r.program, r.job_stem) for r in refs]}"
+        check("the colliding xtb run is renamed and carries opt as its job-file stem",
+              xtb is not None and xtb.stem == "opt.xtb"
+              and xtb.program == "xtb" and xtb.job_stem == "opt", detail)
+        check("the CREST run keeps the plain stem and reports the same job-file stem",
+              crest is not None and crest.stem == "opt" and crest.program == "crest"
+              and crest.job_stem == "opt", detail)
+
+
+def test_show_resolves_a_renamed_runs_job_file():
+    print("\nshow by a renamed run's job-file path reaches the run")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "opt.xyz").write_text(WATER_XYZ)
+        (pair / "opt.crest").write_text("crest opt.xyz --gfn2\n")
+        (pair / "opt.xtb").write_text("xtb opt.xyz --opt --chrg 0 --uhf 0\n")
+
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "show", str(pair / "opt.xtb")])
+        check("show <job file path> exits 0 and names the run",
+              code == 0 and out.splitlines()[:1] == ["pair/opt.xtb"],
+              f"{code} {out[:200]!r} {err[:200]!r}")
+
+
+def test_check_reads_a_renamed_runs_job_file():
+    print("\ncheck reads a renamed run's job file and reports its command")
+    import tempfile
+    from pathlib import Path
+
+    from test_monitor import WATER_XYZ
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "opt.xyz").write_text(WATER_XYZ)
+        (pair / "opt.crest").write_text("crest opt.xyz --gfn2\n")
+        (pair / "opt.xtb").write_text("xtb opt.xyz --opt --chrg 0 --uhf 0\n")
+
+        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "check", "pair/opt.xtb"])
+        check("check reads opt.xtb and counts its atoms and electrons",
+              code == 0 and out.splitlines()[-1]
+              == "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1",
+              f"{code} {(out + err)!r}")
+
+
 def test_check_reads_an_xtb_or_crest_job():
     print("\ncheck: an xtb or CREST job file is read before the program runs")
     import tempfile
@@ -51169,6 +51243,9 @@ TESTS = [
     "test_build_replaces_only_across_a_single_bond",
     "test_new_and_build_refuse_a_remote_root",
     "test_a_job_file_is_a_job",
+    "test_a_renamed_run_carries_its_job_file",
+    "test_show_resolves_a_renamed_runs_job_file",
+    "test_check_reads_a_renamed_runs_job_file",
     "test_check_reads_an_xtb_or_crest_job",
     "test_check_reads_a_crest_toml",
     "test_check_warns_about_crest_run_state",

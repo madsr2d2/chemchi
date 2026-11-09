@@ -63,12 +63,14 @@ def _from_path(path: Path, root: Path) -> JobRef:
     path = path.resolve()
     if path.is_file():
         directory = path.parent
-        # A job file names the run it commands: the ref carries its program
-        # and stem (D1, D7).
+        # A job file names the run it commands: the ref carries its program,
+        # its stem and the stem the file is named by, which discovery may have
+        # renamed the run away from (D1, D7, #233).
         if path.suffix in JOB_FILE_SUFFIXES:
             program = JOB_FILE_SUFFIXES[path.suffix]
             match = next((ref for ref in refs_in(directory, root)
-                          if ref.program == program and ref.stem == path.stem), None)
+                          if ref.program == program
+                          and path.stem in (ref.stem, ref.job_stem)), None)
             if match is not None:
                 return match
         # An ORCA `.inp`/`.out` resolves by its name as it always has; a file

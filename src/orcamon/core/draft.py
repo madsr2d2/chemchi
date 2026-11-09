@@ -1001,7 +1001,7 @@ def _check_written(job: Job) -> InputCheck:
     """The check `orcamon check` runs for this kind of job (D6): the input
     check for an ORCA input, the command-job check for an xtb or CREST job
     file."""
-    path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+    path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
     if job.state.program in ("xtb", "crest") and path.is_file():
         return commandjob.check_command_job(job)
     return check_input(job)

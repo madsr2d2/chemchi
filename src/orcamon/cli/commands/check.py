@@ -32,7 +32,7 @@ def handler(args, job) -> Result:
     would still start."""
     opts = read_common(args)
 
-    path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+    path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
     if job.state.program in ("xtb", "crest") and path.is_file():
         result = commandjob.check_command_job(job)
     else:

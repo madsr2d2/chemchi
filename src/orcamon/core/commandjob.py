@@ -149,7 +149,7 @@ def _job_inputs(job) -> set[Path]:
     FILE`, `--mdopt FILE`), so every word of its command line that is not a
     flag counts."""
     directory = job.state.path
-    path = job_file(directory, job.state.stem, job.state.program)
+    path = job_file(directory, job.state.file_stem, job.state.program)
     values: list[str] = []
     if path.suffix == ".toml":
         doc = cresttoml.read(path)
@@ -187,15 +187,17 @@ def check_command_job(job) -> InputCheck:
 
 def _check_job_file(job) -> InputCheck:
     if job.state.program == "crest" \
-            and job_file(job.state.path, job.state.stem, job.state.program).suffix == ".toml":
+            and job_file(job.state.path, job.state.file_stem,
+                         job.state.program).suffix == ".toml":
         return cresttoml.check_crest_job(job)
     program = job.state.program
     stem = job.state.stem
+    file_stem = job.state.file_stem
     errors: list[Finding] = []
     warnings: list[Finding] = []
-    tokens = read_job_file(job_file(job.state.path, stem, program), program)
+    tokens = read_job_file(job_file(job.state.path, file_stem, program), program)
     if tokens is None:
-        errors.append(Finding("job_file", f"{stem}.{program}: no command line"))
+        errors.append(Finding("job_file", f"{file_stem}.{program}: no command line"))
         return InputCheck(atoms=None, electrons=None, charge=None, mult=None,
                           errors=errors, warnings=warnings)
 

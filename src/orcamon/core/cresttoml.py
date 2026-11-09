@@ -459,16 +459,17 @@ def check_crest_job(job) -> InputCheck:
     from .inputcheck import Finding, InputCheck
 
     stem = job.state.stem
-    doc = read(job.state.path / f"{stem}.toml")
+    file_stem = job.state.file_stem
+    doc = read(job.state.path / f"{file_stem}.toml")
     if doc is None:
         return InputCheck(atoms=None, electrons=None, charge=None, mult=None,
-                          errors=[Finding("job_file", f"{stem}.toml: not a CREST input file")],
+                          errors=[Finding("job_file", f"{file_stem}.toml: not a CREST input file")],
                           warnings=[])
 
     errors: list[Finding] = []
     warnings: list[Finding] = []
 
-    _, flags_problem = read_flags(job.state.path / f"{stem}.toml")
+    _, flags_problem = read_flags(job.state.path / f"{file_stem}.toml")
     if flags_problem is not None:
         errors.append(Finding("crest_flags", flags_problem))
 

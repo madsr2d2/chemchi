@@ -440,6 +440,11 @@ class Thermochemistry:
 class JobState:
     path: Path
     stem: str = "job"
+    # The stem the run's job file is named by, before discovery renamed the
+    # run's stem to keep two runs in one directory apart (`opt` for
+    # `opt.xtb`, whose run stem is `opt.xtb`); None for a run found from a
+    # log, fixed files or a launch script. Identity (#233).
+    job_stem: str | None = None
     # Which program wrote the log ("orca", "xtb", "crest"), and -- for a
     # program whose log is not `<stem>.out` -- the log's file name in `path`.
     # Set by `new_state`; identity, so a restart keeps both (D3).
@@ -647,7 +652,8 @@ class JobState:
     _modes_filled: dict = field(default_factory=dict)
 
     _IDENTITY_FIELDS = frozenset(
-        {"path", "stem", "program", "log_name", "has_out", "offset", "inode", "mtime"}
+        {"path", "stem", "job_stem", "program", "log_name", "has_out", "offset",
+         "inode", "mtime"}
     )
 
     @property
@@ -665,6 +671,12 @@ class JobState:
         if self.log_name is not None:
             return self.path / self.log_name
         return None
+
+    @property
+    def file_stem(self) -> str:
+        """The stem every lookup of the run's job file uses: the carried
+        `job_stem` when discovery renamed the run, else the run's own stem."""
+        return self.job_stem or self.stem
 
     def current_point(self) -> GeometryPoint:
         """The point for the geometry being computed now, opened on first use.
@@ -1307,19 +1319,20 @@ def read_appended(state: JobState, out_path: Path, chunk_bytes: int = READ_CHUNK
 
 
 def new_state(job_dir: Path, stem: str = "job",
-              program: str = "orca", log_name: str | None = None) -> JobState:
+              program: str = "orca", log_name: str | None = None,
+              job_stem: str | None = None) -> JobState:
     if program == "xtb":
         # Imported here, not at module level: xtblog imports this module.
         from .xtblog import XtbState
 
-        state = XtbState(path=job_dir, stem=stem)
+        state = XtbState(path=job_dir, stem=stem, job_stem=job_stem)
     elif program == "crest":
         # Imported here, not at module level: crestlog imports this module.
         from .crestlog import CrestState
 
-        state = CrestState(path=job_dir, stem=stem)
+        state = CrestState(path=job_dir, stem=stem, job_stem=job_stem)
     elif program == "orca":
-        state = JobState(path=job_dir, stem=stem)
+        state = JobState(path=job_dir, stem=stem, job_stem=job_stem)
     else:
         raise ValueError(f"unknown program {program!r}")
     state.log_name = log_name

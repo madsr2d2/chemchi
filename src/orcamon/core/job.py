@@ -46,8 +46,9 @@ class InputText:
 
 class Job:
     def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,
-                 program: str = "orca", log: str | None = None):
-        self.state: JobState = new_state(job_dir, stem, program, log)
+                 program: str = "orca", log: str | None = None,
+                 job_stem: str | None = None):
+        self.state: JobState = new_state(job_dir, stem, program, log, job_stem)
         self.label = label if label is not None else relative_label(root, job_dir)
         self.status: Status = Status.NOT_RUN
         self.flags: list[Flag] = []
@@ -84,9 +85,10 @@ class Job:
 
     @classmethod
     def from_ref(cls, ref: JobRef, root: Path) -> Job:
-        """The Job a discovered ref names, carrying its program and log (D3)."""
+        """The Job a discovered ref names, carrying its program, log and the
+        stem its job file is named by (D3, #233)."""
         return cls(ref.path, ref.stem, root, label=ref.label,
-                   program=ref.program, log=ref.log)
+                   program=ref.program, log=ref.log, job_stem=ref.job_stem)
 
     def set_log(self, log: str | None) -> None:
         """Point the job at the log a re-listing found for it.
@@ -115,11 +117,14 @@ class Job:
     def file(self) -> Path:
         """The file that stands for this job on a command line: its input for
         ORCA, the job file that commands an xtb or CREST run with no log yet,
-        and the log (or, with none yet, its directory) for a run (D1, D3)."""
+        and the log (or, with none yet, its directory) for a run (D1, D3).
+
+        The job file is found by the stem it is named by, not the run's stem
+        discovery may have renamed (#233)."""
         if self.state.program == "orca":
             return self.inp_path
         if self.out_path is None:
-            path = job_file(self.state.path, self.state.stem, self.state.program)
+            path = job_file(self.state.path, self.state.file_stem, self.state.program)
             if path.is_file():
                 return path
         return self.out_path if self.out_path is not None else self.state.path
@@ -137,7 +142,7 @@ class Job:
             return self.inp_path.name
         if self.state.log_name is not None:
             return self.state.log_name
-        path = job_file(self.state.path, self.state.stem, self.state.program)
+        path = job_file(self.state.path, self.state.file_stem, self.state.program)
         if path.is_file():
             return path.name
         if self.file_geometry is not None and " " not in self.file_geometry.source:
@@ -149,9 +154,10 @@ class Job:
         no input to show.
 
         ORCA's input is `<stem>.inp`; an xtb or CREST run's is the job file
-        `job_file` picks (`<stem>.xtb`, or a CREST `<stem>.toml` when it reads
-        as one and `<stem>.crest` otherwise). Only a CREST run with no job
-        file on disk falls back to the TOML CREST echoed into its log, titled
+        `job_file` picks by the stem the file is named by (`<file stem>.xtb`,
+        or a CREST `<file stem>.toml` when it reads as one and
+        `<file stem>.crest` otherwise). Only a CREST run with no job file on
+        disk falls back to the TOML CREST echoed into its log, titled
         `<log name> (echoed TOML)`; a file on disk always wins.
 
         At most `INPUT_TEXT_LIMIT` bytes are read; a longer file's text ends
@@ -162,9 +168,9 @@ class Job:
         if self.state.program == "orca":
             path = self.inp_path
         elif self.state.program == "xtb":
-            path = self.state.path / f"{self.state.stem}.xtb"
+            path = job_file(self.state.path, self.state.file_stem, "xtb")
         else:
-            path = job_file(self.state.path, self.state.stem, "crest")
+            path = job_file(self.state.path, self.state.file_stem, "crest")
             if not path.is_file():
                 echo = self.state.toml_text
                 log_name = self.state.log_name
@@ -220,11 +226,13 @@ class Job:
                 command_state = self.state
                 if self.state.command_line is None:
                     tokens = read_job_file(
-                        job_file(self.state.path, self.state.stem, self.state.program),
+                        job_file(self.state.path, self.state.file_stem,
+                                 self.state.program),
                         self.state.program)
                     if tokens is not None:
                         command_state = new_state(self.state.path, self.state.stem,
-                                                  self.state.program)
+                                                  self.state.program,
+                                                  job_stem=self.state.job_stem)
                         command_state.command_line = shlex.join(tokens)
                 if self.state.program == "xtb":
                     self.input = xtb_input(command_state)
@@ -287,7 +295,8 @@ class Job:
         outlive it."""
         has_out = self.state.has_out
         self.state = new_state(self.state.path, self.state.stem,
-                               self.state.program, self.state.log_name)
+                               self.state.program, self.state.log_name,
+                               self.state.job_stem)
         # Whether a log is there is the row's fact (its Shown file), not
         # part of the full state: keeping it keeps the row as it was.
         self.state.has_out = has_out
@@ -337,7 +346,8 @@ class Job:
         Files no newer than the job's own job file belong to an earlier run: a
         job file written after them has not run (D4)."""
         return newest_program_age(self.state.path, self.state.stem,
-                                  self.state.program, now)
+                                  self.state.program, now,
+                                  job_stem=self.state.job_stem)
 
     def _update_file_geometry(self) -> None:
         """A geometry for a job whose log prints no coordinates.

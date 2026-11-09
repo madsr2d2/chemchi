@@ -405,7 +405,7 @@ def _scan_input_text(state: XtbState) -> str | None:
         at = tokens.index("--input")
         if at + 1 < len(tokens):
             names.append(tokens[at + 1])
-    names += [f"{state.stem}.xtb", "job.xtb"]
+    names += [f"{state.file_stem}.xtb", "job.xtb"]
     for name in dict.fromkeys(names):
         try:
             return (state.path / name).read_text(errors="replace")

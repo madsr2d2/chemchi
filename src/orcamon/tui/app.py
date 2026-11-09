@@ -2439,7 +2439,7 @@ def _newest_file_time(job: Job) -> float | None:
     if job.state.program == "orca":
         paths.append(job.inp_path)
     else:
-        paths.append(job_file(job.state.path, job.state.stem, job.state.program))
+        paths.append(job_file(job.state.path, job.state.file_stem, job.state.program))
     out_path = job.out_path
     if out_path is not None:
         paths.append(out_path)
@@ -4156,7 +4156,8 @@ class MonitorApp(App):
                     answer = self._cheap.answer(
                         job.state.path, job.state.stem, job.state.program,
                         job.state.log_name, liveness, now=now,
-                        quiet_after=self.quiet_after)
+                        quiet_after=self.quiet_after,
+                        job_stem=job.state.job_stem)
                     # Running under unknown liveness: the full read has the
                     # Phase, convergence and summary a running Job shows.
                     if answer is None or (answer.status is Status.RUNNING

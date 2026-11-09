@@ -48,16 +48,20 @@ def namespace_of(stem: str, program: str) -> str | None:
     return None if stem == program else stem
 
 
-def newest_program_age(job_dir: Path, stem: str, program: str, now: float) -> float | None:
+def newest_program_age(job_dir: Path, stem: str, program: str, now: float,
+                       job_stem: str | None = None) -> float | None:
     """How long ago a run with no log last left a file, or None when it left
     none (D8).
 
     Files no newer than the run's own job file belong to an earlier run: a job
-    file written after them has not run (D4). Shared by `Job.refresh` and the
-    cheap status so a run with no log reads the same either way."""
+    file written after them has not run (D4). The job file is the one named
+    by `job_stem` -- the stem discovery found it under -- while the fixed
+    names it compares stay under the run's stem (#233). Shared by
+    `Job.refresh` and the cheap status so a run with no log reads the same
+    either way."""
     job_mtime = None
     try:
-        job_mtime = job_file(job_dir, stem, program).stat().st_mtime
+        job_mtime = job_file(job_dir, job_stem or stem, program).stat().st_mtime
     except OSError:
         pass
     newest = None
@@ -95,42 +99,47 @@ class CheapStatus:
     def answer(self, job_dir: Path, stem: str, program: str,
                log_name: str | None, liveness: Liveness,
                now: float | None = None, quiet_after: float = QUIET_AFTER_S,
-               tail_bytes: int = TAIL_BYTES) -> CheapAnswer | None:
+               tail_bytes: int = TAIL_BYTES,
+               job_stem: str | None = None) -> CheapAnswer | None:
         """The Job's status from its log's tail, or None when it needs a full
         read (its liveness says it is alive).
 
         An xtb or CREST run with no log is answered from its files' ages, as
-        `Job.refresh` answers it."""
+        `Job.refresh` answers it. `job_stem` is the stem its job file is named
+        by when discovery renamed the run (#233)."""
         now = time.time() if now is None else now
         liveness = resolved(liveness, job_dir, stem, program)
         if liveness.alive:
             return None
         if program in ("xtb", "crest") and log_name is None:
-            age = newest_program_age(job_dir, stem, program, now)
+            age = newest_program_age(job_dir, stem, program, now, job_stem)
             return CheapAnswer(no_log_status(liveness, age, quiet_after), False)
-        state = self._tail_state(job_dir, stem, program, log_name, tail_bytes)
+        state = self._tail_state(job_dir, stem, program, log_name, tail_bytes,
+                                 job_stem)
         return CheapAnswer(
             compute_status(state, liveness, now, quiet_after), state.has_out)
 
     def status(self, job_dir: Path, stem: str, program: str,
                log_name: str | None, liveness: Liveness,
                now: float | None = None, quiet_after: float = QUIET_AFTER_S,
-               tail_bytes: int = TAIL_BYTES) -> Status | None:
+               tail_bytes: int = TAIL_BYTES,
+               job_stem: str | None = None) -> Status | None:
         """`answer`'s status alone: None when the Job needs a full read."""
         answer = self.answer(job_dir, stem, program, log_name, liveness,
                              now=now, quiet_after=quiet_after,
-                             tail_bytes=tail_bytes)
+                             tail_bytes=tail_bytes, job_stem=job_stem)
         return None if answer is None else answer.status
 
     def _tail_state(self, job_dir: Path, stem: str, program: str,
-                    log_name: str | None, tail_bytes: int) -> JobState:
+                    log_name: str | None, tail_bytes: int,
+                    job_stem: str | None = None) -> JobState:
         """A fresh program state fed with the last complete lines of the log
         (and only those), or an empty state when there is no log."""
         path = job_dir / (log_name or f"{stem}.out")
         try:
             st = path.stat()
         except OSError:
-            state = new_state(job_dir, stem, program, log_name)
+            state = new_state(job_dir, stem, program, log_name, job_stem)
             state.has_out = False
             state.mtime = None
             return state
@@ -154,7 +163,7 @@ class CheapStatus:
             data = b"" if end == -1 else data[:end + 1]
         except OSError:
             data = b""
-        state = new_state(job_dir, stem, program, log_name)
+        state = new_state(job_dir, stem, program, log_name, job_stem)
         state.has_out = True
         state.inode = st.st_ino
         state.mtime = st.st_mtime

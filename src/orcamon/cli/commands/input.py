@@ -83,7 +83,7 @@ def handler(args, job) -> Result:
                if job.state.toml_text is not None else None)
         if doc is not None:
             return _crest_input(job, doc, "log")
-        path = commandjob.job_file(job.state.path, job.state.stem, job.state.program)
+        path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
         if path.suffix == ".toml":
             doc = cresttoml.read(path)
             if doc is not None:

@@ -126,7 +126,7 @@ def _read(args, job) -> _Start:
         # The job file is the command `run` starts; without one there is
         # nothing to run (D1, D6).
         tokens = commandjob.read_job_file(
-            commandjob.job_file(job.state.path, stem, program), program)
+            commandjob.job_file(job.state.path, job.state.file_stem, program), program)
         if tokens is None:
             if program == "crest":
                 raise UsageError(f"{job.label} has no {stem}.toml job file: "

@@ -8924,6 +8924,46 @@ def test_a_job_names_the_file_it_is_read_from():
               job.shown_file == "crest_best.xyz", f"{job.shown_file!r}")
 
 
+def test_a_renamed_run_reads_its_job_file():
+    print("\na run discovery renamed reads, and keeps reading, the file that commands it")
+    import tempfile
+
+    from orcamon.core.discovery import refs_in
+
+    xtb_line = "xtb opt.xyz --opt --chrg 0 --uhf 0\n"
+    crest_line = "crest opt.xyz --gfn2\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pair = root / "pair"
+        pair.mkdir()
+        (pair / "opt.xyz").write_text(WATER_XYZ)
+        (pair / "opt.crest").write_text(crest_line)
+        (pair / "opt.xtb").write_text(xtb_line)
+
+        refs = {ref.label: ref for ref in refs_in(pair, root)}
+        job = Job.from_ref(refs["pair/opt.xtb"], root)
+        check("the renamed xtb run's file is opt.xtb, not its directory",
+              job.file == pair / "opt.xtb", f"{job.file}")
+        shown = job.input_text()
+        check("the renamed xtb run shows its own command line",
+              shown is not None and shown.title == "opt.xtb"
+              and shown.text == xtb_line and shown.truncated is False
+              and shown.error is None, f"{shown}")
+
+        crest = Job.from_ref(refs["pair/opt"], root)
+        check("the CREST run beside it still reads opt.crest",
+              crest.file == pair / "opt.crest", f"{crest.file}")
+        crest_shown = crest.input_text()
+        check("the CREST run shows its own command line",
+              crest_shown is not None and crest_shown.title == "opt.crest"
+              and crest_shown.text == crest_line and crest_shown.truncated is False
+              and crest_shown.error is None, f"{crest_shown}")
+
+        job.release()
+        check("the carried stem survives the state replacement",
+              job.file == pair / "opt.xtb", f"{job.file}")
+
+
 def test_an_xtb_log_is_read():
     print("\nan xtb log's own markers fill the same state fields")
     import pickle
@@ -11375,6 +11415,7 @@ TESTS = [
     "test_the_first_geometry_is_kept",
     "test_the_log_is_named_by_the_state",
     "test_a_job_names_the_file_it_is_read_from",
+    "test_a_renamed_run_reads_its_job_file",
     "test_an_xtb_log_is_read",
     "test_a_crest_log_is_read",
     "test_only_a_live_crest_search_is_provisional",

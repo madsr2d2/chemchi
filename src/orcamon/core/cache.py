@@ -77,6 +77,7 @@ def restore(state: JobState) -> bool:
     # Keep the caller's identity (path as it resolved THIS time), take the
     # rest from the entry.
     cached.path, cached.stem = state.path, state.stem
+    cached.job_stem = state.job_stem
     state.__dict__.update(cached.__dict__)
     return True
 

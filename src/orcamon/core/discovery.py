@@ -108,6 +108,10 @@ class JobRef:
     # The log's file name in `path`; None for ORCA (whose log is `<stem>.out`)
     # or when no log was found (D2).
     log: str | None = None
+    # The stem the run's job file is named by, before discovery renamed the
+    # run's stem to keep two runs in one directory apart; None for a run
+    # found from a log, fixed files or a launch script (#233).
+    job_stem: str | None = None
 
 
 def is_generated_input(name: str) -> bool:
@@ -265,9 +269,9 @@ def _script_names_run(directory: Path, names: list[str], program: str) -> bool:
 
 
 def other_runs(directory: Path, names: list[str],
-               orca_stems: list[str]) -> list[tuple[str, str, str | None]]:
-    """The xtb and CREST runs in one directory, as `(program, stem, log)`
-    sorted by stem.
+               orca_stems: list[str]) -> list[tuple[str, str, str | None, str | None]]:
+    """The xtb and CREST runs in one directory, as `(program, stem, log,
+    job_stem)` sorted by stem.
 
     Logs are recognized by their contents, whatever they were named (D2).
     One CREST run per directory and one xtb run per namespace: CREST writes
@@ -276,7 +280,11 @@ def other_runs(directory: Path, names: list[str],
     yields xtb runs only from logs, never from xtb's files alone (D5). A
     launcher naming a program with an existing coordinate file is a job that
     has not run yet. A stem that clashes with an ORCA stem or an earlier run
-    gains its program's name."""
+    gains its program's name.
+
+    `job_stem` is the stem the run's job file is named by, before that
+    rename: `opt` for the run `opt.xtb` discovery makes from `opt.xtb`
+    beside `opt.crest` (#233). It is None for a run that has no job file."""
     orca_out = {f"{stem}.out" for stem in orca_stems}
     logs: list[tuple[str, str | None, str, float]] = []
     for name in sorted(names):
@@ -293,14 +301,15 @@ def other_runs(directory: Path, names: list[str],
         if program is not None:
             logs.append((program, namespace, name, st.st_mtime))
 
-    runs: list[tuple[str, str, str | None]] = []
+    runs: list[tuple[str, str, str | None, str | None]] = []
     taken: set[str] = set()
 
-    def add(program: str, stem: str, log: str | None) -> None:
+    def add(program: str, stem: str, log: str | None,
+            job_stem: str | None = None) -> None:
         if stem in taken or stem in orca_stems:
             stem = f"{stem}.{program}"
         taken.add(stem)
-        runs.append((program, stem, log))
+        runs.append((program, stem, log, job_stem))
 
     # A job file is the run it commands (D1, D7), before every rule that
     # reads logs or fixed files: it is what `run` would start, and the person
@@ -337,7 +346,7 @@ def other_runs(directory: Path, names: list[str],
         if log is not None:
             job_logs.add((program, log))
         job_programs.add(program)
-        add(program, stem, log)
+        add(program, stem, log, job_stem=stem)
 
     # CREST (D4): its newest log, or none when only its files are present.
     # Beside an ORCA job, files alone are not enough (D5). A CREST job file
@@ -381,7 +390,7 @@ def other_runs(directory: Path, names: list[str],
 
 
 def _refs_here(directory: Path, rel: str, stems: list[str],
-               runs: list[tuple[str, str, str | None]]) -> list[JobRef]:
+               runs: list[tuple[str, str, str | None, str | None]]) -> list[JobRef]:
     """The refs one directory's ORCA stems and xtb/CREST runs make.
 
     The label is the directory when it holds one job, else the directory and
@@ -391,8 +400,8 @@ def _refs_here(directory: Path, rel: str, stems: list[str],
     refs = [JobRef(directory, stem, rel if count == 1 else _join(rel, stem))
             for stem in stems]
     refs += [JobRef(directory, stem, rel if count == 1 else _join(rel, stem),
-                    program, log)
-             for program, stem, log in runs]
+                    program, log, job_stem)
+             for program, stem, log, job_stem in runs]
     return refs
 
 
@@ -433,7 +442,7 @@ class DirListing:
 
 
 def _dir_jobs(directory: Path, filenames) -> tuple[list[str],
-                                                   list[tuple[str, str, str | None]]]:
+                                                   list[tuple[str, str, str | None, str | None]]]:
     """The ORCA stems and xtb/CREST runs one directory's file names make, as
     `discover` counts them."""
     stems = sorted(
