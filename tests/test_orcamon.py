@@ -41245,7 +41245,10 @@ def _python_code_rows(text):
                 try:
                     tokens = shlex.split(ssh.group(1))
                 except ValueError:
-                    tokens = ssh.group(1).split()
+                    # A quote split across a pipeline (`"cat … | tar …"`)
+                    # leaves an unbalanced word; read it without the quotes.
+                    tokens = [word.strip("'\"")
+                              for word in ssh.group(1).split()]
                 # The short options that take a value, as OpenSSH documents
                 # them. A value may be attached to its letter (`-p2222`,
                 # `-oStrictHostKeyChecking=no`) or be the next word (`-p 2222`).
@@ -41294,7 +41297,7 @@ def _python_code_rows(text):
                             word in prefix_options)
 
                     while words:
-                        if re.match(r"^[A-Za-z_]\w*=", words[0]):
+                        if re.match(r"^[A-Za-z_]\w*=\S*$", words[0]):
                             words = words[1:]
                             continue
                         # A wholly quoted remote command is one word; read it
@@ -41735,7 +41738,12 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD83 = 'ssh -t host env -u \"MY VAR\" cat /tmp/pkg | "
             "tar xvp -C /opt/orca'\n"
             "CMD84 = 'ssh -t host sudo -a pam cat /tmp/pkg | "
-            "tar xvp -C /opt/orca'\n")
+            "tar xvp -C /opt/orca'\n"
+            "CMD85 = \"ssh host 'FOO=1 cat /tmp/pkg' | tar xvp -C "
+            "/opt/orca\"\n"
+            "CMD86 = 'ssh host \"cat /tmp/pkg | tar xvp -C /opt/orca\"'\n"
+            "CMD87 = \"ssh host 'FOO=1 sudo cat /tmp/pkg' | tar xvp -C "
+            "/opt/orca\"\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41761,8 +41769,8 @@ def test_the_package_source_can_fetch_no_orca():
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
                             137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
                             153, 154, 155, 156, 157, 158, 159, 162,
-                            163, 164, 165, 166, 167, 168, 169,
-                            170)), f"{found}")
+                            163, 164, 165, 166, 167, 168, 169, 170,
+                            171, 172, 173)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
