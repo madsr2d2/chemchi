@@ -41228,11 +41228,22 @@ def _python_code_rows(text):
             match = data.match(piece)
             if not match:
                 return False
-            ssh = re.match(r"^ssh\s+\S+\s+(.+)$", piece)
+            ssh = re.match(r"^ssh\s+(.+)$", piece)
             if ssh:
-                # For ssh the first argument is the host; its command is the
-                # producer to test.
-                return feeds_tar(ssh.group(1))
+                # Skip ssh's options (and the value of those that take one),
+                # then test its remote command as the producer.
+                tokens = ssh.group(1).split()
+                takes_value = {"-p", "-i", "-o", "-l", "-F", "-J", "-L", "-R",
+                               "-D", "-W", "-b", "-c", "-E", "-e", "-m", "-O",
+                               "-Q", "-S", "-w"}
+                index = 0
+                while index < len(tokens) and tokens[index].startswith("-"):
+                    flag = tokens[index]
+                    index += 1
+                    if flag in takes_value and index < len(tokens):
+                        index += 1
+                if index + 1 < len(tokens):
+                    return feeds_tar(" ".join(tokens[index + 1:]))
             if re.match(r"^\S+\s+orca\s*$", piece, re.IGNORECASE):
                 return True
             if re.match(r"^\S+\s+(?:\S*/\S*orca|\.\S*orca)\b", piece,
@@ -41243,9 +41254,14 @@ def _python_code_rows(text):
             # ORCA.<word> in a help text is a sentence, not a file.
             if re.search(r"(?<![A-Za-z0-9])orca\.\w+", rest):
                 return True
-            # A capitalised ORCA.<word> at the end of the piece is a file;
-            # with a word after it ("ORCA.out files") it is prose.
-            if re.search(r"(?<![A-Za-z0-9])[Oo][Rr][Cc][Aa]\.\w+\s*$", rest):
+            # A capitalised ORCA.<word> is a file when it is the producer's
+            # first argument and nothing prose follows it; with a word after
+            # it ("ORCA.out files") it is prose.
+            words = rest.strip().split(None, 1)
+            first = words[0] if words else ""
+            after = words[1] if len(words) > 1 else ""
+            if (re.match(r"^(?:[Oo][Rr][Cc][Aa]|orca)\.\w+$", first)
+                    and (not after or re.match(r"^(?:-|2>|\||<)", after))):
                 return True
             # The path must be the producer's first argument; a path later in
             # the text (a help string's "see ./runs") does not feed tar.
@@ -41593,7 +41609,13 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD61 = 'cat ORCA.run | tar xvp -C /opt'\n"
             "CMD62 = 'cat Orca.pkg | tar xvp -C /opt'\n"
             "CMD63 = 'zcat ORCA.bundle | tar xvp -C /opt'\n"
-            "CMD64 = 'ssh host cat /tmp/pkg | tar xvp -C /opt/orca'\n")
+            "CMD64 = 'ssh host cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD65 = 'ssh -p 2222 host cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD66 = 'ssh -i key host cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD67 = 'ssh -i ~/.ssh/id host cat orca.tar | tar xvp -C /opt'\n"
+            "CMD68 = 'cat ORCA.run 2>/dev/null | tar xvp -C /opt'\n"
+            "p.add_argument('--out', help='ssh -X to ORCA nodes | tar each job')\n"
+            "p.add_argument('--out', help='cat the ORCA.out | tar each job')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41617,7 +41639,8 @@ def test_the_package_source_can_fetch_no_orca():
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
-                            137, 138, 143, 144, 145, 146)), f"{found}")
+                            137, 138, 143, 144, 145, 146, 147, 148, 149, 150)),
+              f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41629,7 +41652,8 @@ def test_the_package_source_can_fetch_no_orca():
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
                                 98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
                                 115, 121, 122, 123, 124, 125, 126, 132, 133,
-                                134, 139, 140, 141, 142)), f"{found}")
+                                134, 139, 140, 141, 142, 151, 152)),
+              f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
