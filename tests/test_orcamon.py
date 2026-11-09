@@ -41234,13 +41234,22 @@ def _python_code_rows(text):
                         re.IGNORECASE):
                 return True
             rest = piece[match.end():]
+            # A lowercase orca.<anything> names the archive; an uppercase
+            # ORCA.<word> in a help text is a sentence, not a file.
+            if re.search(r"(?<![A-Za-z0-9])orca\.\w+", rest):
+                return True
+            # The path must be the producer's first argument; a path later in
+            # the text (a help string's "see ./runs") does not feed tar.
+            first = rest.strip().split(None, 1)[0] if rest.strip() else ""
+            if re.match(r"^(?:\.{1,2}/|~/|/)\S", first):
+                return True
             archives = (r"(?:tar|tgz|txz|gz|xz|bz2|zst|zip|7z|lz4|lzma|tzst|"
                         r"tbz2?|tlz)")
             return bool(re.search(
                 r"(?:\s-\S|\w+://|\$\S|"
-                r"\s(?:\.{1,2}/|~/|/)\S*(?:orca|\." + archives + r")|"
                 r"\." + archives + r"\b|"
-                r"orca(?:[_0-9-]|\.\w|\d))", rest, re.IGNORECASE))
+                r"orca(?:[_0-9-]|\." + archives + r"|\d))", rest,
+                re.IGNORECASE))
 
         after_pipe = False
         previous = ""
@@ -41562,7 +41571,16 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--out', help='Cat ORCA.out files | Tar each job')\n"
             "p.add_argument('--out', help='SSH to ORCA nodes (e.g. ./runs) | "
             "Tar each job')\n"
-            "p.add_argument('--out', help='Cat ORCA / xtb outputs | Tar each job')\n")
+            "p.add_argument('--out', help='Cat ORCA / xtb outputs | Tar each job')\n"
+            "CMD57 = 'cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD58 = 'zcat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD59 = 'cat ~/Downloads/pkg | tar xvp -C ~/orca'\n"
+            "CMD60 = 'cat ./download | tar xvp -C orca'\n"
+            "p.add_argument('--out', help='cat ORCA.out files | tar each job')\n"
+            "p.add_argument('--out', help='ssh to ORCA nodes (see ./runs) | "
+            "tar each job')\n"
+            "p.add_argument('--out', help='cat ORCA / xtb outputs | tar each job')\n"
+            "p.add_argument('--out', help='cat the ORCA .out files | tar each job')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41585,8 +41603,8 @@ def test_the_package_source_can_fetch_no_orca():
                             51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
-                            118, 119, 120, 127, 128, 129, 130, 131)),
-              f"{found}")
+                            118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
+                            137, 138)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41598,7 +41616,7 @@ def test_the_package_source_can_fetch_no_orca():
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
                                 98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
                                 115, 121, 122, 123, 124, 125, 126, 132, 133,
-                                134)), f"{found}")
+                                134, 139, 140, 141, 142)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
