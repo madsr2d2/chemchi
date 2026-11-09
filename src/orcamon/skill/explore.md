@@ -20,8 +20,9 @@
 
 ## The short path
 
-Every command runs inside the reaction folder; the reference below owns each
-rule in full.
+Make the reaction folder and its `partners/` first
+(`mkdir -p REACTION/partners && cd REACTION`), then run every command from
+inside it; the reference below owns each rule in full.
 
 **One molecule** (a Unimolecular reaction; `## One molecule or two partners`):
 

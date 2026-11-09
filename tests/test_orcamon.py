@@ -20090,9 +20090,20 @@ def test_the_skill_explore_short_path_names_every_tier():
     tiers = [flag for flag in ("--screen", "--plan", "--ts", "--status")
              if flag in flags]
     check("the CLI still has all four explore tiers", len(tiers) == 4, f"{tiers}")
-    missing = [flag for flag in tiers if flag not in block]
-    check("every tier the CLI still has is named in the short path",
+    missing = [flag for flag in tiers
+               if f"`orcamon explore FOLDER {flag}" not in block]
+    check("every tier the CLI still has has its command in the short path",
           not missing, f"{missing}")
+    lines_of_block = block.splitlines()
+    first_setup = next((i for i, line in enumerate(lines_of_block)
+                        if "mkdir -p" in line), None)
+    first_new = next((i for i, line in enumerate(lines_of_block)
+                      if "`orcamon new" in line), None)
+    check("the short path makes partners/ before the first draft",
+          first_setup is not None and first_new is not None
+          and first_setup < first_new
+          and "partners" in "\n".join(lines_of_block[first_setup:first_new]),
+          f"{first_setup} {first_new}")
     words = " ".join(block.split()).lower()
     missing = [phrase for phrase in ("bounds", "search region", "solvent",
                                      "conformer search", "plan's counts")
