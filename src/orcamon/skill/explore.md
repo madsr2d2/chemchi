@@ -57,7 +57,8 @@ folder:
 - `--ts` runs the planned scans, both OptTS stages, the gate, the merge and
   one IRC per distinct saddle. A folder with no `plan.json` gets the planning
   tier's steps first;
-- `--status` prints where the folder stands and starts no job.
+- `--status` prints where the folder stands and starts no job: the findings, then
+  `N more Candidates with nothing to report (--all)`. A row is a finding unless it reads `no plan`, `not planned` or `no peak` with no saddle; `--all` every row, `--json` every row.
 
 Every tier that runs work rewrites `explore.md` from what the folder holds;
 `--status` reports without rewriting it, so a stale table stays stale until

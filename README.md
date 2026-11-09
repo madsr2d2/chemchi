@@ -2282,7 +2282,7 @@ options:
 ```
 usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
-                       (--screen | --status | --plan | --ts) [--solvent NAME]
+                       (--screen | --status | --plan | --ts) [--all] [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
                        [--conformers N] [--pool DIR] [--crest-ok A|B|all]
                        [--crest-floor N] [--refresh-crest A|B|all] [--charged-concerted]
@@ -2316,6 +2316,8 @@ options:
   --ts                  run the planned scans, both OptTS stages, the gate, the merge
                         and one IRC per saddle; plans the folder first when it holds no
                         plan.json
+  --all                 with --status: print every Candidate's row, not only the
+                        findings
   --solvent NAME        for the first --screen: an ALPB solvent, or 'none' for gas
                         phase; later tiers read it from candidates.json
   --open-shell          with --screen: let Candidates whose product has unpaired

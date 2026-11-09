@@ -87,6 +87,9 @@ def add_arguments(p) -> None:
                       help="run the planned scans, both OptTS stages, the gate, "
                            "the merge and one IRC per saddle; plans the folder "
                            "first when it holds no plan.json")
+    p.add_argument("--all", action="store_true",
+                   help="with --status: print every Candidate's row, not only "
+                        "the findings")
     p.add_argument("--solvent", metavar="NAME",
                    help="for the first --screen: an ALPB solvent, or 'none' for gas "
                         "phase; later tiers read it from candidates.json")
@@ -151,6 +154,7 @@ class _Flags:
     folder: str
     screen: bool
     status: bool
+    all_rows: bool
     plan: bool
     push: bool
     ts: bool
@@ -174,7 +178,8 @@ class _Flags:
 
 def _read(args) -> _Flags:
     return _Flags(opts=read_common(args), folder=args.folder, screen=args.screen,
-                  status=args.status, plan=args.plan, push=args.push, ts=args.ts,
+                  status=args.status, all_rows=args.all,
+                  plan=args.plan, push=args.push, ts=args.ts,
                   charged_concerted=args.charged_concerted,
                   no_irc=args.no_irc,
                   solvent=args.solvent, open_shell=args.open_shell,
@@ -401,7 +406,20 @@ def _ts_text(row: dict) -> str:
     return f"{row['ts']} ({modes} cm-1)"
 
 
-def _status_lines(document: dict, counts: dict) -> list:
+# The stages with nothing to report: no plan yet, no scan for this
+# Candidate, or its scans finished and found no saddle. Every other stage is
+# a finding, and so is a row with a saddle whatever its stage (#409).
+QUIET_STAGES = ("no plan", "not planned", "no peak")
+
+
+def _status_is_finding(row: dict) -> bool:
+    """Whether one `read_status` row is worth printing: it has a saddle, or
+    its stage is not one of the quiet ones. This reads the row the route
+    already built, so the filter costs no tree read (#409)."""
+    return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
+
+
+def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
     if len(document.get("partners") or []) == 1:
@@ -415,6 +433,19 @@ def _status_lines(document: dict, counts: dict) -> list:
         return (f"c{row['rank']}  {row['stage']}  {row['scans']} scans  "
                 f"{row['guesses']} guesses  {row['saddles']} saddles  "
                 f"{_ts_text(row)}{mark}")
+
+    def append_rows() -> None:
+        """The rows to print, then the count of what is hidden: a finding
+        keeps its row, a quiet Candidate does not unless --all (#409)."""
+        rows = counts["candidates"]
+        shown = rows if show_all else [row for row in rows
+                                       if _status_is_finding(row)]
+        for row in shown:
+            lines.append(row_line(row))
+        hidden = len(rows) - len(shown)
+        if hidden:
+            lines.append(f"{hidden} more Candidates with nothing to report "
+                         "(--all)")
 
     if counts.get("plan"):
         plan = counts["plan"]
@@ -441,8 +472,7 @@ def _status_lines(document: dict, counts: dict) -> list:
                 f"{funnel['guesses']} \u2192 gate passed "
                 f"{funnel['gate_passed']} \u2192 distinct saddles "
                 f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
-        for row in counts["candidates"]:
-            lines.append(row_line(row))
+        append_rows()
         return lines
     if not counts["screened"]:
         lines.append("screen: not run")
@@ -458,8 +488,7 @@ def _status_lines(document: dict, counts: dict) -> list:
             lines.append(f"ceiling: {document['ceiling']:g} kJ/mol")
     lines.append("plan: not run: run --plan for the docking, poses and scan "
                  "counts")
-    for row in counts["candidates"]:
-        lines.append(row_line(row))
+    append_rows()
     return lines
 
 
@@ -2006,6 +2035,8 @@ def handler(args) -> Result:
     flags = _read(args)
     if flags.push:
         raise UsageError("explore --push is gone: run --plan, then --ts")
+    if flags.all_rows and not flags.status:
+        raise UsageError("--all needs --status")
     document = _document(flags)
     try:
         explore.refuse_unknown_sets(flags.folder)
@@ -2050,7 +2081,7 @@ def handler(args) -> Result:
         with explore.launcher() as launcher:
             arm = explore.Arm(launcher[0], launcher[1])
             counts = explore.read_status(Path(flags.folder), document, arm)
-        lines = _status_lines(document, counts)
+        lines = _status_lines(document, counts, flags.all_rows)
         return Result(doc={"schema": STATUS_SCHEMA,
                            "folder": str(Path(flags.folder)), "tier": "status",
                            "ceiling": _ceiling_kj(document), **counts},

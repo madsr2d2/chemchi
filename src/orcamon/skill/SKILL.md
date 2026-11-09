@@ -41,7 +41,7 @@ handful of lines, and no scratch name is printed.
 
 `orcamon sites JOB` lists a geometry's candidate reacting atoms by role, with each role's Fukui index, its symmetry class and its formal charge, and whether the molecule is rigid: propose a reacting pair or a one-molecule reaction from that list, never by counting atoms. Atoms of one class are one site, so a rank within a class is not a chemical preference: prefer the class, and add `--pairs` to see which candidate pairs are within 4.5 Å in this geometry and the ring a formed bond would close — reachability, not a recommendation. A weak nucleophile (a neutral alcohol or ether O) needs deprotonation or activation the workflow never does: prefer a strong one, or run `sites` on the deprotonated protomer.
 
-`orcamon explore FOLDER --screen`, `--plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands. `orcamon changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
+`orcamon explore FOLDER --screen`, `--plan` and `--ts` run one tier of a one-molecule or two-partner exploration each; `--status` says where it stands, printing only the Candidates with something to report, and `--status --all` prints every row. `orcamon changes JOB JOB_END --against SET` says whether a job's bond graph is the set's reaction.
 
 In `ls`, PROGRESS `cyc 41/200` is cycle 41 of at most 200 (MaxIter), and
 `step 4/15·7` is scan step 4 of 15, cycle 7 within it. IMAG counts the final

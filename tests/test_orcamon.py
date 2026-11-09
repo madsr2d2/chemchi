@@ -30630,6 +30630,26 @@ def _one_molecule_image_document():
     }
 
 
+def _status_findings_folder(root):
+    """A planned one-molecule folder where c2's scan waits and c1 and c3 have
+    nothing to report: the #399 image document plus a plan whose one scan
+    answers c2, with no scan folder behind it."""
+    import json
+    from orcamon.core import explore
+
+    folder = root / "reaction"
+    folder.mkdir()
+    document = _one_molecule_image_document()
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    explore.write_plan(folder, {
+        "schema": explore.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
+        "starts": 2, "poses": [{"point": 1}],
+        "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
+                   "answer": 2, "atoms": [0, 5], "changes": [], "set": []}],
+        "charged_skipped": [], "charged_concerted": False})
+    return folder, document
+
+
 def test_status_marks_a_symmetry_image():
     print("\n#399: --status marks a one-molecule Candidate that is a symmetry "
           "image of an earlier one")
@@ -30643,7 +30663,7 @@ def test_status_marks_a_symmetry_image():
         folder.mkdir()
         document = _one_molecule_image_document()
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = _explore(root, folder, "--status", "--all")
         rows = {line.split()[0]: line for line in out.splitlines()
                 if line.startswith(("c1", "c2", "c3"))}
         check("the later image's text row ends with its mark",
@@ -30663,6 +30683,148 @@ def test_status_marks_a_symmetry_image():
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")
+
+
+def test_status_text_prints_only_findings_unless_all():
+    print("\n#409: text --status prints the findings and one closing count, "
+          "and --all prints every Candidate's row")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _document = _status_findings_folder(root)
+        code, out, err = _explore(root, folder, "--status")
+        lines = out.splitlines()
+        rows = [line for line in lines if line.startswith(("c1 ", "c2 ", "c3 "))]
+        check("a Candidate with a waiting scan is printed, with its stage",
+              code == 0 and len(rows) == 1 and rows[0].startswith("c2 ")
+              and "scans waiting" in rows[0],
+              f"{code} {out!r} {(err or '')[-200:]}")
+        check("the two quiet Candidates' rows are not printed",
+              not any(line.startswith(("c1 ", "c3 ")) for line in lines),
+              f"{lines}")
+        check("the printed finding keeps the #406 symmetry-image mark",
+              rows and rows[0].endswith("\u00b7 symmetry image of c1"),
+              f"{rows}")
+        check("one unambiguous closing line counts the hidden Candidates",
+              "2 more Candidates with nothing to report (--all)" in lines,
+              f"{lines}")
+        check("the text stays bounded: counts, findings and the closing line",
+              len(lines) <= 8, f"{len(lines)} {lines}")
+        code, out, err = _explore(root, folder, "--status", "--all")
+        rows = [line for line in out.splitlines()
+                if line.startswith(("c1 ", "c2 ", "c3 "))]
+        check("--all prints every row as before",
+              code == 0 and [line.split()[0] for line in rows]
+              == ["c1", "c2", "c3"],
+              f"{code} {rows} {(err or '')[-200:]}")
+        check("--all prints no closing count",
+              "nothing to report" not in out, f"{out!r}")
+
+
+def test_status_without_a_plan_prints_only_the_count():
+    print("\n#409: a folder whose rows all read no plan prints no row and "
+          "counts them; --all prints them; --json keeps every row")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        folder.mkdir()
+        (folder / "candidates.json").write_text(
+            json.dumps(_one_molecule_image_document(), indent=1))
+        code, out, err = _explore(root, folder, "--status")
+        check("no quiet Candidate prints a row",
+              code == 0 and not any(line.startswith(("c1 ", "c2 ", "c3 "))
+                                    for line in out.splitlines()),
+              f"{code} {out!r} {(err or '')[-200:]}")
+        check("the closing line names all three",
+              "3 more Candidates with nothing to report (--all)" in out, out)
+        code, out, err = _explore(root, folder, "--status", "--all")
+        rows = [line for line in out.splitlines()
+                if line.startswith(("c1 ", "c2 ", "c3 "))]
+        check("--all restores the three no-plan rows",
+              code == 0 and len(rows) == 3, f"{code} {rows}")
+        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+                                   "--no-cache", "explore", str(folder),
+                                   "--status"])
+        check("--json without --all keeps every row and STATUS_SCHEMA",
+              code == 0 and status.get("schema") == 4
+              and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
+              f"{code} {status and status.get('schema')} "
+              f"{status and [row['rank'] for row in status['candidates']]}")
+        code, out, err = _explore(root, folder, "--plan", "--all")
+        check("a tier other than --status refuses --all",
+              code == 2 and "--all needs --status" in (out + err),
+              f"{code} {(out + err)[-300:]}")
+        # 120 quiet Candidates: the text stays the counts and one closing
+        # line, and --all still prints them all.
+        many = _one_molecule_image_document()
+        base = many["candidates"][0]
+        many["candidates"] = [{**json.loads(json.dumps(base)), "rank": rank}
+                              for rank in range(1, 121)]
+        crowded = root / "many"
+        crowded.mkdir()
+        (crowded / "candidates.json").write_text(json.dumps(many, indent=1))
+        code, out, err = _explore(root, crowded, "--status")
+        check("120 quiet Candidates print a bounded text",
+              code == 0 and len(out.splitlines()) <= 6,
+              f"{code} {len(out.splitlines())} {out[-300:]}")
+        check("its closing line counts all 120",
+              "120 more Candidates with nothing to report (--all)" in out, out)
+        code, out, err = _explore(root, crowded, "--status", "--all",
+                                  "--max-lines", "500")
+        rows = [line for line in out.splitlines()
+                if line.startswith("c") and line.split()[0][1:].isdigit()]
+        check("--all prints every one of the 120 rows (past the line cap)",
+              code == 0 and len(rows) == 120,
+              f"{code} {len(rows)} {(err or '')[-200:]}")
+
+
+def test_status_filters_the_rows_read_status_built():
+    print("\n#409: the filter reads the stages the settled decision names and "
+          "selects from read_status's rows, once")
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    from orcamon.core import explore as core
+
+    quiet = ("no plan", "not planned", "no peak")
+    findings = ("job failed", "stopped", "running", "scans waiting",
+                "proton-transfer scan waiting", "nested scan waiting",
+                "gate failed", "barrierless, product reached", "hit",
+                "another reaction", "unverified", "H atom lost", "no change")
+    rows = [{"rank": number + 1, "stage": stage, "scans": 0, "guesses": 0,
+             "saddles": 0, "ts": None, "imaginary_modes": None}
+            for number, stage in enumerate(quiet + findings)]
+    rows.append({"rank": 99, "stage": "no peak", "scans": 1, "guesses": 0,
+                 "saddles": 1, "ts": "scans/x/full", "imaginary_modes": None})
+    counts = {"candidates": rows, "plan": {"scans": 1, "poses": 1, "starts": 2},
+              "saddles": [], "reactions": 0}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = root / "reaction"
+        folder.mkdir()
+        (folder / "candidates.json").write_text(
+            json.dumps(_one_molecule_image_document(), indent=1))
+        with mock.patch.object(core, "read_status", return_value=counts) as read:
+            code, out, err = _explore(root, folder, "--status")
+        printed = {int(line.split()[0][1:]) for line in out.splitlines()
+                   if line.startswith("c") and line.split()[0][1:].isdigit()}
+        check("every stage but the three quiet ones is a finding",
+              code == 0 and printed == set(range(len(quiet) + 1, 17)) | {99},
+              f"{code} {sorted(printed)} {(err or '')[-200:]}")
+        check("a quiet stage with a saddle is printed anyway", 99 in printed,
+              f"{sorted(printed)}")
+        check("the closing count is the quiet rows alone",
+              "3 more Candidates with nothing to report (--all)" in out, out)
+        check("it selects from read_status's one build, with no second read",
+              read.call_count == 1, f"{read.call_count}")
 
 
 def test_the_route_table_marks_a_symmetry_image():
@@ -49243,6 +49405,9 @@ TESTS = [
     "test_the_report_states_the_known_limits",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_marks_a_symmetry_image",
+    "test_status_text_prints_only_findings_unless_all",
+    "test_status_without_a_plan_prints_only_the_count",
+    "test_status_filters_the_rows_read_status_built",
     "test_the_route_table_marks_a_symmetry_image",
     "test_the_route_adds_little_between_jobs",
     "test_status_is_quick_on_a_large_route",
