@@ -41121,7 +41121,7 @@ _ORCA_STARTERS = (
     r"|(?:apt(?:-get)?|dnf|yum|brew)\s+"
     r"(?:install|localinstall|reinstall|upgrade|create|update|remove)\b"
     r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*/\S*|"
-    r"\S*(?:orca|\.tar|\.tgz|\.txz))"
+    r"\S*(?:orca[_0-9.-]|\.tar|\.tgz|\.txz))"
     r"|git\s+clone\b"
     r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c\b|-|--|<\(|\S+\.sh\b)"
     r"|python3?\s+(?:-c\b|-m\b|-|--|\S+\.py\b))")
@@ -41215,17 +41215,26 @@ def _python_code_rows(text):
         the command and a shell prefix, starts with an install command."""
         line = line.replace("<(", "$(")
         data = re.compile(
-            r"^(?:cat|xz|unxz|gunzip|gzip|zcat|bzcat|bzip2|lzma|unlzma|dd|"
-            r"tee|curl|wget|ssh)\b", re.IGNORECASE)
+            r"^(?:cat|xz|xzcat|unxz|gunzip|gzip|zcat|gzcat|bzcat|bzip2|"
+            r"bunzip2|pbzip2|pigz|lzma|unlzma|lz4|lz4cat|unlz4|zstd|unzstd|"
+            r"zstdcat|7z|pv|openssl|dd|tee|curl|wget|ssh)\b", re.IGNORECASE)
+
+        def feeds_tar(piece):
+            match = data.match(piece) or starter.match(piece)
+            if not match:
+                return False
+            rest = piece[match.end():]
+            return bool(re.search(r"(?:\s-\S|\$\S|\S*[./]\S*)", rest))
+
         after_pipe = False
         previous = ""
         for piece in re.split(r"(\|\||&&|;|\||\$\()", line):
             if piece in ("|", "||", "&&", ";", "$("):
                 # A pipe feeds tar only when the piece before it produces data;
-                # `ORCA outputs | Tar each job` is prose.
+                # `ORCA outputs | Tar each job` is prose, and so is
+                # `Cat the ORCA output | Tar them` without a flag or path.
                 after_pipe = (piece == "|" and bool(previous)
-                              and bool(data.match(previous)
-                                       or starter.match(previous)))
+                              and feeds_tar(previous))
                 continue
             segment = piece.strip()
             # sudo and VAR=… prefixes may sit on any piece, not only the line.
@@ -41503,7 +41512,13 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--out', help='ORCA outputs | Tar them first')\n"
             "p.add_argument('--out', help='ORCA outputs | Tar bundle of the job')\n"
             "p.add_argument('--out', help='ORCA outputs | Tar this folder')\n"
-            "raise SystemExit('ORCA failed | Tar not found')\n")
+            "raise SystemExit('ORCA failed | Tar not found')\n"
+            "CMD39 = 'xzcat orca_6_1_1.tar.xz | tar xvp -C /opt'\n"
+            "CMD40 = 'zstd -dc orca_6_1_1.tar.zst | tar xvp -C /opt'\n"
+            "CMD41 = 'pigz -dc orca_6_1_1.tar.gz | tar xvp -C /opt'\n"
+            "p.add_argument('--out', help='SSH host for ORCA | Tar each job')\n"
+            "p.add_argument('--out', help='Cat the ORCA output | Tar them first')\n"
+            "p.add_argument('--out', help='Curl ORCA yourself | Tar this folder')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41525,7 +41540,7 @@ def test_the_package_source_can_fetch_no_orca():
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
                             51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
-                            92)), f"{found}")
+                            92, 103, 104, 105)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41535,7 +41550,8 @@ def test_the_package_source_can_fetch_no_orca():
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
-                                98, 99, 100, 101, 102)), f"{found}")
+                                98, 99, 100, 101, 102, 106, 107, 108)),
+              f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
