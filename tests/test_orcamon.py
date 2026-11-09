@@ -19854,6 +19854,47 @@ def test_the_skill_is_general():
     check("none of this repository's names or paths", not found, f"{found}")
 
 
+# The `.md` names a skill file may mention without shipping them, and the
+# reason each is not part of the skill. `TREE.md` is a layout file a project
+# writes at its own root, which the skill asks the person for.
+_SKILL_UNSHIPPED_FILES = {
+    "TREE.md": "a project's own layout file at its root, which the skill asks for",
+}
+
+
+def _skill_md_mentions(text):
+    """(line number, line, name) for every `.md` name the text mentions. The
+    name is matched whole, so `ts-multilevel.md` does not also yield
+    `multilevel.md`, and a path yields its file name."""
+    import re
+
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for match in re.finditer(r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.md)(?![\w-])", line):
+            found.append((number, line.strip(), match.group(1).rsplit("/", 1)[-1]))
+    return found
+
+
+def test_the_skill_names_only_markdown_files_it_ships():
+    print("\nevery `.md` name a skill file mentions is a file the skill ships")
+    from orcamon.cli import build_parser, skill
+
+    files = skill.files()
+    shipped = set(skill.all_files(build_parser()))
+    mentions = {source: _skill_md_mentions(text) for source, text in files.items()}
+    stray = [f"{source}:{number}: `{name}`: {line}"
+             for source, found in mentions.items()
+             for number, line, name in found
+             if name not in shipped and name not in _SKILL_UNSHIPPED_FILES]
+    check("every `.md` a skill file names is shipped or in the unshipped table",
+          not stray, "\n  " + "\n  ".join(stray))
+    stale = sorted(name for name in _SKILL_UNSHIPPED_FILES if name in shipped)
+    check("the unshipped table names no file the skill ships", not stale, f"{stale}")
+    named = {name for found in mentions.values() for _, _, name in found}
+    orphans = sorted(set(files) - {"SKILL.md"} - named)
+    check("every hand-written file is named somewhere in the skill", not orphans, f"{orphans}")
+
+
 def test_the_skill_follows_the_authoring_guide():
     print("\nthe skill is split into a short SKILL.md and topic files")
     import re
@@ -49808,6 +49849,7 @@ TESTS = [
     "test_every_inline_skill_command_passes_argument_checking",
     "test_the_skill_describes_like_and_levels",
     "test_the_skill_reference_matches_the_parser",
+    "test_the_skill_names_only_markdown_files_it_ships",
     "test_every_command_module_is_registered",
     "test_skill_install_and_check",
     "test_the_skill_is_general",
