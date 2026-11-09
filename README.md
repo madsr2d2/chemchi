@@ -476,697 +476,125 @@ While the TUI runs it publishes what it shows — the job, the geometry, the
 atoms picked and their measurement — as `view-<host>-<pid>.json` under
 `$XDG_STATE_HOME/orcamon/` (default `~/.local/state/orcamon/`), rewritten
 only when what is on screen changes. `orcamon view` reads the view file of
-the newest live TUI on this machine (a pid that no longer exists is
-ignored) and prints it as text or `--json`; a TUI that exits removes its own
-file. The view carries the number of atoms in the geometry shown, the picked
-atoms' elements and ready `orcamon measure` and `orcamon geom` commands for
-exactly that geometry, the person's group with a ready `orcamon select`
-line (`as select`) when they have built one, and a pending change to a
-multilayer job's QM region — made with `G` but not written — with an
-`as derive` line that writes it (fill in a DIR, like `as edit`). **Nothing
-written there touches a job**: these files are messages between the TUI and
-the agent, never input to ORCA.
+the newest live TUI on this machine and prints it as text or `--json`; a TUI
+that exits removes its own file. The view carries the geometry's atom count,
+the picked atoms' elements and ready `orcamon measure` and `orcamon geom`
+commands, the person's group with a ready `orcamon select` line, and a
+pending change to a multilayer job's QM region — made with `G` but not
+written — with an `as derive` line that writes it. **Nothing written there
+touches a job**: these files are messages between the TUI and the agent,
+never input to ORCA.
 
 The TUI also writes `scan-<host>-<pid>.json` beside its view file after each
 scan pass, so "why is the TUI slow?" can be answered without a profiler. Its
 keys are `schema` (1), `pid`, `root`, `updated_unix_s`, `pass_s` (the whole
-pass, in seconds), `full` (whether the pass is a full one: the walk at
-start, or one `r` asked for), `discover_s` (that walk's seconds, `null` when
-the pass is not a full one; a walk `r` asked for is part of `pass_s`, the
-walk at start is not), `jobs`, one
-`{"job": LABEL, "parse_s": SECONDS}` for every job the pass read in full,
-slowest first (a job given only the cheap status is absent), and `last_full`,
-the `updated_unix_s`, `pass_s`, `discover_s` and `jobs` of the last full
-pass: a pass runs every few seconds and reads in full only the opened job and
-the jobs that are running, so the last full pass is where a slow walk or a
-slow finished job shows. The TUI
-removes its own
-scan file when it exits, and a starting TUI removes the scan files of dead
-pids as it does their view files.
+pass, in seconds), `full` (whether the pass is a full one), `discover_s`
+(that walk's seconds, `null` when the pass is not a full one), `jobs` (one
+`{"job": LABEL, "parse_s": SECONDS}` for every job read in full, slowest
+first) and `last_full` (those fields for the last full pass). The TUI
+removes its own scan file when it exits.
 
-`orcamon focus JOB` goes the other way: it makes that TUI jump to the job,
-with `--atoms` ringed and measured, `--group` highlighted, `--point`, `--step`
-or `--cycle` for one geometry, and `--mode N` animated. A draft input the
-agent has just written can be shown too — the TUI draws a job's input geometry
-before there is any output — and a request it cannot match yet is kept for
-10 s and one rescan, so a job found a moment later still arrives.
-`--timeout S` is how long the command waits for the TUI to take it (default
-5; `0` queues it and returns at once). Exit 4 means it was not taken in time
-and stays queued, exit 2 that it could not be shown.
-
-`orcamon notes JOB` prints the comment lines at the top of a job's input —
-its Note, what its author wrote about the job, and its Provenance lines, the
-drafts or new jobs its geometry came from — so an agent reads them without
-opening the raw input.
+How an agent uses these — `orcamon view`, `orcamon focus` and the requests a
+TUI takes — is `SKILL.md`'s `## Working beside a person`; read it with
+`orcamon skill --file SKILL.md`.
 
 ## Saving a structure
 
-`orcamon snapshot JOB` renders a job's latest geometry (or the file it wrote,
-or its input geometry, when the log prints none or only a multilayer job's QM
-subsystem) as text -- the same renderer the TUI's geometry pane draws with.
-With no output flag the structure goes to standard output, which is how an
-agent puts it into a transcript; `-o view.txt` saves it instead and prints a
-one-line summary. `--size COLSxROWS` (default `100x40`) is in cells. On a
-terminal the output is 256 colours; a redirected stream or a saved file is
-plain braille, dots and numbers with no escape sequences, so it can be
-grepped, mailed or diffed. It keeps every view option -- `--representation`,
-`--no-labels`, `--no-fog`, `--see-through`, `--distances`, the
-`--elev`/`--azim` view, `--point`, and `--mode N`/`--phase DEG` to draw one
-phase of any normal mode, imaginary or real -- and needs the `tui` extra.
+`orcamon snapshot JOB` renders a job's latest geometry as text — the same
+renderer the TUI's geometry pane draws with — and `orcamon freqs` names the
+atoms a normal mode moves most.
 
-`orcamon freqs JOB --mode N` lists the atoms mode N moves most, by ORCA's
-atom number, with `--json`.
+Reading a structure, drawing a mode and saving the result are described in
+`monitoring.md`; read it with `orcamon skill --file monitoring.md`. The flags
+are in `## Command reference` and `orcamon snapshot --help`.
 
 ## Reaction paths
 
-On an IRC or NEB job, `orcamon energies JOB` is the path, one row per point:
-the dE is from the TS (IRC) or from image 0 (NEB), and an IRC row carries its
-monitored internals. `orcamon geom JOB --point N` gives one point's geometry:
-N is the signed IRC point (0 is the TS, negative is backward) or the NEB
-image. An NEB path is the CURRENT one: ORCA rewrites it every iteration. In
-the TUI, the chart's dots are the path's points and left/right scrub the
-geometry pane along it.
+An IRC, an NEB path and an ORCA-DOCKER pose set are paths: one row per point
+with `orcamon energies`, one geometry with `orcamon geom`, and the TUI's
+chart scrubs along them.
 
-An ORCA-DOCKER job's optimized poses are a path too. `orcamon energies JOB` lists every pose
-of every pose file the job wrote, numbered from 1 upward by ascending energy, so point 1 is
-always the lowest pose. Each pose's label keeps ORCA's own structure number -- `structure N`
-for a one-guest job, `guest G · structure N` when the job docked several -- and its dE is from
-the lowest pose, with ORCA's interaction energy (`Einter_kcal_mol`, kcal/mol). The output
-names the pose `<basename>.docker.xyz` holds. `orcamon geom JOB --point N` gives point N: the
-energy-order number, not ORCA's structure number and not the frame's position in the file.
-Without `--point`, `geom` gives the docked complex.
+Making one is in `barrier.md`, `explore.md` and `ts-multilevel.md`; reading
+one is in `monitoring.md`. Read them with `orcamon skill --file NAME`.
 
 ## xtb and CREST
 
-A standalone [xtb](https://xtb-docs.readthedocs.io/) or
-[CREST](https://crest-lab.github.io/crest-docs/) run beside an ORCA job is a
-job too. orcamon finds it however it was launched: the log is recognized by
-its contents -- the program's own banner in its first 64 KB -- so
-`> crest.out`, a SLURM `slurm-123.out`, `nohup.out` and a name you chose
-yourself all work. A run that has not written a log yet is still found from
-the fixed-name files its program writes (`xtbopt.xyz`, `crest_best.xyz`,
-`crest_conformers.xyz`, ...), and a launch script naming the program beside
-an existing coordinate file is a job that has not run.
+A standalone xtb or CREST run beside an ORCA job is a job too; orcamon finds
+it however it was launched and reads its status and files.
 
-A CREST job orcamon writes is `job.toml`, CREST's own TOML input file, run as
-`crest job.toml`. CREST copies that file into its log, so the log alone says
-what ran.
-
-CREST writes fixed file names, so it has one run per directory: the newest
-CREST log is the run and older ones are ignored. xtb has one run per
-directory and `--namespace`, again the newest log. A CREST run's scratch
-directories (`MDFILES`, `OPTIM`, ...) are not entered. When a directory
-holds an ORCA job or a CREST run, xtb runs there come only from xtb logs,
-never from xtb's files alone; a CREST run in an ORCA job's directory needs a
-log too.
-
-The programs' files are not results. xtb writes `.xtboptok` even when the
-optimization failed to converge, and a killed CREST run leaves the
-`crest_conformers.xyz` of an earlier stage behind, so a termination line --
-`normal termination of xtb`, `CREST terminated normally.` -- is what makes a
-run finished. A run found without a log has no termination line to read: its
-status comes from its process and the age of its newest program file
-(`running`, `queued`, `quiet`, `stopped`, or `not run` when there is no file
-at all), and it carries the `no_log` flag.
-
-A finished CREST run's ensemble is a path like an IRC or an NEB: `orcamon
-energies JOB` gives one row per conformer with its dE from the lowest,
-`orcamon geom JOB --point N` gives conformer N (1 is the lowest), and the
-TUI's chart draws the conformers and scrubs along them. There are no
-Boltzmann populations: CREST weights rotamer degeneracy, and a second
-number that disagreed with CREST's would mislead.
-
-A CREST search still running is drawn live: the TUI's chart carries its
-stage, iteration and metadynamics count, and the geometry pane keeps showing
-the input geometry, both marked `provisional (not a result)`. Once CREST
-writes conformers at its checkpoints, the chart plots the ones found so far
-(`CREST ensemble so far: N conformers (running — not a result)`) and the pane
-follows the lowest of them; the chart's arrows scrub along them. `orcamon
-view` names such a conformer `provisional (not a result)` and gives no
-command for it. Only `CREST
-terminated normally.` makes the ensemble a result, so the CLI still reports
-nothing for a running or killed run.
-
-`show`, `ls`, `files`, `tail` (when the run has a log), `wait`, `energies`,
-`geom`, `measure`, `select`, `freqs`, `snapshot`, `focus`, `view` and `edit`
-without `--draft` answer for every program; `check` and `input` read a CREST
-`job.toml`, and `derive --crest`, `run` and `stop` write, start and end one;
-xtb runs are read but not written (`## Running CREST` below). Plain `derive`,
-`errors`, `clean` and `edit --draft` still need ORCA and refuse an xtb or
-CREST run with exit 2.
-Remote roots (`HOST:PATH`) do not show xtb and CREST runs yet: the mirror
-copies only ORCA files.
+The discovery, status and result rules are in `crest.md`; read it with
+`orcamon skill --file crest.md`. Remote roots (`HOST:PATH`) do not show xtb
+and CREST runs: the mirror copies only ORCA files.
 
 ## A new job from an existing one
 
-`orcamon derive SRC --draft DIR` makes a new job from an existing one without
-editing its geometry: it takes SRC's input text, replaces the geometry with
-the one `--cycle`/`--step`/`--point` names (the latest printed otherwise),
-replaces every `!` line with `--keywords "! ..."` when given and keeps SRC's
-run types otherwise, checks the new input and shows it in the person's TUI
-unless `--no-focus`. Do not `mkdir`/`cp` a job or write the new input by
-hand: a copy keeps the old run type and names a geometry nothing wrote, and a
-hand-written header is where a wrong charge, multiplicity or method comes
-from. A check error exits 1 and keeps the files.
+`orcamon derive SRC` makes a new job from an existing one's geometry, and
+`orcamon new` makes one from a structure file or a SMILES.
 
-Of the source's header the draft keeps only its Provenance lines — the ones
-orcamon itself wrote when a draft or a new job was made, newest first — so a
-job still says where its geometry came from after its parent's directory is
-deleted. The source's Note, the comments saying what that job was for, is not
-copied: say what the new job is for with `--note TEXT`, one comment line per
-line of TEXT (at most two), and never edit a draft's comments by hand.
-
-`--like TEMPLATE` takes the new job's input from TEMPLATE and its geometry
-from SRC (with `--step`/`--cycle`/`--point`), with `--qm-atoms` and
-`--keywords` as usual: a single-layer xtb scan's step at a QM/XTB job's
-level, without a hand-written `%qmmm` block. TEMPLATE must be the same
-system — the atom count, the element order, and the total charge and
-multiplicity — and anything else is refused before a directory exists. Its
-leading comment lines are not copied, because they describe its own job, not
-the new one; `--note` gives the new job one of its own. It works with
-`--draft` only.
-
-To start an OptTS from a finished frequency job's Hessian, add
-`--inhess HJOB`: the written input's `%geom` block gets `inhess Read` and an
-`InHessName` path relative to the written input, and its `Calc_Hess` and old
-`inhess` lines go, so `check` then confirms the file exists. It refuses HJOB
-without a `<stem>.hess`. Never edit `%geom` Hessian lines by hand.
-
-To follow a path from SRC to another job, add `--neb-ts PRODUCT` with
-`--keywords` naming a NEB run type (`NEB`, `NEB-TS`, `ZOOM-NEB-TS`, ...): SRC's
-addressed geometry is the input's, PRODUCT's latest geometry is written beside
-the draft as `product.xyz`, and the input gets a `%neb` block whose
-`NEB_End_XYZFile` names it. PRODUCT must be a job of the same system with its
-atoms in the reactant's order — the first atom that differs is named — or
-nothing is written. An end whose job is not a converged optimisation is
-warned about, not refused: ORCA's own pre-optimisation of the ends is the
-person's choice to add.
-
-Add `--neb-images N` to write the path's image count, and
-`--neb-ts-guess FILE` to give it a TS guess: the first record of an `.xyz` of
-the same system is copied beside the draft as `tsguess.xyz` and named on the
-`%neb` block's `TS` line. A guess of another size or atom order is refused
-before anything is written, and neither flag works without `--neb-ts`.
-
-`--replace` overwrites SRC's own seed in place instead, with `--keywords` and
-the geometry flags working the same; it cannot be combined with `--draft` and
-needs an explicit `--yes`. It refuses a job that may still be running and
-keeps the old input and the geometry file as `<stem>.inp.bak` and
-`<name>.bak`: the first backup is never overwritten, so it holds the seed as
-it was before the first replace. The old output still describes the previous
-run, so start the new one with `orcamon run SRC --rerun`, which keeps it as
-`<stem>.out.N`.
-
-Before making a new calculation from an existing job, always ask the person
-whether to make a new directory (the default, `--draft`) or replace the seed
-in place (`--replace`); an agent must never pass `--replace` or `--yes`
-without their explicit yes.
-
-A scan is a `derive` too: `--scan-distance I J END N` (also `--scan-angle` and
-`--scan-dihedral`) writes a `%geom Scan` block from the geometry's current value
-(or `--scan-from VALUE`) to END in N points, removes `Calc_Hess`/`Recalc_Hess`,
-which a relaxed scan must not carry, and names what it removed. It refuses a
-`!` line with no optimization; give one with `--keywords`. A draft scans only
-when a `--scan-*` asks: deriving from a scan job without one drops the source's
-`%geom Scan` block and says so, so an optimization from the scan's end point is
-`derive SCAN --step N --keywords "! … Opt"` with no `--scan-*`.
+Both workflows, replacing the seed in place and the checks they run are in
+`new-jobs.md`; read it with `orcamon skill --file new-jobs.md`. The flags are
+in `## Command reference` and `orcamon derive --help` / `orcamon new --help`.
 
 ## Changing a geometry
 
-`orcamon edit JOB --rotate-bond I J DEG -o new.xyz` writes a copy of the job's
-geometry with one side of the bond I-J turned, so every dihedral across it
-grows by DEG degrees; `--set-dihedral A B C D DEG` and
-`--set-distance I J ANGSTROM` set one value instead. The smaller side moves
-(`--move ATOM` picks the other), the output names how many atoms moved — QM and
-environment on a multilayer job — and the closest new contact, and an existing
-file is never overwritten. It refuses atoms that are not bonded, a bond in a
-ring, and an edit that makes a new bond; do not pass `--allow-new-bonds` unless
-the person asked for that contact. A bond here is shorter than 1.2 × the sum
-of the two atoms' covalent radii (C–C 1.82 Å, C–H 1.28 Å, O–H 1.16 Å, C–S
-2.17 Å), and two hydrogens closer than 1.0 Å count too, so a hydrogen bond or
-a long transition-state bond is not one.
+`orcamon edit` changes one bond, angle, distance or group in a copy of a job's
+geometry, and `orcamon displace` pushes a geometry along one of its normal
+modes.
 
-`--set-angle A B C DEG` sets the angle at B: one arm turns about B,
-perpendicular to the plane of the three atoms, so every bond keeps its length.
-It is refused when B is not bonded to both A and C (the message names the bond
-angle of those three atoms when there is one), when both arms are in a ring,
-and when the atoms are in a line. `--draft DIR` in place of `-o FILE` writes a
-new job: `DIR/<stem>.inp` is the job's input with its geometry line pointing at
-`DIR/<stem>.xyz`, nothing else is copied (a file the input names beside the old
-one is reported), the new input is checked as `orcamon check` would, and the
-draft is shown in the person's TUI unless `--no-focus`. A check error exits 1
-and keeps the files. `--replace` in place of `--draft` rewrites the source
-job's own geometry instead: an inline `* xyz` block is rewritten in the
-input, a `* xyzfile` input keeps its file line and overwrites the file that
-line names, the input's own `!` lines stay, and the old input and geometry
-are kept as `.bak` (the first backup is never overwritten). It needs an
-explicit `--yes`, and the rule above applies: ask the person before replacing
-the seed.
-
-`orcamon check JOB` reads a job's input before it runs: the geometry (inline
-or the `*xyzfile`), the whole system's electron count against the
-multiplicity, every atom number the input uses (QM atoms, active atoms,
-constraints, scans, TS modes) against the geometry, the machine's physical
-cores and memory, and an output that a run would overwrite. A `PALn` on a `!`
-line that ORCA has no keyword for (PAL takes 2-8, 16, 32, 64) is an error,
-naming `%pal nprocs n end` as the form that takes any process count; more
-processes than the machine's physical cores is a warning. It also validates
-that the file a quoted `InHessName` reads exists, and, where ORCA must build
-a Hessian numerically, estimates the seed (`Calc_Hess`) and final (frequency)
-Hessians'
-displaced gradients separately, so an `OptTS Freq` job's two Hessians can be
-named before it runs. Exit 1 means an error: fix it before running. An input
-whose blocks do not balance is an error too: an `end` line that closes no
-block, or a `%geom`, `%irc`, `%neb`, `%qmmm`, `%coords` or `%basis` block
-still open at the geometry line or the end of the file, so `run` refuses it.
-On a
-multilayer input it also warns about the QM region: `qm_parity` when its
-electrons and multiplicity disagree, and `qm_boundary_cut` when a boundary cut
-is not a plain C-C bond. Both are warnings, not errors, because the link-atom
-count is orcamon's reading of the geometry's bonds; see `## Selecting groups of
-atoms`.
-
-`orcamon connectivity JOB` lists the bonds a run formed and broke, from the
-first geometry the output printed to the latest (or `--cycle`, `--step`); on
-an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
-after an optimization or a scan and before trusting the result: a bond nobody
-asked for is the costliest mistake a run can hide. Distances are given before
-and after, so a bond that only crossed the threshold is visible as one.
-`--list` also prints every bond of the geometry it compared, with its
-distance: use it to see a geometry's chemistry instead of measuring pairs
-one by one.
-
-Some geometries also carry bond orders: ORCA's Mayer block (printed for only
-some geometries, often just the first optimization cycle, and for a multilayer
-job only over the QM region) or an xtb run's Wiberg `wbo` file, for the run's
-own optimized geometry. `connectivity` reads them for the geometry it
-compared, when it has them, and names the pairs the distance rule reads
-otherwise: a `weak` pair is bonded by distance but has an order under 0.5, and
-a `partial` pair is not bonded by distance but has an order of at least 0.2 —
-often a forming or breaking bond in a transition state, so never treat the
-distance rule alone as proof that a bond exists there. A pair the block omits
-counts as 0.0 between the atoms it covers (ORCA prints only orders above 0.1),
-and `select` appends the order to every unclean cut row.
-
-When the person asks for a change ("rotate this bond 60 degrees", "set this
-distance to 2.1", "open this angle to 100"): run `orcamon view`. If it prints
-a `note`, the atoms they picked do not make the edit they seem to: tell them
-what the note says, including the bond angle it names, and ask; do not work
-around it. Otherwise run its `as edit` line with VALUE and DIR filled in, DIR
-a new directory beside the job named for the change. `orcamon edit --draft`
-writes the job, checks it and shows it in their TUI: report the check's
-findings and any file it says the draft lacks. Start it with `orcamon run DIR`
-only when they say so, and follow it with `orcamon wait`; after the run,
-`orcamon connectivity` says what it did to the bonds. If `orcamon edit` cannot
-make the change, say so and ask. Never compute coordinates or write geometry
-code yourself: a hand-made rotation is where sign errors and wrong atom
-numbers come from.
-
-`orcamon displace JOB --mode N` writes the geometry pushed along a normal mode
-as XYZ, to stdout or to `-o FILE` (an existing file is refused). It takes the
-mode's printed displacement, undoes the mass weighting, and scales it so the
-largest-moving atom travels `--amplitude` angstroms (default 0.5) in the
-direction `--direction +` or `-` names. The mode is imaginary or real, by
-ORCA's own mode number. A transition state's imaginary mode is its reaction
-coordinate: `--draft DIR` writes a new checked job from the displaced geometry
-(`DIR/<stem>.inp` and `DIR/<stem>.xyz`, ready for `orcamon run`), with
-`--keywords` to set its `!` line (the written line must run an optimizer) and
-`--inhess HJOB` to seed its optimisation from another job's finished Hessian
-(`inhess Read` and an `InHessName` path relative to the draft; the source's own
-`Calc_Hess`/`inhess` lines go). The draft is shown in the TUI unless
-`--no-focus`. Or displace to a file and `orcamon derive` a job from the result
-yourself.
-
-`orcamon geom JOB --atoms 0:12,15` prints only those atoms, by ORCA's 0-based
-numbers, as a valid XYZ; with `--region qm` it keeps those of them in the QM
-region, and `--json` adds their `indices`.
-
-`orcamon measure JOB --group 0,1 --group 1,0,2` takes several measurements in
-one call: one line each, and a JSON `measurements` list. One measurement keeps
-the usual output.
-
-`orcamon compare A B` gives the RMSD (Å, no alignment) between two geometries,
-the largest per-atom displacement and the atoms that moved most, by ORCA's atom
-numbers. Either side is a job with its own geometry selection (`--a-cycle`,
-`--a-step`, `--a-point` and the `b` equivalents; each defaults to that side's
-latest), or a structure file — a `.xyz`, or a V2000 `.mol` or `.sdf` (its first
-record) — read as given, from the working directory and never through
-`--root`. A file side takes no geometry selection: giving it one is refused,
-naming the flag and the file. It refuses two geometries of different atom
-counts rather than mapping atoms; when a file is the mismatched side the
-refusal names the file. `--top K` bounds the movers (default 8); `--json`
-gives `{a, b, rmsd, max, atoms}`.
+The workflow, the refusals and the TUI's pending edits are in `editing.md`;
+read it with `orcamon skill --file editing.md`. The flags are in
+`## Command reference` and `orcamon edit --help`.
 
 ## Selecting groups of atoms
 
-The geometry pane holds two selections. The **picks** are the 1-4 ordered
-atoms a plain click or `s` adds by number; `measure` and the edit keys work
-on them, and they are unchanged. The **group** is a second, unordered
-selection of any size, drawn tinted amber (a picked atom keeps its ring and
-wins the cell): the atoms a change should move or calculate as one piece. The
-pane title says how many atoms it holds.
+The TUI's geometry pane holds the picks and a larger group; `orcamon select`
+builds the same group on the command line, and both carry it to `orcamon
+focus` and `orcamon derive`.
 
-Ctrl+click adds or removes one atom in the group and leaves the picks alone.
-`]` grows the group by one bond, starting from the picks when it is empty, and
-`M` makes it the whole molecule(s) the group or the picks sit in. `[` undoes
-the last `]` or `M`, exactly; with nothing to undo it removes the group's
-outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
-picks into the group, or out when every one of them is already in it, and
-clears the picks. The pane can hold several pending edits, composed in the
-order they were made; only the newest is live, and `w` writes them as one
-draft. `escape` backs out one layer at a time: the newest pending edit first,
-then a running animation (a mode or the rocking molecule), then the picks,
-then the group.
-
-Selection walks exactly the bonds the pane draws: two atoms are bonded when
-they are closer than 1.2 × the sum of their covalent radii (C–C 1.82 Å, C–H
-1.28 Å, O–H 1.16 Å, C–S 2.17 Å), the one bond rule everywhere (see
-`## Changing a geometry` above).
-
-`orcamon select JOB --atoms 5 --molecule` builds a group on the command line,
-for an agent or a script. Its steps are applied to the set in the order they
-are written, starting from the empty set: `--atoms SPEC` adds ORCA's 0-based
-numbers and inclusive ranges (`0:12,15` or `{0:12 15}`), `--name NAME` adds a
-saved selection, `--input` adds the input's `QMAtoms` and `--subtract SPEC`
-removes atoms; `--molecule` adds every atom bonded to a selected one through
-any path, `--grow N` adds the atoms within N bonds and `--shrink N` removes
-the outer layer N times; `--side I J` adds J's side of the bond I-J,
-`--ring ATOM` and `--ring-system ATOM` add a ring, `--within R` and
-`--within-molecules R` add every atom, or every molecule, within R Å of a
-selected one, and `--invert` selects every other atom. `--cut I J`
-(repeatable) removes the bond I-J from the graph for every step, so no walk
-crosses it. `--point`, `--step` and `--cycle` choose the geometry the numbers
-belong to.
-
-Before using a group as a QM or xtb layer, read its cut bonds: `select`
-reports every bond the group boundary crosses with its distance and its
-reasons, `hydrogen` (an end is H), `metal` (an end is a metal), `not C-C`,
-`ring` (the bond lies on a ring of at most 8 atoms; a macrocycle's backbone is
-not one), or `short C-C` (under 1.45 Å: a double or aromatic bond). A clean
-cut is a single C-C bond outside a small ring, at least 1.45 Å long, where
-link atoms work; `--clean-cuts` grows the group until every cut is clean. The
-`electrons` row is the neutral count plus one hydrogen cap per cut bond, with
-whether it is even or odd at charge 0; the charge is the person's to supply.
-
-**Moving a group.** `orcamon edit JOB --move-group SPEC --away-from SPEC --by D`
-moves the group as one rigid body along the direction from the centre
-(unweighted mean) of the `--away-from` atoms to the group's centre; `--by` is
-signed, and a negative distance moves the group toward the reference.
-`--until-clear X` moves it instead by the smallest amount that leaves no atom
-of the group closer than X Å to an atom outside it, and the command names the
-atoms the move passes closer than X to on the way (`passed` in `--json`): it
-is a placement, not a path, so a passer-by is reported, not avoided. For a
-guest centred in a cavity, give the far rim's atoms as `--away-from`, not one
-rim atom, whose centre would point through the wall. The move is refused when
-the group is bonded to the rest (a rigid move would stretch that bond), when a
-reference atom is inside the group, when the two centres are under 0.1 Å apart
-(no direction), and, like every edit, when it would make a new bond unless
-`--allow-new-bonds` says the contact was asked for. `-o`, `--draft`,
-`--replace`, `--cycle`/`--step`/`--point` and `--json` work as for any edit;
-`--move` does not apply. In the TUI the group is what moves and the picks are
-the reference: `t` asks for a distance and adds the move to the pane's
-pending edits, `+`/`-` step the newest one 0.25 Å at a time, `w` writes them
-all as one draft job, and escape removes the newest edit.
-
-**Putting a group in the QM region.** `orcamon derive SRC --qm-atoms SPEC`
-sets a multilayer input's existing `QMAtoms { }` list, `--add-qm SPEC` adds to
-it and `--remove-qm SPEC` removes from it — in a QM/XTB job that is how a
-group goes back into the xtb layer. An input without a `QMAtoms { }` list is
-refused: `--like JOB` takes a multilayer job's input for a single-layer
-job's geometry. The `*` line's charge and multiplicity are the QM
-region's on a multilayer job, so whenever the list changes `derive`
-warns to check them again. `orcamon check` then reads the region itself:
-`qm_parity` warns when
-the QM atoms' nuclear charge plus one link hydrogen per cut bond, less the `*`
-charge, does not have the parity the multiplicity needs, and `qm_boundary_cut`
-warns for every boundary cut that is not a plain C-C bond, where a link atom
-fits least. Both are warnings, not errors: the link atoms are orcamon's
-reading of the geometry's bonds, not ORCA's count.
-
-`--save NAME` saves the result under a name for this job and `--name NAME`
-adds it to a later selection; `--list` shows this job's saved selections with
-their ranges and says when one is stale (saved for a geometry with other
-elements or another atom count), and `--delete NAME` removes one. They live
-under `$XDG_STATE_HOME/orcamon/selections/` (default
-`~/.local/state/orcamon/`), keyed by the job, never in a job directory.
-
-The group travels both ways. The TUI's view file carries `group` and an
-`as select` line — `orcamon view` prints both — so an agent can take the
-person's group or picks and add steps to it. `select` prints an `as focus`
-line back, and `orcamon focus --group 0:3,7` highlights that group in their
-pane (`b` goes back). `select` exits 0 whatever the job's status, like `edit`.
+Choosing the group, moving it as one body, putting it in the QM region and
+reading its cut bonds are in `editing.md`; read it with
+`orcamon skill --file editing.md`.
 
 ## Building a molecule
 
-`orcamon new FILE --charge C --mult M --draft DIR` turns a structure file into
-a checked, not-run job: an `.xyz`, or a V2000 `.mol` or `.sdf` (its first
-record), with `--keywords` (default `! XTB Opt`), `--stem` (default `job`) and
-`--no-focus` as for the other writers. With a FILE, the charge and the
-multiplicity are required: orcamon does not guess them.
+`orcamon new` makes a job from a structure file or a SMILES, and `orcamon
+build` replaces picked atoms with a fragment.
 
-`orcamon new --smiles SMILES --draft DIR` writes the same job from a SMILES
-instead, and reads the charge and the multiplicity from it: the charge is the
-sum of the formal charges, and the multiplicity is the radical electrons plus
-one. RDKit (the `build` extra) embeds one ETKDGv3 conformer with a fixed seed,
-and MMFF94 cleans it up — UFF, with a warning, when MMFF94 has no parameters
-— so the structure is recognisable, not the lowest conformer: CREST searches
-the conformers afterwards. A draft's Provenance line records the SMILES
-verbatim with its canonical form, RDKit's version, the seed and the force
-field. What the SMILES cannot state is refused rather than guessed: an
-unassigned stereocentre or stereo double bond, an atom map, a second
-molecule, and a `--charge` that disagrees with the SMILES. A disagreeing
-`--mult` is used with a warning, so triplet O₂ can be written `O=O`; a
-tautomer RDKit prefers is reported, and an allene's axial stereo is a
-warning. For a macrocycle or a sugar, take the coordinates from a measured
-structure — a database molfile, or a PDB extract whose bonds and hydrogens
-were prepared — not from a SMILES: a conformer generated from SMILES puts the
-rings out of the shape the measured structure has.
-
-A build is split between the person and the agent. The person picks the atoms
-to change in the TUI: one pick substitutes, two picks bridge. One rule covers
-both: each picked atom, with everything on its far side, is replaced by one
-end of a fragment written as SMILES with `[*:1]` (and `[*:2]`). The far side
-is the part a single non-ring bond of the picked atom separates off, the
-smallest such part, and it must not be the larger part of the molecule.
-Picking a hydrogen replaces just that hydrogen; picking the first atom of a
-group replaces the group. One pick with a `[*:1]` fragment substitutes; two
-picks with a `[*:1]…[*:2]` fragment bridge.
-
-`orcamon view` prints the person's picks and an `as build` line carrying their
-numbers; the agent fills FRAGMENT in with exactly the fragment the person gave
-— never an invented one — and DIR with a new directory beside the job. A
-substitution is one pick with a one-ended fragment, e.g. `--fragment '[*:1]C'`
-replaces that atom's group with a methyl; a bridge is two picks with a
-two-ended fragment, e.g. `--fragment '[*:1]CC[*:2]'` joins them by a
-two-carbon chain. `orcamon build JOB --at I [J] --fragment SMILES --draft DIR`
-writes a checked draft job, shown in the person's TUI unless `--no-focus`;
-`-o FILE` writes the XYZ alone. It reads bond orders at the job's charge and
-works on a single-layer job only: build the single-layer system and set its
-`QMAtoms` afterwards with `orcamon derive --qm-atoms`. It needs the `build`
-extra (RDKit): without it, it exits 2 with
-`orcamon build needs RDKit: pip install 'orcamon[build]'`.
-
-`build` prints what it did: the atoms each pick removed, the new bonds and
-their lengths, the fit onto the two picked sites (a bridge), the closest new
-contact, the formula and charge before and after, and the atom ranges — kept
-atoms come first and the new atoms after, so a later `orcamon select`,
-`--qm-atoms` or `--cycle` can name them. Every kept atom stays exactly where
-it was; only the new atoms were given coordinates.
-
-The report names its atoms in two frames. `build.picks` — and the draft's
-`build FRAGMENT at I J` provenance note — are **source-job indices**: the
-numbers `--at` gave. Every picked atom is removed, so no pick is a product
-atom. `build.kept_atoms` holds the **source** indices of the kept atoms in
-product order, so product atom *i* is source atom `kept_atoms[i]` for every *i*
-below `build.kept`. The rest is **product numbering**: `build.atoms`,
-`build.kept`, `build.new`, `build.new_bonds`, `build.contact` and the printed
-ranges line. The new atoms are the product range above
-`build.kept`. `build.removed` is a count per pick, not an atom index.
-
-Run nothing else until the person says so. After their run, `orcamon
-connectivity` checks the relaxation: the bonds formed and broken from the
-first printed geometry — an xtb optimisation's per-cycle geometries from its
-`xtbopt.log` included — the bond orders where the run printed them, and every
-six-membered ring whose shape changed between the two geometries, as `chair`
-or `not a chair`. A ring that left its chair and a bond nobody asked for are
-what to look for before trusting a built molecule.
+The SMILES caveats and the build workflow are in `building.md`; read it with
+`orcamon skill --file building.md`. The flags are in `## Command reference`
+and `orcamon build --help`.
 
 ## Running and stopping
 
-`orcamon run JOB` starts ORCA on this machine, by its full path, in the job's
-directory, with the output beside the input and detached from the shell that
-asked for it. It checks the input first — the same findings as `orcamon check`
-— and refuses a job that is already running, has errors, needs `mpirun` that
-is missing, or already has an output: with `--rerun` the old output is kept as
-`job.out.1` and the job runs again. `--dry-run` makes every check and says what
-would run, starting nothing. An ORCA that dies within its first seconds is
-reported at once (exit 1) with the output's last lines. On a cluster's login
-node it refuses: `run` does not submit to a queue.
+`orcamon run JOB` starts the job on this machine and detaches it; it checks
+the input first and refuses a job that is already running, has errors, needs
+`mpirun` that is missing, or already has an output (`--rerun` keeps it).
 
-`run` gives the job the environment in `<root>/.orcamon.env`, or in the file
-`--env-file FILE` names. The file holds plain `KEY=VALUE` lines, with
-whole-line `#` comments and no shell: surrounding space is trimmed and the
-value is otherwise verbatim, with no quoting or `$VAR` expansion; a line that
-is not `KEY=VALUE` is refused with its line number.
-The entries merge into the child's environment with the process environment
-winning on a clash, so a one-off `XTBEXE=… orcamon run` still overrides the
-file, and a missing file is not an error. This is where a project puts ORCA's
-`XTBEXE` wrapper for its QM/XTB jobs. The merge applies to ORCA, xtb and CREST
-alike, and `--dry-run` names the file used (or `none`) and the keys it sets.
+```
+orcamon run opt
+orcamon wait opt --until done
+orcamon stop opt
+orcamon clean opt --scratch --dry-run
+orcamon clean opt --scratch --yes
+orcamon files opt
+```
 
-`check` and `show` print an informational `external xtb  XTBEXE=…` line for a
-job that calls external xtb (`QM/XTB` or `! XTB`). On a job whose output can
-say what its run did, the line is that fact — `this run had XTBEXE set` when
-the output carries ORCA's own line for it, `this run used ORCA's own xtb` when
-the output shows an xtb call without it. Otherwise (no output, or an output
-that has not reached the call) the line names the binary a run started now
-would call: the process environment's `XTBEXE`, or the root's `.orcamon.env`
-one, with that file as its source — or `XTBEXE unset`. It is information, not
-an attention flag, so it never marks a job "needs a look"; `--json` carries
-the run's fact as the report's `xtbexe_set` key and the coming run's binary as
-the `external_xtb` key.
+`wait` blocks and exits 4 on timeout, saying where each job stands; run it in
+the background with a timeout past the job's own, or use `--report` for one
+poll. `stop` ends only that job's process tree. `clean` removes only scratch
+after a `--dry-run` and a `--yes`. `files` counts a directory's files by kind.
 
-`orcamon wait JOB --until COND` blocks until the job meets COND (its default
-timeout is under a ten-minute tool ceiling) and then shows it; on timeout it
-exits 4 and says where each job stands and what moved. `--report` polls once
-instead, through `orcamon wait JOB --report`, and prints where each job
-stands without blocking — the way to report progress on a long job in place
-of a `sleep` loop — and with `--until` each line says whether that job meets
-it now. `--report` never sleeps and never exits 4; its exit code follows the
-status, 1 when a reported job is failed or stopped.
-
-`orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
-running that job's input and its whole process tree, and nothing else on the
-machine. It sends SIGTERM, waits `--grace` seconds (default 10), then SIGKILLs
-anything still alive; `stop --json` reports which pids were terminated and
-which needed SIGKILL. A job SLURM runs is refused with the `scancel` command
-to use instead, since its processes are not on this node for `stop` to find.
-
-`orcamon clean JOB --scratch` frees space in a job's directory: run it with
-`--dry-run` first, then the same with `--yes`. It removes only the job's own
-displaced-gradient, cosmo, gbw and tmp scratch files, and keeps the input,
-output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that
-may still be running. orcamon's commands never move, rename or delete job
-files; the shipped skill lets an agent do it only after listing exactly what
-will change and getting the person's explicit yes. The TUI deletes only what a
-person selects and confirms, naming the exact path in the popup.
-
-`orcamon files JOB` counts and sums a directory's files by kind, in place of
-`ls -l` or `du`: a numerical Hessian's thousands of displacement scratch
-files are a handful of lines, and no scratch name is printed.
+The detail — the environment file, `stop`'s grace period, what `clean` keeps,
+and a job SLURM runs — is in `new-jobs.md`; waiting and reading a running job
+is in `monitoring.md`. Read them with `orcamon skill --file NAME`.
 
 ## Running CREST
 
-orcamon writes, checks, starts and stops a standalone CREST job: `DIR/job.toml`,
-CREST's own input file, beside `DIR/job.xyz` and, with `--hold`,
-`DIR/job.xcontrol`, in place of a hand-made run script and constraint file.
-`orcamon run DIR` starts `crest job.toml` with the binary it resolved, with no
-shell, and writes the output to a new `DIR/job.out`; orcamon never runs a
-person's script (D1).
+`orcamon derive --crest` writes a CREST job, `orcamon run` starts it and
+`orcamon stop` ends it.
 
-`orcamon derive SRC --crest RUNTYPE --method M --draft DIR` writes the job from
-any program's job: the geometry `--cycle`/`--step`/`--point` names, the stem
-`job`, and the runtype. The charge and multiplicity are SRC's unless `--charge C`
-and `--mult M` say otherwise, and they are required when SRC does not know them.
-`--threads N` sets CREST's threads (default: every CPU of this machine), and
-`--solvent NAME` adds ALPB implicit solvent. `dynamics` needs `--md-length PS`
-and takes `--md-temp K` (default 298.15). Every other setting is CREST's own
-default; edit `DIR/job.toml` for more and run `orcamon check DIR` again after
-any edit.
-
-The eight runtypes, one line each:
-
-- `imtd-gc` — conformer search (iMTD-GC metadynamics);
-- `nci-mtd` — conformers of a non-covalent complex, kept together by a wall
-  potential;
-- `entropy` — conformer search plus conformational entropy, start from the
-  lowest conformer;
-- `protonate` — protonation sites;
-- `deprotonate` — deprotonation sites;
-- `tautomerize` — tautomers;
-- `ancopt` — geometry optimization;
-- `dynamics` — molecular dynamics for `--md-length` ps at `--md-temp` K.
-
-The written file, for `--crest imtd-gc --method gfnff --solvent water
---threads 8`:
-
-```
-# orcamon crest job: diol · input geometry, job.xyz
-input = "job.xyz"
-runtype = "imtd-gc"
-threads = 8
-
-[calculation]
-
-[[calculation.level]]
-method = "gfnff"
-chrg = 0
-uhf = 0
-alpb = "water"
-```
-
-`--hold SPEC` holds the chosen atoms' shape with a `$constrain` block on all
-their pairwise distances: `force constant=` from `--hold-force` (default 0.5
-Eh/bohr²) and `reference=job.xyz`, written to `job.xcontrol` and named by
-`constraints = "job.xcontrol"` in the TOML. For `imtd-gc`, `nci-mtd` and
-`entropy` the block also names the atoms left free in `$metadyn atoms:`, so the
-search biases only the free part; `protonate`, `deprotonate` and `tautomerize`
-refuse `--hold`, because they change the atoms. It is `$constrain`, not `$fix`,
-because measured on xtb 6.7.1 with GFN-FF, `$fix atoms:` and `$fix freeze:`
-left the atoms as free as no constraint at all, while `$constrain` held them
-(D3). It holds the group's shape, not its absolute position. SPEC is ORCA's
-0-based ranges — the ones `orcamon view` prints on its `as select` line.
-
-The binary comes from `--crest PATH` on `run`, else `$ORCAMON_CREST`, else
-`crest` on PATH; it must be an executable file whose `--version` says
-`Conformer-Rotamer Ensemble Sampling Tool`, and a stand-in or a wrong program
-is refused (D4). CREST takes its threads from `threads` in `job.toml`. The run
-gets the parent's environment plus `OMP_STACKSIZE=4G` unless the parent sets
-it, and the child's stack soft limit is raised to the hard limit (D5).
-
-An existing `job.xtb` or `job.crest` job file still runs: the binary for it
-comes from `--xtb PATH`/`--crest PATH` on `run`, else
-`$ORCAMON_XTB`/`$ORCAMON_CREST`, else `xtb`/`crest` on PATH, and a one-line
-command's thread flag (`-P N`/`--parallel N` for xtb, `-T N` for CREST) becomes
-`OMP_NUM_THREADS`. `check` reads the job file before it runs. `run` refuses a
-login node, a job already running, a check error or an existing `<stem>.out`
-(`--rerun` keeps it as `<stem>.out.N`), makes every check with `--dry-run`,
-reports a program that dies within `--settle` seconds with its exit status,
-records `<stem>.<program>.pid` and shows the started job in the TUI. `stop`
-ends the `xtb`/`crest` processes whose working directory is the job's and whose
-command line names the job's input file (`job.toml`, or the coordinate file of
-a one-line job), with their descendants; a job SLURM runs is refused with the
-`scancel` command, as for ORCA. `run --json` carries `program` and `binary`
-beside the ORCA keys (D6). Remote roots (`HOST:PATH`) refuse `derive --crest`,
-`run` and `stop`.
-
-orcamon writes no QCG explicit solvation (`--qcg` is CREST's command line
-only) and none of the ensemble runtypes (`screen_ensemble`,
-`ancopt_ensemble`), `sp` or `numhess`.
-
-**A level that calls ORCA.** `--method orca` writes a level that runs ORCA for
-every energy and gradient, with only the two keys every CREST 3 build reads:
-`orca_cmd` (`--orca-cmd PATH`; default `$ORCAMON_ORCA`, else `orca` on PATH,
-written as an absolute path) and `orca_template = "job.orcatemplate"`.
-`--orca-input "! …"` is written there as the whole template: CREST passes only
-a template's first line to ORCA (the rest arrives garbled), so parallelism
-(`PAL4`) and solvation (`CPCM(water)`) go on that line, and ORCA's memory stays
-at its own default. CREST adds `EnGrad` and the coordinates, takes the charge
-and multiplicity from the level, and runs ORCA in `calculation.level.1/`, which
-it removes afterwards. An ORCA level is closed-shell only: CREST 3.0.2 gives
-ORCA the level's `uhf` as the multiplicity, so `derive --method orca` refuses a
-multiplicity other than 1 and `check` reports an ORCA level whose `uhf` is not
-0 (`crest_orca_spin`). A level with no `orca_cmd` is an error too: that CREST
-then cannot start ORCA. `--solvent` is refused with it; `--hold` works as for a
-GFN level. `check` reports a template of more than one line, and what else
-CREST would refuse (a `!` line containing `opt`, `freq` or `md` anywhere, so
-`SMD` cannot be used; `$new_job`), warns when `PAL` needs an `mpirun` that is
-not on PATH, and warns on every ORCA level (`crest_orca_cost`): an optimization
-is faster as a plain ORCA job, and a search or dynamics makes thousands of ORCA
-calculations. A hand-written level's CREST 3.1 keys (`orca_input`,
-`orca_memory`, `orca_maxcore`, `ncores`, a level's `threads`) get a warning:
-CREST 3.0 stops on a key it does not know. `orcamon run` starts ORCA under
-`crest`, and `orcamon stop` ends the whole tree.
+Writing, holding, running and reading a CREST job are in `crest.md`; read it
+with `orcamon skill --file crest.md`. The flags are in `## Command reference`.
 
 ## State cache
 

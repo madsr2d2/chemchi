@@ -229,3 +229,34 @@ old output as `job.out.1` and runs again. `--dry-run` says what it would do.
 An ORCA that dies in its first seconds is reported at once (exit 1) with the
 output's last lines. On a cluster's login node it refuses: `run` does not
 submit to a queue.
+
+`run` gives the job the environment in `<root>/.orcamon.env`, or in the file
+`--env-file FILE` names: plain `KEY=VALUE` lines, whole-line `#` comments and
+no shell, so surrounding space is trimmed and the value is otherwise verbatim,
+with no quoting or `$VAR` expansion, and a line that is not `KEY=VALUE` is
+refused with its line number. The entries merge into the child's environment
+with the process environment winning on a clash, so a one-off `XTBEXE=…
+orcamon run` still overrides the file, and a missing file is not an error.
+This is where a project puts ORCA's `XTBEXE` wrapper for its QM/XTB jobs. The
+merge applies to ORCA, xtb and CREST alike, and `--dry-run` names the file used
+(or `none`) and the keys it sets.
+
+`orcamon stop JOB` ends that job's ORCA run on this machine: the `orca` driver
+running that job's input and its whole process tree, and nothing else on the
+machine. It sends SIGTERM, waits `--grace` seconds (default 10), then SIGKILLs
+anything still alive; `stop --json` reports which pids were terminated and
+which needed SIGKILL. A job SLURM runs is refused with the `scancel` command to
+use instead, since its processes are not on this node for `stop` to find.
+
+`orcamon clean JOB --scratch` frees space in a job's directory: run it with
+`--dry-run` first, then the same with `--yes`. It removes only the job's own
+displaced-gradient, cosmo, gbw and tmp scratch files, and keeps the input,
+output, Hessian, geometry and the final `<stem>.gbw`; it refuses a job that may
+still be running. orcamon's commands never move, rename or delete job files;
+the shipped skill lets an agent do it only after listing exactly what will
+change and getting the person's explicit yes. The TUI deletes only what a
+person selects and confirms, naming the exact path in the popup.
+
+`orcamon files JOB` counts and sums a directory's files by kind, in place of
+`ls -l` or `du`: a numerical Hessian's thousands of displacement scratch files
+are a handful of lines, and no scratch name is printed.

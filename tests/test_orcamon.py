@@ -19387,7 +19387,6 @@ _SKILL_EXCLUDED = {
     "[--refresh-crest A|B|all]": "metasyntax after substitution: [...]",
     "explore FOLDER --ts [--no-irc]":
         "metasyntax after substitution: [--no-irc]",
-    "focus JOB --group ...": "metasyntax after substitution: ...",
     "measure JOB I J [K [L]]": "metasyntax after substitution: [K [L]]",
     "propose partners/A --enumerate --atoms ...":
         "metasyntax after substitution: ...",
@@ -21152,15 +21151,16 @@ def test_conv_and_files_speak_for_crest_and_xtb():
 
 
 def test_the_docs_name_xtb_and_crest():
-    print("\nthe README and the shipped skill tell xtb and CREST runs apart")
+    print("\nthe README points at the skill, which tells xtb and CREST runs apart")
     from pathlib import Path
 
     from orcamon.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README has an xtb and CREST section and the no_log flag",
-          "## xtb and CREST" in readme and "no_log" in readme,
-          "the section or the flag is missing")
+    section = readme.partition("## xtb and CREST")[2].split("\n## ", 1)[0]
+    check("the README keeps the section and points at crest.md",
+          "## xtb and CREST" in readme and "crest.md" in section,
+          "the section or its pointer is missing")
     text = skill.full_text(build_parser())
     check("the shipped skill names CREST and the no_log flag",
           "CREST" in text and "no_log" in text, "CREST or no_log is missing")
@@ -21251,18 +21251,22 @@ def test_the_readme_help_matches_the_parser():
 
 
 def test_the_docs_name_group_selection():
-    print("\nthe README and the shipped skill say how to select groups of atoms")
+    print("\nthe README points at editing.md, which says how to select groups of atoms")
     from pathlib import Path
 
     from orcamon.cli import skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README has a group-selection section naming the command, ctrl+click, "
-          "--clean-cuts and focus --group",
-          "## Selecting groups of atoms" in readme and "orcamon select" in readme
-          and "--clean-cuts" in readme and "ctrl+click" in readme.lower()
-          and "focus --group" in readme,
-          "the section or one of the terms is missing")
+    section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
+    check("the README keeps the section and points at editing.md",
+          "## Selecting groups of atoms" in readme and "editing.md" in section,
+          "the section or its pointer is missing")
+    editing = skill.files()["editing.md"]
+    check("the skill's editing topic names the command, ctrl+click, --clean-cuts "
+          "and focus --group",
+          "orcamon select" in editing and "--clean-cuts" in editing
+          and "ctrl+click" in editing.lower() and "focus JOB --group" in editing,
+          "the topic or one of the terms is missing")
     body = skill.body()
     check("the shipped skill says when and how to select atoms",
           "## Selecting atoms" in body and "as select" in body
@@ -21271,16 +21275,26 @@ def test_the_docs_name_group_selection():
 
 
 def test_the_docs_name_group_moves():
-    print("\nthe README and the shipped skill describe moving a group and QMAtoms")
+    print("\nthe README points at the skill, which describes moving a group and QMAtoms")
     from pathlib import Path
 
     from orcamon.cli import skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    terms = ["--move-group", "--until-clear", "--remove-qm", "qm_parity", "partial"]
-    check("the README names moving a group, the QMAtoms rewrite and the bond orders",
-          all(term in readme for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in readme))
+    section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
+    check("the README keeps the section and points at editing.md",
+          "## Selecting groups of atoms" in readme and "editing.md" in section,
+          "the section or its pointer is missing")
+    editing = skill.files()["editing.md"]
+    terms = ["--move-group", "--until-clear", "partial"]
+    check("the skill's editing topic names moving a group and the bond-order warning",
+          all(term in editing for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in editing))
+    new_jobs = skill.files()["new-jobs.md"]
+    terms = ["--remove-qm", "qm_parity"]
+    check("the skill's new-jobs topic names the QMAtoms rewrite",
+          all(term in new_jobs for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in new_jobs))
     body = skill.body()
     terms = ["--move-group", "--remove-qm", "partial", "qm_boundary_cut"]
     check("the shipped skill names the move and QMAtoms flags and the bond-order warning",
@@ -21289,26 +21303,23 @@ def test_the_docs_name_group_moves():
 
 
 def test_the_docs_name_compares_file_side():
-    print("\nthe README and the shipped skill name a structure file as a compare side")
+    print("\nthe README points at the skill, which names a structure file as a compare side")
     import re
     from pathlib import Path
 
     from orcamon.cli import skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    # The passage after the command's first mention, up to the next paragraph:
-    # the README's own compare entry, not any later use of the word.
-    passage = readme.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
-    terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
-             "takes no geometry selection", "names the file"]
-    check("the README's compare passage names the file case, the no-selection rule "
-          "and the mismatch refusal naming the file",
-          all(term in passage for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in passage))
+    section = readme.partition("## Saving a structure")[2].split("\n## ", 1)[0]
+    check("the README keeps the saving section and points at monitoring.md",
+          "## Saving a structure" in readme and "monitoring.md" in section,
+          "the section or its pointer is missing")
     check("the README no longer says every compare side must be a job",
           not re.search(r"each side is a job", readme, re.I),
           "the README still says each side is a job")
 
+    terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
+             "takes no geometry selection", "names the file"]
     monitoring = skill.files()["monitoring.md"]
     passage = monitoring.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
     check("the skill's monitoring topic names the file case, the no-selection rule "
@@ -21331,19 +21342,25 @@ def test_the_docs_name_compares_file_side():
 
 
 def test_the_docs_name_the_job_workflow():
-    print("\nthe README and the shipped skill describe the new job workflow")
+    print("\nthe README points at the skill, which describes the new job workflow")
     from pathlib import Path
 
     from orcamon.cli import skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    terms = ["## A new job from an existing one", "orcamon derive", "--inhess",
-             "--replace", "orcamon clean", "orcamon files", "hessian_incomplete",
-             "schema 4", "liveness: pidfile"]
-    check("the README names deriving, replacing, cleaning, files, the flag, "
-          "schema 4 and pidfile liveness",
+    section = readme.partition("## A new job from an existing one")[2].split("\n## ", 1)[0]
+    check("the README keeps the section and points at new-jobs.md",
+          "## A new job from an existing one" in readme and "new-jobs.md" in section,
+          "the section or its pointer is missing")
+    terms = ["hessian_incomplete", "schema 4", "liveness: pidfile"]
+    check("the README still names the hessian flag, schema 4 and pidfile liveness",
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
+    new_jobs = skill.files()["new-jobs.md"]
+    terms = ["orcamon derive", "--inhess", "--replace", "orcamon clean", "orcamon files"]
+    check("the skill's new-jobs topic names deriving, replacing, cleaning and files",
+          all(term in new_jobs for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in new_jobs))
     body = skill.body()
     check("the shipped skill has the derivation section and the pidfile note",
           "## Deriving a job" in body and "liveness: pidfile" in body,
@@ -21397,25 +21414,31 @@ def test_the_docs_describe_the_barrier():
 
 
 def test_the_docs_describe_building():
-    print("\nthe README and the shipped skill describe building a molecule")
+    print("\nthe README points at the skill, which describes building a molecule")
     from pathlib import Path
 
     from orcamon.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    terms = ["## Building a molecule", "orcamon[build]", "### `orcamon build`"]
-    check("the README has a building section, the extra and the build reference",
-          all(term in readme for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in readme))
+    section = readme.partition("## Building a molecule")[2].split("\n## ", 1)[0]
+    terms = ["## Building a molecule", "### `orcamon build`"]
+    check("the README keeps the section, the build reference and points at building.md",
+          all(term in readme for term in terms) and "building.md" in section,
+          "missing: " + ", ".join(term for term in terms if term not in readme)
+          + ("" if "building.md" in section else ", building.md"))
+    building = skill.files()["building.md"]
+    check("the skill's building topic names the extra and the SMILES caveats",
+          "orcamon[build]" in building and "ETKDGv3" in building
+          and "MMFF94" in building,
+          "the extra or a SMILES caveat is missing")
     text = skill.full_text(build_parser())
     terms = ["orcamon build", "orcamon new", "[*:1]"]
     check("the shipped skill names new and build and the fragment's ends",
           all(term in text for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in text))
-    check("the README and the shipped skill name `kept_atoms` and so the two atom frames",
-          "kept_atoms" in readme and "kept_atoms" in text,
-          "README: " + ("yes" if "kept_atoms" in readme else "no")
-          + ", skill: " + ("yes" if "kept_atoms" in text else "no"))
+    check("the shipped skill names `kept_atoms` and so the two atom frames",
+          "kept_atoms" in text,
+          "the skill does not name kept_atoms")
 
 
 def test_the_docs_name_displace():
@@ -21437,6 +21460,41 @@ def test_the_docs_name_displace():
     check("the shipped skill names displace, the direction and the amplitude",
           all(term in text for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in text))
+
+
+def test_the_readme_workflows_point_at_the_skill():
+    print("\nthe README's workflow sections are short pointers naming the skill file")
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    lines = readme.split("\n")
+    starts = {line: i for i, line in enumerate(lines) if line.startswith("## ")}
+    owners = {
+        "## Saving a structure": ["monitoring.md"],
+        "## Reaction paths": ["barrier.md", "explore.md", "ts-multilevel.md"],
+        "## xtb and CREST": ["crest.md"],
+        "## A new job from an existing one": ["new-jobs.md"],
+        "## Changing a geometry": ["editing.md"],
+        "## Selecting groups of atoms": ["editing.md"],
+        "## Building a molecule": ["building.md"],
+        "## Running CREST": ["crest.md"],
+    }
+    missing = [name for name in owners if name not in starts]
+    check("every mapped heading still exists", not missing, f"missing: {missing}")
+    long = []
+    unsigned = []
+    for name, files in owners.items():
+        if name not in starts:
+            continue
+        start = starts[name]
+        end = min((i for i in starts.values() if i > start), default=len(lines))
+        body = "\n".join(lines[start + 1:end])
+        if end - start - 1 > 10:
+            long.append(f"{name}: {end - start - 1} lines")
+        unsigned.extend(f"{name}: {file}" for file in files if file not in body)
+    check("every pointer's body is at most ten lines", not long, f"{long}")
+    check("every pointer names the skill file that owns the workflow",
+          not unsigned, f"{unsigned}")
 
 
 def test_the_build_extra_is_its_own_package():
@@ -40861,29 +40919,32 @@ def test_a_finished_screen_reads_as_one():
 
 
 def test_the_docs_describe_running_xtb_and_crest():
-    print("\nthe README and the shipped skill say how to write, hold, run and stop a job")
+    print("\nthe README points at the skill, which says how to write, hold, run and stop a job")
     from pathlib import Path
 
     from orcamon.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README has a Running CREST section naming job.toml "
-          "and the $constrain block",
-          "## Running CREST" in readme and "job.toml" in readme
-          and "$constrain" in readme,
-          "the section, the job file or the block is missing")
+    section = readme.partition("## Running CREST")[2].split("\n## ", 1)[0]
+    check("the README keeps the section and points at crest.md",
+          "## Running CREST" in readme and "crest.md" in section,
+          "the section or its pointer is missing")
     text = skill.full_text(build_parser())
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
+    crest = skill.files()["crest.md"]
+    check("the skill's crest topic names job.toml and the $constrain block",
+          "job.toml" in crest and "$constrain" in crest,
+          "the job file or the block is missing")
     missing = [word for word in ("--method orca", "--orca-input", "job.orcatemplate",
                                  "crest_orca_cost", "first line", "closed-shell",
                                  "crest_orca_spin")
-               if word not in readme]
+               if word not in crest]
     stale = [word for word in ("(`check` refuses it", "--orca-memory", "--orca-threads",
                                "--orca-template", "%cpcm")
-             if word in readme]
-    check("the README describes an ORCA level, its template and its cost warning",
+             if word in crest]
+    check("the skill's crest topic describes an ORCA level, its template and its cost warning",
           not missing and not stale, f"missing: {missing}, stale: {stale}")
     missing = [word for word in ("--orca-input", "job.orcatemplate", "crest_orca_cost",
                                  "explicit yes", "first line", "closed-shell")
@@ -50075,6 +50136,7 @@ TESTS = [
     "test_the_docs_describe_the_barrier",
     "test_the_docs_describe_building",
     "test_the_docs_name_displace",
+    "test_the_readme_workflows_point_at_the_skill",
     "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",
     "test_build_replaces_only_across_a_single_bond",
     "test_new_and_build_refuse_a_remote_root",

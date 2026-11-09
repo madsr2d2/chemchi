@@ -5,6 +5,24 @@ To replace atoms of a job with a fragment, `orcamon build JOB --at I [J]
 person's TUI unless `--no-focus`) or an XYZ (`-o FILE`): the picked atoms and
 what lies beyond them give way to the fragment's `[*:1]` (and `[*:2]`) ends.
 It reads bond orders at the job's charge and works on a single-layer job only.
+It needs the `build` extra (RDKit): without it, it exits 2 saying that the
+build command needs RDKit and naming `pip install 'orcamon[build]'`.
+
+A job from a SMILES is `orcamon new --smiles SMILES --draft DIR` (the `new`
+workflow is in `new-jobs.md`). RDKit (the `build` extra) embeds one ETKDGv3
+conformer with a fixed seed, and MMFF94 cleans it up -- UFF, with a warning,
+when MMFF94 has no parameters -- so the structure is recognisable, not the
+lowest conformer: CREST searches the conformers afterwards. A draft's
+Provenance line records the SMILES verbatim with its canonical form, RDKit's
+version, the seed and the force field. What the SMILES cannot state is refused
+rather than guessed: an unassigned stereocentre or stereo double bond, an atom
+map, a second molecule, and a `--charge` that disagrees with the SMILES. A
+disagreeing `--mult` is used with a warning, so triplet O₂ can be written
+`O=O`; a tautomer RDKit prefers is reported, and an allene's axial stereo is a
+warning. For a macrocycle or a sugar, take the coordinates from a measured
+structure -- a database molfile, or a PDB extract whose bonds and hydrogens
+were prepared -- not from a SMILES: a conformer generated from SMILES puts the
+rings out of the shape the measured structure has.
 
 When the person has picked the atoms to build on, they name the fragment — a
 SMILES with `[*:1]`, and `[*:2]` to bridge two picks. Run `orcamon view` and

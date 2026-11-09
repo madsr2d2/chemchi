@@ -145,6 +145,20 @@ set, and `--hydrogens` to complete it. Before using a group as a QM or xtb
 layer, add `--clean-cuts`: it grows the group until every bond it cuts is a
 single C-C bond outside a small ring, where a link atom is safe.
 
+In the geometry pane the **picks** are the 1-4 ordered atoms a plain click or
+`s` adds by number; the **group** is a second, unordered selection of any
+size, drawn tinted amber, that a change moves or calculates as one piece.
+Ctrl+click adds or removes one atom in the group and leaves the picks alone.
+`]` grows the group by one bond, starting from the picks when it is empty, and
+`M` makes it the whole molecule(s) the group or the picks sit in. `[` undoes
+the last `]` or `M`, exactly; with nothing to undo it removes the group's
+outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
+picks into the group, or out when every one of them is already in it, and
+clears the picks. `escape` backs out one layer at a time: the newest pending
+edit first, then a running animation, then the picks, then the group.
+Selection walks exactly the bonds the pane draws, with the same bond rule as
+`edit` above.
+
 `orcamon select` reports the `cuts` and `electrons` rows and prints a ready
 `as focus` line. Read the cut bonds and their reasons — `hydrogen`, `metal`,
 `not C-C`, `ring` (a bond on a ring of at most 8 atoms), `short C-C` — and
@@ -152,8 +166,11 @@ when a cut is not clean say what it is and ask before using the group as a
 layer: the boundary changes the chemistry. The `electrons` row counts the
 neutral atoms plus one hydrogen cap per cut bond and gives the parity at
 charge 0; the charge is the person's to supply. Show the group with the `as
-focus` line (`orcamon focus JOB --group
-...` with the same geometry flags), and use `--save NAME` to keep a group the
-person names and `--name NAME` to add it to a later selection. Atom lists
-come from the walks in `orcamon select`: a hand-made list is where wrong atom
-numbers come from.
+focus` line (`orcamon focus JOB --group SPEC` with the same geometry
+flags), and use `--save NAME` to keep a group the
+person names and `--name NAME` to add it to a later selection. Saved
+selections live under `$XDG_STATE_HOME/orcamon/selections/` (default
+`~/.local/state/orcamon/`), keyed by the job, never in a job directory;
+`select` exits 0 whatever the job's status, like `edit`. Atom lists come from
+the walks in `orcamon select`: a hand-made list is where wrong atom numbers
+come from.
