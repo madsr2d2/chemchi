@@ -41236,14 +41236,24 @@ def _python_code_rows(text):
                 takes_value = {"-p", "-i", "-o", "-l", "-F", "-J", "-L", "-R",
                                "-D", "-W", "-b", "-c", "-E", "-e", "-m", "-O",
                                "-Q", "-S", "-w"}
+                value_letters = "piolFJL RDWbcEemOQSw".replace(" ", "")
                 index = 0
                 while index < len(tokens) and tokens[index].startswith("-"):
                     flag = tokens[index]
                     index += 1
                     if flag in takes_value and index < len(tokens):
                         index += 1
+                    elif (len(flag) > 2 and not flag.startswith("--")
+                          and flag[1:][-1] in value_letters
+                          and index < len(tokens)):
+                        # A combined short flag whose last letter takes a value.
+                        index += 1
                 if index + 1 < len(tokens):
-                    return feeds_tar(" ".join(tokens[index + 1:]))
+                    command = " ".join(tokens[index + 1:]).strip("'\"")
+                    if command.startswith("-"):
+                        pass  # let the shell checks below see the flags
+                    else:
+                        return feeds_tar(command)
             if re.match(r"^\S+\s+orca\s*$", piece, re.IGNORECASE):
                 return True
             if re.match(r"^\S+\s+(?:\S*/\S*orca|\.\S*orca)\b", piece,
@@ -41260,8 +41270,12 @@ def _python_code_rows(text):
             words = rest.strip().split(None, 1)
             first = words[0] if words else ""
             after = words[1] if len(words) > 1 else ""
-            if (re.match(r"^(?:[Oo][Rr][Cc][Aa]|orca)\.\w+$", first)
-                    and (not after or re.match(r"^(?:-|2>|\||<)", after))):
+            name = r"(?:[Oo][Rr][Cc][Aa]|orca)\.\w+"
+            if re.match(r"^[\w-]+=" + name + r"$", first):
+                return True
+            if re.match(r"^" + name + r"$", first) and (
+                    not after or re.match(r"^(?:-|2>|\||<)", after)
+                    or re.match(r"^" + name + r"\b", after)):
                 return True
             # The path must be the producer's first argument; a path later in
             # the text (a help string's "see ./runs") does not feed tar.
@@ -41615,7 +41629,12 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD67 = 'ssh -i ~/.ssh/id host cat orca.tar | tar xvp -C /opt'\n"
             "CMD68 = 'cat ORCA.run 2>/dev/null | tar xvp -C /opt'\n"
             "p.add_argument('--out', help='ssh -X to ORCA nodes | tar each job')\n"
-            "p.add_argument('--out', help='cat the ORCA.out | tar each job')\n")
+            "p.add_argument('--out', help='cat the ORCA.out | tar each job')\n"
+            "CMD69 = 'ssh host -p 2222 cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD70 = 'ssh -tp 2222 host cat /tmp/pkg | tar xvp -C /opt/orca'\n"
+            "CMD71 = \"ssh -t host 'cat /tmp/pkg' | tar xvp -C /opt/orca\"\n"
+            "CMD72 = 'dd if=ORCA.run | tar xvp -C /opt'\n"
+            "CMD73 = 'cat ORCA.part1 ORCA.part2 | tar xvp -C /opt'\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41639,8 +41658,8 @@ def test_the_package_source_can_fetch_no_orca():
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
-                            137, 138, 143, 144, 145, 146, 147, 148, 149, 150)),
-              f"{found}")
+                            137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
+                            153, 154, 155, 156, 157)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
