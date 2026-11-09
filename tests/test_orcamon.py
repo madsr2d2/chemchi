@@ -20261,6 +20261,19 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
                   "~/.claude/skills/orcamon", "0.0.1") in err,
               f"{code} {out!r} {err!r}")
 
+        # `--file` wins over `--check` in the handler, so it must not exempt.
+        file_home = base / "file_home"
+        file_home.mkdir()
+        _write_installed_skill(file_home / ".claude" / "skills" / "orcamon",
+                               version="0.0.1")
+        with _skill_home(file_home, base / "state_file_check"):
+            code, out, err = _orcamon(["--root", str(root), "skill", "--file",
+                                       "reference.md", "--check"])
+        check("skill --file --check still warns, because --file wins",
+              code == 0 and out and _skill_version_line(
+                  "~/.claude/skills/orcamon", "0.0.1") in err,
+              f"{code} {out[:40]!r} {err!r}")
+
 
 def test_the_skill_is_general():
     print("\nthe shipped skill says nothing about this repository")

@@ -80,9 +80,11 @@ def main(argv: list[str] | None = None) -> int:
     # checks the user install only. The copy `skill install` repairs, or
     # `skill --check` reports in detail, is left to that command: warning
     # about it would tell the person to run the command they are running.
-    # Any other differing copy still warns.
+    # Any other differing copy still warns. `--file` wins over both in the
+    # handler, so it must win here too: nothing else reports the copy then.
     acting = None
     if (getattr(args, "command", None) == "skill"
+            and getattr(args, "file", None) is None
             and (getattr(args, "check", False)
                  or getattr(args, "action", None) == "install")):
         acting = skill.target(getattr(args, "project", None)).parent
