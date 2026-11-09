@@ -20057,6 +20057,7 @@ def test_the_skill_explores_two_partners():
 def test_the_skill_explore_short_path_names_every_tier():
     print("\n#408: explore.md's short path names each tier and consent, and "
           "the CLI still owns them")
+    import re
     from pathlib import Path
 
     from orcamon.cli import build_parser, subcommands
@@ -20099,11 +20100,13 @@ def test_the_skill_explore_short_path_names_every_tier():
                         if "mkdir -p" in line), None)
     first_new = next((i for i, line in enumerate(lines_of_block)
                       if "`orcamon new" in line), None)
+    setup = ("\n".join(lines_of_block[first_setup:first_new])
+             if first_setup is not None and first_new is not None else "")
     check("the short path makes partners/ before the first draft",
           first_setup is not None and first_new is not None
           and first_setup < first_new
-          and "partners" in "\n".join(lines_of_block[first_setup:first_new]),
-          f"{first_setup} {first_new}")
+          and re.search(r"mkdir\s+-p\s+\S*/partners\b", setup) is not None,
+          f"{first_setup} {first_new} {setup!r}")
     words = " ".join(block.split()).lower()
     missing = [phrase for phrase in ("bounds", "search region", "solvent",
                                      "conformer search", "plan's counts")
