@@ -41104,21 +41104,23 @@ _ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git
 # are named orca_6_1_1_…, so `\borca\b` would miss them. `orcamon` still is
 # not the word ORCA.
 _ORCA_WORD = r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9])"
-# A command is a downloader only in code: a call that runs it, or the command
-# quoted as an argument. `apt` as an English adjective, and prose that says no
-# downloader exists, name neither.
-_ORCA_CODE_CONTEXT = (
+# In a Python file a command is a downloader when a call runs it, or when an
+# assignment builds the command string. A comment or a docstring names
+# neither, so ordinary prose is not a match.
+_ORCA_PYTHON_CODE = (
     r"\b(?:subprocess|os\.system|Popen|check_call|check_output|os\.exec\w*)\b"
-    r"|['\"`][^'\"`]*\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|tar)\b")
-_ORCA_NEGATION = r"\b(?:never|not|no|neither|without|cannot|can't|refuse[sd]?)\b"
+    r"|^\s*[A-Za-z_][\w.]*\s*=\s*['\"`].*\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|tar)\b")
+_PROSE_SUFFIXES = {".md", ".rst", ".txt"}
+_PYTHON_SUFFIXES = {".py", ".pyi"}
 
 
 def source_licence_problems(root):
     """The §3a problems in the text files under `root`, each naming the file,
-    the line and the clause: an ORCA download host, or an install command and
-    the word ORCA on one line in code. `orcamon` is not the word ORCA, so a
-    line that merely names the tool is not a match, and ordinary prose about
-    ORCA is not one either."""
+    the line and the clause: an ORCA download host anywhere, or an install
+    command and the word ORCA on one line of code. A Python comment or a
+    docstring, prose in a Markdown file, and a shell comment are prose, not
+    code; `orcamon` is not the word ORCA, so a line that merely names the tool
+    is not a match either."""
     import re
     from pathlib import Path
 
@@ -41126,8 +41128,8 @@ def source_licence_problems(root):
                       re.IGNORECASE)
     command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
     orca = re.compile(_ORCA_WORD, re.IGNORECASE)
-    code = re.compile(_ORCA_CODE_CONTEXT, re.IGNORECASE)
-    negation = re.compile(_ORCA_NEGATION, re.IGNORECASE)
+    python_code = re.compile(_ORCA_PYTHON_CODE, re.IGNORECASE)
+    fence = re.compile(r"^(?:```|~~~)")
     problems = []
     for path in sorted(Path(root).rglob("*")):
         if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
@@ -41137,13 +41139,25 @@ def source_licence_problems(root):
         except UnicodeDecodeError:
             continue
         rel = path.relative_to(root)
+        suffix = path.suffix.lower()
+        in_fence = False
         for number, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if suffix in _PROSE_SUFFIXES:
+                if fence.match(stripped):
+                    in_fence = not in_fence
+                    continue
+                code_line = in_fence
+            elif suffix in _PYTHON_SUFFIXES:
+                code_line = (not stripped.startswith("#")
+                             and bool(python_code.search(line)))
+            else:
+                code_line = not stripped.startswith("#")
             found = host.search(line)
             if found:
                 problems.append(
                     f"{rel}:{number}: §3a: {found.group(0)} is an ORCA download host")
-            elif (command.search(line) and orca.search(line)
-                  and code.search(line) and not negation.search(line)):
+            elif code_line and command.search(line) and orca.search(line):
                 problems.append(
                     f"{rel}:{number}: §3a: an install command names ORCA")
     return problems
@@ -41170,22 +41184,38 @@ def test_the_package_source_can_fetch_no_orca():
             "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
             "subprocess.run(['tar', 'xf', "
             "'orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
+            "subprocess.run(['wget', '--no-check-certificate', "
+            "'https://mirror.example/orca_6_1_1.tar.xz'])\n"
+            "subprocess.run(['pip', 'install', '--no-deps', 'orca'])\n"
             "text = 'orcamon never fetches orca'\n"
             "other = 'the pipelines start with orcamon'\n"
             "# An ORCA job is apt to stall when the disk fills.\n"
             "# orcamon never runs pip or curl to fetch ORCA; the person "
             "installs it.\n"
-            "# Do not run `pip install orca`.\n")
+            "# Do not run `pip install orca`.\n"
+            "CMD = 'curl -LO https://mirror.example/orca_6_1_1.tar.xz'\n")
+        (tree / "skill.md").write_text(
+            "# Installing\n"
+            "Never run pip install ORCA.\n"
+            "```bash\n"
+            "pip install orca\n"
+            "wget https://mirror.example/orca_6_1_1.tar.xz\n"
+            "```\n")
         found = source_licence_problems(tree)
-        check("a pip install of ORCA, an ORCA download host, and an ORCA "
-              "archive fetched or unpacked are each named with their file, "
-              "line and §3a",
+        check("a pip install of ORCA, an ORCA download host, an ORCA archive "
+              "fetched or unpacked (with a --no- flag), and a command built "
+              "in an assignment are each named with their file, line and §3a",
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
-                  for n in (2, 3, 4, 5)), f"{found}")
+                  for n in (2, 3, 4, 5, 6, 7, 13)), f"{found}")
         check("a line that names orcamon, speaks of orca without an install "
-              "command, or is ordinary prose about ORCA is not a match",
+              "command, or is a comment or docstring about ORCA is not a match",
               not any(f"downloader.py:{n}:" in p for p in found
-                      for n in (6, 7, 8, 9, 10)), f"{found}")
+                      for n in (8, 9, 10, 11, 12)), f"{found}")
+        check("a fenced shell block in a shipped skill file is a match, and "
+              "prose beside it is not",
+              any("skill.md:4:" in p and "§3a" in p for p in found)
+              and any("skill.md:5:" in p and "§3a" in p for p in found)
+              and not any("skill.md:2:" in p for p in found), f"{found}")
 
 
 _ELF_OR_MACHO = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
@@ -41239,10 +41269,15 @@ def _distribution_members(root):
         listing = subprocess.run(
             ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
         for name in listing.stdout.decode("utf-8", "surrogateescape").split("\0"):
-            if name:
-                target = copy / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(root / name, target)
+            source = root / name
+            if not name or not source.is_file():
+                # A tracked file deleted but not yet committed is absent from
+                # the tree a build would see, so it is absent from this copy
+                # too; a deleted file is not a reason for a traceback.
+                continue
+            target = copy / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
         done = subprocess.run(
             [sys.executable, "-m", "build", "--no-isolation", "--sdist", "--wheel"],
             cwd=copy, capture_output=True, text=True, timeout=600)
