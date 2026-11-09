@@ -41153,7 +41153,6 @@ def _python_code_rows(text):
     import ast
     import io
     import re
-    import shlex
     import tokenize
 
     skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
@@ -41240,15 +41239,47 @@ def _python_code_rows(text):
                 # left after the first run of options, and the command starts
                 # at the first word left after the second run.
                 # A shell reads the remote command with its quotes, so split
-                # its words the way a shell does: a quoted value with spaces
-                # stays one word.
-                try:
-                    tokens = shlex.split(ssh.group(1))
-                except ValueError:
-                    # A quote split across a pipeline (`"cat … | tar …"`)
-                    # leaves an unbalanced word; read it without the quotes.
-                    tokens = [word.strip("'\"")
-                              for word in ssh.group(1).split()]
+                # it the way a shell does: a quoted word keeps its spaces, and
+                # each word says whether a quote opened it, so `FOO="a b"` and
+                # `"a b"` are told apart.
+                def shell_words(text):
+                    words = []
+                    word = []
+                    opened = False
+                    quoted = False
+                    quote = ""
+                    escaped = False
+                    for character in text:
+                        if escaped:
+                            word.append(character)
+                            escaped = False
+                        elif quote:
+                            if character == quote:
+                                quote = ""
+                            elif character == "\\" and quote == '"':
+                                escaped = True
+                            else:
+                                word.append(character)
+                        elif character in "'\"":
+                            quoted = quoted or not opened
+                            opened = True
+                            quote = character
+                        elif character == "\\":
+                            opened = True
+                            escaped = True
+                        elif character.isspace():
+                            if opened:
+                                words.append(("".join(word), quoted))
+                                word, opened, quoted = [], False, False
+                        else:
+                            word.append(character)
+                            opened = True
+                    if opened:
+                        words.append(("".join(word), quoted))
+                    return words
+
+                spelled = shell_words(ssh.group(1))
+                tokens = [word for word, quoted in spelled]
                 # The short options that take a value, as OpenSSH documents
                 # them. A value may be attached to its letter (`-p2222`,
                 # `-oStrictHostKeyChecking=no`) or be the next word (`-p 2222`).
@@ -41275,7 +41306,8 @@ def _python_code_rows(text):
                 index = after_options(0)
                 if index < len(tokens):
                     index = after_options(index + 1)  # skip the host
-                    words = [word for word in tokens[index:] if word]
+                    words = [(word, quoted)
+                             for word, quoted in spelled[index:] if word]
                     # `sudo`, `env`, `command`, `exec` and `VAR=…` prefixes
                     # are not part of the command the producer sees. Each
                     # wrapper has short options that take a value, and long
@@ -41297,24 +41329,24 @@ def _python_code_rows(text):
                             word in prefix_options)
 
                     while words:
-                        if re.match(r"^[A-Za-z_]\w*=\S*$", words[0]):
+                        word, quoted = words[0]
+                        head = word.split()
+                        if quoted and " " in word and head and is_wrapper(
+                                head[0]):
+                            # A wholly quoted remote command is one word; read
+                            # the words it holds.
+                            words = shell_words(word) + words[1:]
+                            continue
+                        if re.match(r"^[A-Za-z_]\w*=", word):
+                            # A whole assignment, whose value may have spaces.
                             words = words[1:]
                             continue
-                        # A wholly quoted remote command is one word; read it
-                        # as the words it holds when a wrapper starts it.
-                        head = words[0].split()
-                        if " " in words[0] and head and is_wrapper(head[0]):
-                            try:
-                                words = shlex.split(words[0]) + words[1:]
-                            except ValueError:
-                                break
-                            continue
-                        if words[0] not in prefix_options:
+                        if word not in prefix_options:
                             break
-                        letters, longs = prefix_options[words[0]]
+                        letters, longs = prefix_options[word]
                         words = words[1:]
-                        while words and words[0].startswith("-"):
-                            flag = words[0]
+                        while words and words[0][0].startswith("-"):
+                            flag = words[0][0]
                             if flag == "--":
                                 words = words[1:]
                                 break
@@ -41329,7 +41361,7 @@ def _python_code_rows(text):
                                 if position + 1 == len(flag) - 1 and words:
                                     words = words[1:]
                                 break
-                    command = " ".join(words)
+                    command = " ".join(word for word, quoted in words)
                     if command and not command.startswith("-"):
                         return feeds_tar(command)
                 # No remote command, or one that starts with a flag: let the
@@ -41743,7 +41775,13 @@ def test_the_package_source_can_fetch_no_orca():
             "/opt/orca\"\n"
             "CMD86 = 'ssh host \"cat /tmp/pkg | tar xvp -C /opt/orca\"'\n"
             "CMD87 = \"ssh host 'FOO=1 sudo cat /tmp/pkg' | tar xvp -C "
-            "/opt/orca\"\n")
+            "/opt/orca\"\n"
+            "CMD88 = 'ssh host FOO=\"a b\" cat /tmp/pkg | tar xvp -C "
+            "/opt/orca'\n"
+            "CMD89 = 'ssh host sudo FOO=\"a b\" cat /tmp/pkg | tar xvp -C "
+            "/opt/orca'\n"
+            "CMD90 = 'ssh host env LANG=\"en US\" cat /tmp/pkg | "
+            "tar xvp -C /opt/orca'\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41770,7 +41808,7 @@ def test_the_package_source_can_fetch_no_orca():
                             137, 138, 143, 144, 145, 146, 147, 148, 149, 150,
                             153, 154, 155, 156, 157, 158, 159, 162,
                             163, 164, 165, 166, 167, 168, 169, 170,
-                            171, 172, 173)), f"{found}")
+                            171, 172, 173, 174, 175, 176)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
