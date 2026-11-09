@@ -41115,11 +41115,12 @@ _PYTHON_SUFFIXES = {".py", ".pyi"}
 # with a prose word, so it is not a command.
 _ORCA_STARTERS = (
     r"(?:pip3?\s+(?:install|download|wheel|uninstall)\b"
-    r"|conda\s+(?:install|create|update|env|run)\b"
+    r"|conda\s+(?:(?:install|create|update)\b|(?:env|run)\s+-)"
     r"|(?:apt(?:-get)?|dnf|yum|brew)\s+"
     r"(?:install|localinstall|reinstall|upgrade|create|update|remove)\b"
-    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*[./]\S*)"
-    r"|tar\s+(?:-\S|[cxtzjv]*[xf][cxtzjv]*(?![A-Za-z]))"
+    r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*/\S*)"
+    r"|tar\s+(?:-\S|(?=[A-Za-z]*[cxtrudA])(?=[A-Za-z]*f)"
+    r"[A-Za-z]+(?![A-Za-z]))"
     r"|git\s+clone\b"
     r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c\b|-|--|<\(|\S+\.sh\b)"
     r"|python3?\s+(?:-c\b|-m\b|-|--|\S+\.py\b))")
@@ -41134,7 +41135,7 @@ _ORCA_FSTRING = (
     r"(?:[A-Za-z_]\w*\s*\.\s*)*"
     r"(?:pip3?|python3?|executable|conda|apt(?:-get)?|dnf|yum|brew|wget|curl|"
     r"tar|bash|sh|zsh|fish|pwsh|powershell)(?:_\w+)?\s*\}\s*"
-    r"(?:-m\s+pip3?\s+install\b|install\b)")
+    r"(?:-m\s+pip3?\s+(?:install|download)\b|(?:install|download)\b)")
 
 
 def _python_code_rows(text):
@@ -41205,6 +41206,12 @@ def _python_code_rows(text):
     group = []
     rows = set()
 
+    def token_lines(token):
+        lines = lines_of(token)
+        if token.start[0] == token.end[0]:
+            return [(token.start[0], line) for line in lines]
+        return [(token.start[0] + offset, line) for offset, line in enumerate(lines)]
+
     def finish():
         if not group:
             return
@@ -41235,10 +41242,9 @@ def _python_code_rows(text):
             for token in group:
                 if token.type not in strings:
                     continue
-                content = " ".join(lines_of(token))
-                if (any(starts_command(line) for line in lines_of(token))
-                        or orca.search(content)):
-                    report.update(range(token.start[0], token.end[0] + 1))
+                for row, line in token_lines(token):
+                    if starts_command(line) or orca.search(line):
+                        report.add(row)
             for row in report or rows:
                 parts.setdefault(row, []).append(joined)
         group.clear()
@@ -41395,7 +41401,15 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD17 = f'{self.pip} install orca'\n"
             "CMD18 = rf'{PIP} install orca'\n"
             "CMD19 = f'{sys.executable} -m pip install orca'\n"
-            "p.add_argument('--archive', help='Tar file of ORCA outputs to unpack')\n")
+            "p.add_argument('--archive', help='Tar file of ORCA outputs to unpack')\n"
+            "CMD20 = 'tar xpf orca_6_1_1.tar.xz'\n"
+            "CMD21 = 'tar xaf orca_6_1_1.tar.xz'\n"
+            "CMD22 = 'tar xvpf orca_6_1_1.tar.xz'\n"
+            "SCRIPT3 = \"\"\"#!/bin/bash\\ntar xpf orca_6_1_1.tar.xz\\n\"\"\"\n"
+            "CMD23 = f'{PIP} download orca'\n"
+            "p.add_argument('--env', help='Conda env that holds ORCA')\n"
+            "p.add_argument('--env', help='Conda run prefix used for ORCA jobs')\n"
+            "p.add_argument('--x', help='Curl e.g. the ORCA forum yourself')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41415,7 +41429,8 @@ def test_the_package_source_can_fetch_no_orca():
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
                   for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30,
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
-                            51, 52, 53, 54, 55)), f"{found}")
+                            51, 52, 53, 54, 55, 57, 58, 59, 60, 61)),
+              f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41423,7 +41438,8 @@ def test_the_package_source_can_fetch_no_orca():
               "a match",
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
-                                41, 44, 45, 46, 47, 56)), f"{found}")
+                                41, 44, 45, 46, 47, 56, 62, 63, 64)),
+              f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
