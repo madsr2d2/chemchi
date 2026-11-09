@@ -17,7 +17,7 @@ dependencies = []
 tui = ["textual>=8", "textual-plotext>=1", "plotext>=5"]
 procs = ["psutil>=5"]
 build = ["rdkit>=2024.3"]
-dev = ["ruff>=0.6", "pre-commit>=3"]
+dev = ["ruff>=0.6", "pre-commit>=3", "build>=1", "setuptools>=64"]
 
 [project.scripts]
 orcamon = "orcamon.cli:main"

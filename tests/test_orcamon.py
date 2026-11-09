@@ -41028,6 +41028,243 @@ def test_a_finished_screen_reads_as_one():
               f"{code} {out!r} {err!r}")
 
 
+_LICENCE_TABLE = "## The clauses that bind orcamon"
+
+
+def licence_page_problems(root):
+    """The problems with the ORCA licence reading page under `root`, each a
+    string naming what is wrong. It checks the page's structure: its reading
+    date, the EULA revision and the issue the open questions point at, and
+    that every row of the clause table begins with its `§` reference. It does
+    not pin the wording of a claim, so rewording the page keeps it green."""
+    import re
+    from pathlib import Path
+
+    page = Path(root) / "docs" / "orca-licence.md"
+    if not page.is_file():
+        return ["docs/orca-licence.md is missing"]
+    text = page.read_text(encoding="utf-8")
+    problems = []
+    for needle, what in (
+            ("2026-10-24", "the reading date 2026-10-24"),
+            ("June 2025", "the June 2025 EULA revision"),
+            ("ORCA 6.1.1", "the ORCA release the EULA shipped with"),
+            ("#248", "the issue that tracks the open questions"),
+            ("not legal advice", "that this is a reading, not legal advice")):
+        if needle not in text:
+            problems.append(f"the page does not name {what}")
+
+    section = text.partition(_LICENCE_TABLE)[2].split("\n## ", 1)[0]
+    if not section:
+        problems.append(f"the page has no '{_LICENCE_TABLE[3:]}' section")
+    else:
+        rows = [line.strip() for line in section.splitlines()
+                if line.strip().startswith("|")]
+        # The first two rows are the header and its separator; every row after
+        # them is a clause.
+        clause_rows = rows[2:]
+        if len(clause_rows) < 10:
+            problems.append(
+                f"the clause table has {len(clause_rows)} clause rows, not the "
+                "clauses the reading records")
+        for row in clause_rows:
+            first = row.lstrip("|").split("|", 1)[0].strip()
+            if not first.startswith("§"):
+                problems.append(
+                    f"a clause-table row begins without a § reference: {row}")
+
+    questions = text.partition("## Open questions")[2].split("\n## ", 1)[0]
+    numbered = [line for line in questions.splitlines()
+                if re.match(r"\d+\.\s", line.strip())]
+    if len(numbered) != 6:
+        problems.append(
+            f"the open questions are {len(numbered)}, not the six a person must settle")
+    return problems
+
+
+def test_the_docs_record_the_orca_licence_reading():
+    print("\ndocs/orca-licence.md is dated, names the June 2025 EULA, and gives "
+          "every clause its § row")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    problems = licence_page_problems(root)
+    check("the page is dated 2026-10-24, names the June 2025 EULA shipped with "
+          "ORCA 6.1.1, points at #248, leaves six questions open, and every "
+          "clause-table row begins with its § reference",
+          not problems, "; ".join(problems))
+
+
+_ORCA_DOWNLOAD_HOSTS = ("orcaforum.kofo.mpg.de", "faccts.de", "mpi-kofo.mpg.de")
+_ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar)\b"
+_ORCA_WORD = r"\borca\b"
+
+
+def source_licence_problems(root):
+    """The §3a problems in the text files under `root`, each naming the file,
+    the line and the clause: an ORCA download host, or an install command and
+    the word ORCA on one line. `orcamon` is not the word ORCA, so a line that
+    merely names the tool is not a match."""
+    import re
+    from pathlib import Path
+
+    host = re.compile("|".join(re.escape(h) for h in _ORCA_DOWNLOAD_HOSTS),
+                      re.IGNORECASE)
+    command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
+    orca = re.compile(_ORCA_WORD, re.IGNORECASE)
+    problems = []
+    for path in sorted(Path(root).rglob("*")):
+        if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        rel = path.relative_to(root)
+        for number, line in enumerate(text.splitlines(), 1):
+            found = host.search(line)
+            if found:
+                problems.append(
+                    f"{rel}:{number}: §3a: {found.group(0)} is an ORCA download host")
+            elif command.search(line) and orca.search(line):
+                problems.append(
+                    f"{rel}:{number}: §3a: an install command names ORCA")
+    return problems
+
+
+def test_the_package_source_can_fetch_no_orca():
+    print("\nsrc/orcamon holds no ORCA download host and no install command "
+          "that names ORCA (§3a)")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    problems = source_licence_problems(root / "src" / "orcamon")
+    check("the package source is clean, so it cannot download or install ORCA",
+          not problems, "; ".join(problems))
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_licence_") as tmp:
+        tree = Path(tmp)
+        (tree / "downloader.py").write_text(
+            "import subprocess\n"
+            "subprocess.run(['pip', 'install', 'orca'])\n"
+            "url = 'https://orcaforum.kofo.mpg.de/download'\n"
+            "text = 'orcamon never fetches orca'\n"
+            "other = 'the pipelines start with orcamon'\n")
+        found = source_licence_problems(tree)
+        check("a pip install of ORCA and an ORCA download host are each named "
+              "with their file, line and §3a",
+              any("downloader.py:2" in p and "§3a" in p for p in found)
+              and any("downloader.py:3" in p and "§3a" in p for p in found),
+              f"{found}")
+        check("a line that names orcamon, or speaks of orca without an install "
+              "command, is not a match",
+              not any("downloader.py:4" in p or "downloader.py:5" in p
+                      for p in found), f"{found}")
+
+
+_ELF_OR_MACHO = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                 b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
+                 b"\xbe\xba\xfe\xca")
+
+
+def distribution_problems(members, licence):
+    """The problems with the built distribution's `members`, a mapping of kind
+    (sdist, wheel) to a mapping of member name to its bytes: a missing licence
+    text, a job output, a transcript, a member named after ORCA, xtb or CREST,
+    or an executable binary."""
+    problems = []
+    for kind, files in sorted(members.items()):
+        if not any(payload == licence for payload in files.values()):
+            problems.append(f"the {kind} does not carry the LICENSE text")
+        for name, payload in sorted(files.items()):
+            rel = name.replace("\\", "/")
+            lower = rel.lower()
+            if lower.endswith((".out", ".log", ".hess", ".gbw")):
+                problems.append(
+                    f"the {kind} carries {name}, a job output the EULA calls DATA")
+            if "transcripts" in rel.split("/"):
+                problems.append(f"the {kind} carries {name}, a session transcript")
+            base = rel.rsplit("/", 1)[-1].lower()
+            if base in {"orca", "xtb", "crest",
+                        "orca.exe", "xtb.exe", "crest.exe"}:
+                problems.append(
+                    f"the {kind} carries {name}, named after a program it must not ship")
+            if payload.startswith(_ELF_OR_MACHO):
+                problems.append(f"the {kind} carries {name}, an executable binary")
+    return problems
+
+
+def _distribution_members(root):
+    """Build the sdist and wheel from a temporary copy of the packaging inputs
+    and return (members by kind, LICENSE bytes, build output). Building the
+    copy leaves the checkout and its tree hash untouched."""
+    import shutil
+    import tarfile
+    import tempfile
+    import zipfile
+    from pathlib import Path
+
+    root = Path(root)
+    licence = (root / "LICENSE").read_bytes()
+    with tempfile.TemporaryDirectory(prefix="orcamon_dist_") as tmp:
+        copy = Path(tmp)
+        for name in ("pyproject.toml", "README.md", "LICENSE"):
+            shutil.copy2(root / name, copy / name)
+        shutil.copytree(
+            root / "src", copy / "src",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"))
+        done = subprocess.run(
+            [sys.executable, "-m", "build", "--no-isolation", "--sdist", "--wheel"],
+            cwd=copy, capture_output=True, text=True, timeout=600)
+        output = (done.stdout + done.stderr).strip()
+        if done.returncode != 0:
+            return None, licence, output
+        sdists = sorted((copy / "dist").glob("*.tar.gz"))
+        wheels = sorted((copy / "dist").glob("*.whl"))
+        if len(sdists) != 1 or len(wheels) != 1:
+            return None, licence, f"build left {len(sdists)} sdist(s) and {len(wheels)} wheel(s)"
+        with tarfile.open(sdists[0]) as archive:
+            source = {member.name: archive.extractfile(member).read()
+                      for member in archive.getmembers() if member.isfile()}
+        with zipfile.ZipFile(wheels[0]) as archive:
+            wheel = {name: archive.read(name) for name in archive.namelist()
+                     if not name.endswith("/")}
+        return {"sdist": source, "wheel": wheel}, licence, output
+
+
+def test_the_built_distribution_carries_the_licence_and_no_job_output():
+    print("\nthe built sdist and wheel carry the MIT licence and no ORCA "
+          "binary, job output or session transcript (§3a, §3c)")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    members, licence, output = _distribution_members(root)
+    check("the sdist and the wheel build from a temporary copy",
+          members is not None, output[-1000:])
+    if members is None:
+        return
+    problems = distribution_problems(members, licence)
+    check("both artifacts carry the LICENSE text and no forbidden member",
+          not problems, "; ".join(problems))
+
+    synthetic = {
+        "sdist": {"orcamon-0.1.0/PKG-INFO": b"metadata"},
+        "wheel": {"orcamon-0.1.0.dist-info/licenses/LICENSE": licence,
+                  "orcamon/job.out": b"a real output\n",
+                  "transcripts/2026-10-12-run.md": b"a transcript\n",
+                  "orca": b"\x7fELF rest of a binary"},
+    }
+    found = distribution_problems(synthetic, licence)
+    check("the inspector names a missing licence, a job output, a transcript "
+          "and an executable named after ORCA",
+          any("sdist" in p and "LICENSE" in p for p in found)
+          and any("job.out" in p for p in found)
+          and any("transcripts" in p for p in found)
+          and any("executable" in p and "orca" in p for p in found),
+          f"{found}")
+
+
 def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe README points at the skill, which says how to write, hold, run and stop a job")
     from pathlib import Path
@@ -49495,6 +49732,9 @@ SLOW_TESTS = [
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_explore_wait_timeout_is_not_a_neb_failure",
     "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+    # It builds an sdist and a wheel, which is slow though it starts one
+    # process: the fast tier is the quick loop.
+    "test_the_built_distribution_carries_the_licence_and_no_job_output",
 ]
 
 TESTS = [
@@ -50267,6 +50507,9 @@ TESTS = [
     "test_a_newer_job_file_has_not_run",
     "test_a_finished_screen_reads_as_one",
     "test_the_docs_describe_running_xtb_and_crest",
+    "test_the_docs_record_the_orca_licence_reading",
+    "test_the_package_source_can_fetch_no_orca",
+    "test_the_built_distribution_carries_the_licence_and_no_job_output",
     "test_the_pair_layout_turns_the_picks_face_to_face",
     "test_focus_beside_shows_the_pair_in_one_view",
     "test_focus_beside_refuses_bad_requests_before_the_tui",
