@@ -41106,7 +41106,8 @@ _ORCA_INSTALL_COMMAND = (
 # are named orca_6_1_1_…, so `\borca\b` would miss them. `ORCA_ENV` is a
 # variable, not the word ORCA, and `orcamon` still is not either.
 _ORCA_WORD = (r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9_])"
-              r"|(?<![A-Za-z0-9])orca(?=[-_](?:[0-9]|\{))")
+              r"|(?<![A-Za-z0-9])orca(?=[-_](?:[0-9]|\{))"
+              r"|(?<=\$)\{?orca\}?")
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
 # A line is a command when a string in it starts with a command word or a
@@ -41121,7 +41122,7 @@ _ORCA_STARTERS = (
     r"|(?:apt(?:-get)?|dnf|yum|brew)\s+"
     r"(?:install|localinstall|reinstall|upgrade|create|update|remove)\b"
     r"|(?:wget|curl)\s+(?:-\S|--\S|\w+://|\S*/\S*|"
-    r"\S*(?:orca[_0-9.-]|\.tar|\.tgz|\.txz))"
+    r"\S*(?:orca[_0-9.-]|\.tar|\.tgz|\.txz)|['\"]?\$\S*)"
     r"|git\s+clone\b"
     r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c\b|-|--|<\(|\S+\.sh\b)"
     r"|python3?\s+(?:-c\b|-m\b|-|--|\S+\.py\b))")
@@ -41220,11 +41221,18 @@ def _python_code_rows(text):
             r"zstdcat|7z|pv|openssl|dd|tee|curl|wget|ssh)\b", re.IGNORECASE)
 
         def feeds_tar(piece):
-            match = data.match(piece) or starter.match(piece)
+            if starter.match(piece):
+                return True
+            match = data.match(piece)
             if not match:
                 return False
+            if re.match(r"^\S+\s+orca\s*$", piece, re.IGNORECASE):
+                return True
             rest = piece[match.end():]
-            return bool(re.search(r"(?:\s-\S|\$\S|\S*[./]\S*)", rest))
+            return bool(re.search(
+                r"(?:\s-\S|\s/|\w+://|\$\S|"
+                r"\.(?:tar|tgz|txz|gz|xz|bz2|zst|zip|7z)\b|orca[_0-9-])",
+                rest, re.IGNORECASE))
 
         after_pipe = False
         previous = ""
@@ -41518,7 +41526,14 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD41 = 'pigz -dc orca_6_1_1.tar.gz | tar xvp -C /opt'\n"
             "p.add_argument('--out', help='SSH host for ORCA | Tar each job')\n"
             "p.add_argument('--out', help='Cat the ORCA output | Tar them first')\n"
-            "p.add_argument('--out', help='Curl ORCA yourself | Tar this folder')\n")
+            "p.add_argument('--out', help='Curl ORCA yourself | Tar this folder')\n"
+            "CMD42 = 'wget $ORCA'\n"
+            "CMD43 = 'curl $ORCA -o orca.tar.xz'\n"
+            "CMD44 = 'cat orca_6_1_1 | tar xvp -C /opt'\n"
+            "CMD45 = 'zcat orca | tar xvp -C /opt'\n"
+            "p.add_argument('--out', help='SSH host, e.g. the ORCA node | Tar each job')\n"
+            "p.add_argument('--out', help='Cat the ORCA outputs (.out) | Tar them first')\n"
+            "p.add_argument('--out', help='SSH host/cluster for ORCA | Tar each job')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41540,7 +41555,8 @@ def test_the_package_source_can_fetch_no_orca():
                             31, 32, 33, 34, 35, 36, 37, 42, 43, 48, 49, 50,
                             51, 52, 53, 54, 55, 57, 58, 59, 60, 61, 65, 66, 67,
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
-                            92, 103, 104, 105)), f"{found}")
+                            92, 103, 104, 105, 109, 110, 111, 112)),
+              f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
@@ -41550,8 +41566,8 @@ def test_the_package_source_can_fetch_no_orca():
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
-                                98, 99, 100, 101, 102, 106, 107, 108)),
-              f"{found}")
+                                98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
+                                115)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
