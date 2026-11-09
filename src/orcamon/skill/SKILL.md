@@ -291,8 +291,8 @@ Before changing anything:
   job files: a draft you have just written and not
   run is yours and holds no result, so replacing or removing it needs no
   confirmation.
-- `orcamon skill --check` says whether this copy of the skill matches the
-  installed orcamon; if it is stale, `orcamon skill install` refreshes it.
+- `orcamon` warns on stderr when the installed skill differs from the running
+  orcamon (the TUI at start); `ORCAMON_NO_SKILL_CHECK=1` silences it, `orcamon skill --check` is the detailed form.
 - Name a method in full when you report it: GFN2-xTB, not "GFN2", "XTB2"
   or "xtb". xtb is the program that runs the GFN-xTB methods, so a person
   asking for "xtb" may already have it; `orcamon input JOB` says which

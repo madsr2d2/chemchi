@@ -36,6 +36,11 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 # molecule over the pane this runs in.
 os.environ["HERDR_ENV"] = "0"
 
+# The automatic skill check reads the person's installed copy on every
+# command (#136), so a test run must not depend on one. The check's own tests
+# unset this around their calls.
+os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+
 # The TUI publishes what it shows under $XDG_STATE_HOME/orcamon, and `view`
 # and `focus` read it there: a run must never see -- or steer -- the
 # person's own TUI.
@@ -19861,6 +19866,257 @@ def test_skill_install_and_check():
         check("someone else's SKILL.md is not overwritten", code == 2 and path.read_text().endswith("mine\n"), err)
         code, out, err = _orcamon(["skill", "install", "--force", *where])
         check("unless --force", code == 0 and "orcamon_version" in path.read_text())
+
+
+@contextlib.contextmanager
+def _skill_home(home, state):
+    """Point HOME and the state dir at scratch folders and turn the automatic
+    skill check on for the block (#136). The suite normally silences it."""
+    saved = {key: os.environ.get(key)
+             for key in ("HOME", "XDG_STATE_HOME", "ORCAMON_NO_SKILL_CHECK")}
+    os.environ["HOME"] = str(home)
+    os.environ["XDG_STATE_HOME"] = str(state)
+    os.environ.pop("ORCAMON_NO_SKILL_CHECK", None)
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _write_installed_skill(directory, *, version=None, edit=None, stamp=True):
+    """Write a complete installed copy of the skill into DIRECTORY, as
+    `skill install` would, with the stamp set to VERSION (or no stamp at
+    all), and one shipped file replaced by EDIT's text."""
+    from pathlib import Path
+
+    from orcamon import __version__
+    from orcamon.cli import build_parser, skill
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in skill.all_files(build_parser()).items():
+        if name == "SKILL.md" and stamp:
+            text = skill.stamped(text)
+            if version is not None:
+                text = text.replace(f"orcamon_version: {__version__}",
+                                    f"orcamon_version: {version}")
+        if edit is not None and name == edit[0]:
+            text = edit[1]
+        (directory / name).write_text(text, encoding="utf-8")
+    return directory
+
+
+def _skill_version_line(directory, version):
+    from orcamon import __version__
+    return (f"orcamon: warning: the skill at {directory} is {version}; "
+            f"this orcamon is {__version__}. Run `orcamon skill install`.")
+
+
+def _skill_edited_line(path):
+    from orcamon import __version__
+    return (f"orcamon: warning: the skill at {path} differs from what orcamon "
+            f"{__version__} prints (edited). Run `orcamon skill install` to "
+            "replace it.")
+
+
+def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
+    print("\n#136: a stale installed skill warns on stderr and changes nothing else")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon import __version__
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        with _skill_home(home, base / "state_warned_text"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        with _skill_home(home, base / "state_warned_json"):
+            json_code, json_out, json_err = _orcamon(
+                ["--root", str(root), "ls", "--json"])
+        with _skill_home(home, base / "state_silent"):
+            os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+            plain_code, plain_out, plain_err = _orcamon(["--root", str(root), "ls"])
+            silent_code, silent_out, silent_err = _orcamon(
+                ["--root", str(root), "ls", "--json"])
+
+        check("with a stale copy an ordinary command prints the version-gap line "
+              "on stderr",
+              line in err and line in json_err, f"{err!r} {json_err!r}")
+        check("stdout, the --json document and the exit code are identical in "
+              "both runs",
+              (code, out, json_code, json_out)
+              == (plain_code, plain_out, silent_code, silent_out),
+              f"{code} {plain_code} {json_code} {silent_code} "
+              f"{out!r} {plain_out!r} {json_out!r} {silent_out!r}")
+        check("ORCAMON_NO_SKILL_CHECK=1 prints neither line",
+              plain_err == "" and silent_err == "", f"{plain_err!r} {silent_err!r}")
+        check("the version line names the install directory, not a file",
+              "the skill at ~/.claude/skills/orcamon is 0.0.1" in line
+              and __version__ in line, line)
+        check("the --json document is the same document without the line",
+              json.loads(json_out) == json.loads(silent_out), json_out)
+
+
+def test_a_same_version_edited_skill_is_called_edited():
+    print("\n#136: a same-version copy whose shipped text differs is called edited")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon")
+        with _skill_home(home, base / "state_current"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        check("a current copy prints neither line", "orcamon: warning: the skill"
+              not in err, err)
+
+        edited = skill.all_files(build_parser())["monitoring.md"] + "\n# edited\n"
+        _write_installed_skill(directory, edit=("monitoring.md", edited))
+        with _skill_home(home, base / "state_edited"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        line = _skill_edited_line("~/.claude/skills/orcamon/monitoring.md")
+        check("the same version with a changed shipped file prints the edited line",
+              line in err, err)
+        check("the edited line names the first differing file and calls it edited",
+              "SKILL.md" not in line and "monitoring.md" in line and "(edited)" in line,
+              line)
+
+        (directory / "reaction.md").write_text("# a topic this orcamon does not ship\n")
+        _write_installed_skill(directory)
+        with _skill_home(home, base / "state_leftover"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        check("a leftover topic this orcamon no longer ships raises no warning",
+              "orcamon: warning: the skill" not in err, err)
+
+
+def test_a_current_skill_prints_neither_line():
+    print("\n#136: a current installed copy is silent")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon")
+        with _skill_home(home, base / "state"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        check("a current skill prints neither line", code == 0 and err == "",
+              f"{code} {out!r} {err!r}")
+
+
+def test_the_project_copy_is_found_walking_up_and_the_user_copy_once():
+    print("\n#136: a project copy is found walking up from --root, and the user "
+          "copy is reported once")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon",
+                               version="0.0.1")
+        project = base / "project"
+        project_copy = _write_installed_skill(
+            project / ".claude" / "skills" / "orcamon", version="0.0.2")
+        deep = project / "work" / "deeper"
+        deep.mkdir(parents=True)
+        user_line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        project_line = _skill_version_line(str(project_copy), "0.0.2")
+        with _skill_home(home, base / "state_project"):
+            code, out, err = _orcamon(["--root", str(deep), "ls"])
+        check("the project copy found walking up warns with its own path",
+              project_line in err, err)
+        check("both copies warn, the user copy first",
+              user_line in err and err.index(user_line) < err.index(project_line),
+              err)
+        check("the user copy is named once, not once per copy",
+              err.count(user_line) == 1, err)
+
+        work = home / "work"
+        work.mkdir()
+        with _skill_home(home, base / "state_same"):
+            code, out, err = _orcamon(["--root", str(work), "ls"])
+        check("a project walk that meets the user copy reports it once",
+              err.count(user_line) == 1 and err.count("orcamon: warning:") == 1,
+              err)
+
+
+def test_the_line_is_printed_once_a_day():
+    print("\n#136: a copy warns once that day and again when the day changes")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli import skill as skill_check
+    from orcamon import __version__
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        with _skill_home(home, base / "state"):
+            code, out, first = _orcamon(["--root", str(root), "ls"])
+            code, out, second = _orcamon(["--root", str(root), "ls"])
+            check("the first command prints the line", _skill_version_line(
+                "~/.claude/skills/orcamon", "0.0.1") in first, first)
+            check("the second command that day prints nothing", second == "", second)
+
+            _write_installed_skill(home / ".claude" / "skills" / "orcamon",
+                                   version="0.0.2")
+            code, out, changed = _orcamon(["--root", str(root), "ls"])
+            check("a changed line prints again the same day",
+                  _skill_version_line("~/.claude/skills/orcamon", "0.0.2") in changed,
+                  changed)
+
+            real_today = skill_check._today
+            skill_check._today = lambda: "2999-01-01"
+            try:
+                code, out, tomorrow = _orcamon(["--root", str(root), "ls"])
+            finally:
+                skill_check._today = real_today
+            check("after the cache's day moves on the line prints again",
+                  _skill_version_line("~/.claude/skills/orcamon", "0.0.2")
+                  in tomorrow, f"{tomorrow!r} (orcamon {__version__})")
+
+
+def test_a_foreign_skill_md_raises_no_warning():
+    print("\n#136: a SKILL.md with no orcamon version stamp is not ours")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", stamp=False)
+        with _skill_home(home, base / "state"):
+            code, out, err = _orcamon(["--root", str(root), "ls"])
+        check("a copy without the stamp prints nothing", err == "", err)
 
 
 def test_the_skill_is_general():
@@ -50861,6 +51117,12 @@ TESTS = [
     "test_the_skill_names_only_markdown_files_it_ships",
     "test_every_command_module_is_registered",
     "test_skill_install_and_check",
+    "test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else",
+    "test_a_same_version_edited_skill_is_called_edited",
+    "test_a_current_skill_prints_neither_line",
+    "test_the_project_copy_is_found_walking_up_and_the_user_copy_once",
+    "test_the_line_is_printed_once_a_day",
+    "test_a_foreign_skill_md_raises_no_warning",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_explores_two_partners",

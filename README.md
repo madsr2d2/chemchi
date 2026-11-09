@@ -72,6 +72,17 @@ cannot list a flag that does not exist. The installed SKILL.md carries
 `orcamon_version` in its frontmatter, and `--check` catches an upgrade that
 was not followed by a reinstall, or a missing file.
 
+`orcamon` also checks the installed skill by itself, so a stale copy cannot
+stay silent: any command other than the TUI warns on stderr when the user
+install (`~/.claude/skills/orcamon`) or the nearest project install walking up
+from `--root` differs from the running orcamon. There is at most one line per
+copy, and a copy is named at most once a day for the same line. A version gap
+is named as such; a same-version difference is called "edited", because
+installing over it would discard the edit. The warning never writes stdout,
+never changes an exit code and repairs nothing, and `ORCAMON_NO_SKILL_CHECK=1`
+silences it. The TUI shows the same line on its status line at start instead,
+on every start. `--check` remains the detailed, on-demand form.
+
 ## Status and attention flags
 
 | status | meaning |

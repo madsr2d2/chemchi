@@ -180,6 +180,7 @@ os.environ["PYTHONNOUSERSITE"] = "1"
 os.environ["XDG_CACHE_HOME"] = {cache!r}
 os.environ["XDG_STATE_HOME"] = {state!r}
 os.environ["XDG_CONFIG_HOME"] = {config!r}
+os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
 os.environ["HERDR_ENV"] = "0"
 os.environ.setdefault("ORCAMON_ROOT", {tree!r})
 os.environ["PATH"] = {bin!r} + os.pathsep + os.environ.get("PATH", "")

@@ -21,6 +21,7 @@ import sys
 
 from .. import __version__
 from . import skill  # noqa: F401 -- re-exported for `orcamon.cli.skill`
+from ..core import remote
 from .commands import attach_remote, build_parser as _build_parser
 from .constants import EXIT_INTERRUPTED
 
@@ -74,6 +75,15 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    # The automatic stale-skill check (#136): every command but the TUI,
+    # which shows the same line on its status line instead. A remote root
+    # checks the user install only.
+    if getattr(args, "command", None) != "tui" and not skill.disabled():
+        try:
+            root = None if remote.parse_spec(args.root) is not None else args.root
+            skill.warn_on_stderr(root, parser)
+        except Exception:  # noqa: BLE001 -- a failed check never fails a command
+            pass
     try:
         code = attach_remote(args)
         if code is not None:
