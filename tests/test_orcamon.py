@@ -43568,6 +43568,99 @@ def test_the_tui_scrolls_the_opening_row_into_view():
         asyncio.run(drive(root))
 
 
+def test_a_long_attention_message_keeps_the_job_rows():
+    print("\nthe layout: a wrapping attention message leaves the jobs list its "
+          "eight rows at a 24-row terminal (#237)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.report import build_report
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 24)) as pilot:
+            await _until(lambda: bool(app.jobs) and all(
+                job.status_known for job in app.jobs), 10, pilot)
+            app._select_label("j00")
+            await _until(lambda: app.selected_label == "j00", 5, pilot)
+            await pilot.pause(0.3)
+            table = app.query_one("#job_table", JobTree)
+            summary = app.query_one("#summary")
+            job = app.selected_job()
+            flags = build_report(job).attention if job is not None else []
+            message = next((f["message"] for f in flags
+                            if f["code"] == "freq_missing"), "")
+            content_width = summary.content_region.width
+            check("the selected Job's attention message wraps in the summary pane",
+                  job is not None and job.label == "j00"
+                  and len("! " + message) > content_width,
+                  f"{job and job.label!r} {len(message)} > {content_width}")
+            check("the jobs list keeps eight content rows",
+                  table.scrollable_content_region.height >= 8,
+                  f"{table.scrollable_content_region} in {table.region}")
+            check("and the summary is capped rather than taking them",
+                  summary.region.height <= 7,
+                  f"{summary.region}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for i in range(40):
+            _water_job(root, f"j{i:02d}")
+        asyncio.run(drive(root))
+
+
+def test_a_short_terminal_gives_the_rows_to_the_job_list():
+    print("\nthe layout: below 29 rows the chart shrinks first and the summary "
+          "yields, and below 24 rows the chart goes (#237)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(root, size):
+        seen = {}
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=size) as pilot:
+            await _until(lambda: bool(app.jobs) and all(
+                job.status_known for job in app.jobs), 10, pilot)
+            await pilot.pause(0.3)
+            table = app.query_one("#job_table", JobTree)
+            summary = app.query_one("#summary")
+            chart = app.query_one("#chart")
+            seen.update(
+                size=size,
+                compact=app.screen.has_class("compact"),
+                tiny=app.screen.has_class("tiny"),
+                table=table.scrollable_content_region.height,
+                summary=summary.region.height,
+                chart=chart.region.height,
+                chart_shown=chart.display,
+            )
+        return seen
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root, "water")
+        tall = asyncio.run(drive(root, (120, 50)))
+        short = asyncio.run(drive(root, (120, 28)))
+        tiny = asyncio.run(drive(root, (120, 22)))
+
+    check("120x50 is not compact: ten chart rows, an eight-row summary and "
+          "at least eight list rows",
+          not tall["compact"] and tall["chart"] == 10 and tall["summary"] == 8
+          and tall["table"] >= 8, f"{tall}")
+    check("a 28-row terminal is compact: the chart six, the summary seven, "
+          "the list at least eight",
+          short["compact"] and not short["tiny"] and short["chart"] == 6
+          and short["summary"] == 7 and short["table"] >= 8, f"{short}")
+    check("a 22-row terminal hides the chart first",
+          tiny["compact"] and tiny["tiny"] and tiny["chart_shown"] is False
+          and tiny["summary"] == 7 and tiny["table"] >= 8, f"{tiny}")
+
+
 def test_the_tui_starts_on_an_empty_root():
     print("\nthe start: an empty root opens with no selection and no error "
           "(#212, #216)")
@@ -43794,8 +43887,10 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         # Short enough that the jobs list overflows: the pane scrolls, and
         # Textual stops a mouse event that scrolled it before the App's own
-        # handlers see it.
-        async with app.run_test(size=(120, 22)) as pilot:
+        # handlers see it. The compact layout (#237) hides the chart and caps
+        # the summary below 24 rows, so a held first pass leaves the table
+        # room for the whole ten-row tree at 18; 12 rows always overflows.
+        async with app.run_test(size=(120, 12)) as pilot:
             with _held_first_pass() as (reached, release):
                 await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
                 await act(app, pilot)
@@ -49321,6 +49416,8 @@ TESTS = [
     "test_the_rows_have_their_statuses_from_the_first_pass",
     "test_the_tui_opens_on_the_newest_file_job",
     "test_the_tui_scrolls_the_opening_row_into_view",
+    "test_a_long_attention_message_keeps_the_job_rows",
+    "test_a_short_terminal_gives_the_rows_to_the_job_list",
     "test_the_tui_starts_on_an_empty_root",
     "test_the_opening_follows_the_first_pass",
     "test_the_opening_follows_the_latest_start",

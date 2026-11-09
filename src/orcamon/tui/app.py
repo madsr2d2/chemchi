@@ -27,7 +27,7 @@ from textual.content import Content
 from textual.css.query import NoMatches
 from textual.driver import Driver
 from textual.events import (Click, Key, MouseDown, MouseScrollDown, MouseScrollLeft,
-                            MouseScrollRight, MouseScrollUp)
+                            MouseScrollRight, MouseScrollUp, Resize)
 from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -111,6 +111,12 @@ SIDE_WIDTH_DEFAULT = 36
 SIDE_WIDTH_MIN = 24
 SIDE_WIDTH_MAX = 72
 SIDE_WIDTH_STEP = 4
+# Below these terminal heights the side column takes the compact layout
+# (#237): 29 rows is search 1 + a ten-row jobs list (eight content rows) +
+# an eight-row summary + a ten-row chart, and 24 is the first height where
+# the compact chart still fits beside the list and the summary.
+COMPACT_BELOW_ROWS = 29
+TINY_BELOW_ROWS = 24
 GEOMETRY_MIN_WIDTH = 40
 
 ROTATE_STEP_DEG = 5.0
@@ -2844,6 +2850,7 @@ class MonitorApp(App):
     }
     #job_table {
         height: 1fr;
+        min-height: 10;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
         overflow-x: hidden;
@@ -2878,7 +2885,7 @@ class MonitorApp(App):
 
     #summary {
         height: auto;
-        max-height: 16;
+        max-height: 8;
         padding: 0 1;
         border: round $panel-darken-2;
         border-title-color: $text-muted;
@@ -2888,6 +2895,12 @@ class MonitorApp(App):
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
+    /* Short terminals (#237): the chart shrinks first, then the summary
+       yields so the jobs list keeps its eight content rows, and below 24
+       rows the chart goes rather than take them. */
+    Screen.compact #summary { max-height: 7; }
+    Screen.compact #chart { height: 6; }
+    Screen.compact.tiny #chart { display: none; }
     #chart:focus {
         border: round $accent;
         border-title-color: $accent;
@@ -3225,6 +3238,22 @@ class MonitorApp(App):
             self._opening_armed = False
         await super().on_event(event)
 
+    def on_resize(self, event: Resize) -> None:
+        """Keep the compact layout in step with the terminal's height (#237).
+
+        Every screen on the stack takes the classes, so a resize while a modal
+        is open still leaves the screen beneath it fitted when the modal
+        closes."""
+        self._fit_terminal_height(event.size.height)
+
+    def _fit_terminal_height(self, height: int) -> None:
+        """The compact classes for a terminal `height` rows tall (#237)."""
+        compact = height < COMPACT_BELOW_ROWS
+        tiny = compact and height < TINY_BELOW_ROWS
+        for screen in self.screen_stack:
+            screen.set_class(compact, "compact")
+            screen.set_class(tiny, "tiny")
+
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
         # naming a dead pid; take them before this one publishes its own (D4).
@@ -3247,6 +3276,9 @@ class MonitorApp(App):
         self.query_one("#geometry").border_title = self._geometry_title()
         self.query_one("#summary", Static).border_title = "summary"
         self.query_one("#chart", ConvergencePlot).border_title = "convergence"
+
+        if self.size.height:
+            self._fit_terminal_height(self.size.height)
 
         table.focus()
         self.refresh_all()
