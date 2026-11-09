@@ -5,8 +5,8 @@ To replace atoms of a job with a fragment, `orcamon build JOB --at I [J]
 person's TUI unless `--no-focus`) or an XYZ (`-o FILE`): the picked atoms and
 what lies beyond them give way to the fragment's `[*:1]` (and `[*:2]`) ends.
 It reads bond orders at the job's charge and works on a single-layer job only:
-build the single-layer system and set its `QMAtoms` afterwards with
-`orcamon derive --qm-atoms`.
+build the single-layer system and set its `QMAtoms` afterwards with the
+`--qm-atoms` flag of `derive`.
 It needs the `build` extra (RDKit): without it, it exits 2 saying that the
 build command needs RDKit and naming `pip install 'orcamon[build]'`.
 
