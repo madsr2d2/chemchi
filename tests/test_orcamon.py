@@ -41099,7 +41099,8 @@ def test_the_docs_record_the_orca_licence_reading():
 
 
 _ORCA_DOWNLOAD_HOSTS = ("orcaforum.kofo.mpg.de", "faccts.de", "mpi-kofo.mpg.de")
-_ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar)\b"
+_ORCA_INSTALL_COMMAND = (
+    r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip3?|wget|curl|git\s+clone|tar|install)\b")
 # An underscore is part of a filename, not a word boundary: ORCA's own archives
 # are named orca_6_1_1_…, so `\borca\b` would miss them. `ORCA_ENV` is a
 # variable, not the word ORCA, and `orcamon` still is not either.
@@ -41112,8 +41113,10 @@ _PYTHON_SUFFIXES = {".py", ".pyi"}
 # text or an error message says "we never run pip install orca", which starts
 # with a prose word, so it is not a command.
 _ORCA_STARTERS = (
-    r"(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar|"
-    r"bash|sh|zsh|fish|pwsh|powershell|python3?|sudo)")
+    r"(?:apt(?:-get)?|dnf|yum|brew|conda|pip3?|wget|curl|tar"
+    r"|git\s+clone"
+    r"|(?:bash|sh|zsh|fish|pwsh|powershell)\s+(?:-c|-|--)"
+    r"|python3?\s+(?:-c|-m|-|--))")
 _ORCA_RUNNER = (
     r"(?:^|_)(?:run|exec|spawn|system|popen|shell|call|check|subprocess)(?:$|_)")
 
@@ -41128,6 +41131,7 @@ def _python_code_rows(text):
     A docstring, a comment, a help text or an error message is prose. Every
     line of a command carries the whole command, so a command and its ORCA
     argument on different lines still read as one."""
+    import ast
     import io
     import re
     import tokenize
@@ -41138,8 +41142,9 @@ def _python_code_rows(text):
     for name in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
         if hasattr(tokenize, name):
             strings.add(getattr(tokenize, name))
-    starter = re.compile(r"^\s*(?:\$\s*)?" + _ORCA_STARTERS + r"\b",
-                         re.IGNORECASE)
+    starter = re.compile(
+        r"^\s*(?:\$\s*)?" + _ORCA_STARTERS + r"(?![A-Za-z0-9_])",
+        re.IGNORECASE)
     runner = re.compile(_ORCA_RUNNER, re.IGNORECASE)
     command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
     orca = re.compile(_ORCA_WORD, re.IGNORECASE)
@@ -41147,9 +41152,43 @@ def _python_code_rows(text):
     def lines_of(token):
         value = token.string
         if token.type == tokenize.STRING:
-            value = re.sub(r"^[rRbBuUfF]{0,3}(?:'''|\"\"\"|'|\")", "", value)
-            value = re.sub(r"(?:'''|\"\"\"|'|\")$", "", value)
-        return value.splitlines() or [""]
+            try:
+                value = ast.literal_eval(value)
+            except (SyntaxError, ValueError):
+                value = re.sub(r"^[rRbBuUfF]{0,3}(?:'''|\"\"\"|'|\")", "", value)
+                value = re.sub(r"(?:'''|\"\"\"|'|\")$", "", value)
+        else:
+            # An f-string's middle carries escapes, not the line breaks the
+            # finished string will have.
+            value = value.replace("\\n", "\n")
+        return str(value).splitlines() or [""]
+
+    def starts_command(line, fstring=False):
+        """The line, trimmed of a prompt, `sudo`, `VAR=…` prefixes, a path to
+        the command and a `cd … &&` shell prefix, starts with a command. An
+        f-string piece may begin with `install` because its command name is a
+        placeholder in the piece before it."""
+        line = re.sub(r"^(?:\$\s*)?(?:sudo\s+)+", "", line.strip())
+        line = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", line)
+        for segment in re.split(r"&&|\|\||;|\||\$\(", line):
+            segment = re.sub(r"^(?:\{[^}]*\}\s*)+", "", segment.strip())
+            if (fstring
+                    and re.match(r"^install(?![A-Za-z0-9_])", segment,
+                                 re.IGNORECASE)):
+                return True
+            segment = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", segment)
+            if starter.match(segment):
+                return True
+        return False
+
+    def calls_runner():
+        for index, token in enumerate(group):
+            if (token.type == tokenize.NAME and runner.search(token.string)
+                    and index + 1 < len(group)
+                    and group[index + 1].type == tokenize.OP
+                    and group[index + 1].string == "("):
+                return True
+        return False
 
     parts = {}
     group = []
@@ -41163,17 +41202,15 @@ def _python_code_rows(text):
             rows.clear()
             return
         commandish = any(
-            starter.match(line)
+            starts_command(line, token.type != tokenize.STRING)
             for token in group if token.type in strings
             for line in lines_of(token))
         if not commandish:
             # A call that runs a process is a command even when a prefix
             # keeps the command word away from the start of its string.
             text = " ".join(token.string for token in group)
-            commandish = (
-                any(token.type == tokenize.NAME and runner.search(token.string)
-                    for token in group)
-                and bool(command.search(text) and orca.search(text)))
+            commandish = (calls_runner()
+                          and bool(command.search(text) and orca.search(text)))
         if commandish:
             joined = " ".join(token.string for token in group)
             # Name the string lines that hold the command or the ORCA
@@ -41183,7 +41220,8 @@ def _python_code_rows(text):
                 if token.type not in strings:
                     continue
                 content = " ".join(lines_of(token))
-                if (any(starter.match(line) for line in lines_of(token))
+                if (any(starts_command(line, token.type != tokenize.STRING)
+                        for line in lines_of(token))
                         or orca.search(content)):
                     report.update(range(token.start[0], token.end[0] + 1))
             for row in report or rows:
@@ -41313,7 +41351,21 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD4 = \\\n"
             "    'pip install orca'\n"
             "CMD5 = 'pip install ' \\\n"
-            "    'orca'\n")
+            "    'orca'\n"
+            "CMD6 = 'cd /opt && pip install orca'\n"
+            "CMD7 = '/usr/bin/pip install orca'\n"
+            "CMD8 = 'PIP_NO_INPUT=1 pip install orca'\n"
+            "CMD9 = f'{PIP} install orca'\n"
+            "CMD10 = ['/usr/bin/pip', 'install', 'orca']\n"
+            "Path('get.sh').write_text('#!/bin/sh\\ncurl -LO "
+            "https://mirror.example/orca_6_1_1.tar.xz\\n')\n"
+            "submit_job('cd /opt && pip install orca')\n"
+            "p.add_argument('--py', help='Python to use; orcamon never runs "
+            "pip install orca')\n"
+            "raise SystemExit('Python 3.11 or newer is needed; orcamon never "
+            "installs ORCA with pip')\n"
+            "RUN_HINT = 'orcamon never runs pip install orca'\n"
+            "print(f'{run_dir}: orcamon never runs pip install orca')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41331,13 +41383,15 @@ def test_the_package_source_can_fetch_no_orca():
               "assignment, a return, create_subprocess_exec) and the host are "
               "named with their file, line and §3a",
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
-                  for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30)),
-              f"{found}")
+                  for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30,
+                            31, 32, 33, 34, 35, 36, 37)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
-              "orcamon does not install ORCA, or a line that merely names "
+              "orcamon does not install ORCA (even when it starts with Python "
+              "or sits beside a RUN_ name), or a line that merely names "
               "orcamon is not a match",
               not any(f"downloader.py:{n}:" in p for p in found
-                      for n in (18, 19, 20, 21, 22, 24, 25, 26)), f"{found}")
+                      for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
+                                41)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
