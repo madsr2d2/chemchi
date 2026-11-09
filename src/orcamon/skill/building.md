@@ -4,12 +4,16 @@ To replace atoms of a job with a fragment, `orcamon build JOB --at I [J]
 --fragment SMILES` writes a checked draft job (`--draft DIR`, shown in the
 person's TUI unless `--no-focus`) or an XYZ (`-o FILE`): the picked atoms and
 what lies beyond them give way to the fragment's `[*:1]` (and `[*:2]`) ends.
-It reads bond orders at the job's charge and works on a single-layer job only.
+It reads bond orders at the job's charge and works on a single-layer job only:
+build the single-layer system and set its `QMAtoms` afterwards with
+`orcamon derive --qm-atoms`.
 It needs the `build` extra (RDKit): without it, it exits 2 saying that the
 build command needs RDKit and naming `pip install 'orcamon[build]'`.
 
 A job from a SMILES is `orcamon new --smiles SMILES --draft DIR` (the `new`
-workflow is in `new-jobs.md`). RDKit (the `build` extra) embeds one ETKDGv3
+workflow is in `new-jobs.md`). It reads the charge as the sum of the formal
+charges and the multiplicity as the radical electrons plus one. RDKit (the
+`build` extra) embeds one ETKDGv3
 conformer with a fixed seed, and MMFF94 cleans it up -- UFF, with a warning,
 when MMFF94 has no parameters -- so the structure is recognisable, not the
 lowest conformer: CREST searches the conformers afterwards. A draft's
@@ -23,6 +27,13 @@ warning. For a macrocycle or a sugar, take the coordinates from a measured
 structure -- a database molfile, or a PDB extract whose bonds and hydrogens
 were prepared -- not from a SMILES: a conformer generated from SMILES puts the
 rings out of the shape the measured structure has.
+
+One rule covers one or two picks: each picked atom, with everything on its far
+side, is replaced by one end of the fragment. The far side is the part a
+single non-ring bond of the picked atom separates off, the smallest such part,
+and it must not be the larger part of the molecule; picking a hydrogen
+replaces just that hydrogen, and picking the first atom of a group replaces
+the group.
 
 When the person has picked the atoms to build on, they name the fragment — a
 SMILES with `[*:1]`, and `[*:2]` to bridge two picks. Run `orcamon view` and

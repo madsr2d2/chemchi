@@ -121,7 +121,9 @@ has to interrupt you to speak.
 - If it cannot, take one look and hand the turn back. Report where it stands
   with `orcamon wait JOB --report`: it polls once, prints one line per job and
   exits without blocking, so run it in place of a `sleep` loop before you
-  tell the person what is running. Then, in a few lines, say how far it has
+  tell the person what is running. It never exits 4; its exit code follows
+  the status (1 when a reported job is failed or stopped), and with `--until`
+  each line says whether the job meets it now. Then, in a few lines, say how far it has
   got, your estimate of the time left and what you will do when it ends; then
   end your turn, and check again when the person next writes.
 
@@ -165,7 +167,8 @@ geometry can hold fewer atoms than the system, so keep the `--point`,
 `--step` or `--cycle` those commands carry when you run `orcamon measure`,
 `orcamon geom` or `orcamon snapshot` yourself. "Following
 the job" means their pane follows the job's own newest geometry (an IRC's
-TS); it never switches jobs by itself. `orcamon view` exits 2 when no TUI
+TS); it never switches jobs by itself. `orcamon view` reads the newest live
+TUI's view file, ignoring a pid that no longer exists. It exits 2 when no TUI
 is running for this user on this machine: then ask which job and atoms they
 mean, and work from their answer.
 
@@ -187,8 +190,11 @@ for one geometry, and `--mode N` animated. Use it to show what you are talking
 about, and to show a proposed structure before anything runs: write the draft
 input beside the others and focus it — the TUI draws a job's input geometry
 before there is any output. It waits up to `--timeout` seconds (default 5) for
-the TUI to take the request; exit 4 means it did not, exit 2 that it could not
-show it. The person can press `b` to go back.
+the TUI to take the request; a request it cannot match yet is kept for 10 s
+and one rescan, so a job found a moment later still arrives, and `--timeout 0`
+queues it and returns at once; exit 4 means it was not taken in time and is
+still queued, exit 2 that it could not show it. The person can press `b` to
+go back.
 
 ## Read next
 

@@ -88,7 +88,10 @@ levels, and if two different levels are both recent, ask which one. `orcamon
 ls --method TEXT` then lists the jobs at that level. Pick a job of the
 same system as the template. `orcamon derive SRC --step S --cycle C --like
 TEMPLATE --qm-atoms SPEC --keywords "! …" --draft DIR` writes SRC's geometry
-into TEMPLATE's input. It refuses a template of another system; the `%qmmm`
+into TEMPLATE's input. The two must be the same system — the atom count, the
+element order, and the total charge and multiplicity — and a template of
+another system is refused before a directory exists; it works with `--draft`
+only. The `%qmmm`
 block always comes from a template this way. Report the template's `%geom`
 settings (`Calc_Hess`, `Recalc_Hess`, `MaxIter`) with the draft: they come
 from the template, not from the new run type.
@@ -230,7 +233,8 @@ An ORCA that dies in its first seconds is reported at once (exit 1) with the
 output's last lines. On a cluster's login node it refuses: `run` does not
 submit to a queue.
 
-`run` gives the job the environment in `<root>/.orcamon.env`, or in the file
+`run` gives the job the environment in the nearest `.orcamon.env` at the root
+or in a directory above it, or in the file
 `--env-file FILE` names: plain `KEY=VALUE` lines, whole-line `#` comments and
 no shell, so surrounding space is trimmed and the value is otherwise verbatim,
 with no quoting or `$VAR` expansion, and a line that is not `KEY=VALUE` is

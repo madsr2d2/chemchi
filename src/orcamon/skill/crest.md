@@ -11,7 +11,7 @@
 
 ## What orcamon writes and reads
 
-orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. A plain GFN job's written file is `input`, `runtype` and `threads` plus one `[[calculation.level]]` with `method`, `chrg`, `uhf` and `alpb`; `--hold`, a dynamics or a bounded search add their keys, and every other setting is CREST's own default. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran; orcamon never runs a person's script (D1).
+orcamon writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. A plain GFN job's written file is `input`, `runtype` and `threads` plus one `[[calculation.level]]` with `method`, `chrg` and `uhf`, and `alpb` when `--solvent` names one; `--hold` and a dynamics add their keys, a bounded search records its flag on one `# orcamon crest flags:` line, and every other setting is CREST's own default. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `orcamon run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran; orcamon never runs a person's script (D1).
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way. orcamon finds it however it was launched: the log is recognized by
@@ -38,7 +38,8 @@ optimization failed to converge, and a killed CREST run leaves the
 run finished. A run found without a log has no termination line to read: its
 status comes from its process and the age of its newest program file
 (`running`, `queued`, `quiet`, `stopped`, or `not run` when there is no file
-at all), and it carries the `no_log` flag.
+at all), and it carries the `no_log` flag (a `not run` job with no file at
+all has none).
 
 A finished CREST run's ensemble is a path like an IRC or an NEB: `energies` is
 one row per conformer with its dE from the lowest, `geom --point N` is
@@ -131,8 +132,8 @@ What it costs is the person's call. Before writing one, tell them, and wait for 
 
 `check` warns about the cost on every ORCA level (`crest_orca_cost`), whoever wrote the file:
 pass that warning on. It also reports a template of more than one line and what else CREST would
-refuse, warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 keys
-(`orca_input`, `orca_memory`, a level's `threads`), which earlier builds stop on.
+refuse (`$new_job`), warns when `PAL` needs a missing `mpirun`, and warns about CREST 3.1 keys
+(`orca_input`, `orca_memory`, `orca_maxcore`, `ncores`, a level's `threads`), which earlier builds stop on.
 
 ## Running it and reading the result
 

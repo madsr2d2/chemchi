@@ -49,14 +49,20 @@ whose output cannot say — none yet, or one that has not reached the call —
 `check`, `run --dry-run` and `show` all name the binary a run started now
 would call: the process environment's `XTBEXE`, or the file's, with the
 nearest `.orcamon.env` as its source, or `XTBEXE unset`. It is information, not
-an attention flag: it never marks the job needs-a-look.
+an attention flag: it never marks the job needs-a-look. `show --json` carries
+the run's fact as the report's `xtbexe_set` and the coming run's binary as the
+top-level `external_xtb` key (`{"value", "source"}`); `check --json` carries
+`external_xtb` too.
 
 `orcamon snapshot JOB` renders the geometry as text for a person to look at
-(needs the `tui` extra): it prints the structure — braille dots and filled
+(needs the `tui` extra): the latest geometry, or the file the log names, or
+the input geometry when the log prints none or only a multilayer job's QM
+subsystem. It prints the structure — braille dots and filled
 atoms — to standard output, so it lands in the transcript where they are
 reading. On a terminal the output is 256 colours; a redirected stream or a
 saved file is plain braille, dots and numbers with no escape sequences, so
-`-o view.txt` gives text for a commit, a mail or a diff. It is for showing
+`-o view.txt` saves it and prints a one-line summary, giving text for a
+commit, a mail or a diff. It is for showing
 someone a structure, not for answering a question about it; their TUI's
 geometry pane shows the same renderer live.
 
@@ -84,7 +90,8 @@ file. Use it to see how far a product moved from its reactant, one cycle from
 another, or whether a structure file on disk is the geometry a job ran, rather
 than measuring pairs by hand or diffing coordinates. It refuses two geometries
 of different atom counts (it does not map atoms); when a file is the
-mismatched side the refusal names the file.
+mismatched side the refusal names the file. `--json` gives
+`{a, b, rmsd, max, atoms}`.
 
 `orcamon geom` takes a cycle, or a scan step and its cycle. ORCA does not
 print coordinates for every cycle. When the one asked for was not printed,
@@ -116,9 +123,11 @@ On an ORCA-DOCKER job, `orcamon energies JOB` lists every pose of every pose fil
 the job wrote, numbered from 1 upward by ascending energy, so point 1 is always
 the lowest pose. Each label keeps ORCA's own structure number -- `structure N`
 for a one-guest job, `guest G · structure N` when it docked several -- with its
-dE from the lowest pose and ORCA's interaction energy in kcal/mol, and the
-output names the pose the docked-complex file holds. `--point N` is that
+dE from the lowest pose and ORCA's interaction energy
+(`Einter_kcal_mol`, kcal/mol), and the output names the pose
+`<basename>.docker.xyz` holds. `--point N` is that
 energy-order number for `geom`, `measure`, `connectivity`, `derive` and `focus`;
+without `--point`, `geom` gives the docked complex;
 ORCA's structure number is in the label, not the point. `show` and `ls` name
 the docked guest of a job that docked several independently (`guest G docked`).
 Use these rather than reading the pose files yourself.

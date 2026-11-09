@@ -69,7 +69,8 @@ source's own `!` line is kept). The draft is shown in the TUI unless
 yourself.
 
 `orcamon connectivity JOB` lists the bonds a run formed and broke, from the
-first geometry the output printed to the latest (or `--cycle`, `--step`); on
+first geometry the output printed to the latest (or `--cycle`, `--step`; an xtb
+optimisation's per-cycle geometries come from its `xtbopt.log`); on
 an IRC or NEB, `--point N` compares the TS (image 0) with point N. Run it
 after an optimization or a scan and before trusting the result: a bond nobody
 asked for is the costliest mistake a run can hide. Distances are given before
@@ -82,7 +83,9 @@ to the geometry it compared: ORCA's Mayer block (some geometries only, often
 the first cycle, and only the QM region of a multilayer job) or xtb's `wbo`
 file for the run's own optimized geometry. A `weak` pair is bonded by distance
 with an order under 0.5; a `partial` pair is not bonded by distance but has an
-order of at least 0.2 — often a forming or breaking bond. In a transition
+order of at least 0.2 — often a forming or breaking bond. A pair the block
+omits counts as 0.0 between the atoms it covers (ORCA prints only orders above
+0.1), and `select` appends the order to every unclean cut row. In a transition
 state, judge a bond by its order as well as its distance.
 
 When the person asks for a change ("rotate this bond 60 degrees", "set this
@@ -141,9 +144,11 @@ the group is empty — and add the steps that turn it into the set they mean:
 `--molecule` for the whole molecule an atom sits in, `--side I J` for the
 substituent on J's side of the bond I-J, `--within R` or
 `--within-molecules R` for every atom, or every molecule, within R Å of the
-set, and `--hydrogens` to complete it. Before using a group as a QM or xtb
+set, and `--hydrogens` to complete it. The steps apply in the order they are
+written, starting from the empty set. Before using a group as a QM or xtb
 layer, add `--clean-cuts`: it grows the group until every bond it cuts is a
-single C-C bond outside a small ring, where a link atom is safe.
+single C-C bond outside a small ring, at least 1.45 Å long, where a link atom
+is safe.
 
 In the geometry pane the **picks** are the 1-4 ordered atoms a plain click or
 `s` adds by number; the **group** is a second, unordered selection of any
@@ -155,21 +160,25 @@ the last `]` or `M`, exactly; with nothing to undo it removes the group's
 outer layer, so repeated `[` shrinks it one shell at a time. `g` moves the
 picks into the group, or out when every one of them is already in it, and
 clears the picks. `escape` backs out one layer at a time: the newest pending
-edit first, then a running animation, then the picks, then the group.
+edit first, then a pending change to a multilayer job's QM region, then a
+running animation, then the picks, then the group.
 Selection walks exactly the bonds the pane draws, with the same bond rule as
 `edit` above.
 
 `orcamon select` reports the `cuts` and `electrons` rows and prints a ready
 `as focus` line. Read the cut bonds and their reasons — `hydrogen`, `metal`,
-`not C-C`, `ring` (a bond on a ring of at most 8 atoms), `short C-C` — and
+`not C-C`, `ring` (a bond on a ring of at most 8 atoms), `short C-C` (under
+1.45 Å: a double or aromatic bond) — and
 when a cut is not clean say what it is and ask before using the group as a
 layer: the boundary changes the chemistry. The `electrons` row counts the
 neutral atoms plus one hydrogen cap per cut bond and gives the parity at
 charge 0; the charge is the person's to supply. Show the group with the `as
 focus` line (`orcamon focus JOB --group SPEC` with the same geometry
 flags), and use `--save NAME` to keep a group the
-person names and `--name NAME` to add it to a later selection. Saved
-selections live under `$XDG_STATE_HOME/orcamon/selections/` (default
+person names and `--name NAME` to add it to a later selection. `--list` shows
+this job's saved selections with their ranges and flags one saved for a
+geometry with other elements or another atom count; `--delete NAME` removes
+one. Saved selections live under `$XDG_STATE_HOME/orcamon/selections/` (default
 `~/.local/state/orcamon/`), keyed by the job, never in a job directory;
 `select` exits 0 whatever the job's status, like `edit`. Atom lists come from
 the walks in `orcamon select`: a hand-made list is where wrong atom numbers
