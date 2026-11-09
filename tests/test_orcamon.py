@@ -41104,14 +41104,51 @@ _ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git
 # are named orca_6_1_1_…, so `\borca\b` would miss them. `orcamon` still is
 # not the word ORCA.
 _ORCA_WORD = r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9])"
-# In a Python file a command is a downloader when a call runs it, or when an
-# assignment builds the command string. A comment or a docstring names
-# neither, so ordinary prose is not a match.
-_ORCA_PYTHON_CODE = (
-    r"\b(?:subprocess|os\.system|Popen|check_call|check_output|os\.exec\w*)\b"
-    r"|^\s*[A-Za-z_][\w.]*\s*=\s*['\"`].*\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|tar)\b")
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
+
+
+def _python_code_rows(text):
+    """The code on each 1-based line of Python `text`, joined so a command and
+    its ORCA argument still read as words. Every line a token lands on is
+    code except a comment and the inside of a string that is not part of an
+    expression: a docstring and a bare string statement are prose. `None`
+    when the text is not Python this tokenizer can read, and the caller then
+    scans each line as it stands."""
+    import io
+    import tokenize
+
+    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
+            tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER}
+    parts = {}
+    content = set()
+    in_expression = set()
+    depth = 0
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type in skip:
+                continue
+            start, end = token.start[0], token.end[0]
+            if token.type == tokenize.OP:
+                if token.string in "([{":
+                    depth += 1
+                elif token.string in ")]}":
+                    depth = max(0, depth - 1)
+            if token.type == tokenize.STRING:
+                for row in range(start, end + 1):
+                    parts.setdefault(row, []).append(token.string)
+                if depth:
+                    in_expression.update(range(start, end + 1))
+            else:
+                parts.setdefault(start, []).append(token.string)
+                content.add(start)
+                for row in range(start + 1, end + 1):
+                    parts.setdefault(row, []).append(token.string)
+                    content.add(row)
+        code = content | in_expression
+        return {row: " ".join(parts[row]) for row in parts if row in code}
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return None
 
 
 def source_licence_problems(root):
@@ -41128,7 +41165,6 @@ def source_licence_problems(root):
                       re.IGNORECASE)
     command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
     orca = re.compile(_ORCA_WORD, re.IGNORECASE)
-    python_code = re.compile(_ORCA_PYTHON_CODE, re.IGNORECASE)
     fence = re.compile(r"^(?:```|~~~)")
     problems = []
     for path in sorted(Path(root).rglob("*")):
@@ -41140,6 +41176,8 @@ def source_licence_problems(root):
             continue
         rel = path.relative_to(root)
         suffix = path.suffix.lower()
+        python_rows = (_python_code_rows(text)
+                       if suffix in _PYTHON_SUFFIXES else None)
         in_fence = False
         for number, line in enumerate(text.splitlines(), 1):
             stripped = line.strip()
@@ -41147,19 +41185,30 @@ def source_licence_problems(root):
                 if fence.match(stripped):
                     in_fence = not in_fence
                     continue
-                code_line = in_fence
+                if in_fence or line.startswith(("    ", "\t")):
+                    code_texts = [] if stripped.startswith("#") else [line]
+                else:
+                    # A backtick span is code even in prose: a skill file
+                    # tells the agent to run what it quotes.
+                    code_texts = re.findall(r"`([^`]+)`", line)
             elif suffix in _PYTHON_SUFFIXES:
-                code_line = (not stripped.startswith("#")
-                             and bool(python_code.search(line)))
+                if python_rows is None:
+                    code_texts = [line]
+                else:
+                    code_texts = ([python_rows[number]]
+                                  if number in python_rows else [])
             else:
-                code_line = not stripped.startswith("#")
+                code_texts = [] if stripped.startswith("#") else [line]
             found = host.search(line)
             if found:
                 problems.append(
                     f"{rel}:{number}: §3a: {found.group(0)} is an ORCA download host")
-            elif code_line and command.search(line) and orca.search(line):
-                problems.append(
-                    f"{rel}:{number}: §3a: an install command names ORCA")
+                continue
+            for code_text in code_texts:
+                if command.search(code_text) and orca.search(code_text):
+                    problems.append(
+                        f"{rel}:{number}: §3a: an install command names ORCA")
+                    break
     return problems
 
 
@@ -41177,44 +41226,58 @@ def test_the_package_source_can_fetch_no_orca():
     with tempfile.TemporaryDirectory(prefix="orcamon_licence_") as tmp:
         tree = Path(tmp)
         (tree / "downloader.py").write_text(
+            "import asyncio\n"
             "import subprocess\n"
-            "subprocess.run(['pip', 'install', 'orca'])\n"
-            "url = 'https://orcaforum.kofo.mpg.de/download'\n"
-            "subprocess.run(['curl', '-LO', 'https://mirror.example/"
-            "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
-            "subprocess.run(['tar', 'xf', "
-            "'orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
+            "CMD = ['pip', 'install', 'orca']\n"
+            "subprocess.run(\n"
+            "    ['pip', 'install', 'orca'],\n"
+            ")\n"
+            "from subprocess import run\n"
+            "run(['pip', 'install', 'orca'])\n"
+            "CMD2: str = 'pip install orca'\n"
+            "CMD3 = f'curl -LO {MIRROR}/orca_6_1_1.tar.xz'\n"
+            "def f():\n"
+            "    return 'pip install orca'\n"
+            "async def g():\n"
+            "    await asyncio.create_subprocess_exec('pip', 'install', 'orca')\n"
             "subprocess.run(['wget', '--no-check-certificate', "
             "'https://mirror.example/orca_6_1_1.tar.xz'])\n"
             "subprocess.run(['pip', 'install', '--no-deps', 'orca'])\n"
+            "url = 'https://orcaforum.kofo.mpg.de/download'\n"
             "text = 'orcamon never fetches orca'\n"
             "other = 'the pipelines start with orcamon'\n"
             "# An ORCA job is apt to stall when the disk fills.\n"
             "# orcamon never runs pip or curl to fetch ORCA; the person "
             "installs it.\n"
             "# Do not run `pip install orca`.\n"
-            "CMD = 'curl -LO https://mirror.example/orca_6_1_1.tar.xz'\n")
+            "def h():\n"
+            "    \"\"\"Never run pip install orca.\"\"\"\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
+            "To get ORCA, run `pip install orca` first.\n"
+            "\n"
+            "    wget https://mirror.example/orca_6_1_1.tar.xz\n"
+            "\n"
             "```bash\n"
             "pip install orca\n"
             "wget https://mirror.example/orca_6_1_1.tar.xz\n"
             "```\n")
         found = source_licence_problems(tree)
-        check("a pip install of ORCA, an ORCA download host, an ORCA archive "
-              "fetched or unpacked (with a --no- flag), and a command built "
-              "in an assignment are each named with their file, line and §3a",
+        check("every ordinary Python shape of the install command (a list, a "
+              "split call, an imported run, an annotated or f-string "
+              "assignment, a return, create_subprocess_exec) and the host are "
+              "named with their file, line and §3a",
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
-                  for n in (2, 3, 4, 5, 6, 7, 13)), f"{found}")
-        check("a line that names orcamon, speaks of orca without an install "
-              "command, or is a comment or docstring about ORCA is not a match",
+                  for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17)), f"{found}")
+        check("a comment, a docstring, or a line that merely names orcamon is "
+              "not a match",
               not any(f"downloader.py:{n}:" in p for p in found
-                      for n in (8, 9, 10, 11, 12)), f"{found}")
-        check("a fenced shell block in a shipped skill file is a match, and "
-              "prose beside it is not",
-              any("skill.md:4:" in p and "§3a" in p for p in found)
-              and any("skill.md:5:" in p and "§3a" in p for p in found)
+                      for n in (18, 19, 20, 21, 22, 24)), f"{found}")
+        check("a fenced block, an indented block and an inline backtick span "
+              "in a shipped skill file are matches, and prose beside them is not",
+              all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
+                  for n in (3, 5, 8, 9))
               and not any("skill.md:2:" in p for p in found), f"{found}")
 
 
