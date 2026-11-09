@@ -41106,6 +41106,15 @@ _ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git
 _ORCA_WORD = r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9])"
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
+# A string is a command only when a call that runs a process receives it. A
+# help text, an error message or a docstring says "we never run pip install
+# orca", which is prose, not a downloader.
+_ORCA_RUNNERS = {
+    "run", "call", "check_call", "check_output", "Popen", "popen", "system",
+    "create_subprocess_exec", "create_subprocess_shell",
+    "execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp",
+    "execlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
+}
 
 
 def _python_code_rows(text):
@@ -41123,28 +41132,59 @@ def _python_code_rows(text):
     parts = {}
     content = set()
     in_expression = set()
-    depth = 0
+    calls = []
+    pending = []
+    last_name = None
+    at_line_start = True
+
+    def flush():
+        # Adjacent string literals are one string in Python, whether they are
+        # on one line, after a backslash, or on separate lines inside
+        # brackets; a command split across them is still one command.
+        if len(pending) > 1:
+            joined = " ".join(piece for _, piece in pending)
+            for rows, _ in pending:
+                for row in rows:
+                    parts.setdefault(row, []).append(joined)
+        pending.clear()
+
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type in skip:
-                continue
             start, end = token.start[0], token.end[0]
-            if token.type == tokenize.OP:
-                if token.string in "([{":
-                    depth += 1
-                elif token.string in ")]}":
-                    depth = max(0, depth - 1)
+            if token.type in skip:
+                if token.type in (tokenize.NEWLINE, tokenize.INDENT,
+                                  tokenize.DEDENT):
+                    flush()
+                    at_line_start = True
+                continue
+            if token.type != tokenize.STRING:
+                flush()
+            if token.type == tokenize.NAME:
+                last_name = token.string
+            elif token.type == tokenize.OP:
+                if token.string == "(":
+                    calls.append(last_name)
+                elif token.string == ")" and calls:
+                    calls.pop()
             if token.type == tokenize.STRING:
+                # A string in a process-running call is a command; a string
+                # elsewhere (a help text, an error message) is prose. Outside
+                # a call, a string that does not begin a logical line is part
+                # of an expression, such as an assignment or a continuation.
+                is_code = (calls[-1] in _ORCA_RUNNERS if calls
+                           else not at_line_start)
+                if is_code:
+                    rows = list(range(start, end + 1))
+                    for row in rows:
+                        parts.setdefault(row, []).append(token.string)
+                    in_expression.update(rows)
+                    pending.append((rows, token.string))
+            else:
                 for row in range(start, end + 1):
                     parts.setdefault(row, []).append(token.string)
-                if depth:
-                    in_expression.update(range(start, end + 1))
-            else:
-                parts.setdefault(start, []).append(token.string)
-                content.add(start)
-                for row in range(start + 1, end + 1):
-                    parts.setdefault(row, []).append(token.string)
                     content.add(row)
+            at_line_start = False
+        flush()
         code = content | in_expression
         return {row: " ".join(parts[row]) for row in parts if row in code}
     except (tokenize.TokenError, IndentationError, SyntaxError):
@@ -41251,7 +41291,14 @@ def test_the_package_source_can_fetch_no_orca():
             "installs it.\n"
             "# Do not run `pip install orca`.\n"
             "def h():\n"
-            "    \"\"\"Never run pip install orca.\"\"\"\n")
+            "    \"\"\"Never run pip install orca.\"\"\"\n"
+            "p.add_argument('--x', help='orcamon never runs pip install orca')\n"
+            "raise SystemExit('orcamon never runs pip install orca; "
+            "install ORCA yourself')\n"
+            "CMD4 = \\\n"
+            "    'pip install orca'\n"
+            "CMD5 = 'pip install ' \\\n"
+            "    'orca'\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41269,11 +41316,13 @@ def test_the_package_source_can_fetch_no_orca():
               "assignment, a return, create_subprocess_exec) and the host are "
               "named with their file, line and §3a",
               all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
-                  for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17)), f"{found}")
-        check("a comment, a docstring, or a line that merely names orcamon is "
-              "not a match",
+                  for n in (3, 5, 8, 9, 10, 12, 14, 15, 16, 17, 28, 29, 30)),
+              f"{found}")
+        check("a comment, a docstring, a help or error message that says "
+              "orcamon does not install ORCA, or a line that merely names "
+              "orcamon is not a match",
               not any(f"downloader.py:{n}:" in p for p in found
-                      for n in (18, 19, 20, 21, 22, 24)), f"{found}")
+                      for n in (18, 19, 20, 21, 22, 24, 25, 26)), f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
