@@ -41101,92 +41101,107 @@ def test_the_docs_record_the_orca_licence_reading():
 _ORCA_DOWNLOAD_HOSTS = ("orcaforum.kofo.mpg.de", "faccts.de", "mpi-kofo.mpg.de")
 _ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar)\b"
 # An underscore is part of a filename, not a word boundary: ORCA's own archives
-# are named orca_6_1_1_…, so `\borca\b` would miss them. `orcamon` still is
-# not the word ORCA.
-_ORCA_WORD = r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9])"
+# are named orca_6_1_1_…, so `\borca\b` would miss them. `ORCA_ENV` is a
+# variable, not the word ORCA, and `orcamon` still is not either.
+_ORCA_WORD = (r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9_])"
+              r"|(?<![A-Za-z0-9])orca(?=[-_][0-9])")
 _PROSE_SUFFIXES = {".md", ".rst", ".txt"}
 _PYTHON_SUFFIXES = {".py", ".pyi"}
-# A string is a command only when a call that runs a process receives it. A
-# help text, an error message or a docstring says "we never run pip install
-# orca", which is prose, not a downloader.
-_ORCA_RUNNERS = {
-    "run", "call", "check_call", "check_output", "Popen", "popen", "system",
-    "create_subprocess_exec", "create_subprocess_shell",
-    "execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp",
-    "execlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
-}
+# A line is a command when a string in it starts with a command word or a
+# shell interpreter, or when it calls something that runs a process. A help
+# text or an error message says "we never run pip install orca", which starts
+# with a prose word, so it is not a command.
+_ORCA_STARTERS = (
+    r"(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar|"
+    r"bash|sh|zsh|fish|pwsh|powershell|python3?|sudo)")
+_ORCA_RUNNER = (
+    r"(?:^|_)(?:run|exec|spawn|system|popen|shell|call|check|subprocess)(?:$|_)")
 
 
 def _python_code_rows(text):
-    """The code on each 1-based line of Python `text`, joined so a command and
-    its ORCA argument still read as words. Every line a token lands on is
-    code except a comment and the inside of a string that is not part of an
-    expression: a docstring and a bare string statement are prose. `None`
-    when the text is not Python this tokenizer can read, and the caller then
-    scans each line as it stands."""
+    """The text of each 1-based line of Python `text` that belongs to a
+    command, or `None` when the text is not Python this tokenizer can read.
+
+    A logical line is a command when a string in it starts with a command
+    word or a shell interpreter, or when it calls something that runs a
+    process; a command split over a backslash or brackets is still one line.
+    A docstring, a comment, a help text or an error message is prose. Every
+    line of a command carries the whole command, so a command and its ORCA
+    argument on different lines still read as one."""
     import io
+    import re
     import tokenize
 
     skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
             tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER}
-    parts = {}
-    content = set()
-    in_expression = set()
-    calls = []
-    pending = []
-    last_name = None
-    at_line_start = True
+    strings = {tokenize.STRING}
+    for name in ("FSTRING_START", "FSTRING_MIDDLE", "FSTRING_END"):
+        if hasattr(tokenize, name):
+            strings.add(getattr(tokenize, name))
+    starter = re.compile(r"^\s*(?:\$\s*)?" + _ORCA_STARTERS + r"\b",
+                         re.IGNORECASE)
+    runner = re.compile(_ORCA_RUNNER, re.IGNORECASE)
+    command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
+    orca = re.compile(_ORCA_WORD, re.IGNORECASE)
 
-    def flush():
-        # Adjacent string literals are one string in Python, whether they are
-        # on one line, after a backslash, or on separate lines inside
-        # brackets; a command split across them is still one command.
-        if len(pending) > 1:
-            joined = " ".join(piece for _, piece in pending)
-            for rows, _ in pending:
-                for row in rows:
-                    parts.setdefault(row, []).append(joined)
-        pending.clear()
+    def lines_of(token):
+        value = token.string
+        if token.type == tokenize.STRING:
+            value = re.sub(r"^[rRbBuUfF]{0,3}(?:'''|\"\"\"|'|\")", "", value)
+            value = re.sub(r"(?:'''|\"\"\"|'|\")$", "", value)
+        return value.splitlines() or [""]
+
+    parts = {}
+    group = []
+    rows = set()
+
+    def finish():
+        if not group:
+            return
+        if all(token.type in strings for token in group):
+            group.clear()
+            rows.clear()
+            return
+        commandish = any(
+            starter.match(line)
+            for token in group if token.type in strings
+            for line in lines_of(token))
+        if not commandish:
+            # A call that runs a process is a command even when a prefix
+            # keeps the command word away from the start of its string.
+            text = " ".join(token.string for token in group)
+            commandish = (
+                any(token.type == tokenize.NAME and runner.search(token.string)
+                    for token in group)
+                and bool(command.search(text) and orca.search(text)))
+        if commandish:
+            joined = " ".join(token.string for token in group)
+            # Name the string lines that hold the command or the ORCA
+            # argument, not the parentheses that wrap them.
+            report = set()
+            for token in group:
+                if token.type not in strings:
+                    continue
+                content = " ".join(lines_of(token))
+                if (any(starter.match(line) for line in lines_of(token))
+                        or orca.search(content)):
+                    report.update(range(token.start[0], token.end[0] + 1))
+            for row in report or rows:
+                parts.setdefault(row, []).append(joined)
+        group.clear()
+        rows.clear()
 
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            start, end = token.start[0], token.end[0]
             if token.type in skip:
                 if token.type in (tokenize.NEWLINE, tokenize.INDENT,
-                                  tokenize.DEDENT):
-                    flush()
-                    at_line_start = True
+                                  tokenize.DEDENT, tokenize.ENDMARKER):
+                    finish()
                 continue
-            if token.type != tokenize.STRING:
-                flush()
-            if token.type == tokenize.NAME:
-                last_name = token.string
-            elif token.type == tokenize.OP:
-                if token.string == "(":
-                    calls.append(last_name)
-                elif token.string == ")" and calls:
-                    calls.pop()
-            if token.type == tokenize.STRING:
-                # A string in a process-running call is a command; a string
-                # elsewhere (a help text, an error message) is prose. Outside
-                # a call, a string that does not begin a logical line is part
-                # of an expression, such as an assignment or a continuation.
-                is_code = (calls[-1] in _ORCA_RUNNERS if calls
-                           else not at_line_start)
-                if is_code:
-                    rows = list(range(start, end + 1))
-                    for row in rows:
-                        parts.setdefault(row, []).append(token.string)
-                    in_expression.update(rows)
-                    pending.append((rows, token.string))
-            else:
-                for row in range(start, end + 1):
-                    parts.setdefault(row, []).append(token.string)
-                    content.add(row)
-            at_line_start = False
-        flush()
-        code = content | in_expression
-        return {row: " ".join(parts[row]) for row in parts if row in code}
+            group.append(token)
+            rows.update(range(token.start[0], token.end[0] + 1))
+        finish()
+        return {row: " ".join(pieces) for row, pieces in parts.items()}
     except (tokenize.TokenError, IndentationError, SyntaxError):
         return None
 
