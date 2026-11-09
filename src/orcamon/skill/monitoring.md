@@ -54,10 +54,11 @@ an attention flag: it never marks the job needs-a-look.
 `orcamon snapshot JOB` renders the geometry as text for a person to look at
 (needs the `tui` extra): it prints the structure — braille dots and filled
 atoms — to standard output, so it lands in the transcript where they are
-reading. `-o view.txt` saves it as plain text with no escape sequences, for a
-commit, a mail or a diff. It is for showing someone a structure, not for
-answering a question about it; their TUI's geometry pane shows the same
-renderer live.
+reading. On a terminal the output is 256 colours; a redirected stream or a
+saved file is plain braille, dots and numbers with no escape sequences, so
+`-o view.txt` gives text for a commit, a mail or a diff. It is for showing
+someone a structure, not for answering a question about it; their TUI's
+geometry pane shows the same renderer live.
 
 `orcamon freqs JOB --mode N` names the atoms that move most in mode N — ORCA's
 mode number, imaginary or real — each with its displacement relative to the
