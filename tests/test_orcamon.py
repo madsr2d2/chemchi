@@ -41228,6 +41228,11 @@ def _python_code_rows(text):
             match = data.match(piece)
             if not match:
                 return False
+            ssh = re.match(r"^ssh\s+\S+\s+(.+)$", piece)
+            if ssh:
+                # For ssh the first argument is the host; its command is the
+                # producer to test.
+                return feeds_tar(ssh.group(1))
             if re.match(r"^\S+\s+orca\s*$", piece, re.IGNORECASE):
                 return True
             if re.match(r"^\S+\s+(?:\S*/\S*orca|\.\S*orca)\b", piece,
@@ -41237,6 +41242,10 @@ def _python_code_rows(text):
             # A lowercase orca.<anything> names the archive; an uppercase
             # ORCA.<word> in a help text is a sentence, not a file.
             if re.search(r"(?<![A-Za-z0-9])orca\.\w+", rest):
+                return True
+            # A capitalised ORCA.<word> at the end of the piece is a file;
+            # with a word after it ("ORCA.out files") it is prose.
+            if re.search(r"(?<![A-Za-z0-9])[Oo][Rr][Cc][Aa]\.\w+\s*$", rest):
                 return True
             # The path must be the producer's first argument; a path later in
             # the text (a help string's "see ./runs") does not feed tar.
@@ -41580,7 +41589,11 @@ def test_the_package_source_can_fetch_no_orca():
             "p.add_argument('--out', help='ssh to ORCA nodes (see ./runs) | "
             "tar each job')\n"
             "p.add_argument('--out', help='cat ORCA / xtb outputs | tar each job')\n"
-            "p.add_argument('--out', help='cat the ORCA .out files | tar each job')\n")
+            "p.add_argument('--out', help='cat the ORCA .out files | tar each job')\n"
+            "CMD61 = 'cat ORCA.run | tar xvp -C /opt'\n"
+            "CMD62 = 'cat Orca.pkg | tar xvp -C /opt'\n"
+            "CMD63 = 'zcat ORCA.bundle | tar xvp -C /opt'\n"
+            "CMD64 = 'ssh host cat /tmp/pkg | tar xvp -C /opt/orca'\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41604,7 +41617,7 @@ def test_the_package_source_can_fetch_no_orca():
                             68, 69, 73, 76, 78, 79, 80, 83, 84, 87, 88, 89,
                             92, 103, 104, 105, 109, 110, 111, 112, 116, 117,
                             118, 119, 120, 127, 128, 129, 130, 131, 135, 136,
-                            137, 138)), f"{found}")
+                            137, 138, 143, 144, 145, 146)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
               "orcamon does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
