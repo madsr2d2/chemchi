@@ -41230,9 +41230,9 @@ def _python_code_rows(text):
                 return True
             rest = piece[match.end():]
             return bool(re.search(
-                r"(?:\s-\S|\s[.~/]|\w+://|\$\S|"
+                r"(?:\s-\S|\s(?:\./|~/|/)|\w+://|\$\S|"
                 r"\.(?:tar|tgz|txz|gz|xz|bz2|zst|zip|7z|lz4|lzma|tzst|tbz2?|"
-                r"tlz)\b|orca[_0-9.-])", rest, re.IGNORECASE))
+                r"tlz)\b|orca(?:[_0-9-]|\.\w))", rest, re.IGNORECASE))
 
         after_pipe = False
         previous = ""
@@ -41540,7 +41540,12 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD49 = 'cat ./orca | tar xvp -C /opt'\n"
             "CMD50 = 'cat ~/orca.run | tar xvp -C /opt'\n"
             "CMD51 = 'tar czf \"$ORCAMON_ROOT/archive.tgz\" jobs'\n"
-            "subprocess.run(['bash', '-c', 'echo $ORCAMON_ROOT'])\n")
+            "subprocess.run(['bash', '-c', 'echo $ORCAMON_ROOT'])\n"
+            "p.add_argument('--out', help='SSH into the node that runs ORCA. | "
+            "Tar each job')\n"
+            "p.add_argument('--out', help='Cat the ORCA .out files | Tar each job')\n"
+            "p.add_argument('--out', help='Cat the outputs of ORCA. | Tar them first')\n"
+            "p.add_argument('--out', help='Tee ORCA output ... | Tar each job')\n")
         (tree / "skill.md").write_text(
             "# Installing\n"
             "Never run pip install ORCA.\n"
@@ -41574,7 +41579,8 @@ def test_the_package_source_can_fetch_no_orca():
                                 41, 44, 45, 46, 47, 56, 62, 63, 64, 70, 71,
                                 81, 82, 85, 86, 90, 91, 93, 94, 95, 96, 97,
                                 98, 99, 100, 101, 102, 106, 107, 108, 113, 114,
-                                115, 121, 122)), f"{found}")
+                                115, 121, 122, 123, 124, 125, 126)),
+              f"{found}")
         check("a fenced block, an indented block and an inline backtick span "
               "in a shipped skill file are matches, and prose beside them is not",
               all(any(f"skill.md:{n}:" in p and "§3a" in p for p in found)
