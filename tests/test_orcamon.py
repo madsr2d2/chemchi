@@ -20054,6 +20054,61 @@ def test_the_skill_explores_two_partners():
 
 
 
+def test_the_skill_explore_short_path_names_every_tier():
+    print("\n#408: explore.md's short path names each tier and consent, and "
+          "the CLI still owns them")
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, subcommands
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text(
+        encoding="utf-8")
+    lines = text.splitlines()
+    opening = next((i for i, line in enumerate(lines)
+                    if line.strip() == "## The short path"), None)
+    check("explore.md has one `## The short path`",
+          opening is not None and text.count("## The short path") == 1, f"{opening}")
+    if opening is None:
+        return
+    contents = next(i for i, line in enumerate(lines)
+                    if line.strip() == "## Contents")
+    first_section = next(i for i, line in enumerate(lines)
+                         if line.strip() == "## What this tool is")
+    check("the short path is the contents' first entry",
+          lines[contents + 2].strip() == "- The short path",
+          f"{lines[contents:contents + 4]}")
+    check("it sits after the contents and before every reference section",
+          contents < opening < first_section, f"{contents} {opening} {first_section}")
+    end = next((i for i in range(opening + 1, len(lines))
+                if lines[i].startswith("## ")), len(lines))
+    block = "\n".join(lines[opening:end])
+    check("the short path fits one screen (about 25 lines)", end - opening <= 30,
+          f"{end - opening} lines")
+    explore = subcommands(build_parser())["explore"]
+    flags = {flag for action in explore._actions for flag in action.option_strings}
+    tiers = [flag for flag in ("--screen", "--plan", "--ts", "--status")
+             if flag in flags]
+    check("the CLI still has all four explore tiers", len(tiers) == 4, f"{tiers}")
+    missing = [flag for flag in tiers if flag not in block]
+    check("every tier the CLI still has is named in the short path",
+          not missing, f"{missing}")
+    words = " ".join(block.split()).lower()
+    missing = [phrase for phrase in ("bounds", "search region", "solvent",
+                                     "conformer search", "plan's counts")
+               if phrase not in words]
+    check("the short path names all three consents", not missing, f"{missing}")
+    check("it gives each path's first command",
+          "--draft partners/a" in words and "--draft partners/partner_a" in words,
+          words[:300])
+    check("it points at the section that owns the consents",
+          "The consent points" in block, block[-200:])
+    skill_md = (root / "src" / "orcamon" / "skill" / "SKILL.md").read_text(
+        encoding="utf-8")
+    check("SKILL.md's Read next row tells the agent to read the short path first",
+          "read its short path first" in skill_md, "the routing row does not")
+
+
 def test_the_skill_describes_the_product_table():
     print("\n#341: the skill's explore.md describes the product table, its "
           "scale, the connection states, the ceiling and --max-break")
@@ -49744,6 +49799,7 @@ TESTS = [
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
     "test_the_skill_explores_two_partners",
+    "test_the_skill_explore_short_path_names_every_tier",
     "test_the_skill_describes_the_product_table",
     "test_the_docs_name_the_connection_states",
     "test_explore_md_runs_its_partners_line",
