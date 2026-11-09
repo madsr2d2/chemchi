@@ -41044,6 +41044,9 @@ def licence_page_problems(root):
     if not page.is_file():
         return ["docs/orca-licence.md is missing"]
     text = page.read_text(encoding="utf-8")
+    # Reflowing a paragraph must not fail the guard: match the words with
+    # every run of whitespace collapsed, not only as they were wrapped.
+    flat = " ".join(text.split())
     problems = []
     for needle, what in (
             ("2026-10-24", "the reading date 2026-10-24"),
@@ -41051,7 +41054,7 @@ def licence_page_problems(root):
             ("ORCA 6.1.1", "the ORCA release the EULA shipped with"),
             ("#248", "the issue that tracks the open questions"),
             ("not legal advice", "that this is a reading, not legal advice")):
-        if needle not in text:
+        if needle not in flat:
             problems.append(f"the page does not name {what}")
 
     section = text.partition(_LICENCE_TABLE)[2].split("\n## ", 1)[0]
@@ -41097,14 +41100,25 @@ def test_the_docs_record_the_orca_licence_reading():
 
 _ORCA_DOWNLOAD_HOSTS = ("orcaforum.kofo.mpg.de", "faccts.de", "mpi-kofo.mpg.de")
 _ORCA_INSTALL_COMMAND = r"\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|git\s+clone|tar)\b"
-_ORCA_WORD = r"\borca\b"
+# An underscore is part of a filename, not a word boundary: ORCA's own archives
+# are named orca_6_1_1_…, so `\borca\b` would miss them. `orcamon` still is
+# not the word ORCA.
+_ORCA_WORD = r"(?<![A-Za-z0-9])orca(?![A-Za-z0-9])"
+# A command is a downloader only in code: a call that runs it, or the command
+# quoted as an argument. `apt` as an English adjective, and prose that says no
+# downloader exists, name neither.
+_ORCA_CODE_CONTEXT = (
+    r"\b(?:subprocess|os\.system|Popen|check_call|check_output|os\.exec\w*)\b"
+    r"|['\"`][^'\"`]*\b(?:apt(?:-get)?|dnf|yum|brew|conda|pip|wget|curl|tar)\b")
+_ORCA_NEGATION = r"\b(?:never|not|no|neither|without|cannot|can't|refuse[sd]?)\b"
 
 
 def source_licence_problems(root):
     """The §3a problems in the text files under `root`, each naming the file,
     the line and the clause: an ORCA download host, or an install command and
-    the word ORCA on one line. `orcamon` is not the word ORCA, so a line that
-    merely names the tool is not a match."""
+    the word ORCA on one line in code. `orcamon` is not the word ORCA, so a
+    line that merely names the tool is not a match, and ordinary prose about
+    ORCA is not one either."""
     import re
     from pathlib import Path
 
@@ -41112,6 +41126,8 @@ def source_licence_problems(root):
                       re.IGNORECASE)
     command = re.compile(_ORCA_INSTALL_COMMAND, re.IGNORECASE)
     orca = re.compile(_ORCA_WORD, re.IGNORECASE)
+    code = re.compile(_ORCA_CODE_CONTEXT, re.IGNORECASE)
+    negation = re.compile(_ORCA_NEGATION, re.IGNORECASE)
     problems = []
     for path in sorted(Path(root).rglob("*")):
         if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
@@ -41126,7 +41142,8 @@ def source_licence_problems(root):
             if found:
                 problems.append(
                     f"{rel}:{number}: §3a: {found.group(0)} is an ORCA download host")
-            elif command.search(line) and orca.search(line):
+            elif (command.search(line) and orca.search(line)
+                  and code.search(line) and not negation.search(line)):
                 problems.append(
                     f"{rel}:{number}: §3a: an install command names ORCA")
     return problems
@@ -41149,18 +41166,26 @@ def test_the_package_source_can_fetch_no_orca():
             "import subprocess\n"
             "subprocess.run(['pip', 'install', 'orca'])\n"
             "url = 'https://orcaforum.kofo.mpg.de/download'\n"
+            "subprocess.run(['curl', '-LO', 'https://mirror.example/"
+            "orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
+            "subprocess.run(['tar', 'xf', "
+            "'orca_6_1_1_linux_x86-64_shared_openmpi418.tar.xz'])\n"
             "text = 'orcamon never fetches orca'\n"
-            "other = 'the pipelines start with orcamon'\n")
+            "other = 'the pipelines start with orcamon'\n"
+            "# An ORCA job is apt to stall when the disk fills.\n"
+            "# orcamon never runs pip or curl to fetch ORCA; the person "
+            "installs it.\n"
+            "# Do not run `pip install orca`.\n")
         found = source_licence_problems(tree)
-        check("a pip install of ORCA and an ORCA download host are each named "
-              "with their file, line and §3a",
-              any("downloader.py:2" in p and "§3a" in p for p in found)
-              and any("downloader.py:3" in p and "§3a" in p for p in found),
-              f"{found}")
-        check("a line that names orcamon, or speaks of orca without an install "
-              "command, is not a match",
-              not any("downloader.py:4" in p or "downloader.py:5" in p
-                      for p in found), f"{found}")
+        check("a pip install of ORCA, an ORCA download host, and an ORCA "
+              "archive fetched or unpacked are each named with their file, "
+              "line and §3a",
+              all(any(f"downloader.py:{n}:" in p and "§3a" in p for p in found)
+                  for n in (2, 3, 4, 5)), f"{found}")
+        check("a line that names orcamon, speaks of orca without an install "
+              "command, or is ordinary prose about ORCA is not a match",
+              not any(f"downloader.py:{n}:" in p for p in found
+                      for n in (6, 7, 8, 9, 10)), f"{found}")
 
 
 _ELF_OR_MACHO = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
@@ -41196,9 +41221,11 @@ def distribution_problems(members, licence):
 
 
 def _distribution_members(root):
-    """Build the sdist and wheel from a temporary copy of the packaging inputs
-    and return (members by kind, LICENSE bytes, build output). Building the
-    copy leaves the checkout and its tree hash untouched."""
+    """Build the sdist and wheel from a temporary copy of every tracked file in
+    `root` and return (members by kind, LICENSE bytes, build output). Copying
+    the tracked tree, not a hand-picked few inputs, keeps a `MANIFEST.in` and
+    the packaging config's own defaults in the build the guard inspects.
+    Building the copy leaves the checkout and its tree hash untouched."""
     import shutil
     import tarfile
     import tempfile
@@ -41209,11 +41236,13 @@ def _distribution_members(root):
     licence = (root / "LICENSE").read_bytes()
     with tempfile.TemporaryDirectory(prefix="orcamon_dist_") as tmp:
         copy = Path(tmp)
-        for name in ("pyproject.toml", "README.md", "LICENSE"):
-            shutil.copy2(root / name, copy / name)
-        shutil.copytree(
-            root / "src", copy / "src",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"))
+        listing = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+        for name in listing.stdout.decode("utf-8", "surrogateescape").split("\0"):
+            if name:
+                target = copy / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(root / name, target)
         done = subprocess.run(
             [sys.executable, "-m", "build", "--no-isolation", "--sdist", "--wheel"],
             cwd=copy, capture_output=True, text=True, timeout=600)
