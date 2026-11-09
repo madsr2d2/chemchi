@@ -2308,7 +2308,8 @@ options:
                         state cache
   --screen              run the product screen: optimise every product in the run's
                         solvent and record what held
-  --status              print where the folder stands and each Candidate's stage
+  --status              print where the folder stands: the Candidates with something to
+                        report (--all for every row)
   --plan                run the conformer search, the reference and, for two partners,
                         the docking, then plan the scans; a one-molecule plan uses its
                         conformers as the Start pool, or the search --pool names; starts

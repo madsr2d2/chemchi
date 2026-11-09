@@ -76,7 +76,8 @@ def add_arguments(p) -> None:
                       help="run the product screen: optimise every product in the "
                            "run's solvent and record what held")
     tier.add_argument("--status", action="store_true",
-                      help="print where the folder stands and each Candidate's stage")
+                      help="print where the folder stands: the Candidates with "
+                           "something to report (--all for every row)")
     tier.add_argument("--plan", action="store_true",
                       help="run the conformer search, the reference and, for two "
                            "partners, the docking, then plan the scans; a "

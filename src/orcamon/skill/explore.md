@@ -356,8 +356,8 @@ A one-molecule set is read on the atoms it names: its pool — `crest/A`, its
 `conf/` ensemble or a supplied search — is in the molecule's own atom order.
 The enumeration proposes each symmetry image as its own Candidate, so a
 region's atoms are the atoms scanned, each with its own rank and scans, and a
-later image is marked `· symmetry image of cN` in `--status` and the route
-table's `cN (symmetry image of cM)`.
+later image is marked `· symmetry image of cN` in a `--status` row that
+prints (every row with `--all`) and the route table's `cN (symmetry image of cM)`.
 
 Two starts are one, and two Candidates are duplicates, at the same
 thresholds: energies within 0.4 kJ/mol and sorted heavy-atom distances
