@@ -20233,6 +20233,34 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
                   code == 0 and _skill_version_line(
                       "~/.claude/skills/orcamon", "0.0.1") in err, err)
 
+        # The exemption is the copy acted on, not every copy: checking the
+        # current user copy still names a stale project copy under --root.
+        _write_installed_skill(directory)
+        project = base / "project"
+        project_copy = _write_installed_skill(
+            project / ".claude" / "skills" / "orcamon", version="0.0.1")
+        with _skill_home(home, base / "state_check_other"):
+            code, out, err = _orcamon(["--root", str(project), "skill", "--check"])
+        check("skill --check on the user copy still warns about another stale copy",
+              code == 0 and _skill_version_line(
+                  str(project_copy.resolve()), "0.0.1") in err,
+              f"{code} {out!r} {err!r}")
+
+        # ... and installing a project copy still names a stale user copy.
+        other_home = base / "other_home"
+        other_home.mkdir()
+        _write_installed_skill(other_home / ".claude" / "skills" / "orcamon",
+                               version="0.0.1")
+        other = base / "other"
+        other.mkdir()
+        with _skill_home(other_home, base / "state_install_other"):
+            code, out, err = _orcamon(["--root", str(other), "skill", "install",
+                                       "--project", str(other)])
+        check("skill install --project still warns about a stale user copy",
+              code == 0 and _skill_version_line(
+                  "~/.claude/skills/orcamon", "0.0.1") in err,
+              f"{code} {out!r} {err!r}")
+
 
 def test_the_skill_is_general():
     print("\nthe shipped skill says nothing about this repository")

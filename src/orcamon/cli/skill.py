@@ -217,11 +217,14 @@ def _finding(installed: Path, shipped: dict[str, str]) -> tuple[Path, str] | Non
     return None
 
 
-def findings(root: Path | str | None, parser) -> list[tuple[Path, str]]:
+def findings(root: Path | str | None, parser,
+             except_path: Path | None = None) -> list[tuple[Path, str]]:
     """Every differing installed copy: the user install, then the nearest
     project install walking up from `root` (None for a remote root, which
     leaves only the user install). One per path, user first. A copy this
-    orcamon did not write (no version stamp) raises nothing."""
+    orcamon did not write (no version stamp) raises nothing. `except_path`,
+    when given, is the copy the running command is checking or installing
+    itself: it is left out, and every other differing copy still warns."""
     if disabled():
         return []
     shipped = all_files(parser)
@@ -233,6 +236,8 @@ def findings(root: Path | str | None, parser) -> list[tuple[Path, str]]:
             copies.append(project)
     found = []
     for copy in copies:
+        if except_path is not None and _same_path(copy, except_path):
+            continue
         finding = _finding(copy, shipped)
         if finding is not None:
             found.append(finding)
@@ -278,13 +283,16 @@ def _key(path: Path) -> str:
         return str(path)
 
 
-def warn_on_stderr(root: Path | str | None, parser) -> None:
+def warn_on_stderr(root: Path | str | None, parser,
+                   except_path: Path | None = None) -> None:
     """Print at most one line per differing copy on stderr, at most once per
-    (path, line, day). Never writes stdout, changes no exit code and repairs
-    nothing; a filesystem error inside the check stays silent."""
+    (path, line, day). `except_path` is the copy the running command acts on
+    itself, which it reports or repairs in its own output. Never writes
+    stdout, changes no exit code and repairs nothing; a filesystem error
+    inside the check stays silent."""
     if disabled():
         return
-    found = findings(root, parser)
+    found = findings(root, parser, except_path)
     if not found:
         return
     cache_path = steer.state_dir() / CHECK_CACHE

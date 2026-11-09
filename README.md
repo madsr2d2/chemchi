@@ -75,7 +75,9 @@ was not followed by a reinstall, or a missing file.
 `orcamon` also checks the installed skill by itself, so a stale copy cannot
 stay silent: any command other than the TUI warns on stderr when the user
 install (`~/.claude/skills/orcamon`) or the nearest project install walking up
-from `--root` differs from the running orcamon. There is at most one line per
+from `--root` differs from the running orcamon. The one copy `orcamon skill
+install` repairs or `orcamon skill --check` reports is left to that command's
+own output; every other differing copy still warns. There is at most one line per
 copy, and a copy is named at most once a day for the same line. A version gap
 is named as such; a same-version difference is called "edited", because
 installing over it would discard the edit. The warning never writes stdout,

@@ -77,17 +77,19 @@ def main(argv: list[str] | None = None) -> int:
         return int(exc.code or 0)
     # The automatic stale-skill check (#136): every command but the TUI,
     # which shows the same line on its status line instead. A remote root
-    # checks the user install only. The command that repairs the copy, or
-    # reports it in detail, does not also warn about it: `skill install`
-    # would tell the person to run the command they are running, and
-    # `skill --check` already prints the detailed form.
-    acting = getattr(args, "command", None) == "skill" and (
-        getattr(args, "check", False) or getattr(args, "action", None) == "install")
-    if (getattr(args, "command", None) != "tui" and not acting
-            and not skill.disabled()):
+    # checks the user install only. The copy `skill install` repairs, or
+    # `skill --check` reports in detail, is left to that command: warning
+    # about it would tell the person to run the command they are running.
+    # Any other differing copy still warns.
+    acting = None
+    if (getattr(args, "command", None) == "skill"
+            and (getattr(args, "check", False)
+                 or getattr(args, "action", None) == "install")):
+        acting = skill.target(getattr(args, "project", None)).parent
+    if getattr(args, "command", None) != "tui" and not skill.disabled():
         try:
             root = None if remote.parse_spec(args.root) is not None else args.root
-            skill.warn_on_stderr(root, parser)
+            skill.warn_on_stderr(root, parser, acting)
         except Exception:  # noqa: BLE001 -- a failed check never fails a command
             pass
     try:
