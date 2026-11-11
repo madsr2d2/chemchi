@@ -273,7 +273,8 @@ def _product(source: Chem.Mol, frag: Chem.Mol, heavy: list[int], kept_atoms: lis
 def _two_pick_placements(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tuple[int, int]],
                          placements: int) -> list[tuple[float, dict[int, np.ndarray]]]:
     """The best placements for a bridge: the conformers fitted onto the two
-    anchors and two picks, keeping the `placements` smallest RMS (ties by conformer id) as the ones to relax (D5)."""
+    anchors and two picks, keeping the `placements` smallest RMS (ties by
+    conformer id) as the ones to relax (D5)."""
     fits = []
     for conf in conformers.GetConformers():
         placed, rms = _align(conformers, conf.GetId(), source, pairs)

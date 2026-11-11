@@ -248,7 +248,8 @@ _RING, _FILL, _STICK = 1, 2, 3
 def _tally(colour, kind: int, owner, drawn_by) -> int:
     """One inked dot's packed ink tally: its colour's channels, the non-stick
     count when `kind` says the dot is not a bond stick, and the foreign count
-    when `drawn_by` is not the dot's `owner` (the see-through ghost's stick in front of a QM atom). The cell rule reads both counts out of the sum."""
+    when `drawn_by` is not the dot's `owner` (the see-through ghost's stick in
+    front of a QM atom). The cell rule reads both counts out of the sum."""
     packed = _pack(colour)
     if kind != _STICK:
         packed |= _NONSTICK_BIT
@@ -297,7 +298,8 @@ class _Dots:
              kind: int = 0, drawn_by=None, tally=None) -> None:
         """Ink or clear the dot at `(dx, dy)`, nearer ink winning.
 
-        `tally` is the dot's packed tally when the caller already has it (a stick's cached pack, an atom's tone); otherwise `_tally` builds it."""
+        `tally` is the dot's packed tally when the caller already has it (a
+        stick's cached pack, an atom's tone); otherwise `_tally` builds it."""
         if not (0 <= dx < dots_w and 0 <= dy < dots_h):
             return
         k = dy * dots_w + dx
@@ -364,7 +366,8 @@ def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,  # noqa: C
     the nearest ladder tone. `ladders[owner]` is that owner's ladder,
     built once per atom per frame; a cell whose owner has no ladder -- an
     environment atom, which draws only sticks -- keeps its mean. Two cases
-    keep the unsnapped mean: a cell whose ink is only bond sticks (a bond has no surface to shade), and a cell holding a dot drawn by an atom other
+    keep the unsnapped mean: a cell whose ink is only bond sticks (a bond has
+    no surface to shade), and a cell holding a dot drawn by an atom other
     than its owner (the see-through ghost, whose mix must survive). A ring
     cell lands on a ring-like tone from the mean alone, with no special case.
 
@@ -698,8 +701,8 @@ class Frame:
         return text
 
     def renderable(self, rows=None) -> FrameRenderable:
-        """The cells as a renderable that keeps their 256-colour styles
-. `rows` is `cells()` when the caller already has it."""
+        """The cells as a renderable that keeps their 256-colour styles.
+        `rows` is `cells()` when the caller already has it."""
         return FrameRenderable(self.cells() if rows is None else rows)
 
 
@@ -926,8 +929,8 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         R = r * scale
         rgb = fogged(element_rgb(element), atom_depth, True)
         # D1/D3: a one-dot ring at the atom's centre depth, and an inside
-        # filled at the sphere's surface depth in the atom's four tones
-        #. The ladder is built once per atom, and kept for the cell
+        # filled at the sphere's surface depth in the atom's four tones.
+        # The ladder is built once per atom, and kept for the cell
         # snap; `_disc` already carries each dot's step, so the loop
         # makes no dot product and no `pow`.
         ladder = _ladder(rgb)

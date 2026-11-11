@@ -210,7 +210,8 @@ def _finding(installed: Path, shipped: dict[str, str]) -> tuple[Path, str] | Non
 def findings(root: Path | str | None, parser,
              except_path: Path | None = None) -> list[tuple[Path, str]]:
     """Every differing installed copy: the user install, then the nearest
-    project install walking up from `root` (None for a remote root, which leaves only the user install). One per path, user first. A copy this
+    project install walking up from `root` (None for a remote root, which
+    leaves only the user install). One per path, user first. A copy this
     orcamon did not write (no version stamp) raises nothing. `except_path`,
     when given, is the copy the running command is checking or installing
     itself: it is left out, and every other differing copy still warns."""

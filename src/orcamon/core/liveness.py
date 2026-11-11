@@ -48,7 +48,8 @@ def cwds_from(entries: list[tuple[str, Path, float, list[str]]]) -> dict[Path, f
     """Working directory -> start time (epoch s) of the run there, from
     `(name, cwd, started, args)` entries.
 
-    ORCA is a driver (`orca`) that spawns per-module children (`orca_scf_mpi`, `orca_leanscf`, ...), all in the job's directory. The driver's start time
+    ORCA is a driver (`orca`) that spawns per-module children (`orca_scf_mpi`,
+    `orca_leanscf`, ...), all in the job's directory. The driver's start time
     is the run's; when it cannot be seen (another user's, or already reaped),
     the oldest process in the directory stands in for it. An `xtb` or `crest`
     run has no driver, so its own start time is the run's."""
@@ -450,7 +451,8 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
 def resolved(entry: Liveness, job_dir: Path, stem: str,
              program: str = "orca") -> Liveness:
     """A probe entry with the pidfile's word applied where the probe cannot
-    tell (D8): a definite probe answer wins, and a probe that says None (not queued) leaves the pid `run` recorded as the only evidence.
+    tell (D8): a definite probe answer wins, and a probe that says None (not
+    queued) leaves the pid `run` recorded as the only evidence.
 
     This is the one resolution `Job.refresh` and the cheap status both use,
     so the two cannot disagree about which jobs are alive."""
@@ -463,7 +465,8 @@ def resolved(entry: Liveness, job_dir: Path, stem: str,
 
 def recorded_alive(job_dir: Path, stem: str, program: str = "orca") -> bool | None:
     """What the pidfile `run` wrote says about the job, or None when it cannot
-    speak (D8): no file, a file from another machine (its `/proc` is not ours), or a file that does not parse. A pid that is gone, or alive with a
+    speak (D8): no file, a file from another machine (its `/proc` is not ours),
+    or a file that does not parse. A pid that is gone, or alive with a
     different start time (the number now belongs to another process), is
     dead."""
     import socket

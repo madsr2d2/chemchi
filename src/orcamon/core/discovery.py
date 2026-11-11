@@ -492,7 +492,8 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
              states: dict[Path, DirListing] | None = None) -> list[JobRef]:
     """Every job under `root`, sorted by label: the full walk.
 
-    Hidden directories are skipped (a `.git` or a `.venv` holds no job worth watching and can be large). `exclude` takes shell globs, matched
+    Hidden directories are skipped (a `.git` or a `.venv` holds no job worth
+    watching and can be large). `exclude` takes shell globs, matched
     against each job's label and against every directory's path relative to
     the root -- a matched directory is not descended into. An xtb or CREST
     run is a job too (D2); a CREST run's scratch subdirectories are not

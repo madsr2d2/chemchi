@@ -106,7 +106,8 @@ def previous_run_state(job) -> Finding | None:
     """An earlier CREST run's state left in the job's directory, as one
     warning naming what was found, or None when there is none.
 
-    The state is a restart file, an MD restart file (any name ending `.mdrestart`), the metadynamics (`METADYN*`) and per-level
+    The state is a restart file, an MD restart file (any name ending
+    `.mdrestart`), the metadynamics (`METADYN*`) and per-level
     (`calculation.level.*`) directories, and a leftover ensemble
     (`crest_conformers.xyz`, `crest_rotamers.xyz`, `crest_ensemble.xyz`). A
     file the job file itself names as its input is the job's input, not
@@ -144,7 +145,8 @@ def _job_inputs(job) -> set[Path]:
     """The files the job file itself names as its input -- its structure and
     any ensemble it reads -- as the paths they resolve to from the job's
     directory, so a file of the same name in another directory is not one.
-    A one-line job names an ensemble as the value of a flag (`--cregen FILE`, `--mdopt FILE`), so every word of its command line that is not a
+    A one-line job names an ensemble as the value of a flag (`--cregen FILE`,
+    `--mdopt FILE`), so every word of its command line that is not a
     flag counts."""
     directory = job.state.path
     path = job_file(directory, job.state.file_stem, job.state.program)

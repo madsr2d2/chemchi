@@ -185,8 +185,7 @@ def xtb_dock_poses(directory) -> list:
     A pool folder holds one `g<N>` job per guest conformer and one `h<N>` job
     per host conformer above the lowest; a single job's own folder holds its
     `final_structures.xyz` directly. A job with no normal termination line
-    has not finished, and a failed one wrote none, so neither gives a pose
-."""
+    has not finished, and a failed one wrote none, so neither gives a pose."""
     poses = []
     for job_dir in _dock_jobs(directory):
         if not _xtb_dock_done(job_dir):
@@ -204,11 +203,12 @@ def xtb_dock_poses(directory) -> list:
 
 
 def pinned_dock_poses(directory, pin: bool = False) -> list:
-    """The pool's poses with their pinned numbers, as `(point, side, number, structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
+    """The pool's poses with their pinned numbers, as `(point, side, number,
+    structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
     pose's number is recorded in `pool.json` the first time the docking is
     read, so a guest or host conformer that finishes later takes the next
-    numbers and a rerun never changes the pose an existing start refers to
-. A read never writes: without `pin`, a pose the file does not hold
+    numbers and a rerun never changes the pose an existing start refers to.
+    A read never writes: without `pin`, a pose the file does not hold
     takes the next number in this answer only."""
     found = xtb_dock_poses(directory)
     pinned = _read_pose_numbers(directory)
@@ -234,8 +234,7 @@ def _xtb_dock_path(job) -> PathView | None:
     """An `xtb dock` job's final structures as a path: one point per pose at
     its pinned number, each labelled `<side> N · structure M` and carrying
     its energy from the comment's first field. `geom --point` and `energies`
-    therefore read the same numbers `explore` pins, and write no pool file
-."""
+    therefore read the same numbers `explore` pins, and write no pool file."""
     poses = pinned_dock_poses(job.state.path)
     if not poses:
         return None

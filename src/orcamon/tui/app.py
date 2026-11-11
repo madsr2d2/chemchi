@@ -262,7 +262,8 @@ class ConvergencePlot(PlotextPlot):
     Energies are drawn as dE, in kJ/mol, from the first point plotted: absolute
     energies differ in the fifth significant figure, which a terminal axis
     cannot label. A relaxed scan is drawn as its PROFILE by default, one dot
-    per scan step (the step's latest geometry, against the scanned coordinate's value for a one-parameter scan); `a` switches to every cycle
+    per scan step (the step's latest geometry, against the scanned coordinate's
+    value for a one-parameter scan); `a` switches to every cycle
     of every step.
 
     For a multi-geometry job, left/right when this widget is focused scrubs a
@@ -693,7 +694,7 @@ def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
     close it. Both are drawn as written: Textual reads a plain string as
-    markup, which would eat a file name's `[red]` (review)."""
+    markup, which would eat a file name's `[red]`."""
     box = Vertical(id="popup")
     box.border_title = Content(title)
     box.border_subtitle = Content(keys)
@@ -779,7 +780,8 @@ class PendingEditsPanel(OverlayScreen):
 
     Each row is the edit's own action line -- the same text the draft's note
     carries -- so the list cannot describe an edit differently from the note
-    that writes it, plus how many atoms a value edit moved (a group move's line names its count already). It holds no control that could change an
+    that writes it, plus how many atoms a value edit moved (a group move's line
+    names its count already). It holds no control that could change an
     edit."""
 
     DEFAULT_CSS = """
@@ -1136,7 +1138,8 @@ class RotatableGeometryImage(Widget):
 
         A mode animation would draw over the pending edits, so it refuses
         while any are pending (D9); with none the whole set comes from the
-        job's own `NORMAL MODES` block, so a job with no Hessian (or one whose only Hessian printed no modes) shows nothing and says so rather than
+        job's own `NORMAL MODES` block, so a job with no Hessian (or one whose
+        only Hessian printed no modes) shows nothing and says so rather than
         animating something else. The pair view is a laid-out snapshot, so it
         animates nothing."""
         if self.session.pair is not None:
@@ -1542,8 +1545,8 @@ class RotatableGeometryImage(Widget):
         self._after_preview(self.session.step(sign))
 
     def action_list_edits(self) -> None:
-        """`E`: list the pending edits, oldest first, in a read-only pop-up
-; with none pending, say so and open nothing."""
+        """`E`: list the pending edits, oldest first, in a read-only pop-up;
+        with none pending, say so and open nothing."""
         edits = tuple(self.session.edits)
         if not edits:
             self.notify("no pending edits: e or t makes a change first")
@@ -1562,8 +1565,8 @@ class RotatableGeometryImage(Widget):
         it took; the widget stops what animates at its place in that order.
         The newest pending edit goes first, one per press, and the picks stay:
         they were there before the edits and `escape` is undo, not clear. The
-        session reports how many edits remain; the notice wording is ours
-. The pending QM-region change goes next, keeping the picks for
+        session reports how many edits remain; the notice wording is ours.
+        The pending QM-region change goes next, keeping the picks for
         the same reason. With no edit and no change, a mode animation or a
         rocking molecule stops -- both together, as `o` stops the rock -- and
         the picks still stay. With nothing animating either, the picks clear,
@@ -1693,7 +1696,8 @@ class RotatableGeometryImage(Widget):
         """A click in the pane toggles the atom under it (D8); one that lands
         on nothing does nothing.
 
-        The pane decides from the owner map of the frame on screen (D5, D14): the atom drawn under the click, the front one where two rings
+        The pane decides from the owner map of the frame on screen (D5, D14):
+        the atom drawn under the click, the front one where two rings
         overlap, or the atom a bond half touches. When the map is missing or
         does not describe the atoms and view on screen now -- a mode
         animates, the molecule rocks, a new frame is still rendering --
@@ -2136,7 +2140,8 @@ class TextGeometry(RotatableGeometryImage):
         because Textual 8.2's partial update chops a line only at widget
         boundaries: with the pane spanning the row, a one-cell region is
         written as the whole line from its start, and a scattered turn writes
-        the pane several times over (measured: 86,260 bytes for a one-degree turn against 25,676 for the full frame). A whole repaint the cache
+        the pane several times over (measured: 86,260 bytes for a one-degree
+        turn against 25,676 for the full frame). A whole repaint the cache
         cannot describe still goes through Textual."""
         size = self.content_size
         if size.width <= 0 or size.height <= 0:
@@ -2329,7 +2334,8 @@ def contrast(a: str, b: str) -> float:
 def readable(hex_color: str, surface_hex: str, minimum: float = 3.0) -> str:
     """`hex_color` made readable on `surface_hex` (D4): the colour unchanged
     when its contrast with the surface is already `minimum`, else stepped
-    away from the surface (darkened on a light surface, lightened on a dark one) up to 20 times, stopping at the first step that reaches `minimum`."""
+    away from the surface (darkened on a light surface, lightened on a dark
+    one) up to 20 times, stopping at the first step that reaches `minimum`."""
     color = Color.parse(hex_color)
     if contrast(color.hex, surface_hex) >= minimum:
         return color.hex
@@ -2395,7 +2401,8 @@ def _job_on_disk(job: Job) -> bool:
     for every program. ORCA's input is checked too, because discovery keys an
     ORCA job on its `<stem>.inp` exactly, so an absent input means the job has
     been removed -- caught even while its directory survives. An xtb or CREST
-    run is keyed on a set of possible files (job file, log, fixed files, a launcher), so no single absent file implies removal; only the directory is
+    run is keyed on a set of possible files (job file, log, fixed files, a
+    launcher), so no single absent file implies removal; only the directory is
     authoritative there, and a deleted run whose directory survives is caught
     when its parent directory is re-listed."""
     try:
@@ -2886,7 +2893,7 @@ class MonitorApp(App):
         border: round $panel-darken-2;
         border-title-color: $text-muted;
     }
-    /* Short terminals (#237): the chart shrinks first, then the summary
+    /* Short terminals: the chart shrinks first, then the summary
        yields so the jobs list keeps its eight job rows, and below 24 rows
        the chart goes rather than take them. */
     Screen.compact #summary { max-height: 6; }
@@ -3204,7 +3211,8 @@ class MonitorApp(App):
             widget.border_title = wanted
 
     async def on_event(self, event) -> None:
-        """A key that raises no notice clears the one on the line. The first, unforwarded key records the notice count; the same
+        """A key that raises no notice clears the one on the line. The first,
+        unforwarded key records the notice count; the same
         key's bubbled copy clears only when no notice was raised meanwhile,
         so a refusal's own key leaves its refusal up."""
         if isinstance(event, Key):
@@ -3503,8 +3511,7 @@ class MonitorApp(App):
         to the tree (sort). A sort that starts or reverses shows the top of
         the list -- the cursor, the scroll and the selected job move to the
         first row; leaving the sort keeps the selected job."""
-        # A Sort -- by `s`/`a` or a header click -- is the person acting
-        #.
+        # A Sort -- by `s`/`a` or a header click -- is the person acting.
         self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
@@ -3784,8 +3791,7 @@ class MonitorApp(App):
             picks = geometry.session.picks
             if pair is not None:
                 # The pair view's picks are indices in the combined list: only
-                # the first job's own ones mean anything in its single view
-                #.
+                # the first job's own ones mean anything in its single view.
                 picks = tuple(index for index in picks if index < pair.first_count)
             doc["_back"] = (self.selected_label, picks,
                             geometry.mode_index, geometry.session.group)
@@ -4074,7 +4080,8 @@ class MonitorApp(App):
 
         Nothing here writes the list: `offsets` is a snapshot taken once this
         pass holds the lock and handed back before it lets go, so the next pass
-        always knows what this one released; the parsed `(Label, JobReport)` results and the discovery pair cross back as plain data for
+        always knows what this one released; the parsed `(Label, JobReport)`
+        results and the discovery pair cross back as plain data for
         the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
@@ -4577,8 +4584,8 @@ class MonitorApp(App):
             announced, self._pending_events = self._pending_events, []
             self._announce(announced)
         if final:
-            # The startup opening rule retires for the rest of the session
-            #. A local root retires it at the end of the
+            # The startup opening rule retires for the rest of the session.
+            # A local root retires it at the end of the
             # first full pass that held a Job. A remote root retires it at
             # the end of the first pass that starts after the first sync has
             # ended, whether that sync succeeded or failed: a pass over a
@@ -4746,8 +4753,8 @@ class MonitorApp(App):
             "draft": None,
             "qm_change": None,
             "as_derive": None,
-            # The pair view's second job and every pick with its own job
-            #; both are empty or None for a single job.
+            # The pair view's second job and every pick with its own job;
+            # both are empty or None for a single job.
             "beside": None,
             "picks": [],
             "focus": self._last_focus,

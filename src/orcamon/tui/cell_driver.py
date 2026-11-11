@@ -59,7 +59,8 @@ class CellMouseDriver(LinuxDriver):
         super()._enable_mouse_support()
 
     def run_input_thread(self) -> None:
-        """Textual's own input loop (`LinuxDriver.run_input_thread`, as of 8.2) on `_CellParser`. Textual builds its parser inside the loop, so
+        """Textual's own input loop (`LinuxDriver.run_input_thread`, as of 8.2)
+        on `_CellParser`. Textual builds its parser inside the loop, so
         the loop is the only place another parser can be put."""
         selector = selectors.SelectSelector()
         selector.register(self.fileno, selectors.EVENT_READ)

@@ -103,7 +103,8 @@ class Job:
     def set_log(self, log: str | None) -> None:
         """Point the job at the log a re-listing found for it.
 
-        A run's log may only be found after the job was built (it was launched since), so the state is reset to its own fresh contents --
+        A run's log may only be found after the job was built (it was launched
+        since), so the state is reset to its own fresh contents --
         what was parsed belonged to another file (D2)."""
         if log == self.state.log_name:
             return
@@ -163,7 +164,9 @@ class Job:
         no input to show.
 
         ORCA's input is `<stem>.inp`; an xtb or CREST run's is the job file
-        `job_file` picks by the stem the file is named by (`<file stem>.xtb`, or a CREST `<file stem>.toml` when it reads as one and `<file stem>.crest` otherwise). Only a CREST run with no job file on
+        `job_file` picks by the stem the file is named by (`<file stem>.xtb`,
+        or a CREST `<file stem>.toml` when it reads as one and `<file
+        stem>.crest` otherwise). Only a CREST run with no job file on
         disk falls back to the TOML CREST echoed into its log, titled
         `<log name> (echoed TOML)`; a file on disk always wins.
 
@@ -293,8 +296,8 @@ class Job:
         self.status_known = True
 
     def release(self) -> None:
-        """Drop the full state of a Job that is neither opened nor running
-, keeping its identity and its status.
+        """Drop the full state of a Job that is neither opened nor running,
+        keeping its identity and its status.
 
         The caller writes the cache entry first, so the next full read resumes
         from it rather than parsing the output from zero. The state object is

@@ -33,7 +33,9 @@ def embed_and_relax(mol: Chem.Mol, *, conformers: int, seed: int, max_iters: int
     structure-file route, when UFF has none either. A clean-up that does not
     converge is a warning.
 
-    Returns the molecule, the force field that ran (`MMFF` or `UFF`; None when MMFF94 has no parameters and UFF is not allowed, which leaves the caller's own force-field step to refuse) and the warnings. A failed embedding
+    Returns the molecule, the force field that ran (`MMFF` or `UFF`; None when
+    MMFF94 has no parameters and UFF is not allowed, which leaves the caller's
+    own force-field step to refuse) and the warnings. A failed embedding
     raises `BuildError`.
     """
     params = AllChem.ETKDGv3()

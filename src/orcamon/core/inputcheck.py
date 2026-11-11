@@ -319,7 +319,8 @@ def _lscpu_text() -> str | None:
 
 def _physical_cores_from_cpuinfo(text: str) -> int | None:
     """The unique `(physical id, core id)` pairs in `/proc/cpuinfo` text, or
-    None when it does not name both fields (as some platforms' file does not). One pair is a physical core however many hardware threads share it."""
+    None when it does not name both fields (as some platforms' file does not).
+    One pair is a physical core however many hardware threads share it."""
     pairs = set()
     physical = core = None
     for line in text.splitlines() + [""]:

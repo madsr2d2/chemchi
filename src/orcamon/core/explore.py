@@ -72,8 +72,7 @@ TIMEOUT = 4
 
 def plan_timeout(name: str) -> str:
     """A step's wait limit as the plan writes it into a `--timeout`: a
-    conformer search gets one chunk, every other step `STEP_TIMEOUT_S`
-."""
+    conformer search gets one chunk, every other step `STEP_TIMEOUT_S`."""
     return str(CREST_CHUNK_S if name == "CREST_TIMEOUT" else STEP_TIMEOUT_S)
 
 
@@ -91,7 +90,10 @@ class StatusRecordError(ExploreError):
 class Failure:
     """A chain line that ended its job badly: the job it names and why. `job`
     is empty for a writer the chain could not run (a refused set), which no
-    per-EC failure file records. `kind` is `failed` (the job's output shows an ORCA error) or `killed` (it ended with no ORCA error, as when stopped from outside: nothing is recorded and the next call runs it again). The reason is one line, so a table row
+    per-EC failure file records. `kind` is `failed` (the job's output shows an
+    ORCA error) or `killed` (it ended with no ORCA error, as when stopped from
+    outside: nothing is recorded and the next call runs it again). The reason
+    is one line, so a table row
     holds it."""
     job: str
     reason: str
@@ -140,7 +142,7 @@ def candidate_reaction_energy(document: dict, candidate: dict,
                               reference: dict | None = None) -> float | None:
     """A Candidate's reaction energy in kJ/mol: its products' summed energy
     less the partners' -- the screen's own sum until `reference.json` exists,
-    the reference's from then on (Decided at). None when the screen
+    the reference's from then on. None when the screen
     saved no product energy or there is no base to take it from."""
     product = (candidate.get("screen") or {}).get("product_energy_kj")
     if product is None:
@@ -329,9 +331,8 @@ def dock_pool(directory, pin: bool = True) -> list:
 
     With `pin`, a pose's number is recorded in `dock/pool.json` the first
     time the docking is read: a conformer that finishes later takes the next
-    numbers, and a rerun never changes the pose an existing start refers to
-. A read passes `pin=False`, so only `--plan` pins
-."""
+    numbers, and a rerun never changes the pose an existing start refers to.
+    A read passes `pin=False`, so only `--plan` pins."""
     found = paths.pinned_dock_poses(directory, pin=pin)
     return [pool.Pose(point, atoms, energy, guest=number,
                       structure=structure, side=side)
@@ -723,9 +724,10 @@ def request_path(dock) -> Path:
 
 
 def read_request(dock) -> dict | None:
-    """A docking folder's `request.json` (the conformer cap, poses and `--charged-concerted` it was asked for), or a one-molecule Reaction
-    folder's (its `--charged-concerted` only), written before the first job
-. None when the folder holds none or it does not
+    """A docking folder's `request.json` (the conformer cap, poses and
+    `--charged-concerted` it was asked for), or a one-molecule Reaction
+    folder's (its `--charged-concerted` only), written before the first job.
+    None when the folder holds none or it does not
     read as this schema."""
     try:
         document = json.loads(request_path(dock).read_text())
@@ -751,7 +753,8 @@ def write_request(dock, conformers: int, poses: int,
 def write_one_request(folder, charged_concerted: bool) -> None:
     """Record a one-molecule plan's `--charged-concerted` in the Reaction
     folder's `request.json` before its first job, as a pair's docking request
-    does, so a plan stopped before `plan.json` resumes as it was asked. `read_request(folder)` reads it back."""
+    does, so a plan stopped before `plan.json` resumes as it was asked.
+    `read_request(folder)` reads it back."""
     path = request_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
@@ -1144,10 +1147,9 @@ def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,  # noqa
     Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
     atoms, 0-based, with the Hessian taken over those atoms alone and
     `MaxIter 100`. The full stage passes no `active`, so it takes the exact
-    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads
-. The first stage is a guess, so a search still running at 100
-    cycles is a failed one, and the route falls back to the scan's top frame
-."""
+    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads.
+    The first stage is a guess, so a search still running at 100
+    cycles is a failed one, and the route falls back to the scan's top frame."""
     lines = []
     if threads > 1:
         lines.append(f"%pal nprocs {threads} end")
@@ -1239,8 +1241,7 @@ def saddle_path(tree, scan: dict) -> Path:
 
 def read_saddles(tree, *, strict: bool = False) -> list:
     """Every saddle the route finished, from each scan folder's
-    `saddle.json`, ordered by energy. `--status` reads them strictly
-."""
+    `saddle.json`, ordered by energy. `--status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/saddle.json")):
         record = _read_record(tree, path, strict)
@@ -1294,8 +1295,8 @@ def scan_answer_rank(tree, document: dict, scan: dict,
     A scan is identified by its atoms and never by a rank, so a finished scan
     keeps the Candidate it answered to even when a wider region renumbers the
     Candidates. Its recorded set is matched against the document's
-    Candidates; when that set is gone the scan answers to no Candidate
-. A scan not yet run answers to the set the plan recorded,
+    Candidates; when that set is gone the scan answers to no Candidate.
+    A scan not yet run answers to the set the plan recorded,
     else to the rank the plan named. `answers` is a render's one read of each
     `answer.json`."""
     name = scan.get("scan") or scan_folder_name(scan)
@@ -1357,8 +1358,8 @@ def _record_reaction(tree, record: dict):
 def _pass_records(tree, *, strict: bool = False) -> list:
     """Every gate pass the route recorded, as `(scan name, pass record)`.
     A guess that merged into another Candidate's saddle still holds its own
-    pass, which is how a saddle knows every Candidate it belongs to
-. `--status` reads them strictly."""
+    pass, which is how a saddle knows every Candidate it belongs to.
+    `--status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/pass.json")):
         record = _read_record(tree, path, strict)
@@ -1404,7 +1405,7 @@ def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PL
                                  members: set | None = None) -> bool:
     """Whether a reaction is the set of any Candidate whose guess is this
     saddle: a hit reads every Candidate the merge gave the saddle, not any
-    Candidate in the document (and 41)."""
+    Candidate in the document."""
     if reaction is None:
         return False
     if members is None:
@@ -1436,7 +1437,9 @@ def _reverse_reaction(reaction: dict) -> dict:
 def route_marks(tree, document: dict, record: dict,
                 answers: dict | None = None,
                 members: set | None = None) -> dict:
-    """What a saddle's ends say: whether the partners are at one end (a first step), whether its two ends are one bond graph (a same-graph reaction), whether an end lost a lone H, and whether it is the set's own
+    """What a saddle's ends say: whether the partners are at one end (a first
+    step), whether its two ends are one bond graph (a same-graph reaction),
+    whether an end lost a lone H, and whether it is the set's own
     reaction (a hit).
 
     A first step is read from the partners' side: when they sit at the B end
@@ -1846,8 +1849,7 @@ def route_scan_entries(tree) -> list:
 def _job_converged(view, job: str) -> bool:
     """Whether an ORCA optimisation converged, from `show --json`'s own
     `opt_converged`. A TS-active stage that ran out of cycles is no guess: its
-    last geometry can be the product, and the full stage would start there
-."""
+    last geometry can be the product, and the full stage would start there."""
     try:
         shown = view.reader.json("show", job, "--json") or {}
     except Exception:  # an unreadable job is no convergence
@@ -2018,8 +2020,7 @@ def write_nested(tree, attempts: list) -> None:
 
 def read_nested(tree, *, strict: bool = False) -> list | None:
     """The Nested attempts this folder's route recorded, or None when it
-    recorded none. `--status` reads it strictly and once per status
-."""
+    recorded none. `--status` reads it strictly and once per status."""
     document = _read_record(tree, Path(tree) / "nested.json", strict)
     if not isinstance(document, dict) \
             or document.get("schema") != NESTED_SCHEMA:
@@ -2318,8 +2319,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,  # noq
                     except (OSError, ValueError):
                         held = {}
                     if held.get("verified"):
-                        # `--no-irc` after a verified run keeps the saddle
-                        #.
+                        # `--no-irc` after a verified run keeps the saddle.
                         continue
                 record = {
                     "scan": pass_record["scan"], "kind": scan["kind"],
@@ -2353,8 +2353,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,  # noq
                     held = {}
                 if held.get("verified"):
                     return
-                # An unverified saddle from `--no-irc` still needs its IRC
-                #.
+                # An unverified saddle from `--no-irc` still needs its IRC.
             solvent = plan.get("solvent") or None
             irc = folder / "irc"
             irc.mkdir(parents=True, exist_ok=True)
@@ -2775,7 +2774,8 @@ def _refuse(tree, line, done) -> str:
 
 def _reason(view, job: str, fallback: str = "") -> str:
     """Why a failed job failed, from its own diagnostics (`chain.job_end`):
-    its iteration limit, else the failed flag's message (a lost NEB image names its xtb error there), else `fallback`, else "failed". The reason is
+    its iteration limit, else the failed flag's message (a lost NEB image names
+    its xtb error there), else `fallback`, else "failed". The reason is
     always short: never `wait`'s printout."""
     return chain.job_end(view, job).reason or fallback or "failed"
 
@@ -2798,8 +2798,8 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PL
     line whose job ended badly as a `Failure`, or None when every line ran. A
     cut wait and a wait that timed out with its job still running raise
     `Stopped` (the whole command stops); a `run` or `derive` the program
-    refused raises `Refused` (that EC ends): neither records a failure
-. `progress`, when given, is told each job as it starts;
+    refused raises `Refused` (that EC ends): neither records a failure.
+    `progress`, when given, is told each job as it starts;
     `on_start`, when given, is told each job this call starts, and never one
     that was already running. A job in `chunked` waits in
     chunks: a `wait` that times out while the job lives is run again, with
@@ -2854,8 +2854,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PL
             while done is not None and done.returncode == TIMEOUT \
                     and chain.job_end(view, job).kind == "running":
                 # The search outlived this chunk and is still alive: one
-                # progress line, then the same wait again. No total cap
-                #.
+                # progress line, then the same wait again. No total cap.
                 chunks += 1
                 if on_chunk is not None:
                     on_chunk(f"{job}: still running · chunk {chunks} · "
@@ -3016,8 +3015,8 @@ def docking_answer(plan: chain.Plan, document: dict | None = None,
 
 def docking_reactions(arm, tree, document: dict, plan=None) -> list:  # noqa: C901
     """Every reaction the Start pool shows that no Candidate's product
-    matches, one entry per distinct reaction however many poses show it
-. Each entry holds the pose numbers and the element pairs formed
+    matches, one entry per distinct reaction however many poses show it.
+    Each entry holds the pose numbers and the element pairs formed
     and broken."""
     if plan is None:
         candidates_list = document["candidates"]
@@ -3158,8 +3157,7 @@ def _match_molecules(ones, others) -> bool:
 def same_species(one, other, notes=None) -> bool:
     """Whether two species are the same multiset of molecules, by graph
     isomorphism. A comparison whose fingerprints agree but whose graphs do
-    not is noted, so a mapping limit is never silently a "different"
-."""
+    not is noted, so a mapping limit is never silently a "different"."""
     if len(one.molecules) != len(other.molecules):
         return False
     if sorted(_molecule_signature(*molecule) for molecule in one.molecules) \
@@ -3299,8 +3297,7 @@ def write_reference(tree, document: dict, partners: list) -> dict:
 
 def crest_lowest(reader, job: str):
     """A CREST job's lowest conformer energy, read from the run's own
-    `E lowest` (its report's final energy), or None when the job has none
-."""
+    `E lowest` (its report's final energy), or None when the job has none."""
     document = reader.json("show", job, "--json") or {}
     energy = (document.get("job") or {}).get("energy_eh")
     if not isinstance(energy, (int, float)):
@@ -3421,7 +3418,9 @@ def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
 # The chain the xtb-scan route replaced wrote its jobs under `c<rank>/ec-<G>/`,
 # or `ec-<G>/` for a plan that carried no Candidate rank. The scan route writes
 # `scans/` and never these, so a folder holding one was made by the removed
-# route and its jobs say nothing the scan route can resume.
+# route and its jobs say nothing the scan route can resume, unless the folder
+# also holds a plan this route reads: then the folder is this route's and the
+# old jobs are ignored, as every route reader ignores them.
 REMOVED_CHAIN_JOBS = tuple(
     f"{prefix}ec-*/{stage}/job.inp"
     for prefix in ("c*/", "")
@@ -3430,11 +3429,15 @@ REMOVED_CHAIN_JOBS = tuple(
 
 
 def removed_chain_folder(tree) -> str | None:
-    """The first job folder the removed chain left under `tree`, or None.
+    """The first job folder the removed chain left under `tree`, or None,
+    and None when `tree` holds a plan this route reads.
 
     `explore --status` refuses such a folder rather than print a plan it does
-    not have: the chain that made it (the Aligned EC, the push, the Target complex and the NEB-TS) is gone, so its jobs are not this route's."""
+    not have: the chain that made it (the Aligned EC, the push, the Target
+    complex and the NEB-TS) is gone, so its jobs are not this route's."""
     tree = Path(tree)
+    if read_plan(tree) is not None:
+        return None
     for pattern in REMOVED_CHAIN_JOBS:
         for path in sorted(tree.glob(pattern)):
             return _record_name(tree, path.parent)
@@ -3520,8 +3523,7 @@ _FAILURE_MARKERS = ("ORCA finished by error termination",
 
 def _job_died(path) -> bool:
     """Whether an output shows its program ended in an error. A job whose
-    output has no termination line yet is still running, not dead
-."""
+    output has no termination line yet is still running, not dead."""
     try:
         text = Path(path).read_text(errors="replace")
     except OSError:
@@ -3555,7 +3557,8 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     guess even when TS-active died; without a full, TS-active's own end is
     all there is.
 
-    A guess whose full OptTS has not started (its folder or its job is there, its output is not) is `running` only while the route that owns it is
+    A guess whose full OptTS has not started (its folder or its job is there,
+    its output is not) is `running` only while the route that owns it is
     alive, and `stopped` once that route is gone. A job with
     no output yet is `running` only while its run record shows a live
     process; a stop marker the run's own `orcamon stop` wrote makes it
@@ -3756,8 +3759,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         states = [_guess_state(tree, scan_folder_name(scan))
                   for scan in guesses]
         if all(state in ("failed", "stopped") for state in states):
-            # A guess the run stopped will be rerun, so it isn't a failure
-            #; only guesses that all died read `job failed`.
+            # A guess the run stopped will be rerun, so it isn't a failure;
+            # only guesses that all died read `job failed`.
             stage = "stopped" if "stopped" in states else "job failed"
         elif any(state == "running" for state in states):
             stage = "running"
@@ -3820,10 +3823,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     screen's counts; its rows carry the route's keys with nothing run.
 
     A render reads each `answer.json` and `saddle.json` once: the plan's
-    scans and the saddles are read here and passed to every row. `nested.json` is read once here and passed to every row
-. With `strict`, a record that exists but does not parse raises
-    `StatusRecordError` naming it; a missing record is a normal absence
-. `arm`, `cores`, `records` and `reader` are accepted for callers
+    scans and the saddles are read here and passed to every row. `nested.json`
+    is read once here and passed to every row.
+    With `strict`, a record that exists but does not parse raises
+    `StatusRecordError` naming it; a missing record is a normal absence.
+    `arm`, `cores`, `records` and `reader` are accepted for callers
     that still pass them and are unused: the status path builds no launcher
     and no `Arm`."""
     tree = Path(tree)

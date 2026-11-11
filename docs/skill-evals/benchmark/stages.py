@@ -16,6 +16,10 @@ from pathlib import Path
 
 from orcamon.core import bondset, chain
 from orcamon.core import graph as cgr
+
+# Past its covalent sum + 2.0 A, a forming pair has drifted apart.
+DRIFT_LIMIT = 2.0
+
 # A run's stages, least advanced first: the furthest any of its encounter
 # complexes reached. A chain that ended on a failed job ranks below a build
 # that failed, and its stage names the job and the reason. A stage outside
@@ -93,7 +97,7 @@ def source_of(ec: str, document, finished, measure) -> str:
         if distance is None:
             continue
         if distance > bondset.covalent_sum(elements[pair[0]], elements[pair[1]]) \
-                + bondset.DRIFT_LIMIT:
+                + DRIFT_LIMIT:
             return constrained
     return aligned
 

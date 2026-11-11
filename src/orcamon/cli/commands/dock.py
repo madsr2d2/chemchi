@@ -246,7 +246,8 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
     naming the guest file and, with both atoms, a guest-first
-    `BIAS {B GUEST_ATOM HOST_ATOM}` (and `TOPOCHECK FALSE` with --no-topology-check), and the method line `! XTB` (gfn2) or `! GFN-FF`
+    `BIAS {B GUEST_ATOM HOST_ATOM}` (and `TOPOCHECK FALSE` with
+    --no-topology-check), and the method line `! XTB` (gfn2) or `! GFN-FF`
     (gfnff), with `ALPB(NAME)` when --solvent is given. With neither atom the
     block has no `BIAS`, and DOCKER docks unbiased. It never starts the job.
     With a bias it prints the EC atom numbers of the picked pair -- the host

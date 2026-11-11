@@ -267,7 +267,8 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
     `forward`. `test_the_camera_tumbles_over_the_pole` holds it.
 
     Panning applies a step along these at the moment a pan key is pressed,
-    then stores the result as a fixed WORLD-space offset (see `RotatableGeometryImage._pan_by`) -- exactly like translating a camera
+    then stores the result as a fixed WORLD-space offset (see
+    `RotatableGeometryImage._pan_by`) -- exactly like translating a camera
     before turning it, so a later rotation swings the view around the
     panned-to point rather than re-deriving "screen right" from the new angle
     and drifting the pan with it."""
@@ -418,7 +419,8 @@ def _dihedral_degrees(p0, p1, p2, p3) -> float:
 
 
 def measure(atoms, indices) -> tuple[str, float]:
-    """The distance (2 atoms, angstrom), angle (3 atoms) or dihedral (4 atoms, degrees) between ORCA's 0-based atom numbers -- the numbers the
+    """The distance (2 atoms, angstrom), angle (3 atoms) or dihedral (4 atoms,
+    degrees) between ORCA's 0-based atom numbers -- the numbers the
     pane labels.
 
     A dihedral is signed by the IUPAC rule (D6); see `_dihedral_degrees`.

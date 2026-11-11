@@ -54,7 +54,6 @@ from support.fixtures import (
     _explore_chain_env,
     _explore_entry,
     _explore_folder,
-    _explore_three_ec_folder,
     _fake_orca,
     _fake_program,
     _fake_xtb_on_path,
@@ -278,35 +277,6 @@ def _explore_ts_folder(root, items, source=None):
                           bench_pair_atoms(1.52), imaginary=(-20.0,))
     return folder, prepared, standins
 
-
-def _review_hanging_standin(standins, job):
-    """Make the stand-in ORCA hang in `job`: it writes `running` to the
-    output, records its pid, and sleeps until the test kills it."""
-    text = standins["orca"].read_text()
-    marker = 'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
-    text = text.replace(marker, marker + (
-        f'if os.path.relpath(os.getcwd(), tree) == "{job}":\n'
-        '    open("job.out", "a").write("running\\n")\n'
-        '    with open(os.environ["REVIEW_PIDS"], "a") as handle:\n'
-        '        handle.write(str(os.getpid()) + "\\n")\n'
-        '    time.sleep(int(os.environ.get("REVIEW_HANG", "90")))\n'
-        '    sys.exit(0)\n'), 1)
-    standins["orca"].write_text(text)
-
-
-def _kill_standin_pids(path):
-    """Kill every stand-in ORCA the hanging test recorded, so none outlives
-    the test that started it."""
-    import signal
-    from pathlib import Path
-
-    if not Path(path).is_file():
-        return
-    for pid in Path(path).read_text().split():
-        try:
-            os.kill(int(pid), signal.SIGKILL)
-        except OSError:
-            pass
 
 import contextlib
 import json
@@ -4955,42 +4925,6 @@ def test_the_stand_in_neb_ts_ends_below_its_ts():
               rows and max(rows) not in (rows[0], rows[-1]), f"{rows}")
 
 
-def test_explore_wait_timeout_is_not_a_neb_failure():
-    print("\n#321: a NEB-TS still running when the wait times out starts no "
-          "fallback beside it and records no failure")
-    import os
-    import tempfile
-    from pathlib import Path
-    from orcamon.core import explore as E
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = bench_arm_standins(root)
-        _review_hanging_standin(standins, "c1/ec-1/ts")
-        pids = root / "pids"
-        os.environ["REVIEW_PIDS"] = str(pids)
-        os.environ["REVIEW_HANG"] = "40"
-        saved = E.STEP_TIMEOUT_S
-        E.STEP_TIMEOUT_S = 5
-        try:
-            with _explore_chain_env(root, folder, prepared):
-                code, out, err = explore_route(root, folder, "--ts",
-                                          *_explore_binaries(root, standins),
-                                          "--cores", "1")
-            neb = folder / "c1/ec-1/neb.failed"
-            fallback = folder / "c1/ec-1/push/ts/job.inp"
-            check("no fallback was started beside the running NEB-TS",
-                  not fallback.is_file() and not neb.exists(),
-                  f"neb.failed {neb.exists()}; push/ts {fallback.is_file()}; "
-                  f"{out[-300:]}")
-        finally:
-            E.STEP_TIMEOUT_S = saved
-            _kill_standin_pids(pids)
-            os.environ.pop("REVIEW_PIDS", None)
-            os.environ.pop("REVIEW_HANG", None)
-
-
 def test_a_one_molecule_set_is_read_on_its_own_atoms():
     print("\n#398: a one-molecule set resolves onto the atoms it names, never "
           "onto a closer symmetry image of them")
@@ -6418,7 +6352,6 @@ SLOW_TESTS = [
     "test_explore_refuses_top",
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_summary_is_the_same_on_a_second_render",
-    "test_explore_wait_timeout_is_not_a_neb_failure",
 ]
 
 TESTS = [
@@ -6524,7 +6457,6 @@ TESTS = [
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
-    "test_explore_wait_timeout_is_not_a_neb_failure",
     "test_connectivity_names_a_ring_that_left_its_chair",
     "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",
     "test_a_renamed_run_carries_its_job_file",

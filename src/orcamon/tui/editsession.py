@@ -152,7 +152,8 @@ class DraftPlan:
     """What `w` would write, or nothing to write (D6, D10).
 
     `job` is the job the draft is written from, `atoms` the geometry of the
-    new job (the composite the edits draw, or the atoms of the geometry shown when only the QM region changes), `note` the line that names the job, the
+    new job (the composite the edits draw, or the atoms of the geometry shown
+    when only the QM region changes), `note` the line that names the job, the
     geometry's place on the path and each change oldest first, `qm_atoms` the
     new QM region when the region changes, and `picked` and `group` the
     session's selection at the moment of `w`, which the written job is shown

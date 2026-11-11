@@ -57,8 +57,7 @@ SCREEN_TIMEOUT_S = 900.0
 
 # At most this many writes of `candidates.json` while the screen records its
 # results, plus the final one. A 70 MB file rewritten per Candidate is
-# quadratic; ten checkpoints bound what a kill loses without paying that
-#.
+# quadratic; ten checkpoints bound what a kill loses without paying that.
 SCREEN_WRITE_CHUNKS = 10
 
 # `explore --status --json` has its own schema, apart from the outer one every
@@ -338,7 +337,8 @@ def _partner_forms(item: dict, chemistry) -> list:
 
 def _settled(results) -> tuple[bool, float | None]:
     """Whether one of a species' forms converged and kept its bonds, and the
-    lowest energy among the forms that did. `results` holds `(Species, optimisation result)` pairs, so a form that would not embed is absent."""
+    lowest energy among the forms that did. `results` holds `(Species,
+    optimisation result)` pairs, so a form that would not embed is absent."""
     held = [result for species, result in results
             if result is not None and result["converged"]
             and result["bonds"] == species.bonds]
@@ -542,7 +542,7 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:  # noqa: C90
                          "no reaction energy can be computed")
     # The screen saves the partner energies and every Candidate's product
     # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
-    # them at read time (Decided at).
+    # them at read time.
     for partner, energy in zip(document["partners"], partner_energies):
         partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
@@ -567,8 +567,8 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:  # noqa: C90
 
 def _plan_binaries(flags: _Flags, crest: bool = True) -> dict:
     """The xtb and, when the plan runs a search, CREST a planning tier runs.
-    It starts no ORCA job, so an ORCA need not be installed for `--plan`
-; a rigid molecule resolves xtb only, so a host without CREST can
+    It starts no ORCA job, so an ORCA need not be installed for `--plan`;
+    a rigid molecule resolves xtb only, so a host without CREST can
     plan it."""
     env_path, env = _root_environment(flags.opts)
     try:
@@ -691,7 +691,7 @@ def _crest_identity(plan: chain.Plan, name: str) -> dict:
     draft = plan.drafts[name]
     if draft.charge is None or draft.mult is None:
         # A partner without an ORCA input (a standalone xtb job) has no charge
-        # or multiplicity to read, and a search needs both (review).
+        # or multiplicity to read, and a search needs both.
         raise UsageError(f"explore --plan: {plan.job(name)}: the partner's "
                          "charge and multiplicity are not known; a conformer "
                          "search needs both")
@@ -799,9 +799,10 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,  # noqa: PL
     nothing starts and nothing is written. `--refresh-crest <name>` moves the
     old search to the next free `crest/<name>.<n>` and derives a fresh one.
     It writes nothing itself: a refusal of the second search must leave the
-    first one's consent unwritten too (review), so the consents to
+    first one's consent unwritten too, so the consents to
     record come back to the caller, which writes them once every search is
-    decided. Returns `(command lines, report lines, plan.json records, searches to read after the wait, consents to write)`."""
+    decided. Returns `(command lines, report lines, plan.json records, searches
+    to read after the wait, consents to write)`."""
     lines, reports, records, pending, consents = [], [], {}, [], []
     allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
     refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest", allowed)
@@ -870,7 +871,7 @@ def _crest_progress(line: str) -> None:
     """One chunk's progress line, printed as the chunk ends, on the channel
     the route tier's progress uses: a line kept for the final report reached
     the person only after the whole plan ended, and never when the search
-    later died (review)."""
+    later died."""
     print(line, file=sys.stderr, flush=True)
 
 
@@ -995,7 +996,7 @@ def _dock_jobs(folder: Path, dock: str) -> list:
 
 def _running_dock_jobs(folder: Path, jobs: list) -> list:
     """The docking jobs a plan must not rewrite or start: those with a live
-    program in their own folder when it begins (and 49). The
+    program in their own folder when it begins. The
     process table answers, not a fresh output: a mode that cannot see
     processes would call an abandoned job running."""
     snapshot = liveness.ProcessProbe().snapshot()
@@ -1090,8 +1091,7 @@ def _one_crest_flags(flags: _Flags) -> None:
 class _PlanState:
     """What a planning tier and its shared wrapper exchange: the launcher's
     arm and environments, the view, the jobs this run started, and the
-    things the wrapper needs when a stop or an interrupt ends the tier
-."""
+    things the wrapper needs when a stop or an interrupt ends the tier."""
     started: set = field(default_factory=set)
     notes: list = field(default_factory=list)
     kept: list = field(default_factory=list)
@@ -1110,11 +1110,12 @@ def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
                   prepare):
     """The wrapper every `--plan` runs in: one launcher, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
-    timeout, a person's stop and an interrupt are handled. `prepare(launcher, state)` resolves the binaries the tier needs and may read the drafts to
+    timeout, a person's stop and an interrupt are handled. `prepare(launcher,
+    state)` resolves the binaries the tier needs and may read the drafts to
     decide them; `body` is the code between the `with`'s colon.
 
-    A stop is kept as a note and the table is rewritten from what finished
-; a timeout stops the jobs the run started and is a usage error; an
+    A stop is kept as a note and the table is rewritten from what finished;
+    a timeout stops the jobs the run started and is a usage error; an
     interrupt stops them and ends the command through `KeyboardInterrupt`,
     so the caller sees 130."""
     state = _PlanState()
@@ -1358,8 +1359,7 @@ def _composition(elements) -> str:
 
 def _xyz_frames(text: str) -> list:
     """A concatenated xyz file's frames, each its comment and its atom rows in
-    the file's own order, so a supplied pool keeps every row it was given
-."""
+    the file's own order, so a supplied pool keeps every row it was given."""
     lines = text.splitlines()
     frames, index = [], 0
     while index < len(lines):
@@ -1538,7 +1538,8 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:  # noqa: C9
 
     A stored `starts` is the plan's when no `--starts` is given, `--poses`
     cannot differ from a finished docking, and a docking that does not finish
-    stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A person's stop still exits as a stop and rewrites
+    stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A
+    person's stop still exits as a stop and rewrites
     `explore.md` from what finished."""
     folder = path.parent
     if len(document["partners"]) == 1:
@@ -1621,7 +1622,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:  # noqa: C9
          crest_pending, crest_consents) = _plan_crest(
             flags, plan, folder, view, preexisting, old_plan)
         # Every search is decided: only now does the plan
-        # write or delete anything (review).
+        # write or delete anything.
         if rewrite_dock and (folder / dock).exists():
             shutil.rmtree(folder / dock)
         for name, identity_digest in crest_consents:
@@ -1794,8 +1795,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                     env: dict) -> dict:
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
-    internal xtb optimisation in a temporary folder, as the screen does
-."""
+    internal xtb optimisation in a temporary folder, as the screen does."""
     from ...build import screen as chemistry
 
     reader = chain.Reader(arm, folder)

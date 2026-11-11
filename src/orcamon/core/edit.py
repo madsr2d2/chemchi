@@ -24,7 +24,8 @@ def bonded_pairs(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
     `bonds(atoms)` gives every pair under 1.2 × the sum of the two covalent
     radii; an H-H pair under `H_H_BOND_CUTOFF` that it missed is added too,
     because two hydrogens an edit pushes under 1.0 Å are a clash it must see.
-    A hydrogen bond is not a bond under the covalent rule (the O-H limit is 1.164 Å), so an edit that merely brings a hydrogen near an acceptor is not
+    A hydrogen bond is not a bond under the covalent rule (the O-H limit is
+    1.164 Å), so an edit that merely brings a hydrogen near an acceptor is not
     refused as making a new bond. Pairs are `(i, j)` with `i < j`, sorted and
     without duplicates.
     """
@@ -97,7 +98,8 @@ class EditResult:
     the fixed side, and `closest` is the nearest approach between them
     whether or not the bond rule calls it a bond -- the pair a caller refuses
     an edit over, and the one a person wants to see. `before` and `after` are
-    the value a setter aimed at (a distance in angstrom, an angle or a dihedral in degrees) and are None for a plain rotation, which aims at
+    the value a setter aimed at (a distance in angstrom, an angle or a dihedral
+    in degrees) and are None for a plain rotation, which aims at
     nothing.
     """
 
@@ -163,7 +165,8 @@ def _component(n: int, pairs: list, start: int, cut: tuple) -> list[int]:
 def _sides(atoms: list, pairs: list, i: int, j: int, need_bond: bool) -> tuple[list, list]:
     """The `(i's side, j's side)` of the pair i-j, refusing what cannot move.
 
-    With `need_bond` the pair must be a bond (a rotation or a dihedral about two atoms that are not bonded is undefined). Either way the pair's two
+    With `need_bond` the pair must be a bond (a rotation or a dihedral about
+    two atoms that are not bonded is undefined). Either way the pair's two
     atoms must fall apart when it is cut: if they stay connected it is a ring
     bond -- both sides include the other, so neither can move alone -- or,
     with `need_bond` false, two atoms of one connected fragment, where
@@ -302,13 +305,15 @@ def move_group(atoms: list, group, reference, distance: float | None = None,  # 
                until_clear: float | None = None) -> GroupMove:
     """Move `group` rigidly away from `reference` (D1-D3): a translation
     along the unit vector from the reference's unweighted centre to the
-    group's, by `distance` angstrom (signed: negative moves toward the reference) or by the smallest move that leaves no group atom closer than
+    group's, by `distance` angstrom (signed: negative moves toward the
+    reference) or by the smallest move that leaves no group atom closer than
     `until_clear` angstrom to an atom outside the group (D2).
 
     Exactly one of `distance` and `until_clear` must be given; otherwise the
     call is ill-posed and a `ValueError` is raised. The move is refused, each
     time with an `EditError`, when the group or the reference is empty, an
-    atom is in both, a bond crosses the group boundary (a rigid move would stretch it), the two centres are under 0.1 angstrom apart (no direction),
+    atom is in both, a bond crosses the group boundary (a rigid move would
+    stretch it), the two centres are under 0.1 angstrom apart (no direction),
     `distance` is 0, or `until_clear` is not above 0. `until_clear` names the
     atoms the group passes closer than the limit to on the way -- a placement,
     not a path. The input list is left alone."""
@@ -397,7 +402,8 @@ def move_group(atoms: list, group, reference, distance: float | None = None,  # 
 
 def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = None) -> EditResult:
     """Turn one side of the bond i-j by `degrees` (D4): the axis is fixed ->
-    mover and the right-hand rule turns EVERY dihedral X-i-j-Y (X on i's side, Y on j's side) by the same `degrees`, whichever side moves.
+    mover and the right-hand rule turns EVERY dihedral X-i-j-Y (X on i's side,
+    Y on j's side) by the same `degrees`, whichever side moves.
 
     The input list is left alone; the new one is in the result. The fixed and
     moving sides are D2's (the smaller moves; `move=ATOM` picks the other),

@@ -37,7 +37,8 @@ def parse(text: str) -> dict[str, str]:
     """The `KEY=VALUE` lines of `text`, in order, as a dict.
 
     Blank lines and whole-line `#` comments are skipped. The key and value are
-    stripped of surrounding space; the value is otherwise verbatim (after the first `=`, so a value may itself hold `=`). A line without an `=` whose
+    stripped of surrounding space; the value is otherwise verbatim (after the
+    first `=`, so a value may itself hold `=`). A line without an `=` whose
     left side is a shell name is a `EnvFileError` naming its line number."""
     values: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), start=1):
@@ -72,7 +73,8 @@ def find(start: Path | str) -> Path | None:
     """The nearest `.orcamon.env` at `start` or in a directory above it.
 
     A Reaction folder is its own root, so a search started in one has to see
-    the project file above it. The walk is lexical (`abspath`, not `resolve`) so the path named in a message is the one the person gave. The
+    the project file above it. The walk is lexical (`abspath`, not `resolve`)
+    so the path named in a message is the one the person gave. The
     nearest file wins, at `start` before any parent, so a project can override
     a file further up. None when there is no such file."""
     path = Path(os.path.abspath(Path(start).expanduser()))

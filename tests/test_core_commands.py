@@ -1804,6 +1804,23 @@ def test_a_folder_made_by_the_removed_chain_is_refused_by_status():
               text[:300])
 
 
+def test_a_planned_folder_holding_an_old_chain_job_is_still_read_by_status():
+    print("\n--status reads a folder this route planned though the removed chain left a job in it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _ = _status_findings_folder(root)
+        (folder / "c1/ec-1/opt").mkdir(parents=True)
+        (folder / "c1/ec-1/opt/job.inp").write_text("! XTB Opt\n")
+        code, out, err = explore_route(root, folder, "--status")
+        text = out + err
+        check("status exits 0", code == 0, f"exit {code}: {text[:300]}")
+        check("and does not refuse it", "removed route" not in text,
+              text[:300])
+
+
 def test_the_bond_change_set_from_a_mapped_reaction():
     print("\n#272: propose --mapped writes the reaction's Bond-change set")
     import json
@@ -4032,6 +4049,7 @@ TESTS = [
     "test_the_candidates_file_keys_are_stable",
     "test_the_chain_refuses_a_schema_1_set_by_name",
     "test_a_folder_made_by_the_removed_chain_is_refused_by_status",
+    "test_a_planned_folder_holding_an_old_chain_job_is_still_read_by_status",
     "test_the_changes_json_keys_and_registration",
     "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
     "test_the_shortlist_is_the_closest_forming_distances",

@@ -21,7 +21,6 @@ import io
 import json
 import math
 import os
-import re
 import select
 import shlex
 import signal
@@ -57,8 +56,8 @@ def stiff_modes(imaginary) -> list:
 
 
 # The commands a chain sends through `Reader` to read the tree. They go to
-# the read helper (`core.readhelper`), which forks a fresh child per request
-#. A name outside both sets is refused, so a new read cannot skip the
+# the read helper (`core.readhelper`), which forks a fresh child per request.
+# A name outside both sets is refused, so a new read cannot skip the
 # helper's identity test by being neither declared nor routed.
 READ_COMMANDS = frozenset({
     "show", "input", "connectivity", "geom", "freqs", "energies", "measure",
@@ -469,7 +468,8 @@ class JobEnd:
     """How a chain job stands, from its folder: the one answer every reader of
     the chain's failure, rerun and status decisions takes.
 
-    `kind` is `finished`; `failed` (its output shows an ORCA error, or the iteration-limit box of an optimisation that did not finish); `running`
+    `kind` is `finished`; `failed` (its output shows an ORCA error, or the
+    iteration-limit box of an optimisation that did not finish); `running`
     (running, queued or quiet); `killed` (stopped, with no ORCA error); `never
     run` (an input and no output); or `absent` (no input). `status` is
     `show`'s word, and `reason` the job's own diagnostic -- the iteration
@@ -725,11 +725,6 @@ def execute(arm, tree, env, line: str):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(done.stdout)
     return done
-
-
-
-
-PAL_LINE_RE = re.compile(r"\bPAL\d+\b")
 
 
 def _draft_of(line: str) -> str:

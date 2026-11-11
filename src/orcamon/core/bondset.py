@@ -32,7 +32,6 @@ KINDS = ("formed", "broken")
 # covalent sum each one multiplies is the two elements' Cordero radii, the
 # table `connectivity`'s bond rule uses.
 ALIGNED_EXTRA = 1.2   # an Aligned EC holds each forming pair at sum + 1.2 A
-DRIFT_LIMIT = 2.0     # past sum + 2.0 A a forming pair has drifted apart
 TARGET_FORMED = 1.0   # a Target complex holds each formed bond at its sum
 TARGET_BROKEN = 1.6   # ... and each broken bond at 1.6 x its sum
 

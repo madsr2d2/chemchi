@@ -319,7 +319,8 @@ def _docker_complex_qm(job, point) -> tuple | None:
 
 
 def _neb_ends_match(reactant, atoms, end_job, end_atoms) -> None:
-    """Refuse an NEB end that is not the reactant's own system (D19, the same rule `--like` applies): a different atom count, or an element at an index
+    """Refuse an NEB end that is not the reactant's own system (D19, the same
+    rule `--like` applies): a different atom count, or an element at an index
     the reactant has another element at. The message names the first such
     atom, so a scrambled path is caught before ORCA is given it."""
     head = f"--neb-ts {end_job.label}"
@@ -1096,11 +1097,13 @@ def handler(args, job) -> Result:
     input's text with its `!` lines optionally replaced by --keywords and its
     geometry replaced by the requested point's. It is checked like
     `orcamon check` and shown in the person's TUI; a check error exits 1 but
-    keeps the files. Every refusal (an existing directory, a `%coords` source, an unreadable input) leaves nothing behind.
+    keeps the files. Every refusal (an existing directory, a `%coords` source,
+    an unreadable input) leaves nothing behind.
 
     With `--replace` (D15) the source job's own seed is overwritten instead:
     it needs an explicit `--yes`, refuses a job that may still be running,
-    keeps the old input and geometry as `.bak` (the first `.bak` is never replaced) and names the `--rerun` the old output needs.
+    keeps the old input and geometry as `.bak` (the first `.bak` is never
+    replaced) and names the `--rerun` the old output needs.
 
     `--inhess HJOB` (D17) starts the written job from HJOB's finished Hessian:
     its `inhess Read`/`InHessName` lines go into the input's `%geom` block and
@@ -1116,7 +1119,8 @@ def handler(args, job) -> Result:
     same system -- e.g. a multilayer job's `%qmmm` block for a single-layer
     job's geometry: its `!` lines (unless `--keywords`), its blocks and its
     `*` line's charge and multiplicity, with the source's geometry. JOB's
-    leading comments are not copied, and a JOB of another system (size, element order, total charge or multiplicity) is refused before a
+    leading comments are not copied, and a JOB of another system (size, element
+    order, total charge or multiplicity) is refused before a
     directory exists. It works with `--draft` only.
 
     `--neb-ts PRODUCT` (D19) writes an NEB-TS job: the source's addressed

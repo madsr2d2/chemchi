@@ -356,8 +356,7 @@ class GeometryPoint:
     coordinate block (a multilayer job's whole system after its QM subset)
     and its bond orders all land on the same object after it first appears.
     A cache keyed on a point therefore also keys on the identity of the
-    field it reads, or a pane following a running job keeps a stale answer
-."""
+    field it reads, or a pane following a running job keeps a stale answer."""
 
     scan_step: int | None
     cycle: int
@@ -989,7 +988,8 @@ class JobState:
     def _feed_thermochemistry(self, line: str) -> None:
         """One thermochemistry line: the `THERMOCHEMISTRY AT <T>K` header opens
         an entry, and each value line fills the entry it belongs to -- the last
-        one opened. A value line with no header before it (never seen in a real output) opens a temperature-less entry rather than being dropped."""
+        one opened. A value line with no header before it (never seen in a real
+        output) opens a temperature-less entry rather than being dropped."""
         m = _THERMO_HEADER_RE.match(line)
         if m:
             self.thermochemistry.append(Thermochemistry(temperature=float(m.group(1))))
@@ -1016,7 +1016,8 @@ class JobState:
     def _feed_irc_row(self, line: str) -> None:
         """An open IRC row block: one row per iteration until a line that is
         not one -- a blank line, the MaxIter banner, the next direction's
-        banner -- closes it. Preamble before the first row (the header, the `Convergence thresholds` line) is stepped over without closing."""
+        banner -- closes it. Preamble before the first row (the header, the
+        `Convergence thresholds` line) is stepped over without closing."""
         m = _IRC_ROW_RE.match(line)
         if m:
             self.irc_rows.setdefault(self.irc_direction or "?", []).append(
@@ -1032,7 +1033,8 @@ class JobState:
     def _feed_neb_row(self, line: str) -> None:
         """An open NEB row block: one row per iteration until a line that is
         not one -- a blank line, the next phase's conversion banner or header
-        -- closes it. Preamble before the first row (`Switch-on CI threshold`, `Convergence thresholds`) is stepped over without closing."""
+        -- closes it. Preamble before the first row (`Switch-on CI threshold`,
+        `Convergence thresholds`) is stepped over without closing."""
         m = _NEB_ROW_RE.match(line)
         if m:
             self.neb_rows.append(NebRow(

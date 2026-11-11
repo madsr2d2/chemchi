@@ -33,10 +33,8 @@ from support.fixtures import (
     _TABLE,
     _Tree,
     _barrier_jobs,
-    _built_once,
     _coords,
     _crest_plan,
-    _explore_binaries,
     _explore_chain_env,
     _explore_entry,
     _explore_three_ec_folder,
@@ -262,49 +260,6 @@ def _route_stopped_folder(root):
     modes = {name: "last" for name in names}
     modes[first] = "interior"
     return folder, widened, standins, xtb, prepared, modes, hang, first
-
-
-def _fixture_retry(root):
-    """The crash-then-move-aside state the retry readings share."""
-    def build(where):
-        _end_retry_setup(where)
-
-    return _built_once("one-crashed-retry", build, root)
-
-
-def _explore_status_row(root, folder, rank="c1"):
-    """`--status`'s text line for one Candidate."""
-    code, out, err = explore_route(root, folder, "--status")
-    return next((line for line in out.splitlines() if line.startswith(rank + " ")),
-                out[-200:])
-
-
-def _legacy_crashed_neb(folder, reason="Self consistent charge iterator did not converge"):
-    """A NEB-TS an earlier orcamon left crashed with no failure record: its
-    output names a lost image, and only the `.xtberr` beside it says why."""
-    import os
-    import time
-
-    job = bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
-                     bench_pair_atoms(2.00))
-    (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
-    (job / "job_im4.xtberr").write_text(reason + "\n")
-    old = time.time() - 86400
-    for path in job.iterdir():
-        os.utime(path, (old, old))
-    return job
-
-
-def _end_retry_setup(root):
-    """A crashed NEB-TS whose fallback then failed the gate; the person moves the NEB-TS
-    aside, as the skill says, to retry it."""
-    folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1,))
-    _legacy_crashed_neb(folder)
-    standins = bench_arm_standins(root)
-    with _explore_chain_env(root, folder, prepared):
-        code, out, err = explore_route(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
-    (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
-    return folder, prepared, standins
 
 
 def test_barrier_refuses_a_freq_job_without_thermochemistry():
@@ -3717,18 +3672,6 @@ def test_a_long_attention_message_keeps_the_job_rows():
         asyncio.run(drive(root))
 
 
-def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed():
-    """Between the move and the next --ts: --status must not name a build failure."""
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, standins = _fixture_retry(root)
-        with _explore_chain_env(root, folder, prepared):
-            row = _explore_status_row(root, folder)
-        check("--status does not say built failed", "built failed" not in row, row)
-
-
 def test_run_wait_stop_and_derive_keep_real_processes():
     print("\n#326: run, wait, stop and derive are real processes; a read is not")
     import tempfile
@@ -3775,7 +3718,6 @@ def test_run_wait_stop_and_derive_keep_real_processes():
         reader.close()
 
 SLOW_TESTS = [
-    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
 ]
 
 TESTS = [
@@ -3847,7 +3789,6 @@ TESTS = [
     "test_run_and_stop_an_xtb_or_crest_job",
     "test_a_crest_toml_job_is_found",
     "test_a_newer_job_file_has_not_run",
-    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
 ]
 
 

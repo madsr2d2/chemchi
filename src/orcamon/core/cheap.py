@@ -77,7 +77,8 @@ class CheapAnswer:
 class CheapStatus:
     """One TUI's memo of what each log's tail gave.
 
-    The entry is keyed by the log's path and its `(inode, size, mtime, program)`, so replacing, truncating or appending to the log is a fresh
+    The entry is keyed by the log's path and its `(inode, size, mtime,
+    program)`, so replacing, truncating or appending to the log is a fresh
     answer while an unchanged log is not read again. One entry per log keeps
     the memo bounded by the tree's jobs."""
 

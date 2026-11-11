@@ -182,7 +182,9 @@ def _molecule_graph(mol):
 
 
 def _parse(piece: str, where: str = "--mapped"):
-    """A reaction piece as RDKit reads it with explicit hydrogens kept (the atom order the SMILES wrote), and with every implicit hydrogen added (the graph the partner job holds). Returns `(raw, mol)`."""
+    """A reaction piece as RDKit reads it with explicit hydrogens kept (the
+    atom order the SMILES wrote), and with every implicit hydrogen added (the
+    graph the partner job holds). Returns `(raw, mol)`."""
     from rdkit import Chem
 
     params = Chem.SmilesParserParams()
@@ -220,7 +222,8 @@ def _side_bonds(pieces, side: str) -> tuple[set, dict]:
 
 
 def _match_fragments(pieces: list, partners: list) -> list:
-    """Each reactant molecule onto its partner, as `(molecule index, partner index, mapping)`. The molecules are tried against the partners in both
+    """Each reactant molecule onto its partner, as `(molecule index, partner
+    index, mapping)`. The molecules are tried against the partners in both
     orders, because the reaction may write either partner first."""
     if len(pieces) != 2:
         raise UsageError(f"--mapped: the reactant side has {len(pieces)} "
@@ -700,7 +703,8 @@ def _product_graph(document: dict):
 
 
 def _search_region(partners: list, tokens) -> tuple | None:
-    """`--enumerate`'s `--atoms` as the Search region: `(partner label, 0-based atom)` in the order given, or None when no region was asked for.
+    """`--enumerate`'s `--atoms` as the Search region: `(partner label, 0-based
+    atom)` in the order given, or None when no region was asked for.
     A token is a letter and a number, `a3` or `b5`."""
     if not tokens:
         return None
@@ -732,8 +736,7 @@ def _search_region(partners: list, tokens) -> tuple | None:
 
 def _bounds(flags: _Flags, single: bool = False) -> dict:
     """The enumeration's bounds, refused when a count cannot mean anything.
-    With one partner a set need form no bond, so `--max-form 0` is allowed
-."""
+    With one partner a set need form no bond, so `--max-form 0` is allowed."""
     least = 0 if single else 1
     if flags.max_form < least or flags.max_break < 0 or flags.max_changes < 1:
         raise UsageError(f"--max-form takes at least {least}, --max-break 0 or "

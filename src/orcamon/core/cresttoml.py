@@ -364,7 +364,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # n
 
     The job is CREST's own TOML input file: `job.toml` names the coordinate
     file, the runtype, the threads, the method, charge, multiplicity and
-    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's 0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
+    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's
+    0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
     block holding the group's shape with `force`, plus, for the runtypes that
     search conformers, `$metadyn` over every other atom. With `method="orca"`
     the level also names `orca_cmd` and `orca_template`, and the template's

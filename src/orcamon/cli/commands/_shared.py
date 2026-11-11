@@ -39,7 +39,8 @@ class UsageError(Exception):
 
 @dataclass
 class Result:
-    """What a handler returns: the JSON document (or None), the text lines (or None), the exit code, an optional error message printed after the lines,
+    """What a handler returns: the JSON document (or None), the text lines (or
+    None), the exit code, an optional error message printed after the lines,
     and whether the text is subject to `--max-lines`."""
     doc: dict | None = None
     lines: list[str] | None = None
@@ -240,7 +241,8 @@ YES_HELP = "with --replace: confirm the overwrite"
 
 def draft_target(container, *, required: bool = False, help_: str | None = None,
                  note_on=None) -> None:
-    """`--draft` on `container` (a parser or one of its mutually exclusive groups), and `--note` on `note_on` -- the parser that owns the group,
+    """`--draft` on `container` (a parser or one of its mutually exclusive
+    groups), and `--note` on `note_on` -- the parser that owns the group,
     because a note is not another way to write the job, so it must not join a
     group that is exactly-one-of. `container` takes the note when it is the
     parser itself and no `note_on` is given (`new`)."""
@@ -335,7 +337,9 @@ def _external_xtb(opts: Common, job: Job) -> dict | None:
 
 def _external_xtb_text(info: dict, run: bool | None = None) -> str:
     """The one informational line `check` and `show` print for an external
-    xtb job. `run` is what the job's own output says its run did -- True (the output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner with no such line) -- and the line is then that fact about the past.
+    xtb job. `run` is what the job's own output says its run did -- True (the
+    output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner
+    with no such line) -- and the line is then that fact about the past.
     `run` None means the output cannot say: the line then names the effective
     `XTBEXE`, the binary a run started now would call, its env-file source
     when it has one, or `unset`. Information, never an attention flag."""

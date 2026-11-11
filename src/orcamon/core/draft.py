@@ -248,7 +248,8 @@ def with_scan(text: str, letter: str, atoms: list[int],  # noqa: PLR0913
               start: float, end: float, steps: int) -> str:
     """`text` with a `%geom` Scan block (D2): any existing Scan block is
     replaced -- an own-line `Scan ... end` or a `%geom Scan ... end` opener --
-    `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model Hessian), and the block is written inside the input's `%geom`, made just
+    `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model
+    Hessian), and the block is written inside the input's `%geom`, made just
     before the `*` geometry line when there is none. A one-line
     `%geom ... end` is refused rather than guessed at."""
     text = _GEOM_SCAN_OPENER_RE.sub(lambda m: m.group(1) + "\n", text)
@@ -778,7 +779,8 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str, 
                topology_check: bool = True) -> "Dock":
     """Write an ORCA-DOCKER job from two jobs' geometries (D20).
 
-    The input names the host's geometry (`* xyzfile C M host.xyz`, with `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
+    The input names the host's geometry (`* xyzfile C M host.xyz`, with
+    `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
     "guest.xyz"` names the multi-XYZ written from `guest_frames`, one record
     per chosen guest point. With `host_atom` and `guest_atom` given,
     `BIAS {B GUEST_ATOM HOST_ATOM} end` is written, guest atom first, each
