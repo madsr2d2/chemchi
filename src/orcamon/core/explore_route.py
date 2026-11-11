@@ -1098,7 +1098,7 @@ def pair_charge_mult(arm, tree, document: dict) -> tuple:
     document = as_candidates(document)
     reader = chain.Reader(arm, tree)
     try:
-        if len(document["partners"]) == 1:
+        if len(document.partners) == 1:
             found = reader.json("input", partner_jobs(document)["A"],
                                 "--json") or {}
             data = found.get("input") or {}
