@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     DONE,
     SYNTHETIC_OUTPUT,
     _Remote,
@@ -129,7 +129,7 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
         asyncio.run(drive(t))
 
 
-def test_the_remote_helper_answers_in_its_protocol():
+def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     print("\nthe remote helper: 3.6 source, listing, chunks, squeue, processes")
     import ast
     import time as _time
@@ -253,7 +253,7 @@ def test_the_remote_helper_answers_in_its_protocol():
             runner.stop_tree(pids, 1.0)
 
 
-def test_a_remote_root_is_mirrored():
+def test_a_remote_root_is_mirrored():  # noqa: PLR0915
     print("\nthe mirror: specs, the first sync, appends, replacements, removals, budget, errors")
     import hashlib
     import shutil
@@ -381,7 +381,7 @@ def test_a_remote_root_is_mirrored():
               remote.clock_skew(100.0, 102.0, 50.0) == 51.0)
 
 
-def test_a_remote_root_knows_what_runs_there():
+def test_a_remote_root_knows_what_runs_there():  # noqa: PLR0915
     print("\nthe remote's liveness: its squeue, its process table, the local mtime mode")
     import time as _time
 
@@ -458,7 +458,7 @@ def test_a_remote_root_knows_what_runs_there():
             os.environ["PATH"] = saved
 
 
-def test_commands_answer_on_a_remote_root():
+def test_commands_answer_on_a_remote_root():  # noqa: PLR0915
     print("\na remote root: the read commands, the refusals, connect, and the view path")
     import threading
     import time as _time

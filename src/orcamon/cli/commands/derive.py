@@ -261,17 +261,6 @@ def _scan_needs_an_optimizer(keywords: str | None, template) -> None:
                          "OptTS, ...): pass --keywords with one")
 
 
-def _total_charge(job) -> tuple:
-    """The job's whole-system total charge and multiplicity (D3): the
-    `Charge_Total`/`Mult_Total` of a multilayer input's `total` layer, the
-    `*` line's otherwise, and `(None, None)` when there is no input."""
-    if job.input is None:
-        return None, None
-    if job.input.multilayer:
-        return job.input.layers.get("total", (None, None))
-    return job.input.charge, job.input.mult
-
-
 # The guest file an ORCA input's `%DOCKER` block names: `GUEST "guest.xyz"`,
 # quoted or bare.
 _DOCKER_GUEST_FILE_RE = re.compile(r'(?:^|[ \t])GUEST[ \t]+(?:"([^"\n]+)"|(\S+))',
@@ -323,7 +312,7 @@ def _docker_complex_qm(job, point) -> tuple | None:
     pair = paths.docker_guest_charge(state, guest)
     if pair is not None:
         return pair[0], pair[1], False
-    charge, mult = _total_charge(job)
+    charge, mult = job.charge_and_mult()
     if charge is None or mult is None:
         return None
     return charge + _guest_file_charge(job, text, guest), mult, True
@@ -381,7 +370,7 @@ def _neb_guess(path: str, job, atoms) -> list:
     return guess
 
 
-def _neb_end(job, point, end_job, written_keywords, stem: str,
+def _neb_end(job, point, end_job, written_keywords, stem: str,  # noqa: PLR0913
              images: int | None = None, guess_atoms=None) -> tuple:
     """The `--neb-ts PRODUCT` request (D19): the end geometry to write beside
     the draft, its file name and comment, and the document, the text line and
@@ -443,8 +432,8 @@ def _same_system(template, job, atoms, source_qm=None) -> None:
             if there[0] != here[0]:
                 raise UsageError(f"{head}: atom {i} is {there[0]} there and {here[0]} here: "
                                  "--like takes the input of a job of the same system")
-    tc, tm = _total_charge(template)
-    sc, sm = _total_charge(job) if source_qm is None else source_qm
+    tc, tm = template.charge_and_mult()
+    sc, sm = job.charge_and_mult() if source_qm is None else source_qm
     if None not in (tc, tm, sc, sm) and (tc, tm) != (sc, sm):
         raise UsageError(f"{head}: its total charge and multiplicity are {tc} {tm} "
                          f"and the source's {sc} {sm}")
@@ -530,7 +519,7 @@ def _push_start(opts: Common, elements: list, argument: str):
     return point
 
 
-def _push_constraints(args, opts: Common, atoms: list, document: dict,
+def _push_constraints(args, opts: Common, atoms: list, document: dict,  # noqa: PLR0913
                       target: list, step: int, count: int) -> list:
     """The push step's rows: each bond the stage holds at
     `start + (target - start) x K/N`, its start measured in `--push-start`.
@@ -575,7 +564,7 @@ def _held_pairs(args, elements: list, planned: set) -> list:
     return pairs
 
 
-def _constraints_from_flags(args, opts: Common, atoms: list) -> list:
+def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C901, PLR0912
     """The `%geom` Constraints group the flags ask for, as `(i, j, value)`
     triples, or None. Every refusal comes before a directory is made."""
     push = _check_push_flags(args)
@@ -650,7 +639,7 @@ def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
                              f"{one[0]}: atom {index} here is {other[0]}")
 
 
-def _read_orca(args, opts: Common, job) -> _OrcaRequest:
+def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one for an ORCA job: read and validate the flags into plain values.
     A CREST or xtb source has no ORCA input, so it gives the geometry and the
     charge and multiplicity only and the `!` line must come from `--keywords`
@@ -856,7 +845,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:
                         own_note=args.note)
 
 
-def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
+def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR0915
     """Step two for an ORCA job: write the draft or replace the seed."""
     point = req.point
     template = req.template
@@ -960,7 +949,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:
     return _Outcome(doc, text, found)
 
 
-def _read_crest(args, opts, job) -> _CrestRequest:
+def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one for `--crest RUNTYPE` (D7-D10): read and validate the flags."""
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
@@ -1036,7 +1025,7 @@ def _read_crest(args, opts, job) -> _CrestRequest:
     docker = _docker_complex_qm(job, point)
     # CREST simulates every atom, so a multilayer source gives its whole
     # system's Charge_Total/Mult_Total, never the `*` line's QM-region charge.
-    source_charge, source_mult = docker[:2] if docker is not None else _total_charge(job)
+    source_charge, source_mult = docker[:2] if docker is not None else job.charge_and_mult()
     charge = args.charge if args.charge is not None else source_charge
     mult = args.mult if args.mult is not None else source_mult
     if charge is None or mult is None:

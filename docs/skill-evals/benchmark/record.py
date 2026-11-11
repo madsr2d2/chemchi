@@ -648,7 +648,7 @@ def _wall(value) -> str:
     return f"{round(float(value), 1):.1f} s"
 
 
-def render(document: dict, record: dict, earlier=None) -> str:
+def render(document: dict, record: dict, earlier=None) -> str:  # noqa: C901, PLR0912, PLR0915
     lines = ["# The benchmark record", ""]
     for name, value in record["header"].items():
         lines.append(f"- {name}: {value}")

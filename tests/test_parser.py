@@ -5,13 +5,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     HERE,
     check,
     run_script,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     summary_plain,
     CREST_DONE_LOG,
     CREST_KILLED_LOG,
@@ -91,7 +91,7 @@ def _modes_block(freqs, vectors):
     return "\n".join(lines) + "\n"
 
 
-def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,
+def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,  # noqa: PLR0913
               inp=None, xyz=None, written=None):
     """A parsed Job for the resolver tests: the geometry the log printed
     (`atoms` -- the QM block of a multilayer job), a final Hessian of `freqs`
@@ -1424,7 +1424,7 @@ def test_a_light_background_redraws_the_molecule():
           atom_colour(dark_frame, 1) == (255, 255, 255))
 
 
-def test_the_geometry_pane_has_one_home_for_its_visual_facts():
+def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
     print("\nP2: the pane's radii, colours, tints and fog live once, in the core")
     import re
     from orcamon.core import geometry
@@ -1624,7 +1624,7 @@ def test_text_depth_hides_what_lies_behind():
           ink != 0 and owner in (1, 2), f"{frame.dot(dx, dy)}")
 
 
-def test_text_cells_keep_one_atom():
+def test_text_cells_keep_one_atom():  # noqa: C901
     print("\ntext mode: a cell is one colour, so the atom that owns most of it "
           "keeps it and the other atom's dots in it are left out")
     from orcamon.core.geometry import View, element_color
@@ -2014,7 +2014,7 @@ def test_the_text_fill_picking_answers_the_atom_drawn():
                   f"{len(bad)}; first {bad[:3]}")
 
 
-def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():
+def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa: C901
     print("\n#182: a filled atom's dots carry the braille bit of where they are on "
           "screen, and every cell draws exactly the dots inked in it, with "
           "see-through off as well as on")
@@ -2105,7 +2105,7 @@ def test_the_text_fill_respects_the_pick_and_the_group():
           f"{len(wrong)}; {wrong[:3]}")
 
 
-def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
+def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
     print("\n#188: a cell's colour is the mean of its ink, snapped to its "
           "owner's four-step ladder")
     from orcamon.core.geometry import (
@@ -2289,7 +2289,7 @@ def test_an_xtb_and_a_crest_report():
     now = 1_000_000.0
     P = Path("/nonexistent")
 
-    def report_of(program, stem, state, inp, log=None, liveness=Liveness(False, "process")):
+    def report_of(program, stem, state, inp, log=None, liveness=Liveness(False, "process")):  # noqa: PLR0913
         # `Job.refresh`'s derivation, without the disk: a fed state never
         # stat-ed its log, so `has_out` is set by hand (XC10).
         job = Job(P, stem, Path("/"), label="x", program=program, log=log)

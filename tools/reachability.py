@@ -64,7 +64,7 @@ def dotted(node) -> str | None:
     return None
 
 
-def scope_names(fn) -> set[str]:
+def scope_names(fn) -> set[str]:  # noqa: C901
     """The names a function binds: its arguments, assignments, nested
     definitions and imports. A read of one of these is not a module-level
     name."""
@@ -211,7 +211,7 @@ class Scanner(ast.NodeVisitor):
 
     # -- scopes -------------------------------------------------------------
 
-    def visit_FunctionDef(self, node):
+    def visit_FunctionDef(self, node):  # noqa: C901
         for decorator in node.decorator_list:
             self.visit(decorator)
         args = node.args

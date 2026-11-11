@@ -5,13 +5,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     HERE,
     check,
     run_script,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     IRC_OUT,
     MOVE_ATOMS,
     SELECT_ATOMS,
@@ -494,7 +494,7 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
           grouped.owner == plain.owner, f"{changed_owners[:5]}")
 
 
-def test_a_pick_ring_owns_the_cells_it_touches():
+def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
     print("\ntext mode: a pick's ring owns every cell it touches, so its cyan "
           "never repaints the picture it crosses")
     from orcamon.core.geometry import SELECTION_RGB, View
@@ -1297,7 +1297,7 @@ def test_the_flat_list_shows_the_tail_of_a_long_label():
           got[2].text == "short", f"{got[2].text!r}")
 
 
-def test_the_jobs_list_owns_the_list():
+def test_the_jobs_list_owns_the_list():  # noqa: PLR0915
     print("\nthe JobsList owns the Job list, Search, Sort, folds and selection, "
           "and derives the rows from a job-column width (search, sort, D7, "
           "D8, D10)")
@@ -1453,7 +1453,7 @@ def test_the_jobs_list_owns_the_list():
           listing.apply_scan([("ghost", object())]) == [], "")
 
 
-def test_the_jobs_list_owns_the_status_facts():
+def test_the_jobs_list_owns_the_status_facts():  # noqa: PLR0915
     print("\nthe JobsList hands out the unthemed status fact each visible job "
           "row shows and the rows whose fact changed since its last hand-out "
           "(#201)")
@@ -1587,7 +1587,7 @@ def test_the_jobs_list_owns_the_status_facts():
           again == {"a/ok", "a/flag", "top", "dir:a"}, f"{again}")
 
 
-def test_the_jobs_list_owns_the_folder_facts():
+def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
     print("\nthe JobsList hands out every visible folder row's rollup and marks "
           "the folders whose kind or count changed since its last hand-out "
           "(#202, D5, D9, D10)")
@@ -1807,7 +1807,7 @@ def test_the_edit_session_shows_a_job_and_a_point():
           not outcome.job_changed and not outcome.shown_changed, f"{outcome}")
 
 
-def test_the_edit_session_owns_the_edit_state():
+def test_the_edit_session_owns_the_edit_state():  # noqa: PLR0915
     print("\nthe EditSession owns the picks, the group, the pending QM-region "
           "change and the pending edits, and drops them by its rules (#75)")
     from orcamon.core import edit as geometry_edit

@@ -158,7 +158,7 @@ class Reader:
                     return self._ask(argv, cwd, env)
                 except _Unserved:
                     pass
-                except Exception:  # noqa: BLE001 -- whatever the exchange did
+                except Exception:  # whatever the exchange did
                     # The helper died or did not answer in time, which from
                     # here a slow read also looks like: this read, and every
                     # later one, runs as a real process, whose timeout is the
@@ -278,7 +278,7 @@ class Reader:
     def __del__(self):
         try:
             self.close()
-        except Exception:  # noqa: BLE001 -- interpreter shutdown
+        except Exception:  # interpreter shutdown
             pass
 
     def json(self, *argv):
@@ -407,7 +407,7 @@ class Draft:
     """One partner's draft: what `new --smiles` wrote, its geometry's bonds
     and what `sites --no-fukui` says of its flexibility."""
 
-    def __init__(self, name, smiles, charge, mult, atoms, bonds, rigid):
+    def __init__(self, name, smiles, charge, mult, atoms, bonds, rigid):  # noqa: PLR0913
         self.name = name
         self.smiles = smiles
         self.charge = charge
@@ -513,7 +513,7 @@ class Plan:
     and the set's own paths. The lines a tier runs are built from it by the
     command."""
 
-    def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
+    def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,  # noqa: PLR0913
                  timeout=None, dock: str = "ec", set_path: str = "set.json",
                  jobs: dict | None = None,
                  conformers: int = DEFAULT_CONFORMERS):

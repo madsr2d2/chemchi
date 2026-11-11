@@ -96,7 +96,7 @@ class _Outcome:
     action: str
 
 
-def _read(args, job) -> _Request:
+def _read(args, job) -> _Request:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values."""
     if args.draft is not None or args.replace:
         _orca_only(job, "edit")
@@ -166,7 +166,7 @@ def _read(args, job) -> _Request:
                     yes=args.yes, output=args.output, own_note=args.note)
 
 
-def _apply(job, req: _Request) -> _Outcome:
+def _apply(job, req: _Request) -> _Outcome:  # noqa: C901, PLR0912
     """Step two: make the edit and build its document and its text lines."""
     point, n, kind = req.point, req.n, req.kind
     try:
@@ -269,7 +269,7 @@ def _apply(job, req: _Request) -> _Outcome:
     return _Outcome(result=result, lines=lines, doc=doc, action=action)
 
 
-def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:
+def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C901
     """Step three: write the destination the flags chose and build the result."""
     result, doc, lines = outcome.result, outcome.doc, outcome.lines
     n, point, kind, action = req.n, req.point, req.kind, outcome.action

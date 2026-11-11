@@ -74,7 +74,7 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def _condition(text: str) -> _Condition:
+def _condition(text: str) -> _Condition:  # noqa: C901
     """COND -> the parsed condition: its predicate over `(state, report, first report seen)`, and whether it reads a CREST run's own state (so it is refused for another program's job)."""
     m = _COND_RE.match(text.replace(" ", ""))
     if not m:
@@ -160,7 +160,7 @@ def _wait_moved(first: JobReport, last: JobReport) -> str:
     return "; ".join(parts) or "no new cycle, step or Hessian gradient"
 
 
-def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) -> Result:
+def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) -> Result:  # noqa: PLR0913
     _save_all(jobs, use_cache)
     doc = {"until": until, "met": [], "timed_out": True,
            "jobs": [r.to_dict() for r in reports]}
@@ -217,7 +217,7 @@ def _report_result(until: str | None, jobs, reports, hits, use_cache) -> Result:
                   code=EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK)
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901
     flags = _read(args)
 
     if flags.until is None and not flags.report:

@@ -239,7 +239,7 @@ def detect_driver(text: str) -> str:
     return HEADLINE_DRIVER
 
 
-def score_events(driver: str, text: str) -> tuple:
+def score_events(driver: str, text: str) -> tuple:  # noqa: C901, PLR0912
     """(calls, texts) from one turn's stream, in stream order.
 
     A call is one tool use: its name and its input as compact JSON. `texts`
@@ -950,7 +950,7 @@ E lowest                              :   -12.51234
 """
 
 
-def build_tidy_midway(root: Path) -> dict:
+def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     """#147: a tidy in the middle of an exploration.
 
     The root holds a TREE.md whose `rc` role is final and whose `crest`, `ts`
@@ -1119,7 +1119,7 @@ def _multilevel_input(keywords: str, active: str | None = None,
     return "\n".join(lines) + "\n"
 
 
-def _multilevel_output(atoms, cycles: int = 2, hessian: int | None = None,
+def _multilevel_output(atoms, cycles: int = 2, hessian: int | None = None,  # noqa: PLR0913
                        converged: bool = True, freqs=None,
                        energy: float = -77.0) -> str:
     out = []
@@ -1659,7 +1659,7 @@ rewrite the Label, keep the point
 """
 
 
-def _tidy_job(root: Path, name: str, note: str, parent: str | None,
+def _tidy_job(root: Path, name: str, note: str, parent: str | None,  # noqa: PLR0913
               keywords: str, atoms, *, active: str | None = None,
               geom: str | None = None, output: str | None = None,
               extra: str = "") -> Path:
@@ -2204,7 +2204,7 @@ def turn_finished(driver: str, text: str) -> bool:
     return bool(results) and not results[-1].get("is_error")
 
 
-def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,
+def drive(arm: Arm, driver: str, model: str, tree: Path, scenario: dict,  # noqa: PLR0913
           timeout: int, transcript_dir: Path, index: int) -> RunResult:
     """Play the scenario's messages against one arm, one run.
 
@@ -2490,7 +2490,7 @@ def cmd_list(args) -> int:
     return 0
 
 
-def cmd_trees(args) -> int:
+def cmd_trees(args) -> int:  # noqa: C901, PLR0912, PLR0915
     """Build every playable scenario's tree, no agent, and check what the
     agent would be given: `orcamon ls` exits 0 (or 1 only when the tree
     deliberately holds a failed job), `orcamon run --dry-run` names the
@@ -2641,7 +2641,7 @@ def cmd_env(args) -> int:
     return 0
 
 
-def cmd_run(args) -> int:
+def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
     scratch = SCRATCH / "run"
     if scratch.exists():
         shutil.rmtree(scratch)
@@ -2756,7 +2756,7 @@ def cmd_benchmark_list(args) -> int:
     return 0
 
 
-def cmd_benchmark_score(args) -> int:
+def cmd_benchmark_score(args) -> int:  # noqa: C901, PLR0912, PLR0915
     """Score finished run trees, or a bonds-level input, against the set."""
     listing = benchmark_code()
     from benchmark import arm as procedure
@@ -2920,7 +2920,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
             shutil.rmtree(work, ignore_errors=True)
 
 
-def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:
+def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
     from orcamon.core import candidates as candidates_module
     from orcamon.core import explore as exploration

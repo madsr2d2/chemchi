@@ -45,7 +45,7 @@ class InputText:
 
 
 class Job:
-    def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,
+    def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,  # noqa: PLR0913
                  program: str = "orca", log: str | None = None,
                  job_stem: str | None = None):
         self.state: JobState = new_state(job_dir, stem, program, log, job_stem)
@@ -89,6 +89,16 @@ class Job:
         stem its job file is named by (D3)."""
         return cls(ref.path, ref.stem, root, label=ref.label,
                    program=ref.program, log=ref.log, job_stem=ref.job_stem)
+
+    def charge_and_mult(self) -> tuple:
+        """The job's whole-system total charge and multiplicity: a multilayer
+        input's `total` layer, the input's own otherwise, and `(None, None)`
+        when the job has no input or its input does not say."""
+        if self.input is None:
+            return None, None
+        if self.input.multilayer:
+            return self.input.layers.get("total", (None, None))
+        return self.input.charge, self.input.mult
 
     def set_log(self, log: str | None) -> None:
         """Point the job at the log a re-listing found for it.
@@ -189,7 +199,7 @@ class Job:
             text += INPUT_TRUNCATED_LINE
         return InputText(title, text, truncated)
 
-    def refresh(
+    def refresh(  # noqa: C901, PLR0912
         self, liveness: Liveness, now: float | None = None, quiet_after: float = QUIET_AFTER_S,
     ) -> None:
         """Read what the output gained since last time and re-derive the
@@ -346,7 +356,7 @@ class Job:
                                   self.state.program, now,
                                   job_stem=self.state.job_stem)
 
-    def _update_file_geometry(self) -> None:
+    def _update_file_geometry(self) -> None:  # noqa: C901
         """A geometry for a job whose log prints no coordinates.
 
         ORCA's SOLVATOR, for one, only writes its cluster to a file. In

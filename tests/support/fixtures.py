@@ -1077,7 +1077,7 @@ def bench_xyz(atoms):
     return "\n".join(lines) + "\n"
 
 
-def bench_job(root, name, keywords, atoms, charge=0, mult=1):
+def bench_job(root, name, keywords, atoms, charge=0, mult=1):  # noqa: PLR0913
     job = root / name
     job.mkdir(parents=True, exist_ok=True)
     rows = "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms)
@@ -1118,7 +1118,7 @@ def bench_modes(amplitudes):
     return head + "\n".join(rows) + "\n\n"
 
 
-def bench_out(atoms, energy=-75.0, cycles=2, values=None, modes=None,
+def bench_out(atoms, energy=-75.0, cycles=2, values=None, modes=None,  # noqa: PLR0913
                terminated=True):
     out = []
     for cycle in range(1, cycles + 1):
@@ -1134,7 +1134,7 @@ def bench_out(atoms, energy=-75.0, cycles=2, values=None, modes=None,
     return "\n".join(out) + "\n"
 
 
-def bench_opt(root, name, atoms, energy=-75.0, values=None, modes=None):
+def bench_opt(root, name, atoms, energy=-75.0, values=None, modes=None):  # noqa: PLR0913
     job = bench_job(root, name, "! XTB Opt Freq", atoms)
     if values is None:
         values = [0.0] * 6 + [30.0 + index for index in range(3 * len(atoms) - 6)]
@@ -1143,7 +1143,7 @@ def bench_opt(root, name, atoms, energy=-75.0, values=None, modes=None):
     return job
 
 
-def bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True,
+def bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True,  # noqa: PLR0913
               energy=-75.0):
     job = bench_job(root, name, "! XTB OptTS Freq", atoms)
     values = [0.0] * 6 + list(imaginary)
@@ -1154,7 +1154,7 @@ def bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True
     return job
 
 
-def bench_scan(root, ec, energies, pair=(0, 4), atoms=None, steps=16):
+def bench_scan(root, ec, energies, pair=(0, 4), atoms=None, steps=16):  # noqa: PLR0913
     atoms = atoms or [("C", 0.0, 0.0, 0.0)]
     keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " " + str(pair[1])
                 + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
@@ -1175,7 +1175,7 @@ def bench_scan(root, ec, energies, pair=(0, 4), atoms=None, steps=16):
     return job
 
 
-def bench_entry(entry_id, atoms, bonds, smiles=("[C]", "[O]"), forming=(),
+def bench_entry(entry_id, atoms, bonds, smiles=("[C]", "[O]"), forming=(),  # noqa: PLR0913
                  scope="in", reason=None, charge=0, multiplicity=1):
     """An entry whose atoms are (map, element, partner) triples and whose
     bonds are (map_i, map_j, state) triples."""
@@ -1644,7 +1644,7 @@ def _geometry(state, n_atoms, x=0.0):
     state.feed_line("")
 
 
-def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,
+def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,  # noqa: PLR0913
                  program="orca", qm=None):
     """A parsed Job holding `cycles` optimizations of `atoms`, for the
     edit-session tests: real geometry, an optional input file and QM region,
@@ -2268,7 +2268,7 @@ def _guest_atoms(z):
             f"O 0.0 0.0 {z:.1f}\nO 0.0 0.0 {z + 1.4:.1f}\n")
 
 
-def _multi_guest_docker_job(root, *, structures=3, approach="independent",
+def _multi_guest_docker_job(root, *, structures=3, approach="independent",  # noqa: PLR0913
                             guests=(1, 2, 3), complete=(1, 2, 3), docked=3,
                             finished=True):
     """An ORCA-DOCKER job whose guest file holds `structures` structures and
@@ -2837,7 +2837,7 @@ def _screen_results(products, product_energies, partners=(-10.0, -20.0)):
     return results
 
 
-def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,
+def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,  # noqa: PLR0913
                  partner_atoms=None):
     """A screened Reaction folder with a finished xtb pool and, by default,
     a reference: the starting point a `--plan` test reads."""
@@ -3030,7 +3030,7 @@ def _dying_xtb(root, marker):
 
 
 @contextlib.contextmanager
-def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):
+def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noqa: PLR0913
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
             "ROUTE_XTB_CALLS", "ROUTE_SCAN_HANG", "ROUTE_SCAN_HANG_MARKER",
             "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
@@ -3300,7 +3300,7 @@ def _finished_one_crest(folder, conformers=3):
     return job
 
 
-def _finished_supplied_search(root, folder, conformers=4, lowest=-12.51,
+def _finished_supplied_search(root, folder, conformers=4, lowest=-12.51,  # noqa: PLR0913
                               runtype="nci-mtd", constraints=True,
                               molecule=None):
     """A finished search outside the Reaction folder, of the folder's
@@ -3399,7 +3399,7 @@ def _route_end(tree, scan, side, atoms, energy=-20.0):
     return path
 
 
-def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,
+def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: PLR0913
                   verified=True):
     from orcamon.core import chain, explore
 
@@ -3934,7 +3934,7 @@ def _given_reaction_route(root, propose):
     return document, standins, xtb
 
 
-def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
+def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901, PLR0915
     """A Reaction folder whose Candidate has three encounter complexes: a
     methane host and a flexible S8 guest (whose reactions are not the point),
     their finished push chains written directly, and the NEB-TS and fallback
@@ -4111,7 +4111,7 @@ def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
     return "\n".join(lines) + "\n"
 
 
-def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,
+def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,  # noqa: PLR0913
                charge=0, mult=1, conformers=7):
     """A stand-in CREST job whose own inputs are what `chain.crest_line`
     derives for `name`: its partner's geometry, both levels, the quick flag,
@@ -4276,7 +4276,7 @@ def _push_lengths(root):
             broken, math.dist(atoms[broken[0]][1:], atoms[broken[1]][1:]))
 
 
-def _push_lines(formed, start, broken, target, step, count):
+def _push_lines(formed, start, broken, target, step, count):  # noqa: PLR0913
     """The `%geom` block a push step writes: each set bond at
     `start + (target - start) * step / count`, to 3 decimals."""
     formed_value = start[0] + (target[0] - start[0]) * step / count

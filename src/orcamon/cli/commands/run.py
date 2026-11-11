@@ -115,7 +115,7 @@ def _first_free_output(out_path, stem: str) -> int:
     return n
 
 
-def _read(args, job) -> _Start:
+def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values, and refuse a
     run that must not start before anything is written."""
     program = job.state.program
@@ -202,7 +202,7 @@ def _read(args, job) -> _Start:
                   settle=args.settle, no_focus=args.no_focus, loader=loader)
 
 
-def _work(req: _Start) -> _Outcome:
+def _work(req: _Start) -> _Outcome:  # noqa: C901
     """Step two: plan the run (`--dry-run`) or start the process."""
     if req.dry_run:
         return _Outcome(dry_run=True, tail=[])

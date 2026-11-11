@@ -71,7 +71,7 @@ def restore(state: JobState) -> bool:
             return False
         if cached.inode != st.st_ino or st.st_size < cached.offset:
             return False
-    except Exception:  # noqa: BLE001 -- any bad entry is simply no entry
+    except Exception:  # any bad entry is simply no entry
         return False
     # Keep the caller's identity (path as it resolved THIS time), take the
     # rest from the entry.

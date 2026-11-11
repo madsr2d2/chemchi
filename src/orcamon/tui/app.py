@@ -353,7 +353,7 @@ class ConvergencePlot(PlotextPlot):
             id(paths.live_path(job)),
         )
 
-    def show_job(self, job: Job | None) -> None:
+    def show_job(self, job: Job | None) -> None:  # noqa: C901, PLR0912, PLR0915
         is_new_selection = job is not self._job
         # Rebuilding tears down and replots the whole plotext figure and then
         # refreshes the widget -- a repaint of the chart pane. On a tick where
@@ -2930,7 +2930,7 @@ class MonitorApp(App):
 
         return CellMouseDriver if chosen is CellMouseDriver.__base__ else chosen
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self, root: Path, liveness: str = "auto", quiet_after: float = QUIET_AFTER_S,
         exclude: tuple[str, ...] = (), use_cache: bool = True,
         notify_mode: str = "off", on_event: str | None = None,
@@ -3309,7 +3309,7 @@ class MonitorApp(App):
             from ..cli import build_parser, skill
             root = None if self.mirror is not None else self.root
             lines = skill.warning_lines(root, build_parser())
-        except Exception:  # noqa: BLE001 -- a failed check never breaks the TUI
+        except Exception:  # a failed check never breaks the TUI
             return
         if lines:
             self.notify(" ".join(lines), severity="warning")
@@ -3508,7 +3508,7 @@ class MonitorApp(App):
         self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
-    def delete_selected(self, row: jobtree.Row | None) -> None:
+    def delete_selected(self, row: jobtree.Row | None) -> None:  # noqa: C901
         """`d`: confirm removing the selected row -- one file, or a folder with
         everything under it -- then remove it, drop its rows at once and rescan
         (delete). The folder's popup names the directory and how many files and
@@ -3701,7 +3701,7 @@ class MonitorApp(App):
         if job is not None and not job.parsed and not self._scan_lock.locked():
             self.refresh_all()
 
-    def _check_focus(self) -> None:
+    def _check_focus(self) -> None:  # noqa: C901, PLR0912, PLR0915
         """Take an agent's `orcamon focus` request, if one waits, and show it
         (D1, D9). On a timer: the request file is claimed by a rename, so the
         CLI's own wait ends the moment the TUI has taken it, not when the
@@ -4057,7 +4057,7 @@ class MonitorApp(App):
                 self.refresh_all()
 
     @work(thread=True, exclusive=True)
-    def _scan(self) -> None:
+    def _scan(self) -> None:  # noqa: C901, PLR0912, PLR0915
         """Read every job's new output, off the main thread.
 
         The first pass reads each job.out end to end -- 667 MB across this
@@ -4523,7 +4523,7 @@ class MonitorApp(App):
                 job.lock.release()
         self._last_cache_save = time.monotonic()
 
-    def _apply_scan(self, batch=(), cheap=(), final: bool = False,
+    def _apply_scan(self, batch=(), cheap=(), final: bool = False,  # noqa: C901
                     full: bool = False, after_first_sync: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
         status cells. `batch` is the Jobs a pass read in full; `cheap` names
@@ -4708,7 +4708,7 @@ class MonitorApp(App):
             summary.update(summary_renderable(summary_lines(report), palette))
         self._publish_view(job, point)
 
-    def _publish_view(self, job: Job | None, point) -> None:
+    def _publish_view(self, job: Job | None, point) -> None:  # noqa: C901, PLR0912, PLR0915
         """Write what the TUI is showing to the shared state file (D3), so an
         agent's `orcamon view` can read which job, which geometry and which
         atoms the person means. Called from `_render_detail`, the one path
@@ -4890,7 +4890,7 @@ class MonitorApp(App):
                 pass
             self._published = {k: v for k, v in doc.items() if k != "updated_unix_s"}
 
-    def _title_geometry(self, geometry, job: Job | None, point, chart) -> None:
+    def _title_geometry(self, geometry, job: Job | None, point, chart) -> None:  # noqa: C901, PLR0912, PLR0915
         """Say WHICH geometry the pane is drawing -- and, when the requested
         one had no coordinates printed or printed only a multilayer job's QM
         subsystem, that it is drawing another -- then its Geometry energy,

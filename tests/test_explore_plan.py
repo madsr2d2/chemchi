@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     BENCH_CREST_LOG,
     DONE,
     SET_TOP_KEYS,
@@ -1449,7 +1449,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
               f"{derived[0]} {derived[1][:200]} {derived[2][:300]} {toml[:300]}")
 
 
-def test_plan_runs_in_order():
+def test_plan_runs_in_order():  # noqa: PLR0915
     print("\n#358: --plan runs CREST, the reference and then the docking, and "
           "names a Candidate that crosses the re-marked ceiling")
     import json
@@ -1589,7 +1589,7 @@ def test_plan_reuses_a_matching_crest_search():
               f"{code} {(status + err)[:600]}")
 
 
-def test_plan_refuses_each_changed_crest_field():
+def test_plan_refuses_each_changed_crest_field():  # noqa: C901
     print("\n#383: each identity field changed in turn refuses, naming the "
           "field and both values, and starts nothing")
     import tempfile

@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     BRIDGE,
     DIOL_XYZ,
     DONE,
@@ -635,7 +635,7 @@ def test_derive_from_a_docker_input_with_no_result_is_unchanged():
               f"{code} {written!r} {out}{err}")
 
 
-def test_escape_removes_one_edit_and_says_what_remains():
+def test_escape_removes_one_edit_and_says_what_remains():  # noqa: PLR0915
     print("\nescape removes the newest pending edit, one per press; the pane "
           "draws the rest with the picks and group untouched, and the notice "
           "names how many remain (#122)")
@@ -647,7 +647,7 @@ def test_escape_removes_one_edit_and_says_what_remains():
     from orcamon.core.geometry import measure
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
@@ -1220,7 +1220,7 @@ def test_check_flags_a_docker_input():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
 
-        def write(name, keywords, bias="{B 0 0}", atoms=2, guest=2, extra=""):
+        def write(name, keywords, bias="{B 0 0}", atoms=2, guest=2, extra=""):  # noqa: PLR0913
             d = root / name
             d.mkdir()
             (d / "job.inp").write_text(f"{keywords}\n" + docker(bias)
@@ -3297,7 +3297,7 @@ def test_build_replaces_only_across_a_single_bond():
               f"{got!r}")
 
 
-def test_derive_writes_a_crest_job():
+def test_derive_writes_a_crest_job():  # noqa: PLR0915
     print("\nderive --crest: a CREST TOML job, with the chosen method, solvent and hold")
     import tempfile
     import tomllib
@@ -3558,7 +3558,7 @@ def test_derive_writes_a_crest_job():
               f"{code} {doc} {err}")
 
 
-def test_derive_crest_dynamics_level_and_bounded_search():
+def test_derive_crest_dynamics_level_and_bounded_search():  # noqa: PLR0915
     print("\nderive --crest: --md-method writes a second level; --quick-mode reaches CREST")
     import shutil
     import tempfile
@@ -3740,7 +3740,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
               f"{code} {out!r} {err!r}")
 
 
-def test_new_jobs_appear_within_two_ticks():
+def test_new_jobs_appear_within_two_ticks():  # noqa: PLR0915
     print("\nnew Jobs appear within two ticks without `r`")
     import asyncio
     import tempfile
@@ -4132,7 +4132,7 @@ def test_sites_uses_the_smiles_or_falls_back_to_the_geometry():
                   f"{code} {code2} {doc['bonds_from']} {doc['warnings']} {err2!r}")
 
 
-def test_sites_marks_the_symmetry_class_charge_and_no_site():
+def test_sites_marks_the_symmetry_class_charge_and_no_site():  # noqa: PLR0915
     print("\nsites: rows name their symmetry class and formal charge, a "
           "non-positive index is no site, and the provenance line is printed")
     import json

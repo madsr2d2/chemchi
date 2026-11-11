@@ -19,10 +19,9 @@ from __future__ import annotations
 
 import math
 import re
-import shlex
 from dataclasses import dataclass, field
-from pathlib import Path
 
+from . import logtext
 from .geometry import read_xyz_frames
 from .orca_input import JobInput
 from .parser import GeometryPoint, JobState
@@ -61,19 +60,6 @@ _ENERGY_RE = re.compile(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
 # A fatal error prints [ERROR] and then numbered lines naming its cause; the
 # next line that is not one of them ends the error block.
 _ERROR_DETAIL_RE = re.compile(r"^-\d+-\s")
-# `.CHRG` and `.UHF` hold one integer each; no more than that is promised
-# about their format (D7).
-_INTEGER_RE = re.compile(r"-?\d+")
-
-
-def _tokens(command: str) -> list[str]:
-    """A command line as argv. Falls back to plain whitespace splitting when
-    shlex refuses it -- xtb echoes what it was called with, and a quote the
-    caller left unbalanced is no reason to lose the whole line."""
-    try:
-        return shlex.split(command)
-    except ValueError:
-        return command.split()
 
 
 @dataclass
@@ -111,7 +97,7 @@ class XtbState(JobState):
     def _in_block(self) -> bool:
         return self._in_freqs
 
-    def _process(self, line: str) -> None:
+    def _process(self, line: str) -> None:  # noqa: C901, PLR0912, PLR0915
         # An open error block owns the numbered lines right after its
         # [ERROR] line: they are part of the same failure and are not read
         # as anything else. Any other line closes the block, then is
@@ -126,7 +112,7 @@ class XtbState(JobState):
         m = _COMMAND_RE.match(line)
         if m:
             self.command_line = m.group(1)
-            tokens = _tokens(m.group(1))
+            tokens = logtext.tokens(m.group(1))
             if "--namespace" in tokens:
                 at = tokens.index("--namespace")
                 if at + 1 < len(tokens):
@@ -284,18 +270,6 @@ def _int_value_after(tokens: list[str], *flags: str) -> int | None:
         return None
 
 
-def _file_int(path: Path) -> int | None:
-    """The first integer in `path`, or None when the file is missing,
-    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort (D7),
-    so a failure to read one is not an error."""
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        return None
-    m = _INTEGER_RE.search(text)
-    return int(m.group(0)) if m else None
-
-
 def _method(tokens: list[str]) -> str:
     """The Hamiltonian xtb was called with, in command order.
 
@@ -340,7 +314,7 @@ def _run_types(tokens: list[str]) -> list[str]:
     return types
 
 
-def xtb_input(state: XtbState) -> JobInput | None:
+def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
     """What an xtb run is, read from the command line in its own log (D7).
 
     The log's net-charge and unpaired-electron lines are what xtb actually
@@ -349,7 +323,7 @@ def xtb_input(state: XtbState) -> JobInput | None:
     names no command, so the run has no identity to read."""
     if state.command_line is None:
         return None
-    tokens = _tokens(state.command_line)
+    tokens = logtext.tokens(state.command_line)
     if not tokens:
         return None
 
@@ -357,7 +331,7 @@ def xtb_input(state: XtbState) -> JobInput | None:
     if charge is None:
         charge = _int_value_after(tokens, "--chrg", "-c")
     if charge is None:
-        charge = _file_int(state.path / ".CHRG")
+        charge = logtext.file_int(state.path / ".CHRG")
     if charge is None:
         charge = 0
 
@@ -365,7 +339,7 @@ def xtb_input(state: XtbState) -> JobInput | None:
     if unpaired is None:
         unpaired = _int_value_after(tokens, "--uhf", "-u")
     if unpaired is None:
-        unpaired = _file_int(state.path / ".UHF")
+        unpaired = logtext.file_int(state.path / ".UHF")
     if unpaired is None:
         unpaired = 0
 
@@ -399,7 +373,7 @@ def _scan_input_text(state: XtbState) -> str | None:
     """The text of the input a scan read: `--input`'s file, else the run's
     own job file. A scan written by orcamon keeps its `$scan` block in
     `scan.inp`; a hand-written one may keep it in `job.xtb`."""
-    tokens = _tokens(state.command_line or "")
+    tokens = logtext.tokens(state.command_line or "")
     names = []
     if "--input" in tokens:
         at = tokens.index("--input")

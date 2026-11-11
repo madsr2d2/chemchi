@@ -156,7 +156,7 @@ def mapping(one: Graph, other: Graph) -> list | None:
     return next(mappings(one, other, limit=1), None)
 
 
-def automorphism(one: Graph, first: int, second: int, fixed=()) -> bool:
+def automorphism(one: Graph, first: int, second: int, fixed=()) -> bool:  # noqa: C901
     """Whether an automorphism of `one` carries `first` onto `second` and
     fixes every node in `fixed`.
 

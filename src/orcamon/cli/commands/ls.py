@@ -101,7 +101,7 @@ def _ls_levels(root: Path, reports, code: int, filtered: bool) -> Result:
     return Result(doc=doc, lines=lines, code=code)
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901, PLR0912
     """One line per job: status, progress, energy, imaginary count, output
     age, label, and its attention flags after a `!`."""
     opts = read_common(args)

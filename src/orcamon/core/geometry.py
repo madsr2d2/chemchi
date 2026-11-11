@@ -282,7 +282,7 @@ def _cross(a, b) -> tuple[float, float, float]:
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def bonds(atoms: list) -> list[tuple[int, int]]:
+def bonds(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
     """The one bond rule (D2): i and j are bonded when they are closer than
     `BOND_TOLERANCE * (r_i + r_j)`, with `r` the element's Cordero covalent
     radius (`COVALENT_RADII`). An element missing from the table takes part in
@@ -324,7 +324,7 @@ def bonds(atoms: list) -> list[tuple[int, int]]:
     return sorted(found)
 
 
-def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float]]:
+def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float]]:  # noqa: C901
     """(unit axis, variance) for the three principal axes of `coords`
     (unweighted), largest variance first.
 
@@ -551,7 +551,7 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int],
     return positions
 
 
-def pick_atom(atoms: list, view: View, frame: tuple[int, int],
+def pick_atom(atoms: list, view: View, frame: tuple[int, int],  # noqa: PLR0913
               cells: tuple[int, int], click: tuple[int, int],
               dot_aspect: float = 1.0) -> int | None:
     """The atom under a click in a pane, as ORCA's 0-based number (D8), or

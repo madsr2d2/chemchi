@@ -77,7 +77,7 @@ def _crest_input(job, doc: dict, source: str, name: str | None = None) -> Result
     return Result(doc=json_doc, lines=lines, code=_job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912
     if job.state.program == "crest":
         doc = (cresttoml.parse(job.state.toml_text)
                if job.state.toml_text is not None else None)

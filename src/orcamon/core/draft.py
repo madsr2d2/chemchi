@@ -244,7 +244,7 @@ def opt_hessian_lines(text: str) -> list[str]:
     return [m.group(0).strip() for m in _OPT_HESS_RE.finditer(text)]
 
 
-def with_scan(text: str, letter: str, atoms: list[int],
+def with_scan(text: str, letter: str, atoms: list[int],  # noqa: PLR0913
               start: float, end: float, steps: int) -> str:
     """`text` with a `%geom` Scan block (D2): any existing Scan block is
     replaced -- an own-line `Scan ... end` or a `%geom Scan ... end` opener --
@@ -546,7 +546,7 @@ def _copy_backup(path: Path, bak: Path) -> None:
         raise DraftError(f"cannot back up {path.name}: {exc}") from None
 
 
-def write_draft(job: Job, atoms: list, directory, note: str,
+def write_draft(job: Job, atoms: list, directory, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
                 keywords: str | None = None, inhess: Path | None = None,
                 qm_atoms=None, whole_system: bool = True,
                 charge: int | None = None, mult: int | None = None, docker=None,
@@ -739,7 +739,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,
     return Draft(directory, input_path, geometry, warnings)
 
 
-def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: int,
+def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: int,  # noqa: PLR0913
               stem: str = "job", own_note: str | None = None) -> Draft:
     """Write a NEW job from a structure file, with no source job (D9).
 
@@ -771,7 +771,7 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
     return Draft(directory, input_path, geometry, [])
 
 
-def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
+def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,  # noqa: PLR0913
                keywords: str, charge: int, mult: int, host_atom: int | None,
                guest_atom: int | None, ec_atoms, provenance: str, note: str,
                directory, own_note: str | None = None,
@@ -829,7 +829,7 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
     return Dock(directory, input_path, geometry, guest_file, [])
 
 
-def write_replace(job: Job, atoms: list, note: str,
+def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
                   keywords: str | None = None, inhess: Path | None = None,
                   qm_atoms=None, scan=None) -> Replace:
     """Overwrite the job's own seed in place (D15) with the geometry `atoms`.

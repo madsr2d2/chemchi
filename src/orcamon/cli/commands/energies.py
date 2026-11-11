@@ -65,7 +65,7 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
     return Result(doc=doc, lines=lines, code=_job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912
     last = args.last
 
     state = job.state

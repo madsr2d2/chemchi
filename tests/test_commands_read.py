@@ -5,13 +5,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     CREST_DONE_LOG,
     CREST_HEAD,
     CREST_KILLED_LOG,
@@ -128,7 +128,7 @@ def _status_record_cases(folder):
             ("scans/" + name + "/pass.json", scan / "pass.json"))
 
 
-def _cheap_answer(directory, text, *, program="orca", log_name="job.out", stem="job",
+def _cheap_answer(directory, text, *, program="orca", log_name="job.out", stem="job",  # noqa: PLR0913
                   alive=False, queued=False, age=0.0, now=None, quiet_after=1800.0,
                   tail_bytes=None, source="test"):
     """One cheap-status answer for a synthetic log at a controlled age."""
@@ -353,7 +353,7 @@ def test_displace_names_a_missing_mode_before_a_missing_geometry():
                   code == 2 and "no mode 99 in this job; available:" in err, f"{code} {out} {err}")
 
 
-def test_displace_writes_a_displaced_geometry():
+def test_displace_writes_a_displaced_geometry():  # noqa: PLR0915
     print("\ndisplace writes the geometry moved along a normal mode to stdout")
     import tempfile
     from pathlib import Path
@@ -847,7 +847,7 @@ def test_input_names_one_frozen_atom():
               f"{code} {out!r} {err}")
 
 
-def test_a_cached_state_equals_a_fresh_parse():
+def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
     from pathlib import Path
@@ -2361,7 +2361,7 @@ def test_status_reads_a_record_that_is_not_utf8():
             path.write_bytes(b"\xff\xfe not UTF-8")
             try:
                 tolerant()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 check(f"a render skips a non-UTF-8 {name}", False,
                       f"{type(exc).__name__}: {exc}")
             else:
@@ -2371,7 +2371,7 @@ def test_status_reads_a_record_that_is_not_utf8():
             except explore.StatusRecordError as exc:
                 check(f"--status names a non-UTF-8 {name}", name in str(exc),
                       str(exc))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 check(f"--status names a non-UTF-8 {name}", False,
                       f"{type(exc).__name__}: {exc}")
             else:
@@ -2395,7 +2395,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
         try:
             record = explore.crest_record("A", identity, None, tree,
                                           "reused", None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             check("a render skips an unreadable CREST output", False,
                   f"{type(exc).__name__}: {exc}")
         else:
@@ -2408,7 +2408,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
         except explore.StatusRecordError as exc:
             check("--status names an unreadable CREST output",
                   "crest/A/job.out" in str(exc), str(exc))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             check("--status names an unreadable CREST output", False,
                   f"{type(exc).__name__}: {exc}")
         else:
@@ -2823,7 +2823,7 @@ def test_check_reads_an_xtb_or_crest_job():
               f"{code} {(out_text + err)!r}")
 
 
-def test_check_reads_a_crest_toml():
+def test_check_reads_a_crest_toml():  # noqa: PLR0915
     print("\ncheck: a CREST TOML job is read before CREST runs")
     import tempfile
     from pathlib import Path

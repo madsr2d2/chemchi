@@ -183,7 +183,7 @@ def check_command_job(job) -> InputCheck:
     return result
 
 
-def _check_job_file(job) -> InputCheck:
+def _check_job_file(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     if job.state.program == "crest" \
             and job_file(job.state.path, job.state.file_stem,
                          job.state.program).suffix == ".toml":

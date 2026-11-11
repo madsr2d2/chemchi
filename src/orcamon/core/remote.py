@@ -386,7 +386,7 @@ class Mirror:
         with open(target, "ab") as f:
             f.write(data)
 
-    def _call(self, known: dict, budget: int, batch: bool) -> tuple[dict, int, int, float]:
+    def _call(self, known: dict, budget: int, batch: bool) -> tuple[dict, int, int, float]:  # noqa: C901, PLR0912, PLR0915
         """One helper run (D4): send the request, apply every chunk as it
         arrives, and return `(header, raw, wire, skew)` -- the file bytes and
         the compressed bytes this call moved, and the remote's clock offset.

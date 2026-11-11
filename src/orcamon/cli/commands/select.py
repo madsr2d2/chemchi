@@ -87,7 +87,7 @@ def _check_cuts(cuts, atoms, pairs) -> None:
                              f"{distance:.2f} Å apart")
 
 
-def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:
+def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:  # noqa: C901, PLR0912, PLR0915
     """The selection `steps` build, applied in command-line order to an
     empty set (D10): an `atoms` step adds a range, `name` a saved selection,
     `input` the input's QMAtoms, and each other step the walk or operation of
@@ -241,7 +241,7 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     """A group of atoms, built step by step in command-line order (D10) from
     ORCA's 0-based numbers, saved selections, the input's QMAtoms and walks
     over the bond graph. The bonds the group would cut as a QM or xtb layer

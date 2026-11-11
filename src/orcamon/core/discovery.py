@@ -241,7 +241,7 @@ def _fixed_namespaces(names: list[str]) -> set[str | None]:
     return found
 
 
-def _script_names_run(directory: Path, names: list[str], program: str) -> bool:
+def _script_names_run(directory: Path, names: list[str], program: str) -> bool:  # noqa: C901
     """Whether a launcher in `names` calls `program` with an existing
     coordinate file in `directory` (D2)."""
     for name in sorted(names):
@@ -268,7 +268,7 @@ def _script_names_run(directory: Path, names: list[str], program: str) -> bool:
     return False
 
 
-def other_runs(directory: Path, names: list[str],
+def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR0915
                orca_stems: list[str]) -> list[tuple[str, str, str | None, str | None]]:
     """The xtb and CREST runs in one directory, as `(program, stem, log, job_stem)` sorted by stem.
 
@@ -469,7 +469,7 @@ def _child_dirs(directory: Path, names, rel: str, exclude, crest_run: bool) -> l
     return sorted(kept, key=lambda path: path.name)
 
 
-def _listing_state(directory: Path, rel: str, filenames, dirnames,
+def _listing_state(directory: Path, rel: str, filenames, dirnames,  # noqa: PLR0913
                    exclude, now: float) -> DirListing:
     """One directory's listing: its refs, mtime, subdirectories and whether
     its mtime is settled. Shared by the full walk and a re-listing, so the

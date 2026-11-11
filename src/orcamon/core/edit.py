@@ -18,7 +18,7 @@ from .selection import cli_ranges
 H_H_BOND_CUTOFF = 1.0
 
 
-def bonded_pairs(atoms: list) -> list[tuple[int, int]]:
+def bonded_pairs(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
     """The edit bond rule (D3): the drawing rule (D2) plus close H-H pairs.
 
     `bonds(atoms)` gives every pair under 1.2 × the sum of the two covalent
@@ -298,7 +298,7 @@ def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
     return near
 
 
-def move_group(atoms: list, group, reference, distance: float | None = None,
+def move_group(atoms: list, group, reference, distance: float | None = None,  # noqa: C901, PLR0912, PLR0915
                until_clear: float | None = None) -> GroupMove:
     """Move `group` rigidly away from `reference` (D1-D3): a translation
     along the unit vector from the reference's unweighted centre to the
@@ -412,7 +412,7 @@ def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = 
                       fixed_side=fixed_side, new_bonds=new_bonds, closest=closest)
 
 
-def set_dihedral(atoms: list, a: int, b: int, c: int, d: int, target: float,
+def set_dihedral(atoms: list, a: int, b: int, c: int, d: int, target: float,  # noqa: PLR0913
                  move: int | None = None) -> EditResult:
     """Turn the bond b-c until the dihedral a-b-c-d is `target` degrees (D4),
     reporting the value it started from (`before`) and reached (`after`).
@@ -467,7 +467,7 @@ def set_distance(atoms: list, i: int, j: int, target: float, move: int | None = 
                       before=current, after=math.dist(pulled[i][1:], pulled[j][1:]))
 
 
-def set_angle(atoms: list, a: int, b: int, c: int, target: float,
+def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: C901, PLR0912, PLR0913
               move: int | None = None) -> EditResult:
     """Turn ONE arm of the angle A-B-C about the vertex B until the angle is
     `target` degrees, reporting the value it started from (`before`) and

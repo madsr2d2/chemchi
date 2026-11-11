@@ -4,13 +4,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     DONE,
     MODE_FREQS,
     MODE_VECTORS,
@@ -166,7 +166,7 @@ class _Terminal:
                 self.col += 1
             i += 1
 
-    def _csi(self, body: str, palette) -> None:
+    def _csi(self, body: str, palette) -> None:  # noqa: C901, PLR0912
         if not body or body[0] == "?":
             return
         final, params = body[-1], body[:-1]
@@ -265,7 +265,7 @@ def _terminal_matches(app, terminal, driver):
     return not wrong, (f"{len(wrong)} wrong; first {wrong[:3]}" if wrong else "")
 
 
-def _non_space_foregrounds(data: str):
+def _non_space_foregrounds(data: str):  # noqa: C901, PLR0912
     """`(character, kind, value)` for every non-space character written,
     where `kind` is `"5"` for a 256-colour foreground, `"2"` for truecolour
     and `None` for none. Cursor moves and resets change no character."""
@@ -480,7 +480,7 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
         asyncio.run(drive(root))
 
 
-def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
+def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
     print("\nthe text pane rocks and animates at up to 24 frames a second, "
           "slower when a frame costs more (#167)")
     import asyncio
@@ -648,7 +648,7 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
         asyncio.run(drive(root))
 
 
-def test_a_backlogged_wire_slows_the_text_pane():
+def test_a_backlogged_wire_slows_the_text_pane():  # noqa: PLR0915
     print("\n#179: a text pane whose writer queue stays full slows to the rate "
           "the link carries, no further than the cap, and recovers at once")
     import asyncio
@@ -999,7 +999,7 @@ def test_the_text_pane_sends_only_the_cells_that_changed():
         asyncio.run(drive(Path(tmp)))
 
 
-def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():
+def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():  # noqa: PLR0915
     print("\n#180: replaying the captured stream, every pane cell matches a fresh "
           "render across turns, a label toggle, a resize, a theme, new atoms and "
           "a pop-up")

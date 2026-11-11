@@ -4,13 +4,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     skill_body,
     DONE,
     MODE_FREQS,
@@ -658,7 +658,7 @@ def test_view_prints_an_older_documents_draft_as_before():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_view_shows_a_pending_qm_change():
+def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
     print("\nview shows the pending QM change and the derive command that writes it (D8)")
     import asyncio
     import shlex
@@ -764,7 +764,7 @@ def test_view_shows_a_pending_qm_change():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_focus_waits_for_the_tui_to_take_it():
+def test_focus_waits_for_the_tui_to_take_it():  # noqa: PLR0915
     print("\nfocus sends a checked request and waits for the TUI to take it")
     import tempfile
     import threading
@@ -860,7 +860,7 @@ def test_focus_waits_for_the_tui_to_take_it():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_takes_the_agents_focus():
+def test_the_tui_takes_the_agents_focus():  # noqa: PLR0915
     print("\nthe TUI takes the agent's orcamon focus, and b goes back")
     import asyncio
     import tempfile
@@ -966,7 +966,7 @@ def test_the_tui_takes_the_agents_focus():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_view_document_lists_every_pending_edit():
+def test_the_view_document_lists_every_pending_edit():  # noqa: PLR0915
     print("\nthe view document lists every pending edit oldest first, view prints "
           "them all, and the skill says what stays on the job's geometry (#124)")
     import asyncio
@@ -1168,7 +1168,7 @@ def test_focus_and_view_carry_a_group():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_view_hands_over_a_build():
+def test_view_hands_over_a_build():  # noqa: PLR0915
     print("\nview hands over the build command for the atoms the person picked (D2)")
     import asyncio
     import shlex
@@ -1297,14 +1297,14 @@ def test_view_hands_over_a_build():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_status_line_carries_each_notice_and_no_toast():
+def test_the_status_line_carries_each_notice_and_no_toast():  # noqa: PLR0915
     print("\nthe status line: a refusal, a replacement, a style, and a clear")
     import asyncio
 
     import orcamon.tui.app as tui_app
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await _wait_for_jobs(app, pilot)
@@ -1510,7 +1510,7 @@ def test_a_waiting_focus_wins_over_the_opening():
         asyncio.run(drive(t, True))
 
 
-def test_focus_beside_shows_the_pair_in_one_view():
+def test_focus_beside_shows_the_pair_in_one_view():  # noqa: PLR0915
     print("\n#243: focus A --beside B shows both partners, each atom in its own "
           "numbering, and the view document says so")
     import asyncio
@@ -1791,7 +1791,7 @@ def test_focus_beside_needs_the_tuis_echo():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_is_read_only_apart_from_the_picks():
+def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
     print("\n#243: w and the edit keys refuse with the picks-only notice in the "
           "pair view, the files stay byte-identical, and s takes a3 b5")
     import asyncio
@@ -1882,7 +1882,7 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_leaves_on_every_way_it_should():
+def test_the_pair_view_leaves_on_every_way_it_should():  # noqa: PLR0915
     print("\n#243: escape, b, a jobs-list selection and a plain focus all leave "
           "the pair, and a second pair replaces it")
     import asyncio
@@ -1989,7 +1989,7 @@ def test_the_pair_view_leaves_on_every_way_it_should():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_keeps_pending_work_and_the_snapshot():
+def test_the_pair_view_keeps_pending_work_and_the_snapshot():  # noqa: PLR0915
     print("\n#243: the pair view keeps A's pending edits without drawing them, "
           "draws A's own geometry, and holds its snapshot, and B stays read")
     import asyncio
@@ -2001,7 +2001,7 @@ def test_the_pair_view_keeps_pending_work_and_the_snapshot():
     from orcamon.core.report import geometry_shown
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -2150,7 +2150,7 @@ def test_view_prints_the_pair():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_s_names_each_atom_with_its_molecule():
+def test_the_pair_view_s_names_each_atom_with_its_molecule():  # noqa: PLR0915
     print("\n#245: s in the pair view takes a0 b1 in each molecule's numbering, "
           "ignores the letters' case, and refuses a bare number or an atom "
           "outside its molecule")
@@ -2349,7 +2349,7 @@ def test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():
+def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():  # noqa: PLR0915
     print("\n#245: picks report in pick order, and a fifth click drops the "
           "oldest exactly as the single view does")
     import asyncio
@@ -2458,7 +2458,7 @@ def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_pair_view_measures_only_within_one_molecule():
+def test_the_pair_view_measures_only_within_one_molecule():  # noqa: PLR0915
     print("\n#245: the pair view measures A's picks like the single view and "
           "draws no measurement across the two molecules")
     import asyncio
@@ -2582,7 +2582,7 @@ def test_the_pair_view_measures_only_within_one_molecule():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():
+def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0915
     print("\n#250: b after a pair view restores the first job's own picks, never "
           "the pair's combined indices")
     import asyncio

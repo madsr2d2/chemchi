@@ -5,14 +5,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     skill_body,
     ReadHelperArm,
     _READ_HELPER_ATOMS,
@@ -144,7 +144,7 @@ def _skill_prose(text):
     return "\n".join(lines)
 
 
-def _skill_inline_commands(text):
+def _skill_inline_commands(text):  # noqa: C901
     """Every `orcamon` command the prose writes inside backticks, as the words
     after `orcamon`. A span may be one whole shell line, so it is split into
     segments at `&&` and `;`, and each segment's command is taken; a
@@ -266,7 +266,7 @@ def _adr_cite(number):
     return "ADR-%04d" % int(number)
 
 
-def adr_problems(root):
+def adr_problems(root):  # noqa: C901
     """The ADR hygiene problems under `root`, each a string naming what is
     wrong: a `docs/adr/` numeric prefix shared by more than one file, or an
     `ADR-NNNN` citation in the source tier (`src/`) or the test tier (`tests/`)
@@ -440,7 +440,7 @@ _ORCA_FSTRING = (
     r"(?:-m\s+pip3?\s+(?:install|download)\b|(?:install|download)\b)")
 
 
-def _python_code_rows(text):
+def _python_code_rows(text):  # noqa: C901, PLR0915
     """The text of each 1-based line of Python `text` that belongs to a
     command, or `None` when the text is not Python this tokenizer can read.
 
@@ -511,7 +511,7 @@ def _python_code_rows(text):
                     or len(flag) <= 2
                     or re.search(r"(?:^|\s)(?:-f\b|--file\b)", rest))
 
-    def starts_command(line):
+    def starts_command(line):  # noqa: C901, PLR0915
         """The line, trimmed of a prompt, `sudo`, `VAR=…` prefixes, a path to
         the command and a shell prefix, starts with an install command."""
         line = line.replace("<(", "$(")
@@ -522,7 +522,7 @@ def _python_code_rows(text):
             r"bunzip2|pbzip2|pigz|lzma|unlzma|lz4|lz4cat|unlz4|zstd|unzstd|"
             r"zstdcat|7z|pv|openssl|dd|tee|curl|wget|ssh)\b")
 
-        def feeds_tar(piece):
+        def feeds_tar(piece):  # noqa: C901, PLR0912, PLR0915
             # A producer may be called by a path (`/usr/bin/cat`), in the line
             # or inside an ssh remote command.
             piece = re.sub(r"^(?:\.{0,2}/)?(?:[^\s/]+/)+", "", piece)
@@ -542,7 +542,7 @@ def _python_code_rows(text):
                 # it the way a shell does: a quoted word keeps its spaces, and
                 # each word says whether a quote opened it, so `FOO="a b"` and
                 # `"a b"` are told apart.
-                def shell_words(text):
+                def shell_words(text):  # noqa: C901
                     words = []
                     word = []
                     opened = False
@@ -750,7 +750,7 @@ def _python_code_rows(text):
                     break
         return rows
 
-    def finish():
+    def finish():  # noqa: C901
         if not group:
             return
         if all(token.type in strings for token in group):
@@ -803,7 +803,7 @@ def _python_code_rows(text):
         return None
 
 
-def source_licence_problems(root):
+def source_licence_problems(root):  # noqa: C901, PLR0912
     """The §3a problems in the text files under `root`, each naming the file,
     the line and the clause: an ORCA download host anywhere, or an install
     command and the word ORCA on one line of code. A Python comment or a
@@ -1199,7 +1199,7 @@ def test_the_skill_examples_run():
             for line, argv, expected in examples:
                 try:
                     code, out, err = run_orcamon(["--root", str(clean), "--liveness", "process", *argv])
-                except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
+                except Exception as exc:  # a raise is the failure being tested
                     check(f"`{line}` runs", False, repr(exc))
                     continue
                 check(f"`{line}` exits {expected}", code == expected, f"exit {code}: {(out + err)[:300]}")
@@ -1210,7 +1210,7 @@ def test_the_skill_examples_run():
                 os.environ["XDG_STATE_HOME"] = saved_state
 
 
-def test_every_inline_skill_command_passes_argument_checking():
+def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
     print("\nevery inline `orcamon` command in the shipped skill runs past argument checking")
     import re
 
@@ -1301,7 +1301,7 @@ def test_every_inline_skill_command_passes_argument_checking():
                 try:
                     try:
                         code, out, err = run_orcamon([*t.args, *argv])
-                    except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
+                    except Exception as exc:  # a raise is the failure being tested
                         check(f"`orcamon {signature}` runs", False, repr(exc))
                         continue
                 finally:
@@ -1339,7 +1339,7 @@ def test_the_skill_describes_like_and_levels():
           "missing: " + ", ".join(key for key in keys if key not in scenario))
 
 
-def test_the_skill_reference_matches_the_parser():
+def test_the_skill_reference_matches_the_parser():  # noqa: C901
     print("\nthe generated reference lists every command and every flag")
     import argparse
     from orcamon.cli import build_parser, skill, subcommands

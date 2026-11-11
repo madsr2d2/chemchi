@@ -99,7 +99,7 @@ def _coloured(text, cols: int) -> str:
     return stream.getvalue()
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912
     """Render a job's latest geometry (or the geometry file it wrote) as text,
     with the same renderer the TUI's geometry pane draws with. With `-o`, the
     structure goes to that file in plain text and a one-line summary to

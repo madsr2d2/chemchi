@@ -205,7 +205,7 @@ def _element_changes(labels, rc_bonds, pc_bonds) -> dict:
     return {"formed": pairs(pc - rc), "broken": pairs(rc - pc)}
 
 
-def ec_stage(reader, ec: str, reference=None, reference_product=None,
+def ec_stage(reader, ec: str, reference=None, reference_product=None,  # noqa: C901, PLR0912, PLR0913, PLR0915
              siblings=None, result=None):
     """One encounter complex's stage, or None when the chain had not reached a
     stage that can be named. The most advanced reachable stage wins.

@@ -379,7 +379,7 @@ def _irc_focus(state, backward: list, n_points: int) -> int:
     return 0 if backward else n_points - 1
 
 
-def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> PathPoint:
+def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> PathPoint:  # noqa: PLR0913
     return PathPoint(
         kind="irc", index=index, label=label, energy=row.energy,
         de_kj_mol=row.de_kcal * KCAL_TO_KJ, atoms=atoms,
@@ -388,7 +388,7 @@ def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> 
     )
 
 
-def _irc_points(job, backward: list, forward: list) -> list:
+def _irc_points(job, backward: list, forward: list) -> list:  # noqa: C901
     """The IRC's points in path order: the backward rows reversed, the TS,
     then the forward rows (D3), each with ORCA's own dE and monitors (D4) and
     the geometry D5 says it has. A point whose frame is not written yet has
@@ -648,7 +648,7 @@ def _docker_sources(state) -> list[tuple]:
     return unique
 
 
-def _docker_pose_path(job) -> PathView | None:
+def _docker_pose_path(job) -> PathView | None:  # noqa: C901
     """An ORCA-DOCKER job's optimized poses as a path (D3), on every DOCKER
     job: one point per pose frame of every pose file the output named, however
     many guests it docked. Poses are numbered from 1 upward by ascending Eopt
@@ -717,7 +717,7 @@ def _docker_pose_path(job) -> PathView | None:
     return view
 
 
-def path_summary(state) -> tuple[str, str] | None:
+def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
     """The one-line `show`/`ls` description of an IRC, NEB or finished CREST
     ensemble and its progress fraction, read from the parsed state alone --
     `ls` calls it for every job, so it may not touch a file. None when the

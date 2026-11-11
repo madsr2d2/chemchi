@@ -354,7 +354,7 @@ def orca_template_text(line: str) -> str:
     return line.strip() + "\n"
 
 
-def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
+def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # noqa: C901, PLR0912, PLR0913
                     charge: int, mult: int, threads: int, solvent: str | None = None,
                     hold=None, force: float = 0.5, md_length_ps: float | None = None,
                     md_temp_k: float | None = None, orca_cmd: str | None = None,
@@ -437,7 +437,7 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
     return Draft(directory, job_path, geometry, [])
 
 
-def check_crest_job(job) -> InputCheck:
+def check_crest_job(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     """What in a CREST TOML would fail or mislead before CREST starts (D12).
 
     The structure the TOML names must be there and read as atoms to count

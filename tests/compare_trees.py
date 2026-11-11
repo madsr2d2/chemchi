@@ -53,9 +53,9 @@ CHECKOUT = HERE.parent
 sys.path.insert(0, str(CHECKOUT / "src"))
 sys.path.insert(0, str(HERE))
 
-from orcamon.cli import build_parser, subcommands  # noqa: E402
-from orcamon.cli.commands import COMMANDS  # noqa: E402
-from support.fixtures import (  # noqa: E402
+from orcamon.cli import build_parser, subcommands
+from orcamon.cli.commands import COMMANDS
+from support.fixtures import (
     BRIDGE,
     DIOL_XYZ,
     SELECT_ATOMS,
@@ -239,7 +239,7 @@ def _has_required_positional(name: str, parsers: dict) -> bool:
                for action in parsers[name]._actions)
 
 
-def matrix_cases(selected: set[str] | None = None) -> list[Case]:
+def matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901, PLR0912
     """The matrix as invocations, in command order, then the top-level help
     and the parser comparison. `selected` restricts it to those commands."""
     parsers = subcommands(build_parser())
@@ -535,7 +535,7 @@ def _write_view(work: Path, tree: Path, pid: int) -> None:
     path.write_text(json.dumps(document))
 
 
-def run_case(case: Case, tree: Path, template: Path, work: Path,
+def run_case(case: Case, tree: Path, template: Path, work: Path,  # noqa: PLR0913
              standins: Path, helper_pid: int | None, selected: list[str] | None) -> Outcome:
     """Run one case against one tree at `work`'s fixed paths."""
     fixture = _prepare_work(work, template)

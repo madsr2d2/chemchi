@@ -20,7 +20,7 @@ import os
 import sys
 
 from .. import __version__
-from . import skill  # noqa: F401 -- re-exported for `orcamon.cli.skill`
+from . import skill  # re-exported for `orcamon.cli.skill`
 from ..core import remote
 from .commands import attach_remote, build_parser as _build_parser
 from .constants import EXIT_INTERRUPTED
@@ -60,7 +60,7 @@ def _first_positional(argv: list[str]) -> int | None:
     return None
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: C901
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     known = set(subcommands(parser))
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             root = None if remote.parse_spec(args.root) is not None else args.root
             skill.warn_on_stderr(root, parser, acting)
-        except Exception:  # noqa: BLE001 -- a failed check never fails a command
+        except Exception:  # a failed check never fails a command
             pass
     try:
         code = attach_remote(args)

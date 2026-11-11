@@ -77,7 +77,7 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Write the geometry moved along one normal mode of the job's final
     Hessian to stdout as XYZ. The printed vector is un-weighted (`D/sqrt(m)`),
     scaled so the largest-moving atom travels `--amplitude`, and signed by

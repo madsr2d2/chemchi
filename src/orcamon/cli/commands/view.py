@@ -19,7 +19,7 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     """What the person's orcamon TUI shows: the job, the geometry and the
     number of atoms in it, the atoms they picked with their elements and the
     measurement between them, and the ready `orcamon measure` and `orcamon

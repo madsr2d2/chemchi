@@ -84,7 +84,7 @@ def neighbor_has_single_bonds(atom: Chem.Atom) -> bool:
     return all(bond.GetBondType() == Chem.BondType.SINGLE for bond in atom.GetBonds())
 
 
-def _electron_poor_aromatic(mol: Chem.Mol) -> list[int]:
+def _electron_poor_aromatic(mol: Chem.Mol) -> list[int]:  # noqa: C901, PLR0912
     """The aromatic carbons bearing a leaving group in an electron-poor ring:
     a ring of any size bearing NO2, CN or C=O, or containing a ring N that
     withdraws -- a pyridine-type N (two ring neighbours, no H) or a cationic

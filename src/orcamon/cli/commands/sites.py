@@ -32,7 +32,6 @@ from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point, _root_environment,
     geometry_address, job_argument, output, read_address, read_common,
 )
-from .dock import _charge_of
 
 NAME = "sites"
 HELP = "the candidate reacting atoms of a job, by role and Fukui index"
@@ -418,7 +417,7 @@ def _pair_lines(pairs: list[dict]) -> list[str]:
     return lines
 
 
-def _text(rows: list[dict], flex: dict | None, warnings: list,
+def _text(rows: list[dict], flex: dict | None, warnings: list,  # noqa: PLR0913
           provenance: str, class_notes: list[str],
           pair_lines: list[str] | None = None) -> list[str]:
     from ...build.sites import ROLE_ORDER
@@ -459,7 +458,7 @@ def handler(args, job) -> Result:
     flags = _read(args)
     point = _requested_point(job, flags.where)
     atoms = point.atoms
-    charge, mult = _charge_of(job)
+    charge, mult = job.charge_and_mult()
     warnings: list[str] = []
 
     try:

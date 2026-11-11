@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import CHECKOUT, FAILURES, check, child_environment, run_script  # noqa: E402
+from support.runner import CHECKOUT, FAILURES, check, child_environment, run_script
 
 
 def _package(base, files):

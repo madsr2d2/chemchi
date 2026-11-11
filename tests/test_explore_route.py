@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     BENCH_IRC_OUT,
     BENCH_MAPPED_ETHANE_354,
     BENCH_TS_MODE,
@@ -181,7 +181,7 @@ def _explore_docker(root, atoms):
     return job
 
 
-def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
+def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,  # noqa: PLR0913
                         imaginary=-150.0, barriered=True, product=None,
                         ec="ec-1", rc=None):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
@@ -327,7 +327,7 @@ _NUMFREQ_OUT = (
 )
 
 
-def _multilayer_share_job(root, stem, vector, qm_spec="{5:7}", qm_line="5 6 7",
+def _multilayer_share_job(root, stem, vector, qm_spec="{5:7}", qm_line="5 6 7",  # noqa: PLR0913
                           n_atoms=8):
     """A QM/XTB frequency job whose mode 0 is `vector` (coordinate-major, as
     ORCA prints it) and whose log printed only a three-atom QM block."""
@@ -953,7 +953,7 @@ def test_freqs_mode_reports_the_host_share():
                   f"{out} {doc} {err} {err2}")
 
 
-def test_displace_drafts_a_checked_job():
+def test_displace_drafts_a_checked_job():  # noqa: PLR0915
     print("\ndisplace --draft: a new checked job from the displaced geometry, shown in the TUI")
     import tempfile
     import time as _time
@@ -1092,7 +1092,7 @@ def test_displace_drafts_a_checked_job():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_compare_reports_the_rmsd_and_movers():
+def test_compare_reports_the_rmsd_and_movers():  # noqa: PLR0915
     print("\ncompare: the RMSD, the max displacement and the atoms that moved most")
     import tempfile
     from pathlib import Path
@@ -1628,7 +1628,7 @@ def test_each_job_opens_in_its_defaults():
         asyncio.run(drive(root))
 
 
-def test_deleting_a_job_removes_its_row_live():
+def test_deleting_a_job_removes_its_row_live():  # noqa: PLR0915
     print("\ndeleting a job's directory drops its row and bookkeeping on the "
           "next scan, moves the selection to its neighbour and clears the "
           "panes (ADR-0002)")
@@ -2796,7 +2796,7 @@ def test_select_saves_and_lists_named_groups():
                 os.environ["XDG_STATE_HOME"] = old_state
 
 
-def test_run_starts_orca_only_when_it_should():
+def test_run_starts_orca_only_when_it_should():  # noqa: C901, PLR0912, PLR0915
     print("\nrun: starts the fake ORCA only after the checks, and can be told not to")
     import tempfile
     from pathlib import Path
@@ -3061,7 +3061,7 @@ def test_a_job_knows_its_program_and_log():
               f"{job.state.log_name} {job.parsed} {job.state.cycle}")
 
 
-def test_a_directory_names_its_runs():
+def test_a_directory_names_its_runs():  # noqa: PLR0915
     print("\na directory names the xtb and CREST runs it holds")
     import os
     import tempfile
@@ -3681,7 +3681,7 @@ def test_a_refused_job_ends_only_its_guess():
               f"{explore.read_saddles(folder)}")
 
 
-def test_the_route_runs_jobs_at_the_core_budget():
+def test_the_route_runs_jobs_at_the_core_budget():  # noqa: PLR0915
     print("\n#358: --cores 8 runs four jobs at two threads; --cores 1 runs one "
           "with no %pal")
     import json
@@ -5489,7 +5489,7 @@ def test_a_renamed_run_carries_its_job_file():
               and crest.job_stem == "opt", detail)
 
 
-def test_the_runner_starts_and_stops_xtb_and_crest():
+def test_the_runner_starts_and_stops_xtb_and_crest():  # noqa: PLR0915
     print("\nthe runner: finding, starting and stopping xtb and CREST")
     import tempfile
     from pathlib import Path
@@ -5740,7 +5740,7 @@ def test_the_cheap_status_pins_its_documented_exceptions():
     tail = 256
     filler = "an ordinary line before the tail\n" * 60
 
-    def full_status(directory, stem, program, log_name, liveness, now):
+    def full_status(directory, stem, program, log_name, liveness, now):  # noqa: PLR0913
         job = Job(directory, stem, directory.parent, label=stem, program=program,
                   log=log_name)
         job.refresh(liveness, now=now, quiet_after=1800.0)
@@ -6205,7 +6205,7 @@ def test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder():
               list(scratch.iterdir()) == [], f"{list(scratch.iterdir())}")
 
 
-def test_sites_pairs_lists_candidate_forming_pairs():
+def test_sites_pairs_lists_candidate_forming_pairs():  # noqa: PLR0915
     print("\nsites --pairs: within a 4.5 A cutoff, not bonded, ring size from "
           "the graph, capped and ordered")
     import math

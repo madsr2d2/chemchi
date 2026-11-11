@@ -201,7 +201,7 @@ def _print_times(rows):
               f"{seconds:.1f} s ({100 * seconds / total:.1f} %)")
 
 
-def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False):
+def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False):  # noqa: PLR0913
     """The registered tests `patterns` selects that have a function. What would
     silently never run, a slow-list name that is not a listed test, and a
     pattern matching no test, go into `failures`. `fast` adds the fast tier:
@@ -255,7 +255,7 @@ def _finish_run(rows, failures):
     return 1 if failures else 0
 
 
-def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,
+def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,  # noqa: PLR0913
               check_processes=False):
     """Run the tests named by `patterns` from the ordered `tests` list, one
     after another in this process, calling each test in `namespace` (a module's
@@ -504,7 +504,7 @@ def _stop_on_signal():
     return {number: signal.signal(number, stop) for number in numbers}
 
 
-def _run_in_workers(script, runnable, jobs):
+def _run_in_workers(script, runnable, jobs):  # noqa: C901, PLR0912, PLR0915
     """Run `runnable` over `jobs` workers and print each test's output whole as
     it finishes. Returns (rows by test, failure labels by test). Every test ends
     up in one or the other: a dead worker fails its test by name and the others

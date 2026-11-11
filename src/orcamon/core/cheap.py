@@ -84,7 +84,7 @@ class CheapStatus:
     def __init__(self) -> None:
         self._tails: dict[str, tuple[tuple, JobState]] = {}
 
-    def answer(self, job_dir: Path, stem: str, program: str,
+    def answer(self, job_dir: Path, stem: str, program: str,  # noqa: PLR0913
                log_name: str | None, liveness: Liveness,
                now: float | None = None, quiet_after: float = QUIET_AFTER_S,
                tail_bytes: int = TAIL_BYTES,
@@ -107,7 +107,7 @@ class CheapStatus:
         return CheapAnswer(
             compute_status(state, liveness, now, quiet_after), state.has_out)
 
-    def status(self, job_dir: Path, stem: str, program: str,
+    def status(self, job_dir: Path, stem: str, program: str,  # noqa: PLR0913
                log_name: str | None, liveness: Liveness,
                now: float | None = None, quiet_after: float = QUIET_AFTER_S,
                tail_bytes: int = TAIL_BYTES,
@@ -118,7 +118,7 @@ class CheapStatus:
                              tail_bytes=tail_bytes, job_stem=job_stem)
         return None if answer is None else answer.status
 
-    def _tail_state(self, job_dir: Path, stem: str, program: str,
+    def _tail_state(self, job_dir: Path, stem: str, program: str,  # noqa: PLR0913
                     log_name: str | None, tail_bytes: int,
                     job_stem: str | None = None) -> JobState:
         """A fresh program state fed with the last complete lines of the log

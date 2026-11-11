@@ -254,19 +254,6 @@ def _xyz_text(species, key: str) -> str:
                       for element, x, y, z in species.atoms))
 
 
-def _energy(text: str) -> float | None:
-    """The last TOTAL ENERGY line's Hartree value, or None."""
-    found = None
-    for line in text.splitlines():
-        if "TOTAL ENERGY" in line and "Eh" in line:
-            parts = line.split()
-            try:
-                found = float(parts[3])
-            except (IndexError, ValueError):
-                continue
-    return found
-
-
 def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
     """One species' GFN2 optimisation in a throwaway folder: its final energy,
     whether the optimisation converged, and the bond graph it ended with."""
@@ -298,7 +285,7 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
                 observed = None
         converged = (len(species.atoms) == 1
                      or "GEOMETRY OPTIMIZATION CONVERGED" in done.stdout)
-        return {"energy": _energy(done.stdout), "converged": converged,
+        return {"energy": explore.text_energy(done.stdout), "converged": converged,
                 "bonds": observed}
 
 
@@ -419,7 +406,7 @@ def _status_is_finding(row: dict) -> bool:
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
-def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
+def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:  # noqa: C901
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
     if len(document.get("partners") or []) == 1:
@@ -492,7 +479,7 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
     return lines
 
 
-def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
+def _run_screen(flags: _Flags, document: dict, path: Path) -> None:  # noqa: C901, PLR0912
     """The product screen: optimise every distinct product species of the
     Candidates not yet screened, then record each one's result."""
     from ...build import screen as chemistry
@@ -800,7 +787,7 @@ def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
             f"{floor} (--refresh-crest {name} runs it again)")
 
 
-def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
+def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,  # noqa: PLR0913
                 preexisting: set, old_plan: dict) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
 
@@ -1024,7 +1011,7 @@ def _write_member_xyz(path: Path, atoms, comment: str) -> None:
     path.write_text(explore.scan_xyz(atoms, comment))
 
 
-def _optimise_member(binary, member: Path, charge: int, mult: int,
+def _optimise_member(binary, member: Path, charge: int, mult: int,  # noqa: PLR0913
                      solvent: str | None, env: dict) -> None:
     """One rigid-pool member's GFN2 optimisation in its own folder, leaving
     `job.xtb`, `job.out` and xtb's `xtbopt.xyz`."""
@@ -1044,7 +1031,7 @@ def _optimise_member(binary, member: Path, charge: int, mult: int,
     (member / "job.out").write_text(done.stdout + done.stderr)
 
 
-def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
+def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PLR0913
                      solvent: str | None, started: set | None = None) -> None:
     """Build a rigid molecule's `conf/` ensemble from its job geometry: ten
     ETKDG conformers in the job's atom order, each optimised at GFN2. A
@@ -1168,7 +1155,7 @@ def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
                 raise
 
 
-def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
+def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """A one-molecule plan: its Start pool is its conformers. A rigid
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
@@ -1402,7 +1389,7 @@ def _row_atoms(rows) -> list:
     return atoms
 
 
-def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
+def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:  # noqa: C901
     """Copy the finished search `--pool` names into `pool/` as the folder's
     supplied pool, and record where it came from in `pool/provenance.json`:
     the search's path, frame count, lowest energy, the file's digest, the
@@ -1499,7 +1486,7 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
     return previous != digest
 
 
-def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
+def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,  # noqa: PLR0913
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
@@ -1544,7 +1531,7 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
         explore.clear_route_pid(path.parent)
 
 
-def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
+def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
     It starts no ORCA job and writes `plan.json`.
@@ -1858,7 +1845,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
         reader.close()
 
 
-def _render_summary(arm, folder: Path, document: dict, cores: int = 1,
+def _render_summary(arm, folder: Path, document: dict, cores: int = 1,  # noqa: PLR0913
                     chosen=None, states=None, selected=None, reports=None,
                     stopped: bool = False, notes=None,
                     reference: dict | None = None,
@@ -1889,7 +1876,7 @@ def _write_route_table(folder: Path, document: dict, plan: dict,
             docking = explore.docking_reactions(
                 arm or explore.Arm(Path(folder), dict(os.environ)), folder,
                 document)
-        except Exception:  # noqa: BLE001 -- a pool that cannot be read is no reaction
+        except Exception:  # a pool that cannot be read is no reaction
             docking = []
     (folder / "explore.md").write_text(
         explore.render_route_table(document, plan, saddles, notes=notes,
@@ -1988,7 +1975,7 @@ def _ceiling_kj(document: dict):
     return None if value is None else round(value, 1)
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Run the tier the command line asks for: the product screen, the plan,
     the TS search, or a report of where the folder stands."""
     chain.reset_children()

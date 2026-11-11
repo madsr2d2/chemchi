@@ -44,7 +44,7 @@ def _molecule(atoms, bonds, charge: int):
     try:
         rdDetermineBonds.DetermineBondOrders(mol, charge=charge)
         Chem.SanitizeMol(mol)
-    except Exception as exc:  # noqa: BLE001 -- RDKit's reason is the refusal
+    except Exception as exc:  # RDKit's reason is the refusal
         raise BuildError(f"the molecule's bond orders cannot be assigned: {exc}") from None
     return mol
 

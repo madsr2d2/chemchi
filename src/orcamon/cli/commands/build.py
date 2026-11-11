@@ -61,7 +61,7 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Replace picked atoms and what lies beyond them with a fragment (D4):
     one pick substitutes, two bridge, and the product is written as a checked
     draft job shown in the person's TUI, or as an XYZ with `-o` (D7). Bond

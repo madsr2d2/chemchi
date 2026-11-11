@@ -54,7 +54,7 @@ _BRACKET_ATOM_RE = re.compile(r"([A-Z][a-z]?|[a-z])")
 _BRACKET_CHARGE_RE = re.compile(r"([+-]+)(\d*)")
 
 
-def _smiles_atoms(smiles: str) -> tuple[list, list]:
+def _smiles_atoms(smiles: str) -> tuple[list, list]:  # noqa: C901, PLR0912, PLR0915
     """A SMILES's atoms as `(element, formal charge)` and the atom numbers a
     bond joins. Branches, ring closures and bond symbols are followed; bond
     orders are not needed for the charge rule. Only a bracket atom can carry

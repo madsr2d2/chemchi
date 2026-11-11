@@ -293,7 +293,7 @@ def _propose_line(given: str, run: dict) -> list:
     return ["propose", *partners, "--enumerate", "--out", "candidates.json"]
 
 
-def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,
+def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,  # noqa: C901, PLR0912, PLR0913, PLR0915
                     wanted=None, log=print, created=None, development=False,
                     given: str = "explore") -> list:
     """Play a procedure line through `orcamon explore`: enumerate the run's
@@ -452,7 +452,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
         counts = exploration.read_status(tree, candidates, arm)
         try:
             records = scorer.route_records(tree, candidates)
-        except Exception:  # noqa: BLE001 -- a tree that cannot answer scores no hit
+        except Exception:  # a tree that cannot answer scores no hit
             records = []
         in_scope = [by_id[entry_id] for entry_id in entries]
         hits = _exploration_hits(document, in_scope, records)
@@ -536,7 +536,7 @@ def finished_runs(lines: list, run: dict) -> bool:
     return False
 
 
-def run_all(arm, root, document: dict, binaries: dict, cores: int,
+def run_all(arm, root, document: dict, binaries: dict, cores: int,  # noqa: PLR0913
             limit_seconds: float, outcomes, wanted=None, log=print,
             created=None, given: str = "set",
             development: bool = False) -> list:

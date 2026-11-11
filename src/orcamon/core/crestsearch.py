@@ -49,7 +49,7 @@ class Decision:
     current: str = ""
 
 
-def expected(elements, atoms, charge: int, mult: int, solvent: str | None,
+def expected(elements, atoms, charge: int, mult: int, solvent: str | None,  # noqa: PLR0913
              runtype: str = RUNTYPE, method: str = OPT_METHOD,
              dynamics_method: str = DYNAMICS_METHOD, quick: str | None = QUICK,
              active=ACTIVE, constraints: str | None = None) -> dict:
@@ -176,7 +176,7 @@ def _coordinate(atom) -> str:
     return "(" + ", ".join(f"{float(value):.3f}" for value in atom) + ")"
 
 
-def compare(recorded_identity: dict, wanted: dict) -> Decision:
+def compare(recorded_identity: dict, wanted: dict) -> Decision:  # noqa: C901, PLR0912
     """The one decision: `reuse` when the search's identity is the one the
     plan would derive now, else `refuse` naming the first field that differs
     and both values. A coordinate within `TOLERANCE` of the wanted one is the

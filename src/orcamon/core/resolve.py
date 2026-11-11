@@ -59,7 +59,7 @@ def resolve(arg: str, root: Path, exclude=()) -> JobRef:
     )
 
 
-def _from_path(path: Path, root: Path) -> JobRef:
+def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
     path = path.resolve()
     if path.is_file():
         directory = path.parent

@@ -143,7 +143,7 @@ def read_input(path: Path) -> JobInput | None:
     return parse_input(text)
 
 
-def parse_input(text: str) -> JobInput:
+def parse_input(text: str) -> JobInput:  # noqa: C901, PLR0912
     text = _COMMENT_RE.sub("", text)
     job = JobInput()
 

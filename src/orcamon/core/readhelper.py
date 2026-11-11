@@ -47,7 +47,7 @@ def _write(protocol: int, document: dict) -> None:
         data = data[os.write(protocol, data):]
 
 
-def _child(protocol: int, cli_main, request: dict, out, err, streams) -> None:
+def _child(protocol: int, cli_main, request: dict, out, err, streams) -> None:  # noqa: PLR0913
     """The forked read: this request's environment and working folder, the
     CLI's own `main`, and its output into the two files, written as the
     interpreter would have written it. Never returns; anything but `main`
@@ -78,7 +78,7 @@ def _child(protocol: int, cli_main, request: dict, out, err, streams) -> None:
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(code & 0xFF)
-    except BaseException:  # noqa: BLE001 -- never leave the fork running
+    except BaseException:  # never leave the fork running
         os._exit(UNSERVED)
 
 

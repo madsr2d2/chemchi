@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     BENCH_IRC_OUT,
     BENCH_TS_MODE,
     _ERROR_OUT,
@@ -90,7 +90,7 @@ def _nested_irc_ends():
     return reactant, product
 
 
-def _prepare_scan_outputs(prepared, name, ts_atoms, rc, pc,
+def _prepare_scan_outputs(prepared, name, ts_atoms, rc, pc,  # noqa: PLR0913
                           imaginary=-1348.8, energy=-74.9):
     """One scan's ORCA outputs (TS-active, full, Hessian, IRC and ends) and
     the minimised IRC ends xtb writes back. The lower energy and distinct
@@ -231,7 +231,7 @@ def test_events_announce_changes_not_the_first_scan():
     check("reaching running is not news", events(replace(base, status="queued"), base) == [])
 
 
-def test_a_scan_keeps_the_folder_counts_current():
+def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
     print("\na scan, a Search and a later discovery and removal keep every "
           "folder row's count current without a rescan, and a theme change "
           "re-colours it (D5, D9, D10)")
@@ -243,7 +243,7 @@ def test_a_scan_keeps_the_folder_counts_current():
 
     from orcamon.tui.app import MonitorApp, theme_palette
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
@@ -2307,7 +2307,7 @@ def test_a_scan_the_run_stopped_does_not_read_running():
             _kill_under(folder)
 
 
-def test_a_wider_region_runs_only_the_new_scans():
+def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
     print("\n#367: a wider region over a finished folder runs only the new "
           "scans, keeps the old saddles under the new ranks, and leaves a "
           "finished scan's recorded Candidate unchanged")

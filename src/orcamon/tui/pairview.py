@@ -109,7 +109,7 @@ def _nearest(first, second) -> float:
     return min(math.dist(a[1:], b[1:]) for a in first for b in second)
 
 
-def _shift_for_gap(first, second, gap: float) -> float:
+def _shift_for_gap(first, second, gap: float) -> float:  # noqa: C901, PLR0912
     """The x shift that puts the molecules' nearest atoms `gap` apart.
 
     The second molecule moves along x by the returned amount. The search
@@ -159,7 +159,7 @@ def _shift_for_gap(first, second, gap: float) -> float:
     return (low + high) / 2.0
 
 
-def _shift_on_axis(first, second, gap: float) -> float:
+def _shift_on_axis(first, second, gap: float) -> float:  # noqa: C901, PLR0912
     """The non-negative x shift, applied to `second`, that puts the nearest
     inter-molecule pair `gap` apart. `second`'s centroid starts at the
     first's, so the shift is also how far it moves onto the first's +x

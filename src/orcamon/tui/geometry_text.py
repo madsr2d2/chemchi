@@ -292,7 +292,7 @@ class _Dots:
         # leaves its cell's ink sum without the colour being packed again.
         self.tally = [0] * size
 
-    def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,
+    def plot(self, dots_w: int, dots_h: int, dx: int, dy: int, depth: float,  # noqa: PLR0913
              colour, owner, ink: bool = True, under=None, owns: bool = True,
              kind: int = 0, drawn_by=None, tally=None) -> None:
         """Ink or clear the dot at `(dx, dy)`, nearer ink winning.
@@ -348,7 +348,7 @@ class _Dots:
 
 
 
-def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,
+def _resolve_cells(dots: _Dots, dots_w: int, width: int, height: int,  # noqa: C901, PLR0912, PLR0915
                    ladders=None) -> None:
     """One owner per cell, and the cell's colour from the mean of its ink.
 
@@ -521,7 +521,7 @@ def _resolve_picks(dots: _Dots, dots_w: int, width: int, cells, ring_dots) -> No
         cell_colour[cell] = SELECTION_RGB if keep else None
 
 
-def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:
+def _refresh_cell(dots: _Dots, dots_w: int, width: int, cell: int, row: int, col: int) -> None:  # noqa: PLR0913
     """Recompute a cell's nearest ink after one of its dots changed, so a
     cell does not keep the depth or colour of a dot it no longer draws. The
     colour set here is provisional: `_resolve_cells` settles the mean of the
@@ -611,7 +611,7 @@ class Frame:
                  "dots", "cell_bits", "cell_depth", "cell_colour", "cell_ink",
                  "glyphs", "background")
 
-    def __init__(self, width, height, dots_w, dots_h, scale, projected):
+    def __init__(self, width, height, dots_w, dots_h, scale, projected):  # noqa: PLR0913
         self.width, self.height = width, height
         self.dots_w, self.dots_h = dots_w, dots_h
         self.scale = scale
@@ -703,7 +703,7 @@ class Frame:
         return FrameRenderable(self.cells() if rows is None else rows)
 
 
-def atom_at(frame: Frame | None, cell: tuple[int, int],
+def atom_at(frame: Frame | None, cell: tuple[int, int],  # noqa: C901
             cells: tuple[int, int]) -> int | None:
     """The atom a click at `cell` picks from the dot owner map (D14), or None.
 
@@ -782,7 +782,7 @@ def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
     return out
 
 
-def render_dots(
+def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     atoms: list,
     width: int,
     height: int,
@@ -1122,7 +1122,7 @@ def render_dots(
     return frame
 
 
-def _put_glyph(frame: Frame, width: int, height: int, row: int, col: int, chars: str,
+def _put_glyph(frame: Frame, width: int, height: int, row: int, col: int, chars: str,  # noqa: PLR0913
                style: Style, depth: float) -> None:
     """Write `chars` into the row from `col`, each character in its own cell.
 
@@ -1139,7 +1139,7 @@ def _put_glyph(frame: Frame, width: int, height: int, row: int, col: int, chars:
             frame.glyphs[cell] = (ch, style, depth)
 
 
-def render(
+def render(  # noqa: PLR0913
     atoms: list,
     width: int,
     height: int,
@@ -1162,7 +1162,7 @@ def render(
     return frame.to_text()
 
 
-def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
+def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,  # noqa: PLR0913
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
           fogged, drawing=(SOLID,)) -> None:
     """One line per line the order's drawing names (D15): the axis, then each
@@ -1185,7 +1185,7 @@ def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1:
               rgb_a, rgb_b, owner_a, owner_b, qm, fogged, kind == DASHED)
 
 
-def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,
+def _line(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,  # noqa: PLR0913
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
           fogged, dashed: bool) -> None:
     dx, dy = abs(x1 - x0), -abs(y1 - y0)

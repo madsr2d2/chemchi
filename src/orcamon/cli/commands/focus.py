@@ -65,7 +65,7 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Put a job in front of the person: their TUI jumps to it with the named
     atoms ringed and measured and a mode animated, and waits up to --timeout
     for it to take the request (D1, D9). The geometry, the atoms and the mode

@@ -103,17 +103,6 @@ def _read(args) -> _Flags:
                   own_note=args.note)
 
 
-def _charge_of(job) -> tuple:
-    """The job's whole-system charge and multiplicity: a multilayer input's
-    `total` layer, the input's own otherwise, and `(None, None)` when the job
-    has no input or its input does not say."""
-    if job.input is None:
-        return None, None
-    if job.input.multilayer:
-        return job.input.layers.get("total", (None, None))
-    return job.input.charge, job.input.mult
-
-
 def _points(text: str) -> list:
     """The numbers `--guest-points 1,2,3` names, in order. An empty list is
     refused rather than read as GUEST's latest geometry: the flag was given."""
@@ -166,7 +155,7 @@ def _guest_frames(flags: _Flags, guest):
     return numbers, frames
 
 
-def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
+def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # noqa: C901, PLR0913
                guest_frames, guest_numbers, host_charge: int, host_mult: int,
                guest_charge: int, guest_mult: int,
                host_lowest, guest_lowest) -> Result:
@@ -252,7 +241,7 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
         code=0, capped=False)
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
@@ -292,11 +281,11 @@ def handler(args) -> Result:
                 f"--solvent {flags.solvent}: a plain solvent name, without a model: "
                 "ALPB is DOCKER's only solvation model")
     host, guest = _load(opts, flags.host), _load(opts, flags.guest)
-    host_charge, host_mult = _charge_of(host)
+    host_charge, host_mult = host.charge_and_mult()
     if host_charge is None or host_mult is None:
         raise UsageError(f"{host.label}: its charge and multiplicity are not known, so "
                          "the host's * line cannot be written")
-    guest_charge, guest_mult = _charge_of(guest)
+    guest_charge, guest_mult = guest.charge_and_mult()
     if guest_charge is None or guest_mult is None:
         raise UsageError(f"{guest.label}: its charge and multiplicity are not known, so "
                          "the guest's comment lines cannot be written")

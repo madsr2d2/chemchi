@@ -750,7 +750,7 @@ class JobState:
             or self._in_neb_rows or self._in_mayer_block
         )
 
-    def _process(self, line: str) -> None:
+    def _process(self, line: str) -> None:  # noqa: C901, PLR0912
         # Almost nothing in a job.out matches almost any of these patterns:
         # the cycle banner is rare and the crash, QM2-error and eigenvalue
         # markers rarer still, so trying every pattern on every line costs
@@ -805,7 +805,7 @@ class JobState:
         self.docker_guests[guest] = DockerGuest(poses_file)
         self._docker_guest = guest
 
-    def _feed_marker(self, line: str) -> None:
+    def _feed_marker(self, line: str) -> None:  # noqa: C901, PLR0912, PLR0915
         """The one-off and per-cycle markers, reached only when the prefilter
         says one of their literals is present."""
         m = _CYCLE_RE.search(line)
@@ -1090,7 +1090,7 @@ class JobState:
             a, b = int(i), int(j)
             self._mayer_pending[(min(a, b), max(a, b))] = float(order)
 
-    def _feed_blocks(self, line: str, stripped: str) -> None:
+    def _feed_blocks(self, line: str, stripped: str) -> None:  # noqa: C901, PLR0912, PLR0915
         """The frequency and geometry block state machines. Both need their
         own flag checked on every line, so neither can sit behind a prefilter,
         but they share one strip() rather than computing it twice."""

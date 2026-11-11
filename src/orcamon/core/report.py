@@ -152,7 +152,7 @@ def scan_profile(state: JobState) -> list:
     return [p for _, p in sorted(state.scan_points.items()) if p.energy is not None]
 
 
-def build_report(job: Job, now: float | None = None) -> JobReport:
+def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
     now = time.time() if now is None else now
     state, inp = job.state, job.input
     liveness = job.liveness
@@ -298,7 +298,7 @@ def status_style(report: JobReport) -> str:
     return status_style_for(Status(report.status), bool(report.attention))
 
 
-def report_lines(report: JobReport) -> list[Line]:
+def report_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0915
     """What the job is, how far it has got, and whether anything is wrong.
 
     Identity comes from the INPUT, so it is there before the job has written
@@ -501,7 +501,7 @@ def _level_parts(method: str) -> tuple[list[str], list[str], list[str]]:
     return multilayer, solvent, rest
 
 
-def summary_lines(report: JobReport) -> list[Line]:
+def summary_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0915
     """The summary pane's labelled rows (D2), one fact per line.
 
     TUI-only: `orcamon show` keeps `report_lines`, whose identity block and
@@ -726,7 +726,7 @@ def render_steps_plain(rows: list[dict]) -> str:
 # --- the geometry a point stands for ---------------------------------------
 
 
-def geometry_shown(job: Job | None, point) -> tuple[list, object]:
+def geometry_shown(job: Job | None, point) -> tuple[list, object]:  # noqa: C901
     """The atoms to draw for `point` (a scrub selection from the chart) and
     the point they actually belong to.
 

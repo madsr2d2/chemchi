@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from support.runner import child_environment  # noqa: E402
+from support.runner import child_environment
 
 HARNESS = "test_harness.py"
 HARNESS_REASON = f"{HARNESS} declares no slow list, so it has no fast tier to run"
@@ -84,7 +84,7 @@ def _failure_count(output, returncode):
     return 1 if returncode else 0
 
 
-def main(argv=None):
+def main(argv=None):  # noqa: C901, PLR0912, PLR0915
     argv = list(sys.argv[1:] if argv is None else argv)
     include_harness = False
     fast = False

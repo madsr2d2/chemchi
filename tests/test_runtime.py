@@ -4,14 +4,14 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     skill_body,
     BENCH_CREST_LOG,
     CREST_CONFORMERS_XYZ,
@@ -898,7 +898,7 @@ def test_a_fold_keeps_the_last_job_selected():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_escape_stops_an_animation():
+def test_escape_stops_an_animation():  # noqa: PLR0915
     print("\nescape stops a mode animation or a rocking molecule, keeping the picks (D5)")
     import asyncio
     import tempfile
@@ -1007,7 +1007,7 @@ def test_the_rerun_hint_names_the_job():
               f"{code} {doc} {err}")
 
 
-def test_the_runner_finds_orca_and_stops_what_it_started():
+def test_the_runner_finds_orca_and_stops_what_it_started():  # noqa: PLR0915
     print("\nthe runner: finding ORCA, starting it detached, stopping its tree")
     import socket
     import tempfile
@@ -1131,7 +1131,7 @@ def test_the_runner_finds_orca_and_stops_what_it_started():
                 runner.stop_tree(still, 1.0)
 
 
-def test_run_reads_a_per_root_environment():
+def test_run_reads_a_per_root_environment():  # noqa: PLR0915
     print("\nrun: a per-root .orcamon.env reaches the started job, process env wins")
     import tempfile
     from pathlib import Path
@@ -1285,7 +1285,7 @@ def test_run_reads_a_per_root_environment():
                 runner.stop_tree(still, 1.0)
 
 
-def test_show_says_whether_the_run_had_xtbexe():
+def test_show_says_whether_the_run_had_xtbexe():  # noqa: PLR0915
     print("\nshow reads a run's own XTBEXE fact from the output, or falls back to the next run's")
     import tempfile
     from pathlib import Path
@@ -1648,7 +1648,7 @@ def test_clean_leaves_a_sibling_jobs_files():
               f"{code} {out!r} {err!r} {sorted(p.name for p in d.iterdir())}")
 
 
-def test_slurm_names_what_the_login_node_cannot_see():
+def test_slurm_names_what_the_login_node_cannot_see():  # noqa: PLR0915
     print("\nSLURM: squeue's view of a job, and the fallbacks when it has none")
     import stat
     import time as _time
@@ -1816,7 +1816,7 @@ def test_liveness_names_the_job_not_only_the_directory():
               f"{done.returncode} {done.stdout[:200]} {done.stderr[:200]}")
 
 
-def test_a_run_says_how_it_stands():
+def test_a_run_says_how_it_stands():  # noqa: PLR0915
     print("\nan xtb or CREST run's status, flags and geometry come from its own files")
     import tempfile
     import time
@@ -2493,7 +2493,7 @@ def test_a_stop_signals_only_the_runs_children():
         finally:
             try:
                 process.kill()
-            except Exception:  # noqa: BLE001 -- already gone is fine
+            except Exception:  # already gone is fine
                 pass
             bystander.kill()
             bystander.wait()
@@ -3056,7 +3056,7 @@ def test_check_reads_a_renamed_runs_job_file():
               f"{code} {(out + err)!r}")
 
 
-def test_check_warns_about_crest_run_state():
+def test_check_warns_about_crest_run_state():  # noqa: PLR0915
     print("\ncheck: a CREST job warns about an earlier run's state, naming what it found")
     import tempfile
     from pathlib import Path
@@ -3162,7 +3162,7 @@ def test_check_warns_about_crest_run_state():
               f"{code} {doc} {err}")
 
 
-def test_run_and_stop_an_xtb_or_crest_job():
+def test_run_and_stop_an_xtb_or_crest_job():  # noqa: PLR0915
     print("\nrun and stop: an xtb or CREST job starts and ends with the same commands")
     import tempfile
     from pathlib import Path

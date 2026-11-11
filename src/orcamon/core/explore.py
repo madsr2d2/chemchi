@@ -284,7 +284,7 @@ def drafts_for(arm, tree, document: dict) -> dict:
     return found
 
 
-def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
+def plan_for(arm, tree, document: dict, candidate: dict, cores: int,  # noqa: PLR0913
              dock: str | None = None) -> chain.Plan:
     """One Candidate's plan: its set, its run and the docking it shares. A
     Start pool's plan follows the Candidate's shortlisted pose numbers."""
@@ -338,7 +338,7 @@ def dock_pool(directory, pin: bool = True) -> list:
             for point, side, number, structure, energy, atoms, _source in found]
 
 
-def _text_energy(text: str) -> float | None:
+def text_energy(text: str) -> float | None:
     """The last `TOTAL ENERGY ... Eh` line's Hartree value, or None."""
     found = None
     for line in text.splitlines():
@@ -376,7 +376,7 @@ def conf_pool(directory) -> list:
         try:
             atoms = read_xyz(final)
             before = read_xyz(start)
-            energy = _text_energy((path / "job.out").read_text(errors="replace"))
+            energy = text_energy((path / "job.out").read_text(errors="replace"))
         except (OSError, ValueError):
             continue
         if energy is None:
@@ -673,7 +673,7 @@ def folder_owner(tree) -> str | None:
     return fields[3] if len(fields) > 3 else "route"
 
 
-def _route_owner(tree, plans: bool = False) -> str | None:
+def _route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
     """The route that owns the folder's jobs: `running` while the pid it
     wrote is alive, `stopped` when it left its stop marker, `failed` when it
     wrote a pid and that process is gone without a stop, and None when no
@@ -884,7 +884,7 @@ def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
     return NESTED_HOLDS * count
 
 
-def plan_scans(document: dict, sets: dict, poses: list, starts: int,
+def plan_scans(document: dict, sets: dict, poses: list, starts: int,  # noqa: C901, PLR0912, PLR0913
                charged_concerted: bool = False, tree=None) -> tuple[list, list]:
     """The scans a run plans, and the Candidates skipped by the charge rule.
 
@@ -1138,7 +1138,7 @@ def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
 
 
-def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
+def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,  # noqa: PLR0913
              guess: str, threads: int) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
     Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
@@ -1172,7 +1172,7 @@ def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,
     return "\n".join(lines) + "\n"
 
 
-def irc_input(solvent: str | None, charge: int, mult: int, hess: str,
+def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
               geometry: str, threads: int) -> str:
     """The pinned IRC input: 50 cycles both ways, the full OptTS's Hessian
     and a 0.1 initial displacement."""
@@ -1399,7 +1399,7 @@ def saddle_members(tree, document: dict, saddles: list,
     return found
 
 
-def _matches_answering_candidate(tree, document: dict, record: dict,
+def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PLR0913
                                  reaction, answers: dict | None = None,
                                  members: set | None = None) -> bool:
     """Whether a reaction is the set of any Candidate whose guess is this
@@ -1476,7 +1476,7 @@ def route_marks(tree, document: dict, record: dict,
     }
 
 
-def _linear_limit(document: dict, saddles: list, ranks: dict,
+def _linear_limit(document: dict, saddles: list, ranks: dict,  # noqa: PLR0913
                   members: dict, marks: dict, tree) -> str | None:
     """The linear-interpolation Known limit when a planned Candidate still
     has no saddle of its own after the fallback, or None when every planned
@@ -1713,7 +1713,7 @@ def render_screen_table(document: dict, reference: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def render_route_table(document: dict, plan: dict, saddles: list,
+def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901, PLR0912, PLR0913, PLR0915
                        notes=None, tree=None, docking=None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
@@ -1850,7 +1850,7 @@ def _job_converged(view, job: str) -> bool:
 ."""
     try:
         shown = view.reader.json("show", job, "--json") or {}
-    except Exception:  # noqa: BLE001 -- an unreadable job is no convergence
+    except Exception:  # an unreadable job is no convergence
         return False
     return bool((shown.get("job") or {}).get("opt_converged"))
 
@@ -1917,7 +1917,7 @@ def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
             and graph_mapping(graph, reverse) is not None)
 
 
-def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,
+def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # noqa: PLR0913
                        members: dict, entries: list, sets: dict,
                        poses: dict) -> bool:
     """The existing hit for one Candidate: a verified saddle of its own set
@@ -1955,7 +1955,7 @@ def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
             abs(begin - target))
 
 
-def nested_attempts(tree, document: dict, plan: dict, entries: list,
+def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PLR0913
                     saddles: list, members: dict, sets: dict,
                     poses: dict) -> list:
     """The Nested scans this run may start: one held bond, one scanned bond
@@ -2027,7 +2027,7 @@ def read_nested(tree, *, strict: bool = False) -> list | None:
     return document.get("attempts") or []
 
 
-def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
+def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
               cores: int, progress=None, no_irc: bool = False) -> dict:
     """Run the route's jobs for a folder that holds `plan.json`: every
     planned scan, each guess's two OptTS stages, the gate, the merge and one
@@ -2178,7 +2178,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
         guesses = {name: guess for name, guess in scans.items() if guess is not None}
         passes = []
 
-        def run_stages(name: str) -> None:
+        def run_stages(name: str) -> None:  # noqa: C901, PLR0912, PLR0915
             if stop.is_set():
                 return
             scan = next(entry for entry in entries if entry["folder"] == name)
@@ -2214,7 +2214,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
                 final = (view.reader.json(
                              "geom", str(active.relative_to(tree)), "--json")
                          or {} if converged else {})
-            except Exception:  # noqa: BLE001 -- a job without a geometry is no geometry
+            except Exception:  # a job without a geometry is no geometry
                 final = {}
             full = folder / "full"
             full.mkdir(parents=True, exist_ok=True)
@@ -2339,7 +2339,7 @@ def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,
             return {"saddles": read_saddles(tree), "guesses": len(guesses),
                     "scans": len(entries), "notes": notes}
 
-        def run_irc(pass_record: dict) -> None:
+        def run_irc(pass_record: dict) -> None:  # noqa: C901, PLR0912
             if stop.is_set():
                 return
             name = pass_record["scan"]
@@ -2579,7 +2579,7 @@ def _job_span(arm, tree, job) -> tuple[float, float] | None:
     return end - wall, end
 
 
-def _run_orca_job(arm, tree, env, job,
+def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0912, PLR0913
                   retry: bool = False,
                   on_start=None) -> tuple[str | None, bool]:
     """Start and wait for one route job through the arm's own `orcamon`.
@@ -2792,7 +2792,7 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
     return None
 
 
-def drive(arm, tree, env, view, lines: list, preexisting: set,
+def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PLR0912, PLR0913, PLR0915
           progress=None, on_start=None, chunked=None, on_chunk=None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
     line whose job ended badly as a `Failure`, or None when every line ran. A
@@ -2907,7 +2907,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
 # One tier's steps
 # --------------------------------------------------------------------------
 
-def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | None:
+def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | None:  # noqa: PLR0913
     """Write Candidate N's partner set into its own folder, once.
 
     A wider region renumbers the Candidates, so a rank's set may now be a
@@ -3014,7 +3014,7 @@ def docking_answer(plan: chain.Plan, document: dict | None = None,
     return None
 
 
-def docking_reactions(arm, tree, document: dict, plan=None) -> list:
+def docking_reactions(arm, tree, document: dict, plan=None) -> list:  # noqa: C901
     """Every reaction the Start pool shows that no Candidate's product
     matches, one entry per distinct reaction however many poses show it
 . Each entry holds the pose numbers and the element pairs formed
@@ -3025,7 +3025,7 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:
             return []
         try:
             plan = plan_for(arm, tree, document, candidates_list[0], 1)
-        except Exception:  # noqa: BLE001 -- no pool to read is no reaction
+        except Exception:  # no pool to read is no reaction
             return []
     if plan.tree is None:
         return []
@@ -3348,7 +3348,7 @@ def _crest_facts(tree, name: str, strict: bool = False):
             float(lowest) if isinstance(lowest, (int, float)) else None)
 
 
-def crest_record(name: str, identity: dict, reader, tree, state: str,
+def crest_record(name: str, identity: dict, reader, tree, state: str,  # noqa: PLR0913
                  floor: int | None, strict: bool = False) -> dict:
     """One `plan.json` `crest` entry: what the search is and what it found.
 
@@ -3447,7 +3447,7 @@ def _number(value, sign: str = "") -> str:
     return f"{value:{sign}.1f}"
 
 
-def _route_counts(tree, document: dict, counts: dict,
+def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
                   saddles: list | None = None,
                   marks: dict | None = None,
                   plan: dict | None = None) -> None:
@@ -3501,7 +3501,7 @@ def route_reacted_candidate(tree, document: dict, candidate: dict,
         dock="dock", view=SimpleNamespace(tree=str(tree)))
     try:
         return docking_answer(plan, document=setdoc, poses=poses)
-    except Exception:  # noqa: BLE001 -- a pool that cannot be read is no answer
+    except Exception:  # a pool that cannot be read is no answer
         return None
 
 
@@ -3549,7 +3549,7 @@ def _waiting_state(tree) -> str:
     return "running" if _route_owner(tree) == "running" else "stopped"
 
 
-def _guess_state(tree, name: str) -> str:
+def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     """One guess's furthest job: `finished`, `failed`, `stopped` or
     `running`. The full OptTS is the gate, so a finished full decides the
     guess even when TS-active died; without a full, TS-active's own end is
@@ -3597,7 +3597,7 @@ def _guess_state(tree, name: str) -> str:
     return "failed"
 
 
-def _candidate_bonds(tree, candidate: dict, pose_index: int,
+def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0912, PLR0913
                      sets: dict | None = None, poses: dict | None = None,
                      cache: dict | None = None,
                      keys: dict | None = None) -> set:
@@ -3645,7 +3645,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,
     return found
 
 
-def _scan_shared_with(tree, scan: dict, candidate: dict,
+def _scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
                       sets: dict | None = None, poses: dict | None = None,
                       cache: dict | None = None,
                       keys: dict | None = None) -> bool:
@@ -3664,7 +3664,7 @@ def _scan_shared_with(tree, scan: dict, candidate: dict,
     return bonds <= own
 
 
-def route_status_row(tree, document: dict, plan: dict, candidate: dict,
+def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
                      ranks: dict | None = None, saddles: list | None = None,
                      marks: dict | None = None,
                      answers: dict | None = None,
@@ -3812,7 +3812,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,
     }
 
 
-def read_status(tree, document: dict, arm=None, cores: int = 1,
+def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
                 records: list | None = None, reader=None,
                 *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the

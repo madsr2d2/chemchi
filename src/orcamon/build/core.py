@@ -133,7 +133,7 @@ def _part(adj: dict[int, list[int]], picked: int, anchor: int) -> set[int]:
     return seen
 
 
-def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], list[int]]:
+def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], list[int]]:  # noqa: C901
     """The removed atoms and the anchor for each pick (D4).
 
     Per pick, over each neighbour, the part that neighbour's non-ring bond
@@ -215,7 +215,7 @@ def _turn(axis: np.ndarray, angle: float) -> np.ndarray:
     ])
 
 
-def _product(source: Chem.Mol, frag: Chem.Mol, heavy: list[int], kept_atoms: list[int],
+def _product(source: Chem.Mol, frag: Chem.Mol, heavy: list[int], kept_atoms: list[int],  # noqa: PLR0913
              anchors: list[int], ends: list[int],
              placed: dict[int, np.ndarray]) -> tuple[Chem.Mol, float]:
     """One placed product, MMFF-relaxed with every kept atom fixed (D5).
@@ -282,7 +282,7 @@ def _two_pick_placements(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tup
     return [(rms, placed) for rms, _cid, placed in fits[:placements]]
 
 
-def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tuple[int, int]],
+def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tuple[int, int]],  # noqa: PLR0913
                         anchor: np.ndarray, picked: np.ndarray,
                         kept_other: list[np.ndarray],
                         heavy_other: list[int]) -> dict[int, np.ndarray]:
@@ -310,7 +310,7 @@ def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tupl
     return best[1]
 
 
-def build(atoms: list, charge: int, picks: list[int], fragment: str,
+def build(atoms: list, charge: int, picks: list[int], fragment: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
           seed: int = 11, conformers: int = 300, placements: int = 10) -> Built:
     """Replace each picked atom and its far side with one end of `fragment`.
 

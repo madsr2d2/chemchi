@@ -278,7 +278,7 @@ def products_for(partners, changes) -> list:
     return _products(labels, sorted(after), total_charge(partners)) or []
 
 
-def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
+def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    max_changes: int = 5, region=None, product=None, charge=None,
                    progress=None, pruned=None):
     """Every distinct Bond-change set the partners may undergo within the

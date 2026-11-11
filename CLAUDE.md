@@ -12,8 +12,17 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
-.venv/bin/ruff check .                                    # CI's first gate: "All checks passed!"
+.venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 107 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 107 files under src/orcamon"
 ```
+
+The last three run both in CI and in the pre-commit hook. `ruff`'s
+`C901`, `PLR0912`, `PLR0913` and `PLR0915` hold a function to the complexity,
+branch, argument and statement limits. A function already over one carries a
+`# noqa` for that rule on its `def` line; that baseline only shrinks, so a new
+function fits the limits, and `RUF100` fails a suppression that is no longer
+needed.
 
 `tests/run_all.py` discovers `tests/test_*.py` by name, so a new test file
 needs no registration, and runs each as its own process in a fixed order. It
@@ -134,6 +143,15 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   dropped starts no Nested scan and reads no pending work from a record an
   earlier ceiling left. A new record kind or a new reader is checked against
   this rule.
+- **A ticket states what it removes or replaces.** Every ticket says what
+  code, tests, skill text or README text it deletes or replaces; "nothing" is a
+  permitted answer and is stated. A removal considered and declined is part of
+  the ticket, not left implicit.
+- **A comment gives the present reason and cites an ADR, never a ticket.** A
+  comment or docstring explains why the code is the way it is now; it does not
+  narrate what the code used to do or name the issue that changed it. A
+  measured fact or a design decision behind the code lives in `docs/adr/`, and
+  the comment cites that ADR by number.
 - README `--help` blocks are pasted at `COLUMNS=90`.
 - **Work lands on `master` when green**: feature work, including a
   multi-ticket spec, merges to `master` when its tests pass; a pull request is

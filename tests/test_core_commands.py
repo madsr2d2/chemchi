@@ -5,13 +5,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     skill_body,
     BENCH_MAPPED_ETHANE_354,
     BRIDGE,
@@ -772,7 +772,7 @@ def test_the_side_column_resizes():
         asyncio.run(drive(root))
 
 
-def test_a_step_computes_the_bonds_once():
+def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
     print("\na + on an edit computes the bonds of the geometry it moves exactly once (D12)")
     import asyncio
     import tempfile
@@ -849,7 +849,7 @@ def test_a_step_computes_the_bonds_once():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_g_moves_atoms_between_the_layers():
+def test_g_moves_atoms_between_the_layers():  # noqa: PLR0915
     print("\nG toggles the group or the picks between the QM region and the environment (D5-D7)")
     import asyncio
     import tempfile
@@ -862,7 +862,7 @@ def test_g_moves_atoms_between_the_layers():
 
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")

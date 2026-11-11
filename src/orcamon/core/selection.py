@@ -232,7 +232,7 @@ def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
     return every - bridges
 
 
-def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:
+def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:  # noqa: C901
     """The smallest ring through `atom`: from each neighbour ascending, the
     breadth-first path back to `atom` with that one bond removed, keeping the
     first strictly smallest cycle found (D8)."""

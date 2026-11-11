@@ -401,7 +401,7 @@ def _raise_stack_limit() -> None:
         pass
 
 
-def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],
+def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],  # noqa: PLR0913
                   settle: float,
                   env: dict | None = None) -> tuple[int, int | None, list[str]]:
     """D4-D5: start an xtb or CREST job, detached, and watch it for `settle`

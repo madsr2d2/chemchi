@@ -4,7 +4,7 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     HERE,
     check,
@@ -12,7 +12,7 @@ from support.runner import (  # noqa: E402
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     CREST_CONFORMERS_MORE_XYZ,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
@@ -62,7 +62,7 @@ import sys
 import tempfile
 import textwrap
 
-def test_the_tui_saves_its_cache_early():
+def test_the_tui_saves_its_cache_early():  # noqa: PLR0915
     print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP (D10)")
     import asyncio
     import pickle
@@ -216,7 +216,7 @@ def test_the_tui_starts_from_the_cache():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
-def test_the_tui_runs_headless():
+def test_the_tui_runs_headless():  # noqa: PLR0915
     print("\nthe TUI, headless: selection, maximize, refresh, a new job, an event")
     import asyncio
     import io
@@ -226,7 +226,7 @@ def test_the_tui_runs_headless():
 
     from orcamon.tui.app import MonitorApp
 
-    async def drive(t, hook_file):
+    async def drive(t, hook_file):  # noqa: PLR0915
         # The `i` checks need a job whose `NORMAL MODES` block holds an
         # imaginary mode; the tree's own frequency jobs carry none (and
         # adding one to the tree would change ls's row count).
@@ -507,7 +507,7 @@ def test_the_tui_cycles_real_modes():
         asyncio.run(drive(root))
 
 
-def test_the_tui_selects_atoms_by_number():
+def test_the_tui_selects_atoms_by_number():  # noqa: PLR0915
     print("\nthe TUI's s picks atoms by number and the geometry title measures them")
     import asyncio
     import tempfile
@@ -597,7 +597,7 @@ def test_the_tui_selects_atoms_by_number():
         asyncio.run(drive(root))
 
 
-def test_the_tui_searches_the_job_list():
+def test_the_tui_searches_the_job_list():  # noqa: PLR0915
     print("\n/ focuses a search field that filters the job list live to a flat "
           "list, and esc clears it (search)")
     import asyncio
@@ -709,7 +709,7 @@ def test_the_tui_searches_the_job_list():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_sorts_the_job_list():
+def test_the_tui_sorts_the_job_list():  # noqa: PLR0915
     print("\nclicking a column header sorts the flat list by status or label, "
           "reverses, returns to the tree, and esc leaves sort mode (sort)")
     import asyncio
@@ -727,7 +727,7 @@ def test_the_tui_sorts_the_job_list():
         out.write_text(text)
         return out
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
@@ -884,7 +884,7 @@ def test_the_tui_sorts_the_job_list():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_sort_starts_at_the_top():
+def test_the_tui_sort_starts_at_the_top():  # noqa: PLR0915
     print("\nstarting a sort moves the cursor to row 0, scrolls the view to the "
           "top and follows that row's job; search and leaving the sort keep "
           "the job selected (sort)")
@@ -1052,7 +1052,7 @@ def test_the_tui_warns_on_every_start_unless_silenced():
               silenced == str(root.resolve()), silenced)
 
 
-def test_the_tui_opens_the_selected_jobs_input():
+def test_the_tui_opens_the_selected_jobs_input():  # noqa: PLR0915
     print("\nI opens the selected job's input in the shared frame; I and esc close it (#232)")
     import asyncio
     import tempfile
@@ -1063,7 +1063,7 @@ def test_the_tui_opens_the_selected_jobs_input():
 
     opt_inp = "! B97-3c Opt\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n"
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 32)) as pilot:
             async def until(cond, seconds=2.0):
@@ -1204,7 +1204,7 @@ def test_the_tui_survives_a_missing_geometry_pane():
         asyncio.run(drive(t.root))
 
 
-def test_the_tui_deletes_a_file_row():
+def test_the_tui_deletes_a_file_row():  # noqa: PLR0915
     print("\nd on a file row asks to delete that Shown file: enter removes it "
           "and its row at once, escape changes nothing, from the tree or the "
           "flat list, and an empty list does nothing (delete)")
@@ -1224,7 +1224,7 @@ def test_the_tui_deletes_a_file_row():
         (directory / "keep.txt").write_text("do not touch\n")
         return directory
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
@@ -1338,7 +1338,7 @@ def test_the_tui_deletes_a_file_row():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_deletes_a_folder_row():
+def test_the_tui_deletes_a_folder_row():  # noqa: PLR0915
     print("\nd on a folder row asks to delete that directory and everything "
           "under it, naming its file and Job counts; enter removes it, escape "
           "changes nothing, and an emptied ancestor stays (delete)")
@@ -1437,7 +1437,7 @@ def test_the_tui_deletes_a_folder_row():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_refuses_to_delete_a_running_job():
+def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
     print("\nd on a job that may still be running warns and offers no confirm, "
           "for its file row or a folder holding one (delete)")
     import asyncio
@@ -1550,7 +1550,7 @@ def test_the_tui_refuses_to_delete_a_running_job():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_refuses_to_delete_a_gone_row():
+def test_the_tui_refuses_to_delete_a_gone_row():  # noqa: C901, PLR0915
     print("\nd on a row whose path is already gone says so and rescans, with "
           "no popup, from the tree, the flat list or a folder row (delete)")
     import asyncio
@@ -1629,7 +1629,7 @@ def test_the_tui_refuses_to_delete_a_gone_row():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_deletes_through_a_link_only_the_link():
+def test_the_tui_deletes_through_a_link_only_the_link():  # noqa: PLR0915
     print("\nd removes a symlink row and nothing it points at: a Shown-file "
           "link, a linked directory inside a folder, and a folder row that is "
           "itself a link (delete)")
@@ -1717,7 +1717,7 @@ def test_the_tui_deletes_through_a_link_only_the_link():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_reports_a_partial_delete_failure():
+def test_the_tui_reports_a_partial_delete_failure():  # noqa: PLR0915
     print("\nDelete removes what it can, reports a count and the first reason "
           "for what it cannot, and rescans (delete)")
     import asyncio
@@ -1810,7 +1810,7 @@ def test_the_tui_reports_a_partial_delete_failure():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_previews_an_edit():
+def test_the_tui_previews_an_edit():  # noqa: PLR0915
     print("\nthe TUI previews an edit with e, + and -, and escape drops it")
     import asyncio
     import tempfile
@@ -1827,7 +1827,7 @@ def test_the_tui_previews_an_edit():
     mirror_refusal = ("this TUI mirrors h:/x: drafts are written on the machine "
                       "that holds the jobs")
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -1983,7 +1983,7 @@ def test_the_tui_previews_an_edit():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_holds_several_edits():
+def test_the_tui_holds_several_edits():  # noqa: PLR0915
     print("\nthe pane composes several edits, steps only the newest, keeps them "
           "through picks and groups, and drops them all on a new geometry (#121)")
     import asyncio
@@ -1994,7 +1994,7 @@ def test_the_tui_holds_several_edits():
     from orcamon.core.geometry import measure
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root, tmp):
+    async def drive(root, tmp):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
@@ -2256,7 +2256,7 @@ def test_the_tui_counts_the_composites_new_bonds_in_the_title():
         asyncio.run(drive(root))
 
 
-def test_the_tui_writes_several_edits_as_one_draft():
+def test_the_tui_writes_several_edits_as_one_draft():  # noqa: PLR0915
     print("\nw writes every pending edit as one draft, whose note names them in "
           "order, with the session's picks and group (#121)")
     import asyncio
@@ -2358,7 +2358,7 @@ def test_the_tui_writes_several_edits_as_one_draft():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_refuses_i_and_n_while_edits_are_pending():
+def test_the_tui_refuses_i_and_n_while_edits_are_pending():  # noqa: PLR0915
     print("\ni and n refuse while edits are pending; focus drops them with the "
           "notice; a bare G change still lets the modes run (#121)")
     import asyncio
@@ -2368,7 +2368,7 @@ def test_the_tui_refuses_i_and_n_while_edits_are_pending():
 
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
@@ -2551,7 +2551,7 @@ def test_the_tui_warns_about_a_new_bond():
         asyncio.run(drive(root))
 
 
-def test_the_tui_writes_a_draft_job():
+def test_the_tui_writes_a_draft_job():  # noqa: PLR0915
     print("\nthe TUI writes the preview as a draft job with w")
     import asyncio
     import tempfile
@@ -2562,7 +2562,7 @@ def test_the_tui_writes_a_draft_job():
     from orcamon.core.geometry import measure, read_xyz
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
-    async def drive(root, tmp):
+    async def drive(root, tmp):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -2781,7 +2781,7 @@ def test_the_tui_drops_a_scans_block():
               f"{written!r}")
 
 
-def test_the_tui_tells_the_agent_what_it_shows():
+def test_the_tui_tells_the_agent_what_it_shows():  # noqa: PLR0915
     print("\nthe TUI publishes what it shows, and orcamon view reads it")
     import asyncio
     import shlex
@@ -2903,7 +2903,7 @@ def test_the_tui_tells_the_agent_what_it_shows():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_publishes_its_scan_cost():
+def test_the_tui_publishes_its_scan_cost():  # noqa: PLR0915
     print("\nthe TUI publishes how long its scan pass and each job took")
     import asyncio
     import tempfile
@@ -3000,7 +3000,7 @@ def test_the_tui_publishes_its_scan_cost():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_publishes_the_numbering_it_shows():
+def test_the_tui_publishes_the_numbering_it_shows():  # noqa: PLR0915
     print("\nthe TUI publishes the numbering it shows, beside the geometry")
     import asyncio
     import shlex
@@ -3085,7 +3085,7 @@ def test_the_tui_publishes_the_numbering_it_shows():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_publishes_an_edit_command():
+def test_the_tui_publishes_an_edit_command():  # noqa: PLR0915
     print("\nthe TUI publishes the edit command for the atoms it shows picked")
     import asyncio
     import shlex
@@ -3195,7 +3195,7 @@ def test_the_tui_publishes_an_edit_command():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_picks_atoms_by_click():
+def test_the_tui_picks_atoms_by_click():  # noqa: C901, PLR0915
     print("\na click in the geometry pane toggles the atom under it")
     import asyncio
     import math
@@ -3206,7 +3206,7 @@ def test_the_tui_picks_atoms_by_click():
     from orcamon.core.geometry import pick_atom
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: C901
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3287,7 +3287,7 @@ def test_the_tui_picks_atoms_by_click():
         asyncio.run(drive(root))
 
 
-def test_the_tui_shares_its_group_with_an_agent():
+def test_the_tui_shares_its_group_with_an_agent():  # noqa: C901, PLR0915
     print("\nthe view hands over the group and its select command; focus --group shows one and b restores the old (D11, D12)")
     import asyncio
     import math
@@ -3298,7 +3298,7 @@ def test_the_tui_shares_its_group_with_an_agent():
     from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: C901, PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3418,7 +3418,7 @@ def test_the_tui_shares_its_group_with_an_agent():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_previews_a_group_move():
+def test_the_tui_previews_a_group_move():  # noqa: PLR0915
     print("\nthe TUI previews a group move with t, + and -, and drops it when the group changes (D4)")
     import asyncio
     import tempfile
@@ -3428,7 +3428,7 @@ def test_the_tui_previews_a_group_move():
 
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3578,7 +3578,7 @@ def test_the_tui_previews_a_group_move():
         asyncio.run(drive(root))
 
 
-def test_the_tui_lists_the_pending_edits():
+def test_the_tui_lists_the_pending_edits():  # noqa: PLR0915
     print("\nE lists the pending edits oldest first in a read-only pop-up; escape "
           "closes it and changes nothing; with none pending E says so (#123)")
     import asyncio
@@ -3590,7 +3590,7 @@ def test_the_tui_lists_the_pending_edits():
 
     from orcamon.tui.app import KeysPanel, MonitorApp, PendingEditsPanel
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             pane = app.query_one("#geometry")
@@ -3755,7 +3755,7 @@ def test_the_tui_shows_a_running_crest_search_provisional():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
-def test_the_tui_follows_a_running_crest_searchs_conformers():
+def test_the_tui_follows_a_running_crest_searchs_conformers():  # noqa: PLR0915
     print("\nthe TUI follows the conformers a running CREST search has found so far")
     import asyncio
     import tempfile

@@ -18,11 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
-from rich.console import Console  # noqa: E402
+from rich.console import Console
 
-from orcamon.core.geometry import View  # noqa: E402
-from orcamon.tui import geometry_text  # noqa: E402
-from support.fixtures import geometry_fixture  # noqa: E402
+from orcamon.core.geometry import View
+from orcamon.tui import geometry_text
+from support.fixtures import geometry_fixture
 
 
 def _hex(rgb):

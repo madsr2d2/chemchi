@@ -31,11 +31,15 @@ where = ["src"]
 [tool.setuptools.package-data]
 orcamon = ["skill/*.md"]
 
-# The development lint gate: pyflakes (unused and undefined names) plus syntax
-# errors only, deliberately not ruff's full default rule set. CI and the
-# pre-commit hook run the same `ruff check .`, so they cannot diverge.
+# The development lint gate: pyflakes (unused and undefined names), syntax
+# errors, and the function-size ratchet -- complexity, branches, arguments and
+# statements -- with the rule that reports a suppression no longer needed. A
+# function over a limit on today's tree carries a `# noqa` for that rule on its
+# `def` line; the ratchet's baseline is exactly those lines, so it can only
+# shrink. CI and the pre-commit hook run the same `ruff check .`, so they
+# cannot diverge.
 [tool.ruff]
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["F", "E9"]
+select = ["F", "E9", "C901", "PLR0912", "PLR0913", "PLR0915", "RUF100"]

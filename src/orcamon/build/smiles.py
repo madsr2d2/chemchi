@@ -132,7 +132,7 @@ def _refuse_an_atom_map(mol: Chem.Mol) -> None:
                      "carries only the hydrogens written in it, so drop the map")
 
 
-def _stereo(mol: Chem.Mol) -> tuple[list, list, list, list[str]]:
+def _stereo(mol: Chem.Mol) -> tuple[list, list, list, list[str]]:  # noqa: C901
     """The assigned stereo, the centres and double bonds to check after the
     embedding, and the axial-stereo warnings.
 

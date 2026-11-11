@@ -27,7 +27,7 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[list[dict], int, int]:
+def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[list[dict], int, int]:  # noqa: C901, PLR0915
     """Every crash-marker and QM2-error line in the file, read in bounded
     chunks with a ring buffer for the lines before each match. Returns the
     first `keep` crash matches followed by QM2 matches up to `keep` in all,

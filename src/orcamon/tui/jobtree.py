@@ -325,7 +325,7 @@ def sort_entries(
     return sorted(chosen, key=key, reverse=reverse)
 
 
-def build_view(entries: list[tuple[str, str]], open_folders: set[str],
+def build_view(entries: list[tuple[str, str]], open_folders: set[str],  # noqa: PLR0913
                query: str, shown_files: dict[str, str], width: int = 40,
                sort: tuple[str, bool] | None = None,
                statuses: dict[str, str] | None = None) -> list[Row]:

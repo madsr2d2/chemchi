@@ -41,7 +41,7 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     """The bonds a run formed and broke (D3), from the first geometry the
     output printed -- what ORCA started from, not the input file it
     overwrites (D7) -- to the geometry asked for. On an IRC or NEB,

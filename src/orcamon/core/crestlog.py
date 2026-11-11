@@ -19,11 +19,10 @@ code."""
 from __future__ import annotations
 
 import re
-import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cresttoml
+from . import cresttoml, logtext
 from .orca_input import JobInput
 from .parser import JobState
 
@@ -82,11 +81,6 @@ _FAILURE_RE = re.compile(
     r"CREST terminated (?:abnormally|due to|with)|Program received signal"
     r"|Safety termination of CREST|Error termination"
 )
-# `.CHRG` and `.UHF` hold one integer each; no more than that is promised
-# about their format (D7).
-_INTEGER_RE = re.compile(r"-?\d+")
-
-
 @dataclass
 class CrestState(JobState):
     """One CREST run's parsed log (D3).
@@ -136,7 +130,7 @@ class CrestState(JobState):
     def _in_block(self) -> bool:
         return False
 
-    def _process(self, line: str) -> None:
+    def _process(self, line: str) -> None:  # noqa: C901, PLR0912, PLR0915
         # The echoed TOML CREST copied into its log (D11): two rules of `*`
         # bracket the file's lines, each prefixed by `* `. Nothing inside the
         # block is read as any other line of the log.
@@ -349,17 +343,7 @@ def asks_for_another_runtype(state: CrestState) -> bool:
     if state.command_line is None:
         return False
     return any(_flag(token) in _OTHER_RUNTYPE_FLAGS
-               for token in _tokens(state.command_line)[1:])
-
-
-def _tokens(command: str) -> list[str]:
-    """A command line as argv. Falls back to plain whitespace splitting when
-    shlex refuses it -- CREST echoes what it was called with, and a quote the
-    caller left unbalanced is no reason to lose the whole line."""
-    try:
-        return shlex.split(command)
-    except ValueError:
-        return command.split()
+               for token in logtext.tokens(state.command_line)[1:])
 
 
 def _flag(token: str) -> str | None:
@@ -389,18 +373,6 @@ def _int_value_after(tokens: list[str], *names: str) -> int | None:
         return int(value)
     except ValueError:
         return None
-
-
-def _file_int(path: Path) -> int | None:
-    """The first integer in `path`, or None when the file is missing,
-    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort (D7),
-    so a failure to read one is not an error."""
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        return None
-    m = _INTEGER_RE.search(text)
-    return int(m.group(0)) if m else None
 
 
 def _method(tokens: list[str]) -> str:
@@ -437,7 +409,7 @@ def _run_types(tokens: list[str]) -> list[str]:
     return types
 
 
-def crest_input(state: CrestState) -> JobInput | None:
+def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
     """What a CREST run is, read from the command line in its own log (D7).
 
     The log's molecular-charge line is what CREST actually ran with and comes
@@ -448,7 +420,7 @@ def crest_input(state: CrestState) -> JobInput | None:
     log names no command, so the run has no identity to read."""
     if state.command_line is None:
         return None
-    tokens = _tokens(state.command_line)
+    tokens = logtext.tokens(state.command_line)
     if not tokens:
         return None
 
@@ -477,13 +449,13 @@ def crest_input(state: CrestState) -> JobInput | None:
         if charge is None:
             charge = _int_value_after(tokens, "chrg")
         if charge is None:
-            charge = _file_int(state.path / ".CHRG")
+            charge = logtext.file_int(state.path / ".CHRG")
         if charge is None:
             charge = 0
 
     unpaired = _int_value_after(tokens, "uhf")
     if unpaired is None:
-        unpaired = _file_int(state.path / ".UHF")
+        unpaired = logtext.file_int(state.path / ".UHF")
     if unpaired is None:
         unpaired = 0
 

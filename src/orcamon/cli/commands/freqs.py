@@ -20,7 +20,7 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def handler(args, job) -> Result:
+def handler(args, job) -> Result:  # noqa: C901, PLR0912
     mode_index, top_asked, lowest = args.mode, args.top, args.lowest
 
     freqs = job.state.frequencies

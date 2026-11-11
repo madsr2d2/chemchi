@@ -126,7 +126,7 @@ def _block_end(lines: list, i: int) -> tuple[int | None, int]:
     return end_index, stop
 
 
-def _unbalanced_blocks(text: str) -> list:
+def _unbalanced_blocks(text: str) -> list:  # noqa: C901
     """The two certain block errors (D18): an `end` line that closes no
     block, and a block ORCA reads with an `end` still open at the geometry
     line or the end of the file. A `%compound` script, and everything after
@@ -217,7 +217,7 @@ def _blank_blocks(text: str, blocks: list) -> str:
     return "\n".join(lines)
 
 
-def _named_xyz_findings(job, name: str, atoms, code: str, missing: str,
+def _named_xyz_findings(job, name: str, atoms, code: str, missing: str,  # noqa: PLR0913
                         noun: str) -> list:
     """The findings for a file the input names as its own system: it has to
     exist and be XYZ, and -- where the input's geometry is read -- hold the
@@ -398,7 +398,7 @@ def _pal_keyword_errors(keywords: list) -> list[Finding]:
     return errors
 
 
-def check_input(job) -> InputCheck:
+def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     """Every finding `check` reads off a loaded job's input and machine.
 
     The geometry is the inline `* xyz` block or the file a `* xyzfile`

@@ -389,7 +389,7 @@ class _Inference:
     one of them is tried.
     """
 
-    def __init__(self, partner_labels, partner_bonds, partner_of,
+    def __init__(self, partner_labels, partner_bonds, partner_of,  # noqa: PLR0913
                  product_labels, product_bonds, bound=5):
         self.n = len(partner_labels)
         self.before = partner_bonds
@@ -460,7 +460,7 @@ class _Inference:
         self._walk(0, 0, 0, collect=True)
         return self.solutions
 
-    def _walk(self, position: int, count: int, formed: int, collect: bool) -> None:
+    def _walk(self, position: int, count: int, formed: int, collect: bool) -> None:  # noqa: C901
         if collect:
             if count > self.target:
                 return
@@ -527,7 +527,7 @@ class _Inference:
         return graph.automorphism(self.product_graph, first, second, fixed)
 
 
-def _product_sets(partners: list, smiles: str, bound: int) -> list:
+def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C901, PLR0912
     """The smallest sets a product explains, each on the partners' atoms.
 
     A product needing more than `bound` changes is refused naming the fewest
@@ -938,7 +938,7 @@ def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
 # --- the command ------------------------------------------------------------
 
 
-def handler(args) -> Result:
+def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     """Write the reaction's Bond-change set and print it as the step-1
     question shows it, or enumerate the pair's Candidates and print their
     count."""

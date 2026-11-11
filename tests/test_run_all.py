@@ -11,9 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import FAILURES, HERE, check, child_environment, run_script  # noqa: E402
+from support.runner import FAILURES, HERE, check, child_environment, run_script
 
-import run_all  # noqa: E402
+import run_all
 
 
 def _suite(tmp, *failing):

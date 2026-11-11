@@ -239,7 +239,7 @@ class EditSession:
         self.point = point
         return Outcome(job_changed=job_changed, shown_changed=shown_changed)
 
-    def show_pair(self, first_job: Job | None, first_point, first_label: str,
+    def show_pair(self, first_job: Job | None, first_point, first_label: str,  # noqa: PLR0913
                   first_atoms, second_job: Job | None, second_label: str,
                   second_atoms, first_picks=(), second_picks=(),
                   first_file: str = "", second_file: str = "") -> Outcome:

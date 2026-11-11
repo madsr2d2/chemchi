@@ -114,7 +114,7 @@ def current_view() -> dict | None:
     return views[0] if views else None
 
 
-def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,
+def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,  # noqa: PLR0913
                 group=None, beside=None) -> str:
     """Write one focus request for `view`'s TUI and return its id (D3, D9).
 

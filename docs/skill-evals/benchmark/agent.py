@@ -62,7 +62,7 @@ def env_for(arm, tree, binaries: dict, driver: str) -> dict:
     return env
 
 
-def converse(arm, tree, entry, binaries, driver, model, limit_seconds, api,
+def converse(arm, tree, entry, binaries, driver, model, limit_seconds, api,  # noqa: PLR0913
              log=print):
     """One pair's conversation: (questions, ending). A turn that ends on a
     question gets the recommended answer in the same session."""
@@ -119,7 +119,7 @@ def exploration_results(arm, folder, entries: list):
 
     try:
         records = scorer.route_records(folder, candidates)
-    except Exception:  # noqa: BLE001 -- a tree that cannot answer reached nothing
+    except Exception:  # a tree that cannot answer reached nothing
         records = []
 
     def convert(graph):
@@ -269,7 +269,7 @@ def finished_pairs(lines: list, pair_key: str, tree) -> bool:
                and str(Path(str(line.get("tree", "")))) == wanted for line in lines)
 
 
-def run_all(arm, root, document: dict, binaries: dict, cores: int,
+def run_all(arm, root, document: dict, binaries: dict, cores: int,  # noqa: PLR0913
             limit_seconds: float, outcomes, pairs=None, driver="opencode",
             model="deepseek/deepseek-flash", api=None, facts=None, log=print,
             created=None) -> list:

@@ -5,13 +5,13 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     check,
     child_environment,
     run_script,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     summary_plain,
     CREST_CONFORMERS_MORE_XYZ,
     CREST_CONFORMERS_XYZ,
@@ -106,7 +106,7 @@ end
 """
 
 
-def test_attention_flags():
+def test_attention_flags():  # noqa: PLR0915
     print("\nevery attention flag fires on its case and only on it")
     alive, gone, unknown = Liveness(True, "process"), Liveness(False, "process"), Liveness(None, "mtime")
     opt, optts = "! B97-3c Opt Freq\n* xyz 0 1\n*\n", "! B97-3c OptTS Freq\n* xyz 0 1\n*\n"
@@ -907,7 +907,7 @@ def test_a_check_result_renders_itself():
           f"{unread.lines()} {unread.document()}")
 
 
-def test_finishing_a_written_draft():
+def test_finishing_a_written_draft():  # noqa: PLR0915
     print("\na written draft is loaded, checked and queued for a live TUI in one call")
     import tempfile
     from orcamon.core import steer
@@ -2528,7 +2528,7 @@ def test_a_crest_log_is_read():
           f"{[k for k, v in state_fields(copied).items() if v != state_fields(done)[k]]}")
 
 
-def test_only_a_live_crest_search_is_provisional():
+def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
     print("\nthe provisional view is offered only for a running CREST search (ADR 0008)")
     import tempfile
     import time
@@ -2658,7 +2658,7 @@ def test_only_a_live_crest_search_is_provisional():
               f"{live_path(other)} {other.status}")
 
 
-def test_a_running_crest_search_grows_its_ensemble_so_far():
+def test_a_running_crest_search_grows_its_ensemble_so_far():  # noqa: PLR0915
     print("\na running CREST search's conformers so far are read at its checkpoints")
     import tempfile
 

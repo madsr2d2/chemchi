@@ -157,7 +157,7 @@ def _lost_image_reason(state: JobState) -> str | None:
     return lines[-1] if lines else None
 
 
-def attention(
+def attention(  # noqa: C901, PLR0912
     state: JobState, inp: JobInput | None, status: Status, now: float | None = None,
 ) -> list[Flag]:
     """Everything about a job a person should look at, one flag each.

@@ -4,7 +4,7 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     HERE,
     check,
@@ -12,7 +12,7 @@ from support.runner import (  # noqa: E402
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
     CREST_RUNNING_LOG,
@@ -206,7 +206,7 @@ class _StandInTerminal:
             os.close(end)
         return True
 
-    def __init__(self, root, cols, rows, *, in_band_resize=False, reports_unasked=False,
+    def __init__(self, root, cols, rows, *, in_band_resize=False, reports_unasked=False,  # noqa: PLR0913
                  pixel_mouse_left_on=False):
         import pty
 
@@ -557,7 +557,7 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
             vibrations.resolve_mode = real
 
 
-def test_snapshot_prints_a_text_structure():
+def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
     print("\nsnapshot: text on stdout by default, plain in a file, colour on a tty")
     import json
     import pty
@@ -710,7 +710,7 @@ def test_snapshot_prints_a_text_structure():
               f"{child.returncode} {stripped[:60]!r} vs {plain[:60]!r}")
 
 
-def test_a_text_click_picks_from_the_dot_owner_map():
+def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
     print("\nD14: a click on a ring, inside it, or on its bond half picks that atom")
     import asyncio
     import math
@@ -721,7 +721,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():
     from orcamon.core.geometry import atom_radius
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(150, 44)) as pilot:
             pane = app.query_one("#geometry")
@@ -852,7 +852,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():
         asyncio.run(drive(root))
 
 
-def test_a_text_click_falls_back_when_the_map_cannot_decide():
+def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
     print("\nD14: empty space falls back to pick_atom; an animating mode or a new "
           "view drops the map")
     import asyncio
@@ -1053,7 +1053,7 @@ def test_the_pane_opens_with_every_hydrogen_shown():
               shown > 0 and hidden == 0, f"{shown} shown, {hidden} hidden")
 
 
-def test_the_pane_draws_bond_orders_from_the_shown_point():
+def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
     print("\nD16: orders come from the shown point, fall back to the first printed "
           "geometry while following, and are read once per point")
     import asyncio
@@ -1068,7 +1068,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():
     check("the pane reads its orders through the shared pane method",
           TextGeometry._orders_for is RotatableGeometryImage._orders_for)
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(140, 40)) as pilot:
             pane = app.query_one("#geometry")
@@ -1717,7 +1717,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
                                          "running · provisional (not a result)"))
 
 
-def test_the_job_tree_folds():
+def test_the_job_tree_folds():  # noqa: PLR0915
     print("\nthe job list is a tree of folders and files that folds and its folders count "
           "what needs a look (D2, D8, D9, D10)")
     import asyncio
@@ -1734,7 +1734,7 @@ def test_the_job_tree_folds():
                     "dir:b/c/deep", "dir:top"]
     closed_all = ["dir:a", "dir:b/c/deep", "dir:top"]
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
@@ -1856,7 +1856,7 @@ def test_the_job_tree_folds():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_sort_keys_cycle_the_job_list():
+def test_the_sort_keys_cycle_the_job_list():  # noqa: PLR0915
     print("\ns and a cycle the status/job sort from the table, the drawn header "
           "follows, and esc with no sort active does nothing (sort)")
     import asyncio
@@ -1874,7 +1874,7 @@ def test_the_sort_keys_cycle_the_job_list():
         out.write_text(text)
         return out
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             table = app.query_one("#job_table")
@@ -2630,7 +2630,7 @@ def test_the_keys_fit_a_narrow_pane():
         asyncio.run(drive(root))
 
 
-def test_the_input_popup_notices_what_it_cannot_show():
+def test_the_input_popup_notices_what_it_cannot_show():  # noqa: PLR0915
     print("\nI on a folder row, a deleted input, an unreadable one or under a pop-up opens nothing (#232)")
     import asyncio
     import os
@@ -2830,7 +2830,7 @@ def test_a_quiet_tick_rewrites_no_border():
             asyncio.run(drive(root, label, drawn))
 
 
-def test_the_input_popup_shows_the_file_as_written():
+def test_the_input_popup_shows_the_file_as_written():  # noqa: PLR0915
     print("\nthe input pop-up shows a TOML's markup literally and never wraps a long line (#232)")
     import asyncio
     import tempfile
@@ -3018,7 +3018,7 @@ def test_the_input_popup_fits_a_narrow_pane():
         asyncio.run(drive(root))
 
 
-def test_the_keys_need_no_ctrl_or_alt():
+def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
     print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane (D1–D4)")
     import asyncio
     import tempfile
@@ -3029,7 +3029,7 @@ def test_the_keys_need_no_ctrl_or_alt():
         ConvergencePlot, GEOMETRY_BINDINGS, JobTree, MonitorApp,
     )
 
-    async def drive(root):
+    async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3137,7 +3137,7 @@ def test_the_keys_need_no_ctrl_or_alt():
         asyncio.run(drive(root))
 
 
-def test_the_theme_picker_previews_and_remembers():
+def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
     print("\nthe theme picker previews a theme, keeps it and remembers it (D6)")
     import asyncio
     import json
@@ -3380,7 +3380,7 @@ def test_the_command_palette_is_off():
         asyncio.run(drive(t.root))
 
 
-def test_w_asks_for_the_keywords():
+def test_w_asks_for_the_keywords():  # noqa: PLR0915
     print("\nw asks for the draft's keywords, pre-filled from the source (D7)")
     import asyncio
     import tempfile
@@ -3467,7 +3467,7 @@ def test_w_asks_for_the_keywords():
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_group_keys_reach_the_session():
+def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
     print("\n] [ M and g reach the edit session's walks, the pane shows the "
           "result, and a refusal is notified with today's text (D5, D6)")
     import asyncio
@@ -3478,7 +3478,7 @@ def test_the_group_keys_reach_the_session():
 
     from orcamon.tui.app import MonitorApp
 
-    async def drive(root):
+    async def drive(root):  # noqa: C901, PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
@@ -3607,7 +3607,7 @@ def test_the_group_keys_reach_the_session():
         asyncio.run(drive(root))
 
 
-def test_every_popup_shares_one_frame():
+def test_every_popup_shares_one_frame():  # noqa: PLR0915
     print("\nevery pop-up shares one 96 x 24 frame (D2)")
     import asyncio
     import tempfile

@@ -24,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import (  # noqa: E402
+from support.runner import (
     FAILURES,
     HERE,
     check,
@@ -32,7 +32,7 @@ from support.runner import (  # noqa: E402
     run_script,
     suite_tmpdir,
 )
-from support.fixtures import (  # noqa: E402
+from support.fixtures import (
     BENCH_ARM_STANDIN,
     BENCH_CREST_LOG,
     BENCH_IRC_OUT,
@@ -113,7 +113,7 @@ uhf = 0
 BENCH_METHANE = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
 
 
-def bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
+def bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):  # noqa: PLR0913
     """A finished relaxed scan at `name`, each step's printed coordinate
     2.50 - 0.09 (step - 1): the values the real scan prints."""
 
@@ -196,7 +196,7 @@ def bench_pair_entry(entry_id, first, second, forming, smiles):
     return bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming)
 
 
-def bench_chain_ready(tree, entry, aligned=2.00, target=None,
+def bench_chain_ready(tree, entry, aligned=2.00, target=None,  # noqa: PLR0913
                        ec="c1/ec-1", starts=3):
     """A pool-based tree ready for an EC's Target stage, read as the
     benchmark's `--tree` mode reads a Reaction folder: the one unbiased
@@ -340,7 +340,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
 
 # Every test this script runs, in order. The entry point runs only this list,
 # so a test left out of it never runs.
-def test_the_scenario_runner_scores_a_recorded_stream():
+def test_the_scenario_runner_scores_a_recorded_stream():  # noqa: PLR0915
     print("\nthe scenario runner scores a recorded event stream (no model, no agent)")
     import json as run_json
     import subprocess as _sub
@@ -767,7 +767,7 @@ def test_the_scenario_trees_build():
           out)
 
 
-def test_the_scenarios_name_only_live_commands_and_flags():
+def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
     print("\nevery scenario's commands and flags exist in the checkout's parser")
     import json as run_json
     import subprocess as _sub
@@ -854,7 +854,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
           "python3 docs/skill-evals/run.py --check" in workflow, workflow)
 
 
-def test_the_scenario_runner_keeps_a_live_job_running():
+def test_the_scenario_runner_keeps_a_live_job_running():  # noqa: C901, PLR0915
     print("\nthe scenario runner keeps a scenario's live job running, for --trees and a run")
     import json as run_json
     import shutil as _shutil
@@ -1091,7 +1091,7 @@ def test_the_scenario_runner_stand_in_prints_fukui():
               first_line)
 
 
-def test_the_benchmark_set_lists():
+def test_the_benchmark_set_lists():  # noqa: PLR0915
     print("\n#259: the benchmark lists TS-tools' set without RDKit or a binary")
     import collections
     import json
@@ -1792,7 +1792,7 @@ def _bench_staged_entry(formed=1, entry_id="T1"):
                         forming=forming)
 
 
-def _bench_push_fallback(tree, entry, energies=None, aligned=-75.02,
+def _bench_push_fallback(tree, entry, energies=None, aligned=-75.02,  # noqa: PLR0913
                          source=BENCH_RC, target=BENCH_PC):
     """A matched Target complex, a NEB-TS that fails the gate, and a push
     profile of S and s1..s6 whose energies `energies` gives (the default
@@ -1839,7 +1839,7 @@ def test_the_benchmark_keeps_the_old_chains_stage_rules():
           < min(stages.rank(stage) for stage in stages.STAGES),
           f"{stages.rank(stages.NOT_FINISHED)}")
 
-def _bench_fallback_tree(root, entry, energies, target_atoms, aligned=-75.02,
+def _bench_fallback_tree(root, entry, energies, target_atoms, aligned=-75.02,  # noqa: PLR0913
                          passed=False):
     """A tree whose Target complex matched, whose NEB-TS passed or failed its
     gate, and whose push steps carry `energies`."""
@@ -2097,7 +2097,7 @@ def test_the_benchmark_resumes_from_its_store():
               outcomes.read_text())
 
 
-def test_the_benchmark_scores_every_entry_from_bonds():
+def test_the_benchmark_scores_every_entry_from_bonds():  # noqa: C901, PLR0915
     print("\n#260: every in-scope entry of the set scores a hit from its own bonds, "
           "renumbered, and a moved formed bond is another reaction")
     import json
@@ -2236,7 +2236,7 @@ def test_the_benchmark_writes_the_record():
 
     repo = Path(__file__).resolve().parents[1]
 
-    def entry(entry_id, pair_key, smiles, bonds, forming, scope="in", reason=None):
+    def entry(entry_id, pair_key, smiles, bonds, forming, scope="in", reason=None):  # noqa: PLR0913
         atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
         return bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming,
                             scope=scope, reason=reason)
@@ -3283,7 +3283,7 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
 
 
 
-def test_the_benchmark_arm_lines_run_past_argument_checking():
+def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PLR0912, PLR0915
     print("\n#262: every line --dry prints for R4 and R75 runs past argparse")
     import json
     import re
@@ -3523,7 +3523,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     return env
 
 
-def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeout=600):
+def _bench_arm_run(repo, base, standins, outcomes, out, *extra, env=None, timeout=600):  # noqa: PLR0913
     """`run.py --benchmark --arm procedure` with the stand-ins the test
     wrote, and its own scratch root under `base`."""
     import os
@@ -4060,7 +4060,7 @@ def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
     return env
 
 
-def _bench_agent_run(repo, base, standins, outcomes, out, *extra, env=None,
+def _bench_agent_run(repo, base, standins, outcomes, out, *extra, env=None,  # noqa: PLR0913
                      timeout=600):
     import os
     import subprocess
