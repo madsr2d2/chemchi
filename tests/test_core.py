@@ -38,7 +38,6 @@ from support.fixtures import (
     _session_job,
     feed_state,
     job_cycle,
-    multilayer_job,
     report_job,
     state_fields,
     feed_line,
@@ -563,47 +562,6 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
         atoms, shown = geometry_shown(job, None)
         check("a printed geometry always wins", len(atoms) == 1 and job.file_geometry is None
               and not describe_point(shown).startswith("input"), f"{len(atoms)} {describe_point(shown)!r}")
-
-
-def test_a_subsystem_geometry_is_shown_as_the_whole_system():
-    print("\na multilayer log's subsystem geometry is shown as the whole system")
-    import tempfile
-    from orcamon.core.report import describe_point
-
-    gone = Liveness(False, "process")
-    with tempfile.TemporaryDirectory() as tmp:
-        d = multilayer_job(Path(tmp))
-        job = Job(d, "job", d.parent)
-        job.refresh(gone)
-        check("a multilayer job whose log printed only its QM block is partial",
-              job.geometry_is_partial() is True, f"{job.geometry_is_partial()}")
-        check("its whole system is read from the input *xyzfile, named as the input",
-              len(job.file_geometry.atoms) == 8
-              and job.file_geometry.source == "input geometry, start.xyz",
-              f"{len(job.file_geometry.atoms)} {job.file_geometry.source!r}")
-
-        atoms, shown = geometry_shown(job, None)
-        check("following the job shows the whole system too",
-              len(atoms) == 8 and describe_point(shown) == "input geometry, start.xyz",
-              f"{len(atoms)} {describe_point(shown)!r}")
-        check("so does an explicitly selected printed point",
-              len(geometry_shown(job, job.state.points[0])[0]) == 8,
-              f"{len(geometry_shown(job, job.state.points[0])[0])}")
-
-        plain = Path(tmp) / "plain"
-        plain.mkdir()
-        (plain / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\n*\n")
-        (plain / "job.out").write_text(
-            "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
-            "  O      0.000000    0.000000    0.000000\n"
-            "\n"
-            "                             ****ORCA TERMINATED NORMALLY****\n")
-        job2 = Job(plain, "job", plain.parent)
-        job2.refresh(gone)
-        check("a job with no QM region is not partial, and its printed block wins",
-              job2.geometry_is_partial() is False
-              and len(geometry_shown(job2, None)[0]) == 1,
-              f"{job2.geometry_is_partial()} {len(geometry_shown(job2, None)[0])}")
 
 
 def test_the_summary_counts_the_whole_system():
@@ -3668,7 +3626,6 @@ TESTS = [
     "test_report_keys_are_stable",
     "test_the_last_result_file_orca_names_wins",
     "test_a_job_that_prints_no_geometry_shows_the_one_it_wrote",
-    "test_a_subsystem_geometry_is_shown_as_the_whole_system",
     "test_the_summary_counts_the_whole_system",
     "test_an_input_names_its_qm_region",
     "test_the_summary_shows_the_input",

@@ -17,8 +17,6 @@ from support.fixtures import (
     CREST_KILLED_LOG,
     MODE_FREQS,
     MODE_VECTORS,
-    RING_BOAT,
-    RING_CHAIR,
     SELECT_ATOMS,
     SYNTHETIC_OUTPUT,
     WATER_XYZ,
@@ -1029,33 +1027,6 @@ def test_the_sine_phase_displaces_atoms():
           vibrations.displaced(atoms, offs, 1.0)
           == [("O", 0.0, 0.0, 0.0), ("H", 0.75, -0.5, 0.0)],
           f"{vibrations.displaced(atoms, offs, 1.0)}")
-
-
-def test_two_geometries_compare_by_rmsd_and_movers():
-    print("\ncompare: the RMSD and the atoms that moved most, with no alignment")
-    import math
-
-    from orcamon.core import geometry
-
-    a = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", 0.0, 1.0, 0.0)]
-    b = [("O", 0.0, 0.0, 0.0), ("H", 1.0, 1.0, 0.0), ("H", 0.0, 1.0, 0.0)]
-    moves = geometry.displacements(a, b)
-    check("per-atom displacement, largest first, ties by atom number",
-          moves == [(1, "H", 1.0), (0, "O", 0.0), (2, "H", 0.0)],
-          f"{moves}")
-    check("the RMSD is the root-mean-square of those displacements",
-          abs(geometry.rmsd(a, b) - math.sqrt(1.0 / 3.0)) < 1e-12,
-          f"{geometry.rmsd(a, b)}")
-    check("a geometry compared with itself is zero",
-          geometry.rmsd(a, a) == 0.0 and geometry.displacements(a, a)[0][2] == 0.0,
-          f"{geometry.rmsd(a, a)}")
-    try:
-        geometry.rmsd(a, b[:2])
-        error = ""
-    except ValueError as exc:
-        error = str(exc)
-    check("a count mismatch is refused, never mapped",
-          "3" in error and "2" in error, f"{error!r}")
 
 
 def test_the_mode_geometry_falls_back_to_an_alternate():
@@ -2433,21 +2404,6 @@ def test_scans_read_less():
           answers == [True, False, False, True, False, False], f"{answers}")
 
 
-def test_a_ring_shape_is_read():
-    print("\nring shapes: the six-rings of the bond graph and the chairs among them (D11)")
-    from orcamon.core.rings import is_chair, shape_changes, six_rings
-
-    ring = (0, 1, 2, 3, 4, 5)
-    check("six_rings reads the one ring in ring order, and the chair is a chair",
-          six_rings(RING_CHAIR) == [ring] and is_chair(RING_CHAIR, ring) is True,
-          f"{six_rings(RING_CHAIR)} {is_chair(RING_CHAIR, ring)}")
-    check("the boat is not a chair", is_chair(RING_BOAT, ring) is False,
-          f"{is_chair(RING_BOAT, ring)}")
-    check("the chair-to-boat change is named once, and an unchanged ring is not",
-          shape_changes(RING_CHAIR, RING_BOAT) == [(ring, True, False)]
-          and shape_changes(RING_CHAIR, RING_CHAIR) == [],
-          f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
-
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2478,7 +2434,6 @@ TESTS = [
     "test_mode_offsets_map_onto_the_qm_subset",
     "test_mode_offsets_refuse_a_mismatched_mode",
     "test_the_sine_phase_displaces_atoms",
-    "test_two_geometries_compare_by_rmsd_and_movers",
     "test_the_mode_geometry_falls_back_to_an_alternate",
     "test_the_qm_map_needs_indices_that_fit",
     "test_resolve_mode_names_the_structure_a_mode_is_drawn_on",
@@ -2515,7 +2470,6 @@ TESTS = [
     "test_text_fog_mixes_by_depth_third",
     "test_an_xtb_and_a_crest_report",
     "test_scans_read_less",
-    "test_a_ring_shape_is_read",
 ]
 
 

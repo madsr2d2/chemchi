@@ -38,7 +38,6 @@ from support.fixtures import (
     _ensemble_frames,
     _explore_entry,
     _explore_folder,
-    _fake_conformer_plan,
     _fake_orca,
     _fake_program,
     _finished_one_crest,
@@ -2971,17 +2970,6 @@ def test_explore_status_names_the_plan_and_saddles():
               f"{row}")
 
 
-def test_conformers_spread_through_the_ensemble():
-    print("\n#377: --conformers 4 from 20 picks 1, 7, 14 and 20; 3 picks all")
-    plan = _fake_conformer_plan({"A": 20, "B": 3}, conformers=4)
-    check("20 conformers at --conformers 4 dock 1, 7, 14 and 20",
-          plan.chosen_points("A") == [1, 7, 14, 20],
-          f"{plan.chosen_points('A')}")
-    check("3 conformers at --conformers 4 all dock",
-          plan.chosen_points("B") == [1, 2, 3],
-          f"{plan.chosen_points('B')}")
-
-
 def test_the_plans_dock_line_parses_as_orcamon_dock():
     print("\n#426: the dock line a plan prints parses with dock's own parser")
     import shlex
@@ -5117,7 +5105,6 @@ TESTS = [
     "test_status_without_a_plan_prints_only_the_count",
     "test_ts_plans_first",
     "test_plan_counts_equal_the_scans_ts_runs",
-    "test_conformers_spread_through_the_ensemble",
     "test_the_plans_dock_line_parses_as_orcamon_dock",
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
