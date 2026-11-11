@@ -254,7 +254,7 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
     the viewer. This returned `cross(forward, z_hat)`, which is `-right`,
     until 2026-09-30 -- and the text renderer uses it as screen +x, so text
     mode drew the molecule's mirror image. The six-pair check in
-    `test_monitor.test_the_view_is_not_mirrored` pins the sign.
+    `test_geometry.test_the_view_is_not_mirrored` pins the sign.
 
     `right` is NOT `normalize(cross(z_hat, forward))`, though it equals it
     for |elev| < 90. That cross product is `cos(e) * (-sin a, cos a, 0)`, so
