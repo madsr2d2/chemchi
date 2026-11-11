@@ -3234,6 +3234,8 @@ def test_the_frame_pacer_paces_by_the_wire_backlog():
     check("(g) eight 200 ms builds with a drained queue still answer 0.100 s",
           abs(slow.interval() - 0.100) < 1e-9, f"{slow.interval()}")
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

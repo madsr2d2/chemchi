@@ -2478,6 +2478,23 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
         _stamp(t.dirs["scan_running"] / "job.out", 10)
         asyncio.run(drive(t))
 
+BLACK_BOX_TESTS = [
+    'test_derive_writes_a_scan',
+    'test_a_draft_scans_only_when_asked',
+    'test_a_shared_pose_and_bond_is_one_scan',
+    'test_breaking_bond_to_hydrogen_is_not_scanned',
+    'test_charged_candidates_get_no_concerted_scan',
+    'test_a_candidate_never_scanned_is_not_no_peak',
+    'test_a_charged_proton_candidate_still_gets_proton_transfer_scans',
+    'test_a_charged_candidate_reads_charged_no_concerted_nested_scan',
+    'test_show_labels_an_xtb_scan_and_shows_its_steps',
+    'test_show_shows_a_one_parameter_scan_distance_per_step',
+    'test_show_shows_a_multi_parameter_scan_by_step_and_energy',
+    'test_energies_shows_an_xtb_scan_profile',
+    'test_lower_starts_drops_unstarted_scans',
+    'test_a_narrower_region_drops_unstarted_scans',
+]
+
 SLOW_TESTS = []
 
 TESTS = [

@@ -71,16 +71,28 @@ change to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command
 accepts or prints, which the harness drives). The other files run for every
 change.
 
+Every test is black-box or internal. A black-box test sends argv in and checks
+the exit code, standard output, standard error and the files on disk; a test
+that touches a package object or function in this process is internal. Each
+file declares `BLACK_BOX_TESTS` beside `TESTS`, holding its black-box tests;
+every other listed test is internal. `tests/run_all.py --conformance` (passed
+through to each file) runs only those tests, against the executable
+`ORCAMON_TEST_EXECUTABLE` names, and refuses to start without that variable.
+In that mode the runner fails a black-box test in which any frame under
+`src/orcamon` executes in the test process, naming the test and the package
+function, and the 100-process check does not apply. A test that only qualifies
+because a module constant is patched around its command stays internal.
+
 During a ticket, run the fast tier and the tests named for what the ticket
 touches; on a ticket set's final commit, run `tests/run_all.py --harness`.
 
 Each file runs its tests from the explicit list at its bottom; a test not in
 that list never runs. Each run prints its slowest tests and their total before
 the summary line, which is where to read what a suite costs. Across the test
-files, the only top-level name defined in more than one is `TESTS` or
-`SLOW_TESTS`. The runner scaffolding, the environment and the fixtures a
-second file needs live in `tests/support/` (`runner.py` and `fixtures.py`), so
-no test file is also a library.
+files, the only top-level name defined in more than one is `TESTS`,
+`SLOW_TESTS` or `BLACK_BOX_TESTS`. The runner scaffolding, the environment and
+the fixtures a second file needs live in `tests/support/` (`runner.py` and
+`fixtures.py`), so no test file is also a library.
 
 Textual's `Pilot` mouse helpers hand events to the screen directly and skip
 `App.on_event`, so a test of App-level mouse handling delivers its events

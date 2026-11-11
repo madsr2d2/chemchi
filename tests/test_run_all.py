@@ -11,7 +11,14 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from support.runner import FAILURES, HERE, check, child_environment, run_script
+from support.runner import (
+    FAILURES,
+    HERE,
+    check,
+    child_environment,
+    registration_failures,
+    run_script,
+)
 
 import run_all
 
@@ -41,11 +48,43 @@ def _suite(tmp, *failing):
     return base
 
 
-def _run(directory, *arguments):
+def _run(directory, *arguments, env=None):
     done = subprocess.run(
         [sys.executable, str(Path(directory) / "run_all.py"), *arguments],
-        capture_output=True, text=True, env=child_environment())
+        capture_output=True, text=True, env=env or child_environment())
     return done.returncode, done.stdout + done.stderr
+
+
+def _conformance_suite(tmp):
+    """A copied tests directory with one file that declares two black-box
+    tests: one that only uses the seam, and one that calls package code."""
+    base = Path(tmp)
+    shutil.copy2(Path(HERE) / "run_all.py", base / "run_all.py")
+    shutil.copytree(Path(HERE) / "support", base / "support",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (base / "test_black_box.py").write_text(
+        "import sys\n"
+        "from support.runner import run_script\n"
+        "from support.fixtures import run_orcamon\n"
+        "FAILURES = []\n"
+        "SLOW_TESTS = []\n"
+        "def test_uses_the_seam():\n"
+        "    code, out, err = run_orcamon(['--root', '.', 'ls'])\n"
+        "    print('seam ran', code)\n"
+        "def test_calls_the_package():\n"
+        "    from orcamon.core.inputcheck import _machine_cpus\n"
+        "    _machine_cpus()\n"
+        "TESTS = ['test_uses_the_seam', 'test_calls_the_package']\n"
+        "BLACK_BOX_TESTS = list(TESTS)\n"
+        "if __name__ == '__main__':\n"
+        "    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(),"
+        " FAILURES, SLOW_TESTS))\n")
+    executable = base / "orcamon"
+    executable.write_text(
+        "#!/bin/sh\n"
+        f'exec "{sys.executable}" -m orcamon "$@"\n')
+    executable.chmod(0o755)
+    return base, executable
 
 
 def test_discovery_finds_every_test_file_and_nothing_from_support():
@@ -150,6 +189,60 @@ def test_a_failing_file_does_not_stop_the_files_after_it_and_the_total_adds_up()
               code != 0 and lines[-1] == "2 failure(s)", lines[-3:])
 
 
+def test_conformance_fails_a_black_box_test_that_runs_package_code():
+    print("\n--conformance: a seam-only black-box test passes; one that calls "
+          "package code fails, naming the test and the function")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base, executable = _conformance_suite(tmp)
+        env = {**child_environment(), "ORCAMON_TEST_EXECUTABLE": str(executable)}
+        code, out = _run(base, "--conformance", env=env)
+        failure_line = next((line for line in out.splitlines()
+                             if line.startswith("1 failure(s):")), "")
+        check("the run fails on the package-calling test alone",
+              code != 0
+              and failure_line.startswith("1 failure(s): test_calls_the_package: "
+                                          "black-box test ran package code:"),
+              out[-600:])
+        check("the failure names the function that ran",
+              "_machine_cpus" in failure_line, failure_line)
+        check("the seam-only black-box test ran and passed",
+              "seam ran 0" in out and "test_uses_the_seam" not in failure_line,
+              out[-600:])
+        check("the run states how many black-box tests ran",
+              "conformance: 2 black-box test(s)" in out, out[-600:])
+
+
+def test_conformance_without_an_executable_is_refused():
+    print("\n--conformance without ORCAMON_TEST_EXECUTABLE is refused with the "
+          "reason")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base, _executable = _conformance_suite(tmp)
+        env = child_environment()
+        env.pop("ORCAMON_TEST_EXECUTABLE", None)
+        code, out = _run(base, "--conformance", env=env)
+        check("the run exits non-zero with the reason and runs nothing",
+              code != 0 and "needs ORCAMON_TEST_EXECUTABLE" in out
+              and "seam ran" not in out
+              and out.rstrip().splitlines()[-1] == "1 failure(s)", out[-400:])
+
+
+def test_a_black_box_name_must_be_a_listed_test():
+    print("\nthe registration check covers BLACK_BOX_TESTS")
+    check("a black-box name that is not in TESTS is named",
+          registration_failures(["test_a"], ["test_a"], ["test_ghost"])
+          == ["black-box test test_ghost is not a listed test"],
+          f"{registration_failures(['test_a'], ['test_a'], ['test_ghost'])}")
+    check("a black-box name that is listed passes",
+          registration_failures(["test_a"], ["test_a"], ["test_a"]) == [],
+          f"{registration_failures(['test_a'], ['test_a'], ['test_a'])}")
+
+
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -160,6 +253,9 @@ TESTS = [
     "test_a_harness_only_pattern_without_harness_names_the_flag",
     "test_fast_with_the_harness_is_refused",
     "test_a_failing_file_does_not_stop_the_files_after_it_and_the_total_adds_up",
+    "test_conformance_fails_a_black_box_test_that_runs_package_code",
+    "test_conformance_without_an_executable_is_refused",
+    "test_a_black_box_name_must_be_a_listed_test",
 ]
 
 

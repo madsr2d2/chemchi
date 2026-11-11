@@ -5023,6 +5023,8 @@ def test_a_benchmark_arm_without_the_helper_still_reads():
         helper_arm.close()
         base_arm.close()
 
+BLACK_BOX_TESTS = []
+
 TESTS = [
     "test_a_benchmark_arms_reads_run_that_arms_code",
     "test_a_benchmark_arm_without_the_helper_still_reads",

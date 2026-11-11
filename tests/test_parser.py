@@ -2445,6 +2445,8 @@ def test_a_ring_shape_is_read():
           and shape_changes(RING_CHAIR, RING_CHAIR) == [],
           f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

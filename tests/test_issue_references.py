@@ -69,6 +69,8 @@ def test_issue_references_pass_on_this_checkout():
           done.stdout)
 
 
+BLACK_BOX_TESTS = []
+
 TESTS = [
     "test_a_reference_in_a_comment_and_one_in_a_docstring_are_named",
     "test_issue_references_pass_on_this_checkout",

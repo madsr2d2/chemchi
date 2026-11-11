@@ -836,6 +836,8 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
                   and "cannot reach" not in err for code, out, err in results),
               f"{[(code, err) for code, out, err in results]}")
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

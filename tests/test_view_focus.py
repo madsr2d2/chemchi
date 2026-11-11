@@ -2684,6 +2684,8 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
             else:
                 os.environ["XDG_STATE_HOME"] = saved
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

@@ -1,7 +1,7 @@
 """Run every test file, each as its own process, and end with one total line.
 
     HERDR_ENV=0 .venv/bin/python tests/run_all.py [--harness] [--fast]
-        [--jobs N] [--shuffle SEED] [NAME ...]
+        [--jobs N] [--shuffle SEED] [--conformance] [NAME ...]
 
 Files are discovered by name from this directory, so a new `test_*.py` needs
 no registration. They run one after another in sorted order, with
@@ -11,6 +11,9 @@ and a pattern that would only match in `test_harness.py` says to pass
 `--harness`. A file that fails does not stop the files after it, so a failed
 TUI check cannot hide the harness's result. `--shuffle SEED` passes through,
 so each file runs its selection in that seed's order and prints the seed.
+`--conformance` passes through too: each file runs only its `BLACK_BOX_TESTS`
+against the executable `ORCAMON_TEST_EXECUTABLE` names, and the mode refuses
+to start without that variable.
 The last line is the total `N failure(s)`, and the exit status is non-zero
 exactly when it is not zero.
 """
@@ -90,6 +93,7 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
     argv = list(sys.argv[1:] if argv is None else argv)
     include_harness = False
     fast = False
+    conformance = False
     jobs = None
     shuffle = None
     patterns = []
@@ -99,6 +103,8 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
             include_harness = True
         elif word == "--fast":
             fast = True
+        elif word == "--conformance":
+            conformance = True
         elif word == "--jobs":
             jobs = next(words, "")
         elif word.startswith("--jobs="):
@@ -112,6 +118,13 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
             return 0
         else:
             patterns.append(word)
+
+    if conformance and not os.environ.get("ORCAMON_TEST_EXECUTABLE"):
+        reason = ("conformance mode needs ORCAMON_TEST_EXECUTABLE to name the "
+                  "executable under test")
+        print(reason)
+        print("\n1 failure(s)")
+        return 1
 
     if fast and include_harness:
         print(HARNESS_REASON)
@@ -153,6 +166,8 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
                 command += ["--jobs", jobs]
             if shuffle is not None:
                 command += ["--shuffle", shuffle]
+            if conformance:
+                command.append("--conformance")
             print(f"\n=== {path.name}", flush=True)
             env = child_environment()
             own_times = os.path.join(scratch, path.stem + ".json")

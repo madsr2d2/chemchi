@@ -3264,6 +3264,10 @@ def test_a_shebang_only_the_kernel_reads_still_starts_the_helper():
             check("and the helper answered it", pidfile.is_file(), "no helper")
             reader.close()
 
+BLACK_BOX_TESTS = [
+    'test_skill_install_and_check',
+]
+
 SLOW_TESTS = [
     "test_the_skill_consents_on_the_starts",
     "test_the_built_distribution_carries_the_licence_and_no_job_output",

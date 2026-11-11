@@ -722,7 +722,7 @@ def test_the_suites_share_only_the_runner_scaffolding():
     print("\nevery test file defines only its own tests and the two lists")
     from pathlib import Path
 
-    allowed = {"TESTS", "SLOW_TESTS"}
+    allowed = {"TESTS", "SLOW_TESTS", "BLACK_BOX_TESTS"}
     files = sorted(Path(HERE).glob("test_*.py"))
     # The files are separate scripts, never imported into one interpreter, so
     # a cross-file name clash has no runtime observer: their sources are the
@@ -732,8 +732,9 @@ def test_the_suites_share_only_the_runner_scaffolding():
     defined = Counter(name for path in files for name in _top_level_names(path))
     extra = sorted(name for name, count in defined.items()
                    if count > 1 and name not in allowed)
-    check("the only names defined in more than one test file are TESTS and "
-          "SLOW_TESTS", not extra, f"extra shared name(s): {', '.join(extra)}")
+    check("the only names defined in more than one test file are TESTS, "
+          "SLOW_TESTS and BLACK_BOX_TESTS", not extra,
+          f"extra shared name(s): {', '.join(extra)}")
 
 
 def test_a_child_from_a_copied_checkout_imports_the_copys_src():
@@ -838,6 +839,8 @@ def test_shuffle_runs_the_same_tests_in_a_seeds_order():
               sorted(first) == sorted(names) and sorted(second) == sorted(names),
               f"{first} {second}")
 
+
+BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
 

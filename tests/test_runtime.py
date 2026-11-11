@@ -3716,6 +3716,40 @@ def test_run_wait_stop_and_derive_keep_real_processes():
               pidfile.read_text() if pidfile.exists() else "no pid file")
         reader.close()
 
+BLACK_BOX_TESTS = [
+    'test_a_job_argument_names_one_job',
+    'test_a_finished_freq_job_with_no_frequencies_is_flagged',
+    'test_a_docker_job_shows_the_docked_complex',
+    'test_a_docker_job_is_a_path_of_poses',
+    'test_a_one_guest_docker_job_numbers_poses_by_energy',
+    'test_a_multi_guest_docker_job_without_a_lowest_line',
+    'test_a_multilayer_job_uses_the_whole_system',
+    'test_wait_returns_when_the_job_is_done',
+    'test_wait_takes_crest_conditions',
+    'test_show_and_wait_report_the_phase',
+    'test_files_summarises_a_job_directory',
+    'test_a_plateaued_live_job_reads_running_through_the_cli',
+    'test_the_rerun_hint_names_the_job',
+    'test_barrier_refuses_a_freq_job_without_thermochemistry',
+    'test_barrier_refuses_a_job_that_did_not_finish',
+    'test_show_says_whether_the_run_had_xtbexe',
+    'test_run_with_an_env_file_is_reported_by_show',
+    'test_clean_removes_only_scratch',
+    'test_clean_leaves_a_sibling_jobs_files',
+    'test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift',
+    'test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound',
+    'test_a_one_molecule_run_refuses_a_job_that_states_no_charge',
+    'test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge',
+    'test_a_first_crest_search_without_consent_stops',
+    'test_the_run_cores_reach_docking_and_crest',
+    'test_ctrl_c_stops_the_queue',
+    'test_a_stop_leaves_a_docking_it_did_not_start',
+    'test_a_restarted_job_is_not_read_as_stopped',
+    'test_check_reads_a_renamed_runs_job_file',
+    'test_check_warns_about_crest_run_state',
+    'test_a_newer_job_file_has_not_run',
+]
+
 SLOW_TESTS = [
 ]
 

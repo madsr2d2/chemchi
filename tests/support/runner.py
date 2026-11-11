@@ -24,6 +24,13 @@ NESTED_SUITE = "ORCAMON_NESTED_SUITE"
 # A worker finds its channel to the parent through this variable.
 _WORKER_CHANNEL = "ORCAMON_TEST_WORKER_CHANNEL"
 
+# A conformance run tells its workers to guard the black-box tests they run.
+_CONFORMANCE_VARIABLE = "ORCAMON_TEST_CONFORMANCE"
+
+# What a conformance run says when the executable it must test is not named.
+_NO_EXECUTABLE = ("conformance mode needs ORCAMON_TEST_EXECUTABLE to name the "
+                  "executable under test")
+
 # The scratch root this run's cache, state, config and temp folders live in.
 _SCRATCH_ROOT = None
 
@@ -128,16 +135,18 @@ def select_tests(tests, patterns):
     return selected, unmatched
 
 
-def registration_failures(defined, listed):
+def registration_failures(defined, listed, black_box=None):
     """What would silently never run: a top-level `test_*` function absent from
-    the ordered list, or a listed name with no function. Returns a failure
-    label naming each."""
+    the ordered list, a listed name with no function, or a black-box name that
+    is not a listed test. Returns a failure label naming each."""
     listed_names = set(listed)
     defined_names = set(defined)
     return ([f"unregistered test {name}" for name in defined
              if name not in listed_names]
             + [f"no test named {name}" for name in listed
-               if name not in defined_names])
+               if name not in defined_names]
+            + [f"black-box test {name} is not a listed test" for name in (black_box or ())
+               if name not in listed_names])
 
 
 _SLOWEST_SHOWN = 15
@@ -201,14 +210,17 @@ def _print_times(rows):
               f"{seconds:.1f} s ({100 * seconds / total:.1f} %)")
 
 
-def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False):  # noqa: PLR0913
+def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False,  # noqa: PLR0913
+                    black_box=None, conformance=False):
     """The registered tests `patterns` selects that have a function. What would
-    silently never run, a slow-list name that is not a listed test, and a
-    pattern matching no test, go into `failures`. `fast` adds the fast tier:
-    every listed test that is not slow, plus every test a pattern names."""
+    silently never run, a slow-list name that is not a listed test, a black-box
+    name that is not listed, and a pattern matching no test, go into
+    `failures`. `fast` adds the fast tier: every listed test that is not slow,
+    plus every test a pattern names. `conformance` keeps only the black-box
+    tests."""
     defined = [name for name, value in namespace.items()
                if name.startswith("test_") and callable(value)]
-    failures.extend(registration_failures(defined, tests))
+    failures.extend(registration_failures(defined, tests, black_box))
     defined_names = set(defined)
     if slow is not None:
         failures.extend(f"unregistered slow test {name}"
@@ -221,22 +233,82 @@ def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False)
         named = set(selected) if patterns else set()
         selected = [name for name in tests
                     if name not in set(slow or ()) or name in named]
+    if conformance:
+        declared = set(black_box or ())
+        selected = [name for name in selected if name in declared]
     return [name for name in selected if name in defined_names]
 
 
-def _timed_test(name, namespace, started):
-    """Run one test and return its row for the time record. `started` is the
-    list `_counting_processes` appends to."""
+class _PackageRan(Exception):
+    """Raised from the conformance guard when package code starts executing in
+    the test process."""
+
+
+_PACKAGE_ROOT = os.path.join(CHECKOUT, "src", "orcamon") + os.sep
+try:  # the package this run imported, which a copied suite may place elsewhere
+    import orcamon as _orcamon
+except ImportError:
+    pass
+else:
+    _PACKAGE_ROOT = os.path.dirname(os.path.abspath(_orcamon.__file__)) + os.sep
+
+
+class _BlackBoxGuard:
+    """A profile hook for a black-box test: the first frame that executes
+    package source is recorded and the call is interrupted. The record is read
+    after the test, so a test that catches the interruption still fails."""
+
+    def __init__(self):
+        self.violation = None
+
+    def _hook(self, frame, event, arg):
+        if event != "call" or self.violation is not None:
+            return
+        filename = os.path.abspath(frame.f_code.co_filename)
+        if filename.startswith(_PACKAGE_ROOT):
+            self.violation = f"{filename}:{frame.f_code.co_name}"
+            raise _PackageRan(self.violation)
+
+    def __enter__(self):
+        import threading
+
+        sys.setprofile(self._hook)
+        threading.setprofile(self._hook)
+        return self
+
+    def __exit__(self, *exc):
+        import threading
+
+        sys.setprofile(None)
+        threading.setprofile(None)
+        return False
+
+
+def _timed_test(name, namespace, started, conformance=False):
+    """Run one test and return (its row for the time record, the conformance
+    violation or None). `started` is the list `_counting_processes` appends
+    to."""
     import time
 
     before = len(started)
     begun = time.perf_counter()
-    namespace[name]()
+    violation = None
+    if conformance:
+        guard = _BlackBoxGuard()
+        try:
+            with guard:
+                namespace[name]()
+        except _PackageRan:
+            pass
+        violation = guard.violation
+    else:
+        namespace[name]()
     seconds = time.perf_counter() - begun
     commands = started[before:]
-    return {"test": name, "seconds": round(seconds, 3),
-            "processes": len(commands),
-            "harness": _reaches_the_harness(namespace[name], commands)}
+    row = {"test": name, "seconds": round(seconds, 3),
+           "processes": len(commands),
+           "harness": _reaches_the_harness(namespace[name], commands)}
+    return row, violation
 
 
 def _finish_run(rows, failures):
@@ -256,25 +328,40 @@ def _finish_run(rows, failures):
 
 
 def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,  # noqa: PLR0913
-              check_processes=False):
+              check_processes=False, black_box=None, conformance=False):
     """Run the tests named by `patterns` from the ordered `tests` list, one
     after another in this process, calling each test in `namespace` (a module's
     globals). With no patterns every listed test runs. A pattern matching no
     test is printed and recorded in `failures`, so a typo fails the run. Times
     each test and prints the slowest before the `N failure(s)` summary, which
     stays the last line; `ORCAMON_TEST_TIMES=path` also writes every test's time
-    as JSON (#303). Returns the exit status."""
-    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
-    return _run_these(runnable, namespace, failures, slow, check_processes)
+    as JSON (#303). `conformance` runs only the `black_box` tests under the
+    package-code guard. Returns the exit status."""
+    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast,
+                               black_box, conformance)
+    return _run_these(runnable, namespace, failures, slow,
+                      _RunMode(check_processes, conformance))
 
 
-def _run_these(runnable, namespace, failures, slow, check_processes):
+class _RunMode:
+    """How `_run_these` finishes a run: whether a full run's process check
+    applies, and whether the black-box guard wraps each test."""
+
+    def __init__(self, process_check=False, conformance=False):
+        self.process_check = process_check
+        self.conformance = conformance
+
+
+def _run_these(runnable, namespace, failures, slow, mode):
     """Run already-selected tests one after another, and finish the run."""
     rows = []
     with _counting_processes() as started:
         for name in runnable:
-            rows.append(_timed_test(name, namespace, started))
-    if check_processes:
+            row, violation = _timed_test(name, namespace, started, mode.conformance)
+            rows.append(row)
+            if violation is not None:
+                failures.append(f"{name}: black-box test ran package code: {violation}")
+    if mode.process_check:
         failures.extend(_process_failures(rows, slow))
     return _finish_run(rows, failures)
 
@@ -331,22 +418,26 @@ def _take_value(word, words):
 
 
 def _parse_run_arguments(argv):
-    """(process count, name patterns, fast, shuffle seed, error) from a
-    script's arguments. `--jobs` wins over the environment variable. `--fast`
-    picks the fast tier and is not a name, so `--fast NAME` runs the tier plus
-    what `NAME` selects. `--shuffle SEED` runs the selection in an order that
-    seed makes. A script a test starts as a whole run stays one process by
-    default, so a nested run cannot multiply workers."""
+    """(process count, name patterns, fast, shuffle seed, conformance, error)
+    from a script's arguments. `--jobs` wins over the environment variable.
+    `--fast` picks the fast tier and is not a name, so `--fast NAME` runs the
+    tier plus what `NAME` selects. `--shuffle SEED` runs the selection in an
+    order that seed makes. `--conformance` runs only the black-box tests. A
+    script a test starts as a whole run stays one process by default, so a
+    nested run cannot multiply workers."""
     jobs_text = os.environ.get(_JOBS_VARIABLE) or None
     source = _JOBS_VARIABLE
     patterns = []
     fast = False
+    conformance = False
     seed_text = None
     words = iter(argv)
     for word in words:
         option, value = _take_value(word, words)
         if word == "--fast":
             fast = True
+        elif word == "--conformance":
+            conformance = True
         elif option == "--jobs":
             jobs_text, source = value, "--jobs"
         elif option == "--shuffle":
@@ -358,15 +449,17 @@ def _parse_run_arguments(argv):
         try:
             seed = int(seed_text)
         except ValueError:
-            return (1, patterns, fast, None,
+            return (1, patterns, fast, None, conformance,
                     f"--shuffle needs a whole number, not {seed_text!r}")
     if jobs_text is None:
         nested = os.environ.get(NESTED_SUITE) == "1"
-        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, fast, seed, None
+        return ((1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns,
+                fast, seed, conformance, None)
     jobs = _jobs_from(jobs_text)
     if jobs is None:
-        return 1, patterns, fast, seed, f"{source} needs a whole number above zero, not {jobs_text!r}"
-    return jobs, patterns, fast, seed, None
+        return (1, patterns, fast, seed, conformance,
+                f"{source} needs a whole number above zero, not {jobs_text!r}")
+    return jobs, patterns, fast, seed, conformance, None
 
 
 def _no_fast_tier(namespace):
@@ -377,36 +470,46 @@ def _no_fast_tier(namespace):
 
 def run_script(tests, argv, namespace, failures, slow=None):
     """A test script's whole command line: `[--jobs N] [--fast]
-    [--shuffle SEED] [NAME ...]`.
+    [--shuffle SEED] [--conformance] [NAME ...]`.
     Selects as `run_tests` does, and runs the selection over worker processes,
     one at a time as workers free up. One process, or one selected test, is
     exactly `run_tests`. `slow` is the script's slow list, or None where a
     script has no fast tier. A full run fails a test over the process line that
-    is not on the slow list; `--fast` and a named selection are not full runs,
-    and a script with no slow list has no process check. Returns the exit
-    status."""
+    is not on the slow list; `--fast`, a named selection and `--conformance`
+    are not full runs, and a script with no slow list has no process check.
+    `--conformance` runs only the script's `BLACK_BOX_TESTS`, against the
+    executable `ORCAMON_TEST_EXECUTABLE` names, and fails a test in which
+    package code runs in this process. Returns the exit status."""
     channel = os.environ.pop(_WORKER_CHANNEL, None)
     if channel is not None:
         return _serve_tests(int(channel), namespace, failures)
-    jobs, patterns, fast, seed, error = _parse_run_arguments(argv)
+    jobs, patterns, fast, seed, conformance, error = _parse_run_arguments(argv)
     if error:
         print(error)
         return _finish_run([], [error])
+    if conformance and not os.environ.get("ORCAMON_TEST_EXECUTABLE"):
+        print(_NO_EXECUTABLE)
+        return _finish_run([], [_NO_EXECUTABLE])
     if fast and slow is None:
         reason = _no_fast_tier(namespace)
         print(reason)
         return _finish_run([], [reason])
-    full = not patterns and not fast and slow is not None
-    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
+    full = not patterns and not fast and not conformance and slow is not None
+    black_box = namespace.get("BLACK_BOX_TESTS") or []
+    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast,
+                               black_box, conformance)
     if seed is not None:
         import random
 
         random.Random(seed).shuffle(runnable)
         print(f"shuffled by seed {seed}")
+    if conformance:
+        print(f"conformance: {len(runnable)} black-box test(s)")
     if jobs == 1 or len(runnable) <= 1:
-        return _run_these(runnable, namespace, failures, slow, full)
+        return _run_these(runnable, namespace, failures, slow,
+                          _RunMode(full, conformance))
     script = os.path.abspath(namespace["__file__"])
-    rows, lost = _run_in_workers(script, runnable, jobs)
+    rows, lost = _run_in_workers(script, runnable, jobs, conformance)
     for name in runnable:
         failures.extend(lost.get(name, ()))
     ordered = [rows[name] for name in runnable if name in rows]
@@ -426,6 +529,7 @@ def _serve_tests(channel, namespace, failures):
     import socket
     import threading
 
+    conformance = os.environ.get(_CONFORMANCE_VARIABLE) == "1"
     link = socket.socket(fileno=channel)
     sys.stdout.reconfigure(line_buffering=True)
     names = queue.Queue()
@@ -442,7 +546,9 @@ def _serve_tests(channel, namespace, failures):
             return 0
         before = len(failures)
         with _counting_processes() as started:
-            row = _timed_test(name, namespace, started)
+            row, violation = _timed_test(name, namespace, started, conformance)
+        if violation is not None:
+            failures.append(f"{name}: black-box test ran package code: {violation}")
         sys.stdout.flush()
         sys.stderr.flush()
         answer = {"row": row, "failures": failures[before:],
@@ -454,7 +560,7 @@ class _Worker:
     """One worker process, as the parent sees it: its process, its channel, its
     log, how much of the log has been printed, and the test it is running."""
 
-    def __init__(self, script, folder):
+    def __init__(self, script, folder, conformance=False):
         import socket
 
         for name in ("cache", "state", "config", "tmp"):
@@ -472,6 +578,10 @@ class _Worker:
                "XDG_STATE_HOME": os.path.join(folder, "state"),
                "XDG_CONFIG_HOME": os.path.join(folder, "config"),
                "TMPDIR": os.path.join(folder, "tmp")}
+        if conformance:
+            env[_CONFORMANCE_VARIABLE] = "1"
+        else:
+            env.pop(_CONFORMANCE_VARIABLE, None)
         env.pop("ORCAMON_TEST_TIMES", None)
         with open(self.log, "wb") as out:
             self.process = subprocess.Popen(
@@ -535,7 +645,7 @@ def _stop_on_signal():
     return {number: signal.signal(number, stop) for number in numbers}
 
 
-def _run_in_workers(script, runnable, jobs):  # noqa: C901, PLR0912, PLR0915
+def _run_in_workers(script, runnable, jobs, conformance=False):  # noqa: C901, PLR0912, PLR0915
     """Run `runnable` over `jobs` workers and print each test's output whole as
     it finishes. Returns (rows by test, failure labels by test). Every test ends
     up in one or the other: a dead worker fails its test by name and the others
@@ -554,7 +664,7 @@ def _run_in_workers(script, runnable, jobs):  # noqa: C901, PLR0912, PLR0915
 
     def start():
         nonlocal started
-        worker = _Worker(script, os.path.join(base, f"w{started}"))
+        worker = _Worker(script, os.path.join(base, f"w{started}"), conformance)
         started += 1
         live.append(worker)
         chooser.register(worker.link, selectors.EVENT_READ, worker)

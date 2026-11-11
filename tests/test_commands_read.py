@@ -3817,16 +3817,27 @@ def test_the_helpers_run_against_a_named_executable():
         binary.chmod(0o755)
 
         with _Tree() as t:
+            saved = os.environ.get("ORCAMON_TEST_EXECUTABLE")
+
+            def restore():
+                if saved is None:
+                    os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                else:
+                    os.environ["ORCAMON_TEST_EXECUTABLE"] = saved
+
             def in_process(argv):
                 os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
-                return run_orcamon([*t.args, *argv])
+                try:
+                    return run_orcamon([*t.args, *argv])
+                finally:
+                    restore()
 
             def through_executable(argv):
                 os.environ["ORCAMON_TEST_EXECUTABLE"] = str(binary)
                 try:
                     return run_orcamon([*t.args, *argv])
                 finally:
-                    os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                    restore()
 
             for label, argv in (
                     ("a text read", ["show", "opt_done"]),
@@ -3844,10 +3855,12 @@ def test_the_helpers_run_against_a_named_executable():
                 os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
                 if label == "executable":
                     os.environ["ORCAMON_TEST_EXECUTABLE"] = str(binary)
-                code, out, err = run_orcamon([
-                    *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
-                    "--no-focus", "--draft", str(t.root / name)])
-                os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                try:
+                    code, out, err = run_orcamon([
+                        *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
+                        "--no-focus", "--draft", str(t.root / name)])
+                finally:
+                    restore()
                 written[label] = tree_files(t.root / name)
                 check(f"the {label} derive wrote its draft",
                       code == 0 and written[label], f"{code} {out!r} {err!r}")
@@ -3859,6 +3872,44 @@ def test_the_helpers_run_against_a_named_executable():
                   marker.is_file() and len(marker.read_text().splitlines()) >= 5,
                   "the shim was never run")
 
+
+BLACK_BOX_TESTS = [
+    'test_ls_filters_and_groups_by_method',
+    'test_ls_says_where_an_irc_is',
+    'test_show_and_ls_agree',
+    'test_geom_never_substitutes_a_geometry',
+    'test_an_addressed_cycle_is_never_replaced_by_the_input_geometry',
+    'test_displace_names_a_missing_mode_before_a_missing_geometry',
+    'test_displace_writes_a_displaced_geometry',
+    'test_displace_seeds_a_draft_from_another_job',
+    'test_measure_names_the_geometry_it_measured',
+    'test_errors_and_show_name_an_iteration_limit_and_a_lost_neb_image',
+    'test_tail_grep_searches_the_whole_log',
+    'test_input_names_one_frozen_atom',
+    'test_check_reads_the_neb_end_file',
+    'test_irc_leaves_no_empty_geom',
+    'test_check_finds_what_would_fail',
+    'test_the_declared_machine_reaches_a_child_process',
+    'test_the_test_liveness_file_reaches_a_child_process',
+    'test_check_names_a_missing_hessian_and_the_freq_cost',
+    'test_check_reads_the_qm_boundary',
+    'test_barrier_chooses_or_refuses_the_temperature',
+    'test_check_and_show_report_the_external_xtb',
+    'test_a_one_molecule_image_count_is_reported',
+    'test_every_reader_refuses_a_schema_1_file',
+    'test_refresh_crest_checks_consent_before_it_moves_anything',
+    'test_an_xtb_optimisation_still_reads_as_an_optimisation',
+    'test_status_marks_a_symmetry_image',
+    'test_a_read_only_pool_is_readable',
+    'test_read_commands_write_nothing',
+    'test_show_raises_opt_not_converged_after_a_neb_banner',
+    'test_show_names_a_lost_image_without_a_crash_marker',
+    'test_an_xtb_optimisation_has_geometries',
+    'test_check_reads_an_xtb_or_crest_job',
+    'test_check_reads_a_crest_toml',
+    'test_input_describes_a_crest_toml',
+    'test_input_reads_the_log_and_every_line',
+]
 
 SLOW_TESTS = []
 

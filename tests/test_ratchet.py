@@ -96,6 +96,8 @@ def test_a_suppression_that_suppresses_nothing_is_reported():
         check("it names the unused suppression", "RUF100" in output, output)
 
 
+BLACK_BOX_TESTS = []
+
 TESTS = [
     "test_a_function_over_each_limit_is_reported",
     "test_a_suppression_that_suppresses_nothing_is_reported",

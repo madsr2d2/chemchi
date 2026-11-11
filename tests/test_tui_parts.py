@@ -4381,6 +4381,15 @@ def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
                   and "no candidate reacting atoms" in out3,
                   f"{code} {code2} {code3} {doc['sites']} {out3!r} {err3!r}")
 
+BLACK_BOX_TESTS = [
+    'test_a_running_multi_guest_docker_job_lists_the_poses_it_has',
+    'test_a_running_docker_job_lists_its_poses_without_a_complete_section',
+    'test_snapshot_prints_a_text_structure',
+    'test_derive_irc_refuses_without_irc_keywords_or_hessian',
+    'test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening',
+    'test_sites_bounds_the_text_and_says_when_there_is_no_candidate',
+]
+
 SLOW_TESTS = []
 
 TESTS = [

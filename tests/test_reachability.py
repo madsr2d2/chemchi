@@ -102,6 +102,8 @@ def test_the_check_passes_on_this_checkout():
           done.stdout)
 
 
+BLACK_BOX_TESTS = []
+
 TESTS = [
     "test_a_planted_unreferenced_function_and_a_self_calling_pair_are_named",
     "test_an_allow_list_entry_states_its_reason_and_a_stale_one_fails",

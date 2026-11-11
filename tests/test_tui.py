@@ -4105,6 +4105,8 @@ def test_the_tui_starts_on_an_empty_root():
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(drive(Path(tmp)))
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

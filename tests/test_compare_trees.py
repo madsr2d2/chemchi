@@ -435,6 +435,8 @@ def test_compare_trees_liveness_reads_the_process_table():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

@@ -1344,6 +1344,8 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
 
     asyncio.run(drive())
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [

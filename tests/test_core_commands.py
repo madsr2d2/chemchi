@@ -4010,6 +4010,42 @@ def test_the_pair_layout_never_leaves_b_inside_a_hollow_host():
               sum(p[1] for p in second) / 3 > sum(p[1] for p in first) / 24 + 1e-6,
               f"{second}")
 
+BLACK_BOX_TESTS = [
+    'test_a_path_is_listed_and_drawn',
+    'test_any_mode_is_drawn_and_described',
+    'test_the_other_commands_answer_boundedly',
+    'test_draft_writers_take_a_note',
+    'test_note_refusals',
+    'test_single_point_leaves_no_dangling_block',
+    'test_boundary_hydrogens_are_one_warning',
+    'test_a_crest_ensemble_is_a_path',
+    'test_the_cli_refuses_a_running_crest_ensemble',
+    'test_ordinary_commands_answer_for_every_program',
+    'test_the_bond_change_set_from_a_mapped_reaction',
+    'test_a_bond_change_set_ignores_the_order_the_reaction_writes',
+    'test_the_writers_put_the_lowest_bond_formed_between_partners_first',
+    'test_a_given_product_keeps_a_charge_separated_product',
+    'test_a_neutral_homolysis_is_still_a_candidate',
+    'test_a_formed_only_charge_separation_is_refused',
+    'test_a_saturated_molecule_forms_no_bond',
+    'test_one_partner_refuses_mapped_and_product',
+    'test_the_candidates_file_keys_are_stable',
+    'test_the_chain_refuses_a_schema_1_set_by_name',
+    'test_a_folder_made_by_the_removed_chain_is_refused_by_status',
+    'test_propose_product_json_keys',
+    'test_refresh_crest_all_covers_every_flexible_partner',
+    'test_consent_is_recorded_for_the_searches_identity',
+    'test_a_changed_partner_asks_again',
+    'test_a_thin_reused_search_is_refused_by_the_floor',
+    'test_a_partner_of_unknown_charge_is_a_one_line_refusal',
+    'test_a_refused_or_missing_partner_is_a_usage_error',
+    'test_a_reacted_pose_with_a_candidates_product_is_in_the_table',
+    'test_charge_skips_reach_the_table_and_a_fresh_ts',
+    'test_a_supplied_pool_is_refused_for_two_partners',
+    'test_push_is_gone',
+    'test_host_point_writes_only_guest_jobs',
+]
+
 SLOW_TESTS = [
     "test_a_mapped_reaction_runs_two_starts",
 ]

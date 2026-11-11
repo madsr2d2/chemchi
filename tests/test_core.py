@@ -3651,6 +3651,8 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
           session.back_out().backed_out == "pair" and session.pair is None
           and len(session.edits) == 1, f"{session.pair} {len(session.edits)}")
 
+BLACK_BOX_TESTS = []
+
 SLOW_TESTS = []
 
 TESTS = [
