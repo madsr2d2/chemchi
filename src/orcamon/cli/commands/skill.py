@@ -38,7 +38,7 @@ def _stale(directory: Path, known: set[str]) -> list[Path]:
     """The topics in the skill's folder that this orcamon no longer ships.
     The folder is the skill's own, so a `.md` the package does not write is a
     file an older install left: install removes it and `--check` reports it,
-    so an agent cannot read a removed topic (#333)."""
+    so an agent cannot read a removed topic."""
     return sorted(path for path in directory.glob("*.md") if path.name not in known)
 
 

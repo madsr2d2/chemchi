@@ -374,8 +374,7 @@ def physical_cores() -> int:
 
 def pal_value(cores: int, chains: int) -> int | None:
     """`PALn` for `chains` chains on `cores` cores: the cores divided between
-    them, rounded down to a value ORCA has a keyword for (2 to 8, 16, 32,
-    64); below 2, none."""
+    them, rounded down to a value ORCA has a keyword for (2 to 8, 16, 32, 64); below 2, none."""
     per = cores // max(1, chains)
     if per < 2:
         return None
@@ -470,8 +469,7 @@ class JobEnd:
     """How a chain job stands, from its folder: the one answer every reader of
     the chain's failure, rerun and status decisions takes.
 
-    `kind` is `finished`; `failed` (its output shows an ORCA error, or the
-    iteration-limit box of an optimisation that did not finish); `running`
+    `kind` is `finished`; `failed` (its output shows an ORCA error, or the iteration-limit box of an optimisation that did not finish); `running`
     (running, queued or quiet); `killed` (stopped, with no ORCA error); `never
     run` (an input and no output); or `absent` (no input). `status` is
     `show`'s word, and `reason` the job's own diagnostic -- the iteration

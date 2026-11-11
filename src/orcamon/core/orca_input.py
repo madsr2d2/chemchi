@@ -218,8 +218,7 @@ def _inline_atoms(rest: str) -> list:
 
 
 def _atom_token(token: str) -> list[int] | None:
-    """One word of an atom list: an integer, an inclusive range `a:b` (read
-    backwards when written that way), or None when it is neither."""
+    """One word of an atom list: an integer, an inclusive range `a:b` (read backwards when written that way), or None when it is neither."""
     m = _RANGE_RE.fullmatch(token)
     if m:
         start, stop = int(m.group(1)), int(m.group(2))
@@ -247,8 +246,7 @@ def _reference_atoms(content: str) -> list[int] | None:
     """The atoms a `{...}` group names, or None when the group is not one.
 
     A group beginning B, A, D or C is a constraint or a TS mode: the next 2,
-    3, 4 or 1 words are its atoms and the rest are values (`{B 1 2 1.5 C}`,
-    `{D 0 1 2 3 180 C}`). Any other group is an atom list all through and is
+    3, 4 or 1 words are its atoms and the rest are values (`{B 1 2 1.5 C}`, `{D 0 1 2 3 180 C}`). Any other group is an atom list all through and is
     skipped when a word is not an atom or a range (`{55 ... 129}`)."""
     tokens = content.replace(",", " ").split()
     if not tokens:
@@ -321,8 +319,7 @@ def solvation(keywords: list[str]) -> dict | None:
 def named_atom_groups(text: str) -> list[tuple[str, list[int]]]:
     """Every QM/active region group in the input, in file order.
 
-    The name is returned in the canonical spelling (`QMAtoms`, not the
-    input's `QMATOMS`) so a caller can key on it; a caller that needs one set
+    The name is returned in the canonical spelling (`QMAtoms`, not the input's `QMATOMS`) so a caller can key on it; a caller that needs one set
     of atoms keeps the last of a repeated name, as ORCA does. A group whose
     words are not atoms or ranges is skipped, not guessed at."""
     text = _COMMENT_RE.sub("", text)

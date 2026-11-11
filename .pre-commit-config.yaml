@@ -13,3 +13,8 @@ repos:
         entry: .venv/bin/python tools/reachability.py
         language: system
         pass_filenames: false
+      - id: issue-references
+        name: comments cite an ADR, never an issue
+        entry: .venv/bin/python tools/issue_references.py
+        language: system
+        pass_filenames: false

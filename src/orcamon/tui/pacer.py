@@ -1,40 +1,9 @@
 """How long the geometry pane waits between frames while something animates.
 
-A frame used to be weighed against sending a whole image: the pixel path
-this replaced paid a PNG's quantisation and a Kitty transmit per frame.
-Measured while it existed, on a 120x45 pane with synthetic molecules,
-building a text frame costs about 5 ms at 30 atoms, 10 ms at 150, 20 ms at
-600 and 30 ms at 2000, and a 256-colour frame is about 12-27 KB, so cells can
-be redrawn far more often than an image could be sent.
-
-`FramePacer` is told how long each frame took to build and answers the interval
-to wait before the next one. It is pure and terminal-free -- no Textual, no
-clock of its own -- so the rate is testable with plain numbers.
-
-The rule: wait the longest of the ceiling's interval and the recent frame time
-divided by the budget fraction, and never longer than the floor's interval.
-Building a frame therefore takes at most about `BUDGET_FRACTION` of the time
-between frames, which leaves the rest for Textual's compositing and the
-terminal write, and the pane is never slower than the 10 frames a second it ran
-at before.
-
-The build is not the only thing that can be behind. Textual writes each frame
-into a 30-deep terminal writer queue whose `put` blocks when it is full, so on a
-link that cannot carry the frames the UI thread itself blocks behind the
-backlog. `backlog` records the depth of that queue before each paced frame: a
-queue two frames deep multiplies the wire interval by `WIRE_GROW`, a drained one
-by `WIRE_SHRINK`, held between the ceiling and `WIRE_MAX_S`. The interval is the
-longer of the build rule and the wire interval, so a fast terminal that never
-queues keeps 24 frames a second while a slow one settles at the rate it can
-carry -- down to four frames a second, never slower, so the pane still turns.
-
-Growing is slow and recovering is quick on purpose. The pair used to be 1.5 and
-0.75 with a one-second cap, which is a ratchet rather than a governor: one
-brief hitch took the pane to a frame a second, and a dozen drained frames were
-needed to bring it back, so a held key that crossed a marginal link froze and
-recovered over and over. `IDLE_S` also forgets the wire after a gap between
-frames, because a burst that ended while the link was behind used to leave its
-long interval for the next burst's first press to wait out.
+`FramePacer` is told how long each frame took to build and answers the
+interval to wait before the next one. It is pure and terminal-free -- no
+Textual, no clock of its own -- so the rate is testable with plain numbers.
+The build rule, the wire interval and the rates are ADR-0047's.
 """
 from __future__ import annotations
 

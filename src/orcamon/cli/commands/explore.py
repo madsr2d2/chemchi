@@ -47,7 +47,7 @@ HELP = "run one tier of a Reaction folder's exploration, or report where it stan
 EXAMPLE = "orcamon explore reaction --screen --solvent water"
 
 # The Energy ceiling's counts the screen prints, in kJ/mol, and its default:
-# `core.explore` holds both for the funnel too (#335, #337).
+# `core.explore` holds both for the funnel too.
 CEILINGS = explore.CEILINGS
 DEFAULT_CEILING = explore.DEFAULT_CEILING
 
@@ -58,7 +58,7 @@ SCREEN_TIMEOUT_S = 900.0
 # At most this many writes of `candidates.json` while the screen records its
 # results, plus the final one. A 70 MB file rewritten per Candidate is
 # quadratic; ten checkpoints bound what a kill loses without paying that
-# (#359).
+#.
 SCREEN_WRITE_CHUNKS = 10
 
 # `explore --status --json` has its own schema, apart from the outer one every
@@ -305,9 +305,9 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
 def _molecule_form(flags: _Flags, item: dict, chemistry, folder: Path):
     """One molecule's own geometry, as the screen's provisional base: its job
     geometry at its job input's charge and multiplicity, never a guessed
-    SMILES (#331). The job is resolved relative to the Reaction folder being
+    SMILES. The job is resolved relative to the Reaction folder being
     screened, not the current directory, so a screen started inside another
-    folder measures this folder's molecule (#396)."""
+    folder measures this folder's molecule."""
     from ...core.orca_input import read_input
 
     job = _load(flags.opts, str(Path(folder) / item["job"]))
@@ -351,8 +351,7 @@ def _partner_forms(item: dict, chemistry) -> list:
 
 def _settled(results) -> tuple[bool, float | None]:
     """Whether one of a species' forms converged and kept its bonds, and the
-    lowest energy among the forms that did. `results` holds `(Species,
-    optimisation result)` pairs, so a form that would not embed is absent."""
+    lowest energy among the forms that did. `results` holds `(Species, optimisation result)` pairs, so a form that would not embed is absent."""
     held = [result for species, result in results
             if result is not None and result["converged"]
             and result["bonds"] == species.bonds]
@@ -398,7 +397,7 @@ def _screen_lines(document: dict, reference: dict | None = None) -> list:
 
 
 def _ts_text(row: dict) -> str:
-    """A status row's TS: its job and every imaginary mode it holds (#336)."""
+    """A status row's TS: its job and every imaginary mode it holds."""
     if not row["ts"]:
         return "no TS"
     if not row.get("imaginary_modes"):
@@ -409,14 +408,14 @@ def _ts_text(row: dict) -> str:
 
 # The stages with nothing to report: no plan yet, no scan for this
 # Candidate, or its scans finished and found no saddle. Every other stage is
-# a finding, and so is a row with a saddle whatever its stage (#409).
+# a finding, and so is a row with a saddle whatever its stage.
 QUIET_STAGES = ("no plan", "not planned", "no peak")
 
 
 def _status_is_finding(row: dict) -> bool:
     """Whether one `read_status` row is worth printing: it has a saddle, or
     its stage is not one of the quiet ones. This reads the row the route
-    already built, so the filter costs no tree read (#409)."""
+    already built, so the filter costs no tree read."""
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
@@ -437,7 +436,7 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
 
     def append_rows() -> None:
         """The rows to print, then the count of what is hidden: a finding
-        keeps its row, a quiet Candidate does not unless --all (#409)."""
+        keeps its row, a quiet Candidate does not unless --all."""
         rows = counts["candidates"]
         shown = rows if show_all else [row for row in rows
                                        if _status_is_finding(row)]
@@ -515,7 +514,7 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
     if len(document["partners"]) == 1:
         # One molecule's base is its own geometry: there is no partner SMILES
         # to embed, and before `reference.json` exists this optimisation is
-        # what every reaction energy is measured from (#331).
+        # what every reaction energy is measured from.
         partners = [[_molecule_form(flags, document["partners"][0],
                                     chemistry, path.parent)]]
     else:
@@ -556,7 +555,7 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
                          "no reaction energy can be computed")
     # The screen saves the partner energies and every Candidate's product
     # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
-    # them at read time (Decided at gates 4).
+    # them at read time (Decided at).
     for partner, energy in zip(document["partners"], partner_energies):
         partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
@@ -582,8 +581,8 @@ def _run_screen(flags: _Flags, document: dict, path: Path) -> None:
 def _plan_binaries(flags: _Flags, crest: bool = True) -> dict:
     """The xtb and, when the plan runs a search, CREST a planning tier runs.
     It starts no ORCA job, so an ORCA need not be installed for `--plan`
-    (#358); a rigid molecule resolves xtb only, so a host without CREST can
-    plan it (#331)."""
+; a rigid molecule resolves xtb only, so a host without CREST can
+    plan it."""
     env_path, env = _root_environment(flags.opts)
     try:
         found = {"xtb": runner.find_program("xtb", explicit=flags.xtb, env=env,
@@ -613,7 +612,7 @@ def _plan_arm(flags: _Flags, binaries: dict, launcher):
 def _binaries(flags: _Flags, crest: bool = True) -> dict:
     """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
     runs, by flag or by the person's own variables, as `run` resolves them. A
-    one-molecule route starts no search, so it needs no CREST (#331)."""
+    one-molecule route starts no search, so it needs no CREST."""
     env_path, env = _root_environment(flags.opts)
     try:
         found = {
@@ -634,7 +633,7 @@ def _arm(flags: _Flags, binaries: dict, launcher):
     """The chain's arm: the launcher's `orcamon`, and an environment naming
     the binaries the chain's steps run. `XTBEXE` is resolved in `run`'s order
     -- the process, else the root's `.orcamon.env`, else the xtb binary -- so
-    a project's wrapper reaches an ORCA job's xtb (#316)."""
+    a project's wrapper reaches an ORCA job's xtb."""
     bin_dir, env = launcher
     env = dict(env)
     env["ORCAMON_ORCA"] = str(binaries["ORCA"])
@@ -647,7 +646,7 @@ def _arm(flags: _Flags, binaries: dict, launcher):
 
 
 def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
-    """Store `--starts N` in candidates.json before a tier reads it (#351)."""
+    """Store `--starts N` in candidates.json before a tier reads it."""
     if flags.starts is None:
         return
     if flags.starts < 1:
@@ -675,7 +674,7 @@ def _plan_crew(document: dict, view, cores: int,
 
 def _crest_names(plan: chain.Plan) -> list[str]:
     """The partners whose search the plan decides: a rigid partner has no
-    CREST search at all, and a one-molecule plan has only A (#331)."""
+    CREST search at all, and a one-molecule plan has only A."""
     return [name for name in ("A", "B")
             if name in plan.drafts and not plan.drafts[name].rigid]
 
@@ -683,7 +682,7 @@ def _crest_names(plan: chain.Plan) -> list[str]:
 class _OneCrestPlan:
     """What a one-molecule plan gives the conformer search's decisions: its
     one draft, its solvent, its cores and its partner job. The two-partner
-    plan's `chain.Plan` carries a B as well (#331)."""
+    plan's `chain.Plan` carries a B as well."""
 
     def __init__(self, draft, solvent, cores: int, job: str = "partners/A"):
         self.drafts = {"A": draft}
@@ -705,7 +704,7 @@ def _crest_identity(plan: chain.Plan, name: str) -> dict:
     draft = plan.drafts[name]
     if draft.charge is None or draft.mult is None:
         # A partner without an ORCA input (a standalone xtb job) has no charge
-        # or multiplicity to read, and a search needs both (review finding 5).
+        # or multiplicity to read, and a search needs both (review).
         raise UsageError(f"explore --plan: {plan.job(name)}: the partner's "
                          "charge and multiplicity are not known; a conformer "
                          "search needs both")
@@ -760,7 +759,7 @@ def _crest_flag_names(values, flag: str,
                       allowed: tuple = ("A", "B")) -> set:
     """The A/B names a repeatable CREST flag covers; `all` covers every name
     the folder has. A name the folder has no search for is a usage error: a
-    one-molecule folder has only A (#331)."""
+    one-molecule folder has only A."""
     names: set = set()
     for value in values or []:
         for part in str(value).split(","):
@@ -813,10 +812,9 @@ def _plan_crest(flags: _Flags, plan: chain.Plan, folder: Path, view,
     nothing starts and nothing is written. `--refresh-crest <name>` moves the
     old search to the next free `crest/<name>.<n>` and derives a fresh one.
     It writes nothing itself: a refusal of the second search must leave the
-    first one's consent unwritten too (review finding 2), so the consents to
+    first one's consent unwritten too (review), so the consents to
     record come back to the caller, which writes them once every search is
-    decided. Returns `(command lines, report lines, plan.json records,
-    searches to read after the wait, consents to write)`."""
+    decided. Returns `(command lines, report lines, plan.json records, searches to read after the wait, consents to write)`."""
     lines, reports, records, pending, consents = [], [], {}, [], []
     allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
     refresh = _crest_flag_names(flags.refresh_crest, "--refresh-crest", allowed)
@@ -885,7 +883,7 @@ def _crest_progress(line: str) -> None:
     """One chunk's progress line, printed as the chunk ends, on the channel
     the route tier's progress uses: a line kept for the final report reached
     the person only after the whole plan ended, and never when the search
-    later died (review finding 1)."""
+    later died (review)."""
     print(line, file=sys.stderr, flush=True)
 
 
@@ -912,13 +910,13 @@ def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
     """The xtb docking jobs: a dock line for the chosen conformers the folder
     does not hold yet, then a run and a wait for each `g<N>` or `h<N>` job
     that has not finished. A finished job docks nothing again, and a raised
-    `--conformers` adds only the new ones (#377)."""
+    `--conformers` adds only the new ones."""
     folder = plan.tree
     base = folder / plan.dock
     lines = []
     guest_points, host_points = plan.guest_points(), plan.host_points()
     # The lowest pair always docks, even for a rigid guest; the other chosen
-    # conformers join it (#377).
+    # conformers join it.
     wanted = ["g1"] + [f"g{point}" for point in guest_points if point != 1]
     wanted += [f"h{point}" for point in host_points]
     missing = [name for name in wanted
@@ -1010,7 +1008,7 @@ def _dock_jobs(folder: Path, dock: str) -> list:
 
 def _running_dock_jobs(folder: Path, jobs: list) -> list:
     """The docking jobs a plan must not rewrite or start: those with a live
-    program in their own folder when it begins (#380, gates 36 and 49). The
+    program in their own folder when it begins (and 49). The
     process table answers, not a fresh output: a mode that cannot see
     processes would call an abandoned job running."""
     snapshot = liveness.ProcessProbe().snapshot()
@@ -1053,7 +1051,7 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
     changed molecule or solvent rebuilds it; an unchanged one is reused. The
     molecule is its elements in order and its bond graph, as well as its
     charge, multiplicity, solvent and count, so a same-size isomer rebuilds
-    the ensemble (#396)."""
+    the ensemble."""
     from ...build import ensemble
 
     if draft.charge is None or draft.mult is None:
@@ -1096,7 +1094,7 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,
 
 def _one_crest_flags(flags: _Flags) -> None:
     """A one-molecule folder has one search, A: a B-named consent or refresh
-    is a usage error naming A (#331)."""
+    is a usage error naming A."""
     _crest_flag_names(flags.crest_ok, "--crest-ok", ("A",))
     _crest_flag_names(flags.refresh_crest, "--refresh-crest", ("A",))
 
@@ -1106,7 +1104,7 @@ class _PlanState:
     """What a planning tier and its shared wrapper exchange: the launcher's
     arm and environments, the view, the jobs this run started, and the
     things the wrapper needs when a stop or an interrupt ends the tier
-    (#331, #396)."""
+."""
     started: set = field(default_factory=set)
     notes: list = field(default_factory=list)
     kept: list = field(default_factory=list)
@@ -1123,16 +1121,15 @@ class _PlanState:
 @contextlib.contextmanager
 def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
                   prepare):
-    """The wrapper every `--plan` runs in (#331, #396): one launcher, one
+    """The wrapper every `--plan` runs in: one launcher, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
-    timeout, a person's stop and an interrupt are handled. `prepare(launcher,
-    state)` resolves the binaries the tier needs and may read the drafts to
+    timeout, a person's stop and an interrupt are handled. `prepare(launcher, state)` resolves the binaries the tier needs and may read the drafts to
     decide them; `body` is the code between the `with`'s colon.
 
     A stop is kept as a note and the table is rewritten from what finished
-    (#373); a timeout stops the jobs the run started and is a usage error; an
+; a timeout stops the jobs the run started and is a usage error; an
     interrupt stops them and ends the command through `KeyboardInterrupt`,
-    so the caller sees 130 (#358, finding 2)."""
+    so the caller sees 130."""
     state = _PlanState()
     with explore.interrupt_signals():
         with explore.launcher() as launcher:
@@ -1154,7 +1151,7 @@ def _plan_session(flags: _Flags, folder: Path, cores: int, document: dict,
                 raise UsageError(f"explore --plan: {stop}") from None
             except explore.TimedOut as stop:
                 # The launcher is still here, so its `orcamon` can stop the
-                # jobs this run started (#396).
+                # jobs this run started.
                 explore.stop_jobs(state.arm, folder, state.job_env or {},
                                   state.started)
                 raise UsageError(f"explore --plan: {stop}") from None
@@ -1176,7 +1173,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
     finished search it names, copied in as a supplied pool. The reference is
-    that pool's lowest member, and no docking runs (ADR 0027, #397)."""
+    that pool's lowest member, and no docking runs (ADR 0027)."""
     folder = path.parent
     if not any(candidate["screen"] is not None
                for candidate in document["candidates"]):
@@ -1185,11 +1182,11 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
     _one_crest_flags(flags)
     cores = _cores(flags)
     # The starts are the ones stored by an earlier plan when this call names
-    # none, as the two-partner plan keeps them (#351, #396).
+    # none, as the two-partner plan keeps them.
     starts = pool.starts(document, flags.starts)
     old_plan = explore.read_plan(folder) or {}
     # A supplied pool is this call's when it names one, and the folder's when
-    # an earlier plan copied one in (#397).
+    # an earlier plan copied one in.
     supplied = bool(
         flags.pool is not None
         or ((old_plan.get("pool") or {}).get("source") == "supplied"
@@ -1200,7 +1197,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
                          "search, so --crest-ok, --crest-floor and "
                          "--refresh-crest name nothing")
     # A replan keeps the charged-Candidate consent an earlier plan or a
-    # stopped one stored, as the two-partner plan does (#379, #380, #396).
+    # stopped one stored, as the two-partner plan does.
     request = explore.read_request(folder)
     charged_concerted = bool(flags.charged_concerted
                              or (request or {}).get("charged_concerted")
@@ -1229,7 +1226,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         state.draft = draft
         return _plan_binaries(flags, crest=not draft.rigid and not supplied)
 
-    # The request is the plan's first step, before any job (#380, #396).
+    # The request is the plan's first step, before any job.
     explore.write_one_request(folder, charged_concerted)
     with _plan_session(flags, folder, cores, document, prepare) as state:
         notes = state.notes
@@ -1261,7 +1258,7 @@ def _plan_one(flags: _Flags, document: dict, path: Path) -> tuple:
         old_reference = explore.read_reference(folder)
         if changed_pool:
             # A different supplied pool is a different zero: the reference is
-            # rewritten from it, as a first plan writes it (#397).
+            # rewritten from it, as a first plan writes it.
             old_reference = None
         ceiling = (flags.ceiling if flags.ceiling is not None
                    else (document["ceiling"]
@@ -1375,7 +1372,7 @@ def _composition(elements) -> str:
 def _xyz_frames(text: str) -> list:
     """A concatenated xyz file's frames, each its comment and its atom rows in
     the file's own order, so a supplied pool keeps every row it was given
-    (#397)."""
+."""
     lines = text.splitlines()
     frames, index = [], 0
     while index < len(lines):
@@ -1413,7 +1410,7 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
     note that it is not the plan's own search. The frames are renumbered into
     the molecule's own atom order when the search wrote another one; a search
     of another molecule is refused. Returns whether the copied pool differs
-    from the one the folder held (#397)."""
+    from the one the folder held."""
     from ...core import graph as graphs
     from ...core.edit import bonded_pairs
 
@@ -1475,7 +1472,7 @@ def _write_supplied_pool(flags: _Flags, folder: Path, draft) -> bool:
     identity, reason = crestsearch.recorded(source)
     # A search whose whole identity cannot be read still says what `job.toml`
     # names for its runtype and constraints: the line claims that much, and
-    # the record says the identity itself was unreadable (#397).
+    # the record says the identity itself was unreadable.
     document = cresttoml.read(source / "job.toml") or {}
     record = {
         "schema": 1,
@@ -1506,9 +1503,9 @@ def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
-    through #382's identity, consent and floor, then read its conformers
-    directly (#331). The jobs it starts go into `started`, so the shared plan
-    wrapper can stop them on a timeout or an interrupt (#396)."""
+    through's identity, consent and floor, then read its conformers
+    directly. The jobs it starts go into `started`, so the shared plan
+    wrapper can stop them on a timeout or an interrupt."""
     one_plan = _OneCrestPlan(draft, document.get("solvent"), cores)
     preexisting = explore._preexisting(folder)
     old_plan = explore.read_plan(folder) or {}
@@ -1539,8 +1536,7 @@ def _one_crest_pool(flags: _Flags, document: dict, folder: Path, view, arm,
 
 def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
-    second writing tier refuses during CREST and the docking too (#358,
-    gate 73, review 7)."""
+    second writing tier refuses during CREST and the docking too."""
     explore.write_route_pid(path.parent, kind="plan")
     try:
         return _plan_steps(flags, document, path)
@@ -1551,13 +1547,12 @@ def _run_plan(flags: _Flags, document: dict, path: Path) -> tuple:
 def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
-    It starts no ORCA job and writes `plan.json` (#358).
+    It starts no ORCA job and writes `plan.json`.
 
     A stored `starts` is the plan's when no `--starts` is given, `--poses`
     cannot differ from a finished docking, and a docking that does not finish
-    stops the plan with a non-zero exit and no `plan.json` (#358, gates
-    20-22, 36 and 39). A person's stop still exits as a stop and rewrites
-    `explore.md` from what finished (finding 2)."""
+    stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A person's stop still exits as a stop and rewrites
+    `explore.md` from what finished."""
     folder = path.parent
     if len(document["partners"]) == 1:
         return _plan_one(flags, document, path)
@@ -1598,15 +1593,13 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                  and flags.conformers < stored_conformers)
     if lower_cap and any_dock_finished:
         # A lower cap rewrites only a docking where no job finished: anything
-        # partly or fully finished holds poses a plan may rest on (#381,
-        # gate 62).
+        # partly or fully finished holds poses a plan may rest on.
         raise UsageError(
             f"explore --plan: --conformers {flags.conformers} is below the "
             f"docking's --conformers {stored_conformers} and it has finished "
             "jobs; the docking is not redone")
     # Nothing finished is reused when --poses or a lower cap rewrites an
-    # unfinished docking: its jobs are made again at N (#358, gate 39;
-    # #380, gates 51 and 53; #381, gate 62).
+    # unfinished docking: its jobs are made again at N.
     rewrite_dock = ((flags.poses is not None and docked is None)
                     or (lower_cap and not any_dock_finished))
     merged, fresh, poses = [], 0, []
@@ -1635,13 +1628,13 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
             raise UsageError(str(exc)) from None
         # The request is the plan's first step, before CREST:
         # a plan stopped in the long search still resumes with
-        # the cap it was asked for (#381, gate 66).
+        # the cap it was asked for.
         preexisting = explore._preexisting(folder)
         (crest_lines, crest_reports, crest_records,
          crest_pending, crest_consents) = _plan_crest(
             flags, plan, folder, view, preexisting, old_plan)
         # Every search is decided: only now does the plan
-        # write or delete anything (review finding 2).
+        # write or delete anything (review).
         if rewrite_dock and (folder / dock).exists():
             shutil.rmtree(folder / dock)
         for name, identity_digest in crest_consents:
@@ -1672,7 +1665,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
         _finish_crest(crest_pending, crest_records,
                       crest_reports, folder, view)
         # The finished ensembles decide which partner is the
-        # guest and which conformers dock (#377).
+        # guest and which conformers dock.
         plan.refresh_roles()
         old_reference = explore.read_reference(folder)
         reference = state.reference = old_reference
@@ -1807,7 +1800,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
 class _ReferenceNotReady(Exception):
     """The reference cannot be made now: an unfinished CREST job, an xtb
     failure, or a partner with no SMILES. No file is written and the next
-    call tries again (#338)."""
+    call tries again."""
 
 
 def _make_reference(arm, folder: Path, document: dict, binaries: dict,
@@ -1815,7 +1808,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
     internal xtb optimisation in a temporary folder, as the screen does
-    (#338)."""
+."""
     from ...build import screen as chemistry
 
     reader = chain.Reader(arm, folder)
@@ -1838,7 +1831,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                         and result["energy"] is not None]
                 if not kept:
                     # An xtb cut at its cycle limit still prints a total
-                    # energy; it must not become the run's zero (#342).
+                    # energy; it must not become the run's zero.
                     if all(result is not None and result["energy"] is not None
                            for result in results):
                         raise _ReferenceNotReady(
@@ -1885,11 +1878,11 @@ def _write_route_table(folder: Path, document: dict, plan: dict,
                        notes: list, arm=None) -> list:
     """Write `explore.md` from what the folder holds, and return its saddles.
     A table is always written from finished saddle records, never from a
-    job that had not finished (#367)."""
+    job that had not finished."""
     saddles = explore.read_saddles(folder)
     if len(document["partners"]) == 1:
         # A one-molecule pool is not an xtb docking: there is no docking
-        # reaction to report (#331).
+        # reaction to report.
         docking = []
     else:
         try:
@@ -1906,15 +1899,15 @@ def _write_route_table(folder: Path, document: dict, plan: dict,
 
 def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
-    stages, the gate, the merge and one IRC per distinct saddle (#358).
+    stages, the gate, the merge and one IRC per distinct saddle.
     A SIGTERM during the tier still writes `explore.md` from what finished,
-    then the command exits through the interrupt (#367)."""
+    then the command exits through the interrupt."""
     folder = Path(flags.folder)
     owner = explore.folder_owner(folder)
     if owner is not None:
         # One route owns a folder's jobs at a time: a second would rewrite
-        # the first's record and stop markers (#358, review 5), and the line
-        # names the tier it found (#382, gate 10).
+        # the first's record and stop markers, and the line
+        # names the tier it found.
         who = "a --plan" if owner == "plan" else "another --ts"
         raise UsageError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
@@ -1954,8 +1947,8 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
 def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
     """The route's TS tier. A folder with no `plan.json` runs the planning
     tier's steps first, so `--ts` on a screened folder needs no separate
-    `--plan` call (#371). A flag that changes the plan replans first, and the
-    planning tier's lines are shown with the route's (#373)."""
+    `--plan` call. A flag that changes the plan replans first, and the
+    planning tier's lines are shown with the route's."""
     folder = Path(flags.folder)
     plan = explore.read_plan(folder)
     if plan is None:
@@ -1981,7 +1974,7 @@ def _run_ts(flags: _Flags, document: dict, path: Path) -> tuple:
             raise UsageError("explore --ts: the plan could not be written")
     lines, extra = _run_route(flags, document, path, plan)
     # A --ts from no plan carries the plan's notes, crossed Candidates and
-    # charged skips in its JSON (#358, finding 13).
+    # charged skips in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
     for key in ("crossed_ceiling", "charged_skipped", "charged_concerted"):
         if key in plan_extra:
@@ -2030,8 +2023,7 @@ def handler(args) -> Result:
     if not flags.status and owner is not None:
         # One route owns a folder's jobs at a time. A tier that writes is
         # refused before it stores a flag or replans under the running
-        # route (#358, gate 71, review 6), naming what holds it (#382,
-        # gate 10).
+        # route, naming what holds it.
         who = "a --plan" if owner == "plan" else "another --ts"
         raise UsageError(f"explore: {who} is running on {path.parent}; "
                          "wait for it, or stop it, before running a tier "

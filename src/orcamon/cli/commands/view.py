@@ -41,7 +41,7 @@ def handler(args) -> Result:
         return Result(doc=json_doc, lines=lines, code=EXIT_OK)
     lines.append(f"{'job':<11}{job['label']}")
     lines.append(f"{'file':<11}{job['file']}")
-    # #243: the pair view names both jobs, and its picks carry each atom's
+    #: the pair view names both jobs, and its picks carry each atom's
     # own job, because the two molecules have separate numberings.
     beside = doc.get("beside")
     if beside:
@@ -86,7 +86,7 @@ def handler(args) -> Result:
         lines.append(f"{'note':<11}{doc['selection_note']}")
     draft = doc.get("draft")
     if draft is not None:
-        # #124: the document lists every pending edit, oldest first, in
+        #: the document lists every pending edit, oldest first, in
         # `actions`; one edit prints as it always has, and an older TUI's
         # document carries only `action`.
         actions = draft.get("actions")

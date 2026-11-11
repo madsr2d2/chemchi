@@ -270,8 +270,7 @@ def _script_names_run(directory: Path, names: list[str], program: str) -> bool:
 
 def other_runs(directory: Path, names: list[str],
                orca_stems: list[str]) -> list[tuple[str, str, str | None, str | None]]:
-    """The xtb and CREST runs in one directory, as `(program, stem, log,
-    job_stem)` sorted by stem.
+    """The xtb and CREST runs in one directory, as `(program, stem, log, job_stem)` sorted by stem.
 
     Logs are recognized by their contents, whatever they were named (D2).
     One CREST run per directory and one xtb run per namespace: CREST writes
@@ -456,8 +455,7 @@ def _dir_jobs(directory: Path, filenames) -> tuple[list[str],
 def _child_dirs(directory: Path, names, rel: str, exclude, crest_run: bool) -> list[Path]:
     """The subdirectories a listing walks, sorted: hidden and excluded
     directories are skipped, a CREST run's scratch directories are not
-    entered, and a symlinked directory is not followed (the same rules
-    `discover` applies)."""
+    entered, and a symlinked directory is not followed (the same rules `discover` applies)."""
     kept = []
     for name in names:
         if name.startswith(".") or _excluded(_join(rel, name), exclude):
@@ -494,8 +492,7 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
              states: dict[Path, DirListing] | None = None) -> list[JobRef]:
     """Every job under `root`, sorted by label: the full walk.
 
-    Hidden directories are skipped (a `.git` or a `.venv` holds no job
-    worth watching and can be large). `exclude` takes shell globs, matched
+    Hidden directories are skipped (a `.git` or a `.venv` holds no job worth watching and can be large). `exclude` takes shell globs, matched
     against each job's label and against every directory's path relative to
     the root -- a matched directory is not descended into. An xtb or CREST
     run is a job too (D2); a CREST run's scratch subdirectories are not

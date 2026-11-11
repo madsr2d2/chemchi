@@ -70,8 +70,7 @@ def product(labels, bonds) -> Graph:
 
 def _refine(one: Graph, other: Graph) -> tuple[list, list]:
     """Colour the nodes of two graphs so that isomorphic nodes get equal
-    colours: a node's colour becomes its element and the multiset of (bond
-    label, neighbour colour) around it, until the partition stops splitting.
+    colours: a node's colour becomes its element and the multiset of (bond label, neighbour colour) around it, until the partition stops splitting.
     Both graphs are refined together, so equal colours mean equal structure
     so far."""
     left = [str(label) for label in one.labels]

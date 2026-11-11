@@ -128,7 +128,7 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
 def _input_charge(job) -> int | None:
     """The whole system's charge in the job's ORCA input, or None. A
     multilayer input states its high-level region on the `*` line and the
-    whole system in `%qmmm`, so the total layer wins (#331)."""
+    whole system in `%qmmm`, so the total layer wins."""
     from ...core.orca_input import read_input
 
     document = read_input(job.inp_path)
@@ -182,9 +182,7 @@ def _molecule_graph(mol):
 
 
 def _parse(piece: str, where: str = "--mapped"):
-    """A reaction piece as RDKit reads it with explicit hydrogens kept (the
-    atom order the SMILES wrote), and with every implicit hydrogen added (the
-    graph the partner job holds). Returns `(raw, mol)`."""
+    """A reaction piece as RDKit reads it with explicit hydrogens kept (the atom order the SMILES wrote), and with every implicit hydrogen added (the graph the partner job holds). Returns `(raw, mol)`."""
     from rdkit import Chem
 
     params = Chem.SmilesParserParams()
@@ -222,8 +220,7 @@ def _side_bonds(pieces, side: str) -> tuple[set, dict]:
 
 
 def _match_fragments(pieces: list, partners: list) -> list:
-    """Each reactant molecule onto its partner, as `(molecule index, partner
-    index, mapping)`. The molecules are tried against the partners in both
+    """Each reactant molecule onto its partner, as `(molecule index, partner index, mapping)`. The molecules are tried against the partners in both
     orders, because the reaction may write either partner first."""
     if len(pieces) != 2:
         raise UsageError(f"--mapped: the reactant side has {len(pieces)} "
@@ -694,7 +691,7 @@ def _product_set(document: dict, flags: _Flags) -> dict:
 def _product_graph(document: dict):
     """The partners' graph with the set applied: every bond the set forms and
     none it breaks, so an encounter complex that already holds it has reached
-    the product (#283)."""
+    the product."""
     planned = bondset.planned_graph(document)
     bonds = [(i, j, "") for i in range(len(planned))
              for j in planned.edges.get(i, {})
@@ -703,8 +700,7 @@ def _product_graph(document: dict):
 
 
 def _search_region(partners: list, tokens) -> tuple | None:
-    """`--enumerate`'s `--atoms` as the Search region: `(partner label,
-    0-based atom)` in the order given, or None when no region was asked for.
+    """`--enumerate`'s `--atoms` as the Search region: `(partner label, 0-based atom)` in the order given, or None when no region was asked for.
     A token is a letter and a number, `a3` or `b5`."""
     if not tokens:
         return None
@@ -737,7 +733,7 @@ def _search_region(partners: list, tokens) -> tuple | None:
 def _bounds(flags: _Flags, single: bool = False) -> dict:
     """The enumeration's bounds, refused when a count cannot mean anything.
     With one partner a set need form no bond, so `--max-form 0` is allowed
-    (#331)."""
+."""
     least = 0 if single else 1
     if flags.max_form < least or flags.max_break < 0 or flags.max_changes < 1:
         raise UsageError(f"--max-form takes at least {least}, --max-break 0 or "
@@ -747,7 +743,7 @@ def _bounds(flags: _Flags, single: bool = False) -> dict:
 
 
 # The most non-bonds a one-molecule run enumerates with no Search region: above
-# it the count is refused, with the exact number, and `--atoms` named (#331).
+# it the count is refused, with the exact number, and `--atoms` named.
 REGIONLESS_NONBONDS = 1000
 
 
@@ -763,8 +759,8 @@ def _enumerated(partners: list, flags: _Flags,
     """The Candidates document the partners enumerate, the count without the
     Search region, and how many sets the charge rule refused. A run with a
     Search region enumerates only that region, once: the whole space's count
-    is neither computed nor printed (#358). A one-partner run with no region
-    is refused above REGIONLESS_NONBONDS, printing the exact count (#331)."""
+    is neither computed nor printed. A one-partner run with no region
+    is refused above REGIONLESS_NONBONDS, printing the exact count."""
     from ...build import enumeration
 
     region = _search_region(partners, flags.atoms)
@@ -803,9 +799,9 @@ def _enumerated(partners: list, flags: _Flags,
 def _enumerate_lines(document: dict, without_region: int | None,
                      pruned: int = 0) -> list:
     """What `--enumerate` prints: the Candidates' count, for one molecule how
-    many of them are symmetry images of an earlier Candidate (#399), and the
-    number the Charge separation rule refused when any (#404). A run with a
-    Search region has no whole-space total to print (#358)."""
+    many of them are symmetry images of an earlier Candidate, and the
+    number the Charge separation rule refused when any. A run with a
+    Search region has no whole-space total to print."""
     line = f"candidates: {len(document['candidates'])}"
     if len(document.get("partners") or []) == 1:
         from ...build import enumeration
@@ -913,7 +909,7 @@ def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
     host's atoms, then the guest's, each in its partner's own order, so either
     partner may come first. The order whose elements are the complex's and
     whose bonds differ least is taken; None when neither order's elements
-    are, and the complex's numbering says nothing of the partners' (#297)."""
+    are, and the complex's numbering says nothing of the partners'."""
     best = None
     for order in (document["partners"], document["partners"][::-1]):
         elements = [element for item in order for element in item["elements"]]

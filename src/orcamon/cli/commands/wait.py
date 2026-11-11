@@ -75,9 +75,7 @@ def add_arguments(p) -> None:
 
 
 def _condition(text: str) -> _Condition:
-    """COND -> the parsed condition: its predicate over `(state, report,
-    first report seen)`, and whether it reads a CREST run's own state (so it
-    is refused for another program's job)."""
+    """COND -> the parsed condition: its predicate over `(state, report, first report seen)`, and whether it reads a CREST run's own state (so it is refused for another program's job)."""
     m = _COND_RE.match(text.replace(" ", ""))
     if not m:
         raise UsageError(f"bad --until {text!r}: {_COND_NAMES}")

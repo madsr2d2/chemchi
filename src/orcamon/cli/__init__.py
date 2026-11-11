@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
-    # The automatic stale-skill check (#136): every command but the TUI,
+    # The automatic stale-skill check: every command but the TUI,
     # which shows the same line on its status line instead. A remote root
     # checks the user install only. The copy `skill install` repairs, or
     # `skill --check` reports in detail, is left to that command: warning

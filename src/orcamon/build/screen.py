@@ -5,7 +5,7 @@ Each distinct product is embedded with ETKDG, the best of a few conformers by
 MMFF (UFF when MMFF has no parameters), and its bonds are the molecule's own
 connectivity. A SMILES that leaves a stereocentre open is embedded as each
 stereoisomer, so the screen can keep the lowest form that holds instead of
-RDKit's arbitrary pick (#359). The optimised geometry xtb writes is read back
+RDKit's arbitrary pick. The optimised geometry xtb writes is read back
 with the one bond rule the package uses (`core.geometry.bonds`), so "the bond
 graph changed" means the same thing here as in every other command.
 
@@ -36,7 +36,7 @@ RELAX_ITERS = 2000
 
 # How many unassigned stereoisomers one species is expanded into. The screen
 # optimises each at GFN2 and keeps the lowest, so this is a cost bound as well
-# as a chemistry one; the measured case had four (#359).
+# as a chemistry one; the measured case had four.
 MAX_STEREO = 8
 
 
@@ -70,7 +70,7 @@ def species_forms(smiles: str, charge: int, unpaired: int) -> list[Species]:
     A SMILES with an unassigned centre describes no single molecule: RDKit's
     embedding picks one form arbitrarily, and the bond check cannot see that
     it is the wrong one. The screen optimises every form and keeps the lowest
-    that holds its bonds (#359). `MAX_STEREO` bounds the expansion."""
+    that holds its bonds. `MAX_STEREO` bounds the expansion."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return []
@@ -105,7 +105,7 @@ def _embedded(mol, smiles: str, charge: int, unpaired: int) -> Species | None:
         ids = list(AllChem.EmbedMultipleConfs(mol, CONFORMERS, params))
         if not ids:
             # RDKit takes the retry's random start on the params object; a
-            # keyword beside params is refused (#359's first item).
+            # keyword beside params is refused ('s first item).
             params.useRandomCoords = True
             ids = list(AllChem.EmbedMultipleConfs(mol, CONFORMERS, params))
         if not ids:

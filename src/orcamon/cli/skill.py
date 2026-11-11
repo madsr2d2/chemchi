@@ -32,7 +32,7 @@ VERSION_KEY = "orcamon_version"
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 VERSION_RE = re.compile(rf"^\s*{VERSION_KEY}:\s*(\S+)\s*$", re.M)
 
-# Set to exactly `1` to silence the automatic stale-skill check (#136).
+# Set to exactly `1` to silence the automatic stale-skill check.
 NO_CHECK_ENV = "ORCAMON_NO_SKILL_CHECK"
 # The per-install record of the last line printed and the day it was printed,
 # under the state dir. The check never repairs a copy; this file only caps the
@@ -127,7 +127,7 @@ def target(project: str | None) -> Path:
     return base / ".claude" / "skills" / SKILL_NAME / "SKILL.md"
 
 
-# --- the automatic stale-skill check (#136) --------------------------------
+# --- the automatic stale-skill check --------------------------------
 
 
 def disabled() -> bool:
@@ -210,8 +210,7 @@ def _finding(installed: Path, shipped: dict[str, str]) -> tuple[Path, str] | Non
 def findings(root: Path | str | None, parser,
              except_path: Path | None = None) -> list[tuple[Path, str]]:
     """Every differing installed copy: the user install, then the nearest
-    project install walking up from `root` (None for a remote root, which
-    leaves only the user install). One per path, user first. A copy this
+    project install walking up from `root` (None for a remote root, which leaves only the user install). One per path, user first. A copy this
     orcamon did not write (no version stamp) raises nothing. `except_path`,
     when given, is the copy the running command is checking or installing
     itself: it is left out, and every other differing copy still warns."""

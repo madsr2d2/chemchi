@@ -34,7 +34,7 @@ class JobRecord:
 
 
 def _shown_fact(status_value: str) -> tuple[str, str, bool]:
-    """The unthemed status fact a Job row shows (D5, #209): the short status
+    """The unthemed status fact a Job row shows (D5): the short status
     text `jobtree.status_short` words, and the status value. Rows carry no
     Attention-flag marker, so the third element -- the flag the application
     once styled with -- is always False; a Job's flags show in its summary
@@ -69,7 +69,7 @@ class JobsList:
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
-        # The repaint memo (D5, #209): the status value each Job row shows,
+        # The repaint memo (D5): the status value each Job row shows,
         # keyed by Label. It is recorded when a scan result is applied rather
         # than read from the live Job on paint, so a Job the scan has parsed
         # but not applied yet keeps showing READING. It lives
@@ -152,12 +152,12 @@ class JobsList:
         return the events to announce. The cache offset crosses separately in
         `set_offsets`; the module never writes disk.
 
-        `cheap` names the Jobs the same pass gave the cheap status (#204):
+        `cheap` names the Jobs the same pass gave the cheap status:
         they raise no event, because a job event comes from a full read, but
         their rows carry the status all the same.
 
         A status event is raised for every Job read in full; a flag event
-        only for the opened Job (#209), whose summary shows its flags. A
+        only for the opened Job, whose summary shows its flags. A
         running Job that gains a flag while it is not opened raises nothing
         until it changes status.
 
@@ -186,7 +186,7 @@ class JobsList:
     def _record_fact(self, label: str, job) -> None:
         """Record and mark the status fact one Job's row now shows, if the
         Job is known to this list and has a status at all. The fact is the
-        status alone (#209): flags do not change a row."""
+        status alone: flags do not change a row."""
         if job is None or not job.status_known:
             return
         fact = job.status.value
@@ -303,7 +303,7 @@ class JobsList:
         return changed
 
     def opening(self, facts) -> str | None:
-        """The Job the TUI opens on (#212, #215): the latest-started running
+        """The Job the TUI opens on: the latest-started running
         Job when some running Job has a known start, else the newest-file
         running Job when only unknown-start Jobs run, else the Job with the
         newest file among all of them. None for an empty list.
@@ -384,7 +384,7 @@ class JobsList:
                 if record.tree_path is not None}
 
     def status_fact(self, label: str) -> tuple[str, str, bool] | None:
-        """The unthemed status fact a Job's row shows (D5, #209): its short
+        """The unthemed status fact a Job's row shows (D5): its short
         status text, its status value and a flag that is always False, which
         the application styles. None when the list holds no fact for the
         Label -- the Job is not parsed yet, or it has been removed."""

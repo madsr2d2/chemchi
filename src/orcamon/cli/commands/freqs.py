@@ -79,7 +79,7 @@ def handler(args, job) -> Result:
     if label is not None:
         # A Hessian an optimisation computed on its way, such as an OptTS's
         # Calc_Hess block before it stopped at MaxIter: shown for what it is,
-        # and not the job's frequencies, as `--mode` holds too (#297).
+        # and not the job's frequencies, as `--mode` holds too.
         doc = {"job": job.label, "n_modes": None, "imaginary": None, "lowest_real": None,
                "freq_cycle": job.state.freq_cycle}
         lines.insert(0, f"no frequencies of the result: the block printed is {label}")

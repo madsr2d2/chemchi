@@ -30,8 +30,7 @@ def standard_state_kj_mol(temperature_k: float, pressure_atm: float = 1.0) -> fl
     `RT ln(RT/p)`, about +7.93 kJ/mol at 298.15 K. This is the per-species
     term: each species' G at 1 M is its G at 1 atm plus it, so a free-energy
     difference changes by `dn` times it, `dn` the change in the number of
-    species (0 from a one-species complex to its transition state, -1 from
-    separated A + B)."""
+    species (0 from a one-species complex to its transition state, -1 from separated A + B)."""
     molar_volume_l = _R_L_ATM_PER_MOL_K * temperature_k / pressure_atm
     return _R_KJ_PER_MOL_K * temperature_k * math.log(molar_volume_l)
 

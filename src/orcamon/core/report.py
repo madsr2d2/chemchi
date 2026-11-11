@@ -507,8 +507,7 @@ def summary_lines(report: JobReport) -> list[Line]:
     TUI-only: `orcamon show` keeps `report_lines`, whose identity block and
     criteria lists are for a reader with the whole screen. Here the run, the
     level, the solvent and the system each get a row of their own; criteria,
-    the Hessian line and liveness are left out. The resources row (`procs`,
-    or `threads` for xtb/CREST) is shown whenever the input set them.
+    the Hessian line and liveness are left out. The resources row (`procs`, or `threads` for xtb/CREST) is shown whenever the input set them.
 
     The label is not a row: the geometry pane's bottom border and the job
     list carry it (D3)."""

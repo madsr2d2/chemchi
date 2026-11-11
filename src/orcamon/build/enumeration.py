@@ -8,12 +8,12 @@ ring opening or a dissociation. A combination
 is pruned as it goes by each atom's bond count (H at most 1, C at most 4, ...),
 which needs no RDKit, and the survivors are kept only when RDKit assigns the
 product valid bond orders and sanitises it and the product's Charge separation
-does not exceed the partners' own (#404). For two partners, two sets that are
+does not exceed the partners' own. For two partners, two sets that are
 the same under the partners' symmetry are one Candidate: RDKit's canonical
 SMILES of the set encoded as one molecule, its kept, formed and broken bonds as
 three bond types, gives the same classes as the package's graph isomorphism on
 the measured set. For one molecule every surviving combination is its own
-Candidate, so a Search region names exactly what is scanned (#399).
+Candidate, so a Search region names exactly what is scanned.
 
 The product molecules come from the assignment: each fragment's canonical
 SMILES, its formal charge and its unpaired electrons, which the product screen
@@ -206,7 +206,7 @@ def makes_the_product(labels, after, product) -> bool:
 def _change_signature(candidate: dict) -> tuple:
     """The kinds and symmetry classes of a Candidate's changes: two symmetry
     images share it, and so can two different reactions, so it only screens
-    the Candidates a canonical key must decide (#399)."""
+    the Candidates a canonical key must decide."""
     return tuple(sorted(
         (change.get("kind"),
          tuple(sorted(change.get("classes") or [])))
@@ -222,7 +222,7 @@ def symmetry_images(document: dict) -> dict:
     orbits, since images always do, and the set's canonical key decides inside
     a group: the same key is the same Candidate up to the partner's symmetry.
     The key is `_symmetry_key`, computed once per Candidate in a group that
-    could hold an image, never while the enumeration runs (#399)."""
+    could hold an image, never while the enumeration runs."""
     partners = document.get("partners") or []
     if len(partners) != 1:
         return {}
@@ -289,9 +289,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     Candidate: every set for one molecule, one per symmetry class for two
     partners. A set that breaks a bond and is a neutral homolysis is retried
     as a radical pair before it is refused; a formed-only addition is not.
-    A given `product` bypasses that rule (#404).
+    A given `product` bypasses that rule.
 
-    One partner (#331): the between-partners rule does not apply, a set may
+    One partner: the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
     first formed heavy-atom bond first, or the first broken bond when none
     forms.
@@ -302,7 +302,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     `(label, index)` Search-region atoms; `product` is a `(labels, bonds)`
     product graph the candidates are restricted to. `progress`, when
     given, is told each stage as it starts -- one line per count of formed
-    bonds, never one per set (#340).
+    bonds, never one per set.
     """
     labels, side_of, before, number = _side(partners)
     single = len(partners) == 1
@@ -320,7 +320,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
     existing = sorted(before)
     if allowed is not None:
         # A region's pairs are generated first: only a pair inside it can
-        # change, so the whole molecule's non-bonds are never listed (#331).
+        # change, so the whole molecule's non-bonds are never listed.
         nonbonds = [pair for pair in nonbonds
                     if pair[0] in allowed and pair[1] in allowed]
         existing = [pair for pair in existing
@@ -401,7 +401,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                             continue
                     if not single:
                         # Two partners' symmetry images are one Candidate. A
-                        # one-molecule run keeps every image (#399), so it
+                        # one-molecule run keeps every image, so it
                         # computes no canonical key.
                         key = _symmetry_key(labels, before, set(after))
                         if key in found:
@@ -421,7 +421,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
                         # No bond is between partners, so `chosen_change`'s
                         # rule cannot apply. The writer's first change is the
                         # first formed bond that is not to hydrogen, or the
-                        # first broken bond when none forms (#331).
+                        # first broken bond when none forms.
                         heavy = [item for item in found_changes
                                  if "H" not in (item["atoms"][0][0],
                                                 item["atoms"][1][0])]
@@ -444,7 +444,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,
 
     if single:
         # No canonical string ranks a one-molecule run: the changed atoms'
-        # `(label, index)` order is deterministic (#399). It does not put every
+        # `(label, index)` order is deterministic. It does not put every
         # pair of images next to each other once a set changes several bonds.
         def rank_key(entry: dict):
             return (len(entry["changes"]),

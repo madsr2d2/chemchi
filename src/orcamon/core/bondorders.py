@@ -63,8 +63,7 @@ def lines(value) -> tuple[str, ...]:
 class BondOrders:
     """One geometry's bond orders, mapped into the geometry's own numbering.
 
-    `source` is the rule that printed them ("Mayer" for ORCA, "Wiberg" for
-    xtb), `orders` is `{(i, j): order}` with `i < j`, and `covered` is the set
+    `source` is the rule that printed them ("Mayer" for ORCA, "Wiberg" for xtb), `orders` is `{(i, j): order}` with `i < j`, and `covered` is the set
     of atoms the block speaks for: every atom of the point, or only the QM
     atoms when the printed block is numbered over a multilayer job's
     subsystem (D8). A pair the block omits is order 0.0 between covered atoms

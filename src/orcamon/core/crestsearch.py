@@ -156,7 +156,7 @@ def digest(identity: dict) -> str:
     """The SHA-256 over the identity's canonical JSON: no path is in it, so a
     copied folder keeps matching (story 19). Coordinates are rounded to
     0.001 A here, and only here, so the digest is stable while `compare` holds
-    the true values to the tolerance (review finding 4)."""
+    the true values to the tolerance (review)."""
     rounded = {**identity,
                "atoms": [[round(float(value), 3) for value in atom]
                          for atom in identity.get("atoms") or []]}

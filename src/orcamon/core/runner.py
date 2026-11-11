@@ -409,8 +409,7 @@ def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],
 
     The command is the job file's tokens with its own first element -- the
     program's name -- replaced by the resolved binary, run without a shell.
-    `env` is the child's base environment (the merged `.orcamon.env`,
-    ADR-0005), the parent's when None; on top of it the threads the command
+    `env` is the child's base environment (the merged `.orcamon.env`, ADR-0005), the parent's when None; on top of it the threads the command
     names are set and `OMP_STACKSIZE=4G` when neither names one. The child's
     stack limit is raised in `preexec_fn`. Mode `"x"` output, as for ORCA:
     never overwrite."""

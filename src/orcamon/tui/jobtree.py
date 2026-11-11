@@ -25,7 +25,7 @@ from pathlib import Path
 
 # D5: a job's status in the list, short enough for its 7-cell column. The text
 # is unthemed: the status value crosses beside it for the application to
-# style. Rows carry no Attention-flag marker (#209): flags are shown for the
+# style. Rows carry no Attention-flag marker: flags are shown for the
 # opened Job in its summary.
 STATUS_SHORT = {
     "running": "run",
@@ -39,7 +39,7 @@ STATUS_SHORT = {
 
 
 def status_short(status_value: str) -> str:
-    """The list's status cell for a job (D5, #209)."""
+    """The list's status cell for a job (D5)."""
     return STATUS_SHORT[status_value]
 
 
@@ -52,7 +52,7 @@ _STATUS_RANK = {name: i for i, name in enumerate(STATUS_ORDER)}
 
 
 def status_rank(status_value: str) -> int:
-    """A job's place under the `status` sort (sort, #209): running first,
+    """A job's place under the `status` sort (sort): running first,
     then what needs a look, then the rest; a row's rank is its status alone."""
     return _STATUS_RANK[status_value]
 
@@ -95,7 +95,7 @@ def folder_path(key: str) -> str:
 
 
 # D5, D9: the kinds a folder row can show, most severe first. They are the
-# statuses that need a look (#209): a folder counts no Attention flag.
+# statuses that need a look: a folder counts no Attention flag.
 FOLDER_KINDS = ("failed", "running", "queued")
 
 # D5, D9: the plain word a folder row's cell shows beside its count, one per
@@ -310,7 +310,7 @@ def sort_entries(
     """The flat list's entries in order: the search's matches, substring
     matches before subsequence-only ones when no sort is active, and ordered
     by the active `(column, reverse)` sort when one is. `statuses` maps a
-    label to its status; an unknown label sorts as `not run` (sort, #209)."""
+    label to its status; an unknown label sorts as `not run` (sort)."""
     chosen = [entry for entry in entries
               if not query or matches(entry[0], shown_files.get(entry[0], ""), query)]
     if sort is None:

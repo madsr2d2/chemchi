@@ -174,11 +174,10 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
     person can also run or watch it. The guest's conformers go under
     `<draft>/g<N>/`, each against the host's lowest; the host's conformers
     above the lowest go under `<draft>/h<N>/` (only with --host-points), each
-    against the guest's lowest, so the two-lowest pair runs once (#377,
-    finding 1). Every job carries
+    against the guest's lowest, so the two-lowest pair runs once. Every job carries
     `--gfn2`, `--nfinal` from `--poses`, the complex's charge and
     multiplicity and `--alpb` when a solvent is given, and holds no
-    `$directed` and no `%DOCKER` block (#358). `--add` writes only the jobs
+    `$directed` and no `%DOCKER` block. `--add` writes only the jobs
     the folder does not hold yet; without it the folder must not exist."""
     base = Path(flags.draft)
     if base.exists():
@@ -228,13 +227,13 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,
             jobs.append(job_dir)
     host_labels = labels(host_numbers, host_frames)
     # --host-point names the host geometry itself, not an ensemble: it writes
-    # only the guest jobs, as on the base (#380, finding 10). --host-points is
+    # only the guest jobs, as on the base. --host-points is
     # the request for host conformers.
     if flags.host_points is not None:
         for number, atoms in zip(host_labels, host_frames):
             if number == 1:
                 # The lowest host conformer is already in every guest job, so
-                # the two-lowest pair runs once (#377).
+                # the two-lowest pair runs once.
                 continue
             job_dir = base / f"h{number}"
             if write(job_dir, atoms, guest_lowest,
@@ -258,8 +257,7 @@ def handler(args) -> Result:
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
     naming the guest file and, with both atoms, a guest-first
-    `BIAS {B GUEST_ATOM HOST_ATOM}` (and `TOPOCHECK FALSE` with
-    --no-topology-check), and the method line `! XTB` (gfn2) or `! GFN-FF`
+    `BIAS {B GUEST_ATOM HOST_ATOM}` (and `TOPOCHECK FALSE` with --no-topology-check), and the method line `! XTB` (gfn2) or `! GFN-FF`
     (gfnff), with `ALPB(NAME)` when --solvent is given. With neither atom the
     block has no `BIAS`, and DOCKER docks unbiased. It never starts the job.
     With a bias it prints the EC atom numbers of the picked pair -- the host

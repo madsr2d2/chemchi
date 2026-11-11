@@ -41,8 +41,7 @@ def _side_point(job, side: str, where: Address):
 @dataclass(frozen=True)
 class _Side:
     """One side of `compare`: the label it is reported by, the geometry it
-    contributes, and the job when it is one (a structure file has none, so it
-    is never failed or stopped and is named by its path alone)."""
+    contributes, and the job when it is one (a structure file has none, so it is never failed or stopped and is named by its path alone)."""
     label: str
     point: GeometryPoint | geometry.FileGeometry
     job: Job | None = None

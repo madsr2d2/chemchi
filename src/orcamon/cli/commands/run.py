@@ -31,8 +31,7 @@ def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str
     """The environment `run` starts a job with (ADR-0005): the `--env-file`,
     or the nearest `.orcamon.env` at or above the root (ADR-0025), merged
     UNDER the process environment, so a one-off `XTBEXE=… orcamon run` wins
-    on a clash. Returns `(the file looked for, its keys in order, the child's
-    environment)`; the keys are None when the file does not exist, so the
+    on a clash. Returns `(the file looked for, its keys in order, the child's environment)`; the keys are None when the file does not exist, so the
     caller can say none was used. A malformed file is a `UsageError`; a file
     that does not exist is not an error."""
     source = (Path(env_file).expanduser() if env_file
@@ -210,7 +209,7 @@ def _work(req: _Start) -> _Outcome:
     runner.clear_stopped_marker(req.path, req.stem)
     # A new run may get the old output's inode back after a folder is made
     # again: an entry from the previous run would then count its offset into
-    # this one and skip the new output (#380).
+    # this one and skip the new output.
     try:
         cache.entry_path(req.out).unlink()
     except (OSError, TypeError):
@@ -291,7 +290,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
         if (req.program == "xtb" and outcome.exited < 0
                 and req.tokens[1:2] == ["dock"]):
             # No version is parsed: a docking killed by a signal is the build
-            # without the fix, and the message names the requirement (#358).
+            # without the fix, and the message names the requirement.
             message = (f"{name}'s docking was killed by signal "
                        f"{-outcome.exited}: it needs {XTB_DOCK_BUILD}")
         return Result(doc=doc, lines=lines, capped=False, code=EXIT_JOB_BAD,

@@ -58,7 +58,7 @@ class Outcome:
     info: object | None = None
     # Which of `back_out`'s own steps an operation took, or None: "edit",
     # "qm_change", "picks", "group", or "pair" when escape left the pair
-    # view (#243). The widget stops its own animation between the first two
+    # view. The widget stops its own animation between the first two
     # and the last two (D1).
     backed_out: str | None = None
 
@@ -85,7 +85,7 @@ class MovePrompt:
 
 @dataclass
 class EditsBackedOut:
-    """The facts escape's edit notice is built from (#122): how many pending
+    """The facts escape's edit notice is built from: how many pending
     edits remain and whether the one now newest is live."""
 
     remaining: int
@@ -115,7 +115,7 @@ class PendingEdit:
 
 @dataclass(frozen=True)
 class PairState:
-    """What the pair view draws (#243): two jobs' atoms in one list, and the
+    """What the pair view draws: two jobs' atoms in one list, and the
     one map from each drawn atom to the job and number it belongs to.
 
     `labels` are the two jobs' labels in drawing order, `atoms` the combined
@@ -152,8 +152,7 @@ class DraftPlan:
     """What `w` would write, or nothing to write (D6, D10).
 
     `job` is the job the draft is written from, `atoms` the geometry of the
-    new job (the composite the edits draw, or the atoms of the geometry shown
-    when only the QM region changes), `note` the line that names the job, the
+    new job (the composite the edits draw, or the atoms of the geometry shown when only the QM region changes), `note` the line that names the job, the
     geometry's place on the path and each change oldest first, `qm_atoms` the
     new QM region when the region changes, and `picked` and `group` the
     session's selection at the moment of `w`, which the written job is shown
@@ -196,7 +195,7 @@ class EditSession:
         # The pending edits the pane draws instead of the job's geometry,
         # oldest first (D7); never written until `w`.
         self.edits: list[PendingEdit] = []
-        # The pair view's state (#243), or None while the pane shows one job.
+        # The pair view's state, or None while the pane shows one job.
         # One frozen value, replaced whole, so a drawing worker never pairs
         # the new atoms with the old job's picks or group.
         self.pair: PairState | None = None
@@ -244,7 +243,7 @@ class EditSession:
                   first_atoms, second_job: Job | None, second_label: str,
                   second_atoms, first_picks=(), second_picks=(),
                   first_file: str = "", second_file: str = "") -> Outcome:
-        """Show two jobs in the one pane (#243): the combined atom list, the
+        """Show two jobs in the one pane: the combined atom list, the
         map from every drawn atom to its own job and number, and the picks
         in each job's own numbering.
 
@@ -276,7 +275,7 @@ class EditSession:
         return Outcome(changed=True, shown_changed=True)
 
     def clear_pair(self) -> Outcome:
-        """Leave the pair view (#243), keeping the first job and point shown
+        """Leave the pair view, keeping the first job and point shown
         as a single job from now on. The pair's combined picks cannot be
         read in that numbering, so they clear; the pending edits and the
         pending QM-region change stay, exactly as a plain focus keeps them."""
@@ -327,7 +326,7 @@ class EditSession:
 
     def _pair_refusal(self) -> Outcome | None:
         """The one refusal every write in the pair view gives, or None when
-        the pane is not showing a pair (#243)."""
+        the pane is not showing a pair."""
         return Outcome(refusal=PAIR_REFUSAL) if self.pair is not None else None
 
     def set_picks(self, atoms) -> Outcome:
@@ -402,7 +401,7 @@ class EditSession:
         return self.live_edit is not None
 
     def new_bonds(self) -> list[tuple[int, int]]:
-        """The bonds the pending edits formed, as `(a, b)` pairs (#121):
+        """The bonds the pending edits formed, as `(a, b)` pairs:
         bonded in the composite the pane draws and not in the geometry the
         first edit was made on, leaving out the pair each value edit set on
         purpose -- the pair an edit's own `new_bonds` leaves out too, so a bond
@@ -726,13 +725,13 @@ class EditSession:
         the pending QM-region change -- and it reports which one it took, or
         that it had none of its own. Removing an edit leaves the ones before
         it drawn and reports how many remain and whether the one now newest
-        is live, which the pane words (#122). `past_animation` says the
+        is live, which the pane words. `past_animation` says the
         widget's mode animation and its rocking, which stop at their place
         between the pending change and the picks, are behind us: only then do
         the picks clear, then the group. Each step is one escape; nothing
         changes when there is nothing left to back out of.
 
-        The pair view's own order (#243): escape with picks clears them and
+        The pair view's own order: escape with picks clears them and
         keeps the pair, and one with no picks leaves the pair. The pending
         edits and the QM-region change are not its steps, because it never
         drew them."""

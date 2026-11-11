@@ -25,8 +25,7 @@ The document is versioned like the report and the set: a changed key set bumps
     ceiling      the Energy ceiling in kJ/mol, or null until chosen
     starts       how many starts each Candidate's TS search takes, 1 or more
     candidates   rank, changes, products, screen; the screen's keys are
-                 stable, product_energy_kj (the products' summed energy in
-                 kJ/mol), above_ceiling and open_shell
+                 stable, product_energy_kj (the products' summed energy in kJ/mol), above_ceiling and open_shell
 """
 from __future__ import annotations
 

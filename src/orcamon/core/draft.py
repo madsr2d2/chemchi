@@ -41,7 +41,7 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
 
 # A `%geom` Constraints group: the own-line `Constraints ... end`, one-line or
 # multi-line, and the `%geom Constraints ... end` opener ORCA also
-# reads, one-line or multi-line (review 2 of ). A one-line group's match
+# reads, one-line or multi-line (of). A one-line group's match
 # stops at its own `end`; what follows on the line (the `%geom` block's
 # `end`, say) is kept as a line of its own.
 _CONSTRAINTS_ONE_LINE_RE = re.compile(
@@ -248,8 +248,7 @@ def with_scan(text: str, letter: str, atoms: list[int],
               start: float, end: float, steps: int) -> str:
     """`text` with a `%geom` Scan block (D2): any existing Scan block is
     replaced -- an own-line `Scan ... end` or a `%geom Scan ... end` opener --
-    `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model
-    Hessian), and the block is written inside the input's `%geom`, made just
+    `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model Hessian), and the block is written inside the input's `%geom`, made just
     before the `*` geometry line when there is none. A one-line
     `%geom ... end` is refused rather than guessed at."""
     text = _GEOM_SCAN_OPENER_RE.sub(lambda m: m.group(1) + "\n", text)
@@ -779,8 +778,7 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
                topology_check: bool = True) -> "Dock":
     """Write an ORCA-DOCKER job from two jobs' geometries (D20).
 
-    The input names the host's geometry (`* xyzfile C M host.xyz`, with
-    `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
+    The input names the host's geometry (`* xyzfile C M host.xyz`, with `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
     "guest.xyz"` names the multi-XYZ written from `guest_frames`, one record
     per chosen guest point. With `host_atom` and `guest_atom` given,
     `BIAS {B GUEST_ATOM HOST_ATOM} end` is written, guest atom first, each

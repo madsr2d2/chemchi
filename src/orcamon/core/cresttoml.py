@@ -248,8 +248,7 @@ def template_problems(text: str, name: str) -> list[str]:
 
 def template_is_parallel(text: str) -> bool:
     """True when a template line makes CREST run ORCA in parallel: a `!` or
-    `%` line whose left-trimmed, lower-cased text contains `pal` (CREST's own
-    test)."""
+    `%` line whose left-trimmed, lower-cased text contains `pal` (CREST's own test)."""
     for line in text.splitlines():
         s = line.lstrip().lower()
         if s.startswith(("!", "%")) and "pal" in s:
@@ -365,8 +364,7 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,
 
     The job is CREST's own TOML input file: `job.toml` names the coordinate
     file, the runtype, the threads, the method, charge, multiplicity and
-    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's
-    0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
+    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's 0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
     block holding the group's shape with `force`, plus, for the runtypes that
     search conformers, `$metadyn` over every other atom. With `method="orca"`
     the level also names `orca_cmd` and `orca_template`, and the template's

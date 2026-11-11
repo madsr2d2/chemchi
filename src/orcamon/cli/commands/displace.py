@@ -84,8 +84,7 @@ def handler(args, job) -> Result:
     `--direction`; a mode that fits no structure is refused.
 
     With `--draft DIR` a new checked job is written instead: `DIR/<stem>.inp`
-    (the source's input, its geometry line pointing at the displaced
-    `DIR/<stem>.xyz`) and the displaced `DIR/<stem>.xyz`, ready for
+    (the source's input, its geometry line pointing at the displaced `DIR/<stem>.xyz`) and the displaced `DIR/<stem>.xyz`, ready for
     `orcamon run`. `--keywords` replaces the `!` lines; the written line must
     run an optimizer, so a draft that only recomputes a frequency is refused
     before anything is written. `--inhess HJOB` seeds the draft's optimisation

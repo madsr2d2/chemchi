@@ -204,8 +204,7 @@ def xtb_dock_poses(directory) -> list:
 
 
 def pinned_dock_poses(directory, pin: bool = False) -> list:
-    """The pool's poses with their pinned numbers, as `(point, side, number,
-    structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
+    """The pool's poses with their pinned numbers, as `(point, side, number, structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
     pose's number is recorded in `pool.json` the first time the docking is
     read, so a guest or host conformer that finishes later takes the next
     numbers and a rerun never changes the pose an existing start refers to

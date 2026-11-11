@@ -69,11 +69,9 @@ REFRESH_SECONDS = 3.0
 # screen never blocks on ssh.
 REMOTE_SYNC_S = 15.0
 
-# How often a scan in progress pushes what it has so far to the table. The
-# first scan reads every job.out end to end -- 667 MB and ~5 s on this tree --
-# and the table used to be written once, at the end, so every row read
-# "not run" until the last job was parsed. An idle scan finishes well inside
-# this and still writes once.
+# How often a scan in progress pushes what it has so far to the table, so the
+# rows fill while the first scan reads every job.out end to end. An idle scan
+# finishes well inside this and still writes once (ADR-0048).
 PROGRESS_APPLY_S = 0.25
 
 # How often the scan thread writes changed jobs to the state cache. It also
@@ -112,7 +110,7 @@ SIDE_WIDTH_MIN = 24
 SIDE_WIDTH_MAX = 72
 SIDE_WIDTH_STEP = 4
 # Below these terminal heights the side column takes the compact layout
-# (#237): 30 rows is search 1 + an eleven-row jobs list (eight job rows below
+#: 30 rows is search 1 + an eleven-row jobs list (eight job rows below
 # its border and header) + an eight-row summary + a ten-row chart, and 24 is
 # the first height where the compact chart and a six-row summary still fit
 # beside that list.
@@ -264,8 +262,7 @@ class ConvergencePlot(PlotextPlot):
     Energies are drawn as dE, in kJ/mol, from the first point plotted: absolute
     energies differ in the fifth significant figure, which a terminal axis
     cannot label. A relaxed scan is drawn as its PROFILE by default, one dot
-    per scan step (the step's latest geometry, against the scanned
-    coordinate's value for a one-parameter scan); `a` switches to every cycle
+    per scan step (the step's latest geometry, against the scanned coordinate's value for a one-parameter scan); `a` switches to every cycle
     of every step.
 
     For a multi-geometry job, left/right when this widget is focused scrubs a
@@ -654,7 +651,7 @@ ROCK_PERIOD_S = 6.0
 def edits_dropped_notice(count: int) -> str:
     """The one notice a change of geometry -- or a mode animation -- gives
     when it discards pending edits: today's wording for one, the count for
-    several (D9, #121)."""
+    several (D9)."""
     if count == 1:
         return ("draft discarded: the pane no longer shows the geometry it was "
                 "made on")
@@ -663,7 +660,7 @@ def edits_dropped_notice(count: int) -> str:
 
 
 def edit_removed_notice(remaining: int, newest_live: bool) -> str:
-    """What escape says when it removes the newest pending edit (#122): today's
+    """What escape says when it removes the newest pending edit: today's
     wording when the last one goes; otherwise how many remain, and, while the
     edit now newest is not live, how to make it steppable again."""
     if not remaining:
@@ -675,7 +672,7 @@ def edit_removed_notice(remaining: int, newest_live: bool) -> str:
 
 
 def _border_content(content) -> Content:
-    """One border's content as Content, taken literally (#417).
+    """One border's content as Content, taken literally.
 
     A plain string is what Textual would parse as markup, so a job label or a
     root path holding brackets would draw as a style instead of as written.
@@ -696,7 +693,7 @@ def popup(title: str, keys: str) -> Vertical:
     """The one frame every pop-up shares (D2): a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
     close it. Both are drawn as written: Textual reads a plain string as
-    markup, which would eat a file name's `[red]` (#218 review)."""
+    markup, which would eat a file name's `[red]` (review)."""
     box = Vertical(id="popup")
     box.border_title = Content(title)
     box.border_subtitle = Content(keys)
@@ -778,12 +775,11 @@ class ValuePrompt(OverlayScreen):
 
 
 class PendingEditsPanel(OverlayScreen):
-    """`E`: the pending edits, oldest first, in a read-only list (#123).
+    """`E`: the pending edits, oldest first, in a read-only list.
 
     Each row is the edit's own action line -- the same text the draft's note
     carries -- so the list cannot describe an edit differently from the note
-    that writes it, plus how many atoms a value edit moved (a group move's
-    line names its count already). It holds no control that could change an
+    that writes it, plus how many atoms a value edit moved (a group move's line names its count already). It holds no control that could change an
     edit."""
 
     DEFAULT_CSS = """
@@ -805,7 +801,7 @@ class PendingEditsPanel(OverlayScreen):
 
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to the geometry's `escape` binding
-        # and backs an edit out (#123).
+        # and backs an edit out.
         event.stop()
         self.dismiss(None)
 
@@ -1140,10 +1136,9 @@ class RotatableGeometryImage(Widget):
 
         A mode animation would draw over the pending edits, so it refuses
         while any are pending (D9); with none the whole set comes from the
-        job's own `NORMAL MODES` block, so a job with no Hessian (or one whose
-        only Hessian printed no modes) shows nothing and says so rather than
+        job's own `NORMAL MODES` block, so a job with no Hessian (or one whose only Hessian printed no modes) shows nothing and says so rather than
         animating something else. The pair view is a laid-out snapshot, so it
-        animates nothing (#243)."""
+        animates nothing."""
         if self.session.pair is not None:
             self.notify(PAIR_REFUSAL, severity="error")
             return
@@ -1163,7 +1158,7 @@ class RotatableGeometryImage(Widget):
         """`n`: off -> the lowest real mode -> ... -> the highest -> off.
 
         Like `i`, it refuses while edits are pending (D9), and in the pair
-        view (#243). Real modes come from the FINAL Hessian only, lowest
+        view. Real modes come from the FINAL Hessian only, lowest
         frequency first; a job whose Hessian printed no displacement patterns
         (or printed them mid-optimization) has none to show and says so."""
         if self.session.pair is not None:
@@ -1304,7 +1299,7 @@ class RotatableGeometryImage(Widget):
     def action_select_atoms(self) -> None:
         """`s`: type up to four atom numbers to ring and measure (D8). In
         the pair view each number carries its molecule's letter, `a3 b5`, so
-        each pick stays in the numbering of the job it belongs to (#243)."""
+        each pick stays in the numbering of the job it belongs to."""
         pair = self.session.pair
         if pair is None:
             start = " ".join(str(i) for i in self.session.picks)
@@ -1337,7 +1332,7 @@ class RotatableGeometryImage(Widget):
         self.set_selection(chosen)
 
     def _pair_picks(self, text: str) -> tuple[int, ...]:
-        """The drawn indices `s` names in the pair view (#243): each token is
+        """The drawn indices `s` names in the pair view: each token is
         a molecule letter and that job's own atom number, `a3 b5`; the
         letters are case-insensitive and today's spaces and commas separate
         them. A bare number, a third letter, a number outside the named
@@ -1548,7 +1543,7 @@ class RotatableGeometryImage(Widget):
 
     def action_list_edits(self) -> None:
         """`E`: list the pending edits, oldest first, in a read-only pop-up
-        (#123); with none pending, say so and open nothing."""
+; with none pending, say so and open nothing."""
         edits = tuple(self.session.edits)
         if not edits:
             self.notify("no pending edits: e or t makes a change first")
@@ -1568,7 +1563,7 @@ class RotatableGeometryImage(Widget):
         The newest pending edit goes first, one per press, and the picks stay:
         they were there before the edits and `escape` is undo, not clear. The
         session reports how many edits remain; the notice wording is ours
-        (#122). The pending QM-region change goes next, keeping the picks for
+. The pending QM-region change goes next, keeping the picks for
         the same reason. With no edit and no change, a mode animation or a
         rocking molecule stops -- both together, as `o` stops the rock -- and
         the picks still stay. With nothing animating either, the picks clear,
@@ -1673,7 +1668,7 @@ class RotatableGeometryImage(Widget):
         outcome = finish_draft(written,
                                lambda path: load_written(path, self.app.root), None)
         found = outcome.findings
-        # One line for the result (#204, #206): the per-warning notices are
+        # One line for the result: the per-warning notices are
         # dropped because `orcamon check` lists them; the first error is
         # named, since it is what made the draft unusable.
         notice = (f"draft written: {outcome.job.label} · {len(found.errors)} error(s), "
@@ -1698,8 +1693,7 @@ class RotatableGeometryImage(Widget):
         """A click in the pane toggles the atom under it (D8); one that lands
         on nothing does nothing.
 
-        The pane decides from the owner map of the frame on screen (D5,
-        D14): the atom drawn under the click, the front one where two rings
+        The pane decides from the owner map of the frame on screen (D5, D14): the atom drawn under the click, the front one where two rings
         overlap, or the atom a bond half touches. When the map is missing or
         does not describe the atoms and view on screen now -- a mode
         animates, the molecule rocks, a new frame is still rendering --
@@ -1826,7 +1820,7 @@ def _bg_escape(rgb) -> str:
 
     A direct span write sets only each run's foreground, and Textual ends its
     own frame on an SGR reset, so without this every cell of a span would
-    land on the terminal's default background instead of the pane's (#184)."""
+    land on the terminal's default background instead of the pane's."""
     return "\x1b[48;2;%d;%d;%dm" % tuple(rgb)
 
 
@@ -1837,7 +1831,7 @@ def _changed_spans(previous, rows) -> list[tuple[int, int, int]]:
     `rows` are `Frame.cells()`' lists of `(character, style)`. A run of
     adjacent changed cells is one span, which is one region for Textual and
     one write to the terminal; an unchanged pane gives no spans at all, so
-    an idle frame sends nothing (#180)."""
+    an idle frame sends nothing."""
     spans = []
     for y, (old, new) in enumerate(zip(previous, rows)):
         x = 0
@@ -1878,24 +1872,24 @@ class TextGeometry(RotatableGeometryImage):
     size from `cell_pixels` and draws with the cell's dot width / dot height
     (D13); with no answer, 1.0.
 
-    The pane paces its own frames (#167): `render` times its own build and
+    The pane paces its own frames: `render` times its own build and
     feeds it to its `pacer`, and one animation tick, rescheduled from the
     pacer's answer, drives the rocking and the mode together. Both read their
     phase from elapsed time, so the rate never changes an animation's speed.
     Before each paced frame it also hands the pacer the terminal writer
-    queue's depth (#179), so a link that cannot carry 24 frames a second
+    queue's depth, so a link that cannot carry 24 frames a second
     settles at the rate it can instead of filling the queue and stalling the
     UI thread; the depth comes through the replaceable `backlog_depth`
     callable, as the cell size comes through `cell_pixels`.
 
     A paced frame sends only the cells that changed since the last one
-    (#180): it builds the frame once, diffs its cells against the last
+: it builds the frame once, diffs its cells against the last
     painted picture, and writes one span per changed run to the terminal.
     An unchanged frame writes nothing. A repaint the cache cannot describe
     -- a new job, a resize, a theme -- still goes through Textual whole, and
     so does a paced frame while a pop-up or a widget on a higher layer is
     over the pane: the direct write is only used while the pane is the
-    uncovered current screen (#184).
+    uncovered current screen.
 
     The atoms are bound in `show_job`, which runs under the job's lock,
     rather than read in `render`, which Textual calls whenever it likes --
@@ -1924,14 +1918,14 @@ class TextGeometry(RotatableGeometryImage):
         self._anim_timer = None
         # The last frame's cells handed to Textual, `(width, height)` it was
         # built for, and the frame a paced paint built and is waiting for
-        # Textual to render (#180). A repaint the cache cannot describe --
+        # Textual to render. A repaint the cache cannot describe --
         # a new job, a resize -- leaves `_rows` None until a full pass fills
         # it, so a stale cell cannot survive.
         self._rows: list | None = None
         self._frame_size: tuple[int, int] | None = None
         self._pending: tuple | None = None
         # Whether the last paced or Textual pass found something painted over
-        # the pane (#184). Frames drawn while covered may never reach the
+        # the pane. Frames drawn while covered may never reach the
         # terminal, so the first frame after the cover repaints whole.
         self._cover_seen = False
         # When the previous paced frame was drawn, so `_pace` can tell the
@@ -2041,8 +2035,7 @@ class TextGeometry(RotatableGeometryImage):
         self.pacer.backlog(self.backlog_depth(self.app._driver), idle)
 
     def _uncovered(self) -> bool:
-        """Whether the pane's own cells are what the compositor paints there
-        (#184).
+        """Whether the pane's own cells are what the compositor paints there.
 
         A direct span write bypasses Textual's compositor, so it may be used
         only when the compositor would write the pane's cells anyway: the
@@ -2074,7 +2067,7 @@ class TextGeometry(RotatableGeometryImage):
         A frame drawn while a pop-up or a higher-layer widget covers the pane
         may never reach the terminal, so the diff's `_rows` no longer
         describes the screen: the first pass after the cover has gone drops
-        it and repaints the pane whole (#184)."""
+        it and repaints the pane whole."""
         if self._uncovered():
             if self._cover_seen:
                 self._cover_seen = False
@@ -2115,7 +2108,7 @@ class TextGeometry(RotatableGeometryImage):
             rows = frame.cells()
             # The pane hands Textual a renderable that is not a Text: a Text
             # would become Content, whose RGB colours turn every 256-colour
-            # style back into truecolour (#181).
+            # style back into truecolour.
             text = frame.renderable(rows)
             self.pacer.feed(time.monotonic() - started)
         else:
@@ -2131,7 +2124,7 @@ class TextGeometry(RotatableGeometryImage):
 
     def _paced_paint(self) -> None:
         """Draw one paced frame, sending only the cells that changed since
-        the last picture (#180).
+        the last picture.
 
         The frame is built once, diffed against `_rows`, and one span per run
         of changed cells is written to the terminal. `render` is called once
@@ -2143,8 +2136,7 @@ class TextGeometry(RotatableGeometryImage):
         because Textual 8.2's partial update chops a line only at widget
         boundaries: with the pane spanning the row, a one-cell region is
         written as the whole line from its start, and a scattered turn writes
-        the pane several times over (measured: 86,260 bytes for a one-degree
-        turn against 25,676 for the full frame). A whole repaint the cache
+        the pane several times over (measured: 86,260 bytes for a one-degree turn against 25,676 for the full frame). A whole repaint the cache
         cannot describe still goes through Textual."""
         size = self.content_size
         if size.width <= 0 or size.height <= 0:
@@ -2185,7 +2177,7 @@ class TextGeometry(RotatableGeometryImage):
         per-line styles cache would otherwise keep the frame before them; a
         repaint Textual then makes from those caches -- a screen refresh, a
         pop-up closing -- re-sends that older frame over the spans, and the
-        diff goes on from a picture the terminal no longer shows (#184).
+        diff goes on from a picture the terminal no longer shows.
         `_render_content` calls `render`, which consumes `_pending` as the
         frame's one render, once the visual Textual keeps in its layout cache
         is dropped, as `refresh` drops it."""
@@ -2200,7 +2192,7 @@ class TextGeometry(RotatableGeometryImage):
         changed characters and one foreground escape per run of one colour;
         at most one more restores the cursor. The background is written
         because the full paint ends on a reset and a span's cells would
-        otherwise land on the terminal's default background (#184).
+        otherwise land on the terminal's default background.
 
         Direct writing bypasses the compositor, so it happens only while the
         pane is the uncovered current screen (`_uncovered`). Returns False
@@ -2337,8 +2329,7 @@ def contrast(a: str, b: str) -> float:
 def readable(hex_color: str, surface_hex: str, minimum: float = 3.0) -> str:
     """`hex_color` made readable on `surface_hex` (D4): the colour unchanged
     when its contrast with the surface is already `minimum`, else stepped
-    away from the surface (darkened on a light surface, lightened on a dark
-    one) up to 20 times, stopping at the first step that reaches `minimum`."""
+    away from the surface (darkened on a light surface, lightened on a dark one) up to 20 times, stopping at the first step that reaches `minimum`."""
     color = Color.parse(hex_color)
     if contrast(color.hex, surface_hex) >= minimum:
         return color.hex
@@ -2404,8 +2395,7 @@ def _job_on_disk(job: Job) -> bool:
     for every program. ORCA's input is checked too, because discovery keys an
     ORCA job on its `<stem>.inp` exactly, so an absent input means the job has
     been removed -- caught even while its directory survives. An xtb or CREST
-    run is keyed on a set of possible files (job file, log, fixed files, a
-    launcher), so no single absent file implies removal; only the directory is
+    run is keyed on a set of possible files (job file, log, fixed files, a launcher), so no single absent file implies removal; only the directory is
     authoritative there, and a deleted run whose directory survives is caught
     when its parent directory is re-listed."""
     try:
@@ -2430,7 +2420,7 @@ FOLDER_STYLE = {
 
 def _newest_file_time(job: Job) -> float | None:
     """The latest modification time across a Job's input and its log, or None
-    when it has neither (#212, #216).
+    when it has neither.
 
     The input is the `.inp` for ORCA and the job file for an xtb or CREST run
     when one exists; the log is the file the Job's state names. A missing file
@@ -2742,7 +2732,7 @@ class KeysPanel(OverlayScreen):
 
 def input_renderable(shown: InputText) -> Text:
     """The pop-up's text as drawn: the file's own text, never markup; a file
-    the core cut at 1 MiB ends with its truncation line, drawn dim (#232)."""
+    the core cut at 1 MiB ends with its truncation line, drawn dim."""
     if not shown.truncated:
         return Text(shown.text)
     body, _, cut = shown.text.rpartition("\n")
@@ -2750,8 +2740,7 @@ def input_renderable(shown: InputText) -> Text:
 
 
 class InputPanel(OverlayScreen):
-    """`I`: the selected job's input file, read-only, in the shared frame
-    (#232).
+    """`I`: the selected job's input file, read-only, in the shared frame.
 
     The text is the snapshot the core took when the key opened the panel, so
     it does not follow refreshes. It sits unwrapped in a container that
@@ -2965,7 +2954,7 @@ class MonitorApp(App):
         self.use_cache = use_cache
         self.notify_mode = notify_mode
         self._hook = notify.Hook(on_event)
-        # The status line (#204, #206): the line's resting content (the root,
+        # The status line: the line's resting content (the root,
         # or a remote root's sync state), the one notice on it now, and the
         # timer that clears it. The line raises no toasts; `notify` writes
         # here, so every existing notice reaches it.
@@ -2979,7 +2968,7 @@ class MonitorApp(App):
         # The job the geometry pane names on its bottom border, which a
         # notice replaces only while the pane is maximized.
         self._geometry_label = ""
-        # The tree's directories as the last listing saw them (#204, #210):
+        # The tree's directories as the last listing saw them:
         # the scan worker walks the whole root once, then re-lists the
         # directories whose mtime changed, and any still young enough to be
         # settling. `_force_discover` asks for the whole walk again (`r`, a
@@ -3003,7 +2992,7 @@ class MonitorApp(App):
         else:
             self.probe = make_probe(liveness, quiet_after=quiet_after)
         self.quiet_after = quiet_after
-        # The cheap status's tail memo (#204, #205): one entry per log, so a
+        # The cheap status's tail memo: one entry per log, so a
         # row whose output is unchanged costs a stat per tick.
         self._cheap = cheap.CheapStatus()
         # The jobs list owns the Job list, Search, Sort, the folds, the
@@ -3040,7 +3029,7 @@ class MonitorApp(App):
         # The focus request being taken, held while its job is not parsed yet
         # (D9); `_check_focus` owns it from `take_focus` to `_finish_focus`.
         self._pending_focus: dict | None = None
-        # The pair view's second job (#243): while it is named here the scan
+        # The pair view's second job: while it is named here the scan
         # counts it opened, reads it in full and does not release it.
         self._pair_beside_label: str | None = None
         # Where `b` returns to: (label, selection, mode index) as they were
@@ -3048,12 +3037,12 @@ class MonitorApp(App):
         self._back: tuple | None = None
         # A `b` whose Job is being read: applied when the read lands.
         self._pending_back: tuple | None = None
-        # The startup opening rule (#212, #217): while it is armed the
+        # The startup opening rule: while it is armed the
         # selection follows `JobsList.opening` as the first full pass lands.
         # The person's first key, mouse press or agent focus retires it. On
         # a local root the end of the first full pass that held a Job retires
         # it too; on a remote root, the end of the first pass that starts
-        # after the first sync has ended (#212, #220), which
+        # after the first sync has ended, which
         # `_first_sync_ended` records.
         self._opening_armed = True
         self._first_sync_ended = False
@@ -3133,8 +3122,7 @@ class MonitorApp(App):
         severity: str = "information", timeout: float | None = None,
         markup: bool = True,
     ) -> None:
-        """Show one notice on the status line, and raise no toast (#204,
-        #206).
+        """Show one notice on the status line, and raise no toast.
 
         Every notice the application raises already goes through here, so
         Textual's own as well: the message replaces the one on the line, is
@@ -3201,7 +3189,7 @@ class MonitorApp(App):
         the getter's markup back: `Content.markup` leaves a tag-like label
         (`[Fe]`) or a stray `[/` unescaped, so the round trip would change the
         text or raise, and `Content` equality compares text alone and would
-        drop a notice's severity (#417). The content a quiet tick builds has
+        drop a notice's severity. The content a quiet tick builds has
         the same markup as the one the border stores, so it writes nothing,
         while a new severity's markup differs and is written."""
         wanted = _border_content(content)
@@ -3210,14 +3198,13 @@ class MonitorApp(App):
 
     def _write_title(self, widget, content) -> None:
         """The title's half of `_write_border`, with the same comparison and
-        the same reason (#417)."""
+        the same reason."""
         wanted = _border_content(content)
         if widget.border_title != wanted.markup:
             widget.border_title = wanted
 
     async def on_event(self, event) -> None:
-        """A key that raises no notice clears the one on the line (#204,
-        #206). The first, unforwarded key records the notice count; the same
+        """A key that raises no notice clears the one on the line. The first, unforwarded key records the notice count; the same
         key's bubbled copy clears only when no notice was raised meanwhile,
         so a refusal's own key leaves its refusal up."""
         if isinstance(event, Key):
@@ -3226,22 +3213,22 @@ class MonitorApp(App):
                     self._clear_status_message()
             else:
                 self._key_serial = self._status_serial
-                # Any key at all is the person acting, in any pane (#212,
-                # #217): once they have pressed one, the startup opening rule
+                # Any key at all is the person acting, in any pane: once
+                # they have pressed one, the startup opening rule
                 # never moves the cursor again. The rule's own moves raise no
                 # key.
                 self._opening_armed = False
         elif isinstance(event, (MouseDown, MouseScrollDown, MouseScrollUp,
                                 MouseScrollLeft, MouseScrollRight)):
             # Any mouse button press or wheel scroll, on either axis, is the
-            # person acting too (#212, #217). Taken here, before the event is
+            # person acting too. Taken here, before the event is
             # forwarded: a pane the wheel scrolled, or its scrollbar, stops
             # the event before it could bubble back to a handler on the App.
             self._opening_armed = False
         await super().on_event(event)
 
     def on_resize(self, event: Resize) -> None:
-        """Keep the compact layout in step with the terminal's height (#237).
+        """Keep the compact layout in step with the terminal's height.
 
         Every screen on the stack takes the classes, so a resize while a modal
         is open still leaves the screen beneath it fitted when the modal
@@ -3249,7 +3236,7 @@ class MonitorApp(App):
         self._fit_terminal_height(event.size.height)
 
     def _fit_terminal_height(self, height: int) -> None:
-        """The compact classes for a terminal `height` rows tall (#237)."""
+        """The compact classes for a terminal `height` rows tall."""
         compact = height < COMPACT_BELOW_ROWS
         tiny = compact and height < TINY_BELOW_ROWS
         for screen in self.screen_stack:
@@ -3263,7 +3250,7 @@ class MonitorApp(App):
             steer.remove_stale()
         except OSError:
             pass
-        # The walk that fills the list runs on the scan worker (#204, #210),
+        # The walk that fills the list runs on the scan worker,
         # so the app draws at once and the first rows appear when it ends.
         self.jobs = []
 
@@ -3313,7 +3300,7 @@ class MonitorApp(App):
                 self._signal_handlers.append((loop, sig))
 
     def _show_skill_warning(self) -> None:
-        """#136: put the stale-or-edited-skill line on the status line at
+        """: put the stale-or-edited-skill line on the status line at
         start, every start. It is the same line the CLI prints on stderr, at
         the warning severity the app's other warnings use; the CLI's
         once-a-day cap does not apply to the TUI. A remote root checks the
@@ -3396,7 +3383,7 @@ class MonitorApp(App):
             # so a pane that comes back still gets the return.
             return
         if geometry.session.pair is not None:
-            # `b` leaves the pair view (#243); the return below then puts
+            # `b` leaves the pair view; the return below then puts
             # back the job, atoms and mode the agent's focus interrupted.
             geometry.session.clear_pair()
             self._pair_beside_label = None
@@ -3409,7 +3396,7 @@ class MonitorApp(App):
             return
         job = self.selected_job()
         if job is None or geometry.session.job is not job:
-            # The Job left behind may have been released (#204), so it is
+            # The Job left behind may have been released, so it is
             # being read again: keep `_back` and apply it when the read lands.
             # `b` again also retries it.
             self._pending_back = self._back
@@ -3432,7 +3419,7 @@ class MonitorApp(App):
             geometry.clear_mode()
 
     def _finish_pending_back(self) -> None:
-        """Apply a `b` that had to wait for its Job's full read (#204)."""
+        """Apply a `b` that had to wait for its Job's full read."""
         if self._pending_back is None:
             return
         label = self._pending_back[0]
@@ -3504,7 +3491,7 @@ class MonitorApp(App):
         search, and give the table the focus; with none, do nothing (sort)."""
         if self.sort_column is None:
             return
-        # Leaving a Sort is the person acting (#212, #217).
+        # Leaving a Sort is the person acting.
         self._opening_armed = False
         self.jobs_list.clear_sort()
         self._rebuild_rows()
@@ -3517,7 +3504,7 @@ class MonitorApp(App):
         the list -- the cursor, the scroll and the selected job move to the
         first row; leaving the sort keeps the selected job."""
         # A Sort -- by `s`/`a` or a header click -- is the person acting
-        # (#212, #217).
+        #.
         self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
@@ -3628,14 +3615,14 @@ class MonitorApp(App):
         if event.input.value == self.search_query:
             return
         self.search_query = event.input.value
-        # A Search is the person acting (#212, #217).
+        # A Search is the person acting.
         self._opening_armed = False
         self._rebuild_rows()
 
     def _select_label(self, label: str) -> None:
         """Show the job someone chose. Choosing one retires the startup opening
-        rule (#212, #217), which would otherwise move the view away again while
-        the first pass runs (#229)."""
+        rule, which would otherwise move the view away again while
+        the first pass runs."""
         self._opening_armed = False
         self._show_label(label)
 
@@ -3662,7 +3649,7 @@ class MonitorApp(App):
         self._ensure_read(self.selected_job())
 
     def _opening_facts(self) -> list[tuple[str, str | None, float | None, float | None]]:
-        """The facts `JobsList.opening` ranks (#215, #216), in the list's
+        """The facts `JobsList.opening` ranks, in the list's
         order: each Job's status value (None until a scan knows it), its
         liveness start time (None when the source cannot give one) and its
         newest-file time (None with no input or log to stat). The list stays
@@ -3679,7 +3666,7 @@ class MonitorApp(App):
         return facts
 
     def _open_at(self, label: str) -> None:
-        """Open the list on `label` (#212, #216): select it, make its folders
+        """Open the list on `label`: select it, make its folders
         the only ones open, put the cursor on its row scrolled into view, and
         show it in the panes, reading it in full as any opened Job is."""
         self.selected_label = label
@@ -3696,7 +3683,7 @@ class MonitorApp(App):
 
     def _follow_opening(self) -> None:
         """Ask `JobsList.opening` again and move the opening to its answer
-        while the startup rule is armed (#212, #217): the selection, the
+        while the startup rule is armed: the selection, the
         starting folds, the cursor and the panes follow, and the Job newly
         opened is read in full. The rule's own moves are not the person
         acting; a person's key, mouse press or agent focus has already
@@ -3710,7 +3697,7 @@ class MonitorApp(App):
 
     def _ensure_read(self, job: Job | None) -> None:
         """Ask for a scan when the opened Job has no full state: opening it
-        reads it in full (#204, #207), on the scan worker as ever."""
+        reads it in full, on the scan worker as ever."""
         if job is not None and not job.parsed and not self._scan_lock.locked():
             self.refresh_all()
 
@@ -3722,7 +3709,7 @@ class MonitorApp(App):
         is kept for FOCUS_WAIT_S and asks for one rescan, so a draft input the
         agent has just written can still be shown.
 
-        A request with `beside` (#243) waits for both jobs the same way: the
+        A request with `beside` waits for both jobs the same way: the
         second counts as opened while the pair lasts, so the scan reads it in
         full, and the pair is drawn only once both are parsed. The answer
         echoes the second job's label, so `focus --beside` can tell a TUI
@@ -3736,7 +3723,7 @@ class MonitorApp(App):
             doc["_since"] = time.monotonic()
             self._pending_focus = doc
             # An agent focus wins over the startup opening rule and retires it
-            # (#212, #217): one waiting at startup or arriving during the
+            #: one waiting at startup or arriving during the
             # first pass.
             self._opening_armed = False
         path = Path(str(doc.get("file", ""))).resolve()
@@ -3798,13 +3785,13 @@ class MonitorApp(App):
             if pair is not None:
                 # The pair view's picks are indices in the combined list: only
                 # the first job's own ones mean anything in its single view
-                # (#250).
+                #.
                 picks = tuple(index for index in picks if index < pair.first_count)
             doc["_back"] = (self.selected_label, picks,
                             geometry.mode_index, geometry.session.group)
         if beside_path is None and geometry.session.pair is not None:
             # A plain focus arriving during the pair view leaves it and shows
-            # its job as usual (#243).
+            # its job as usual.
             geometry.session.clear_pair()
             self._pair_beside_label = None
         self._select_label(job.label)
@@ -3883,7 +3870,7 @@ class MonitorApp(App):
         TUI's own focus never answers an agent (D10): `_last_focus` is left
         alone, so a person's `w` cannot consume the agent's answer.
 
-        An answer to a pair request echoes `beside` (#243): the second job's
+        An answer to a pair request echoes `beside`: the second job's
         label, or its file when no job by that name was found. `focus
         --beside` refuses a TUI that does not echo it."""
         self._pending_focus = None
@@ -3903,7 +3890,7 @@ class MonitorApp(App):
                 geometry = None
             if geometry is not None and geometry.session.pair is None:
                 # A pair request that failed leaves no second job to keep
-                # read (#243).
+                # read.
                 self._pair_beside_label = None
         self.update_detail()
 
@@ -3974,7 +3961,7 @@ class MonitorApp(App):
     def action_toggle_chart(self) -> None:
         """`C`: hide the convergence chart so the job list grows into its
         rows (D6). A tiny terminal already hides the chart, so the key must
-        not record a hide the person never saw (#237)."""
+        not record a hide the person never saw."""
         if self.screen.has_class("tiny"):
             return
         self.screen.toggle_class("no-chart")
@@ -3985,7 +3972,7 @@ class MonitorApp(App):
 
     def action_show_input(self) -> None:
         """`I`: the selected job's input file, read-only, in the shared pop-up
-        frame (#232).
+        frame.
 
         The job is the row under the jobs list's cursor, so a folder row never
         opens the last job's file. The core picks the file and the TUI decides
@@ -4056,12 +4043,12 @@ class MonitorApp(App):
         """Show the last sync's outcome on the status line, and bring the
         table in line when the sync moved anything. The first sync's ending --
         success or failure -- lets the next pass retire the startup opening
-        rule (#212, #220): a pass already running when it ends must not
+        rule: a pass already running when it ends must not
         count, so the scan worker reads this when a pass starts."""
         self._first_sync_ended = True
         if error is not None:
             # The status line already says the sync failed; a second notice
-            # would say it twice (#204, #206).
+            # would say it twice.
             self._set_status_line(f"{self.mirror.spec} · sync failed: {error}")
         else:
             self._set_status_line(f"{self.mirror.spec} · synced {time.strftime('%H:%M:%S')}")
@@ -4074,11 +4061,10 @@ class MonitorApp(App):
         """Read every job's new output, off the main thread.
 
         The first pass reads each job.out end to end -- 667 MB across this
-        tree -- and it used to run on the main thread inside on_mount, so
-        nothing appeared until it finished. Later passes are cheap, but only
-        because nothing has usually been appended; a job writing hard, or a
-        tree with big outputs, would stall the UI for as long as the parse
-        took.
+        tree -- so it runs here rather than on the main thread: later passes
+        are cheap because nothing has usually been appended, but a job writing
+        hard, or a tree with big outputs, would stall the UI for as long as the
+        parse took (ADR-0048).
 
         The selected job is read first, so the job being looked at is ready
         before the rest, then the others by how much each has left to read --
@@ -4088,14 +4074,13 @@ class MonitorApp(App):
 
         Nothing here writes the list: `offsets` is a snapshot taken once this
         pass holds the lock and handed back before it lets go, so the next pass
-        always knows what this one released (#229); the parsed `(Label,
-        JobReport)` results and the discovery pair cross back as plain data for
+        always knows what this one released; the parsed `(Label, JobReport)` results and the discovery pair cross back as plain data for
         the main thread to apply."""
         if not self._scan_lock.acquire(blocking=False):
             return  # a previous scan is still going; this tick can be skipped
         started = time.monotonic()
         # Whether this pass may end the startup opening rule on a remote root
-        # (#212, #220): decided here, when the pass starts, so a pass already
+        #: decided here, when the pass starts, so a pass already
         # running when the first sync ends does not count. It crosses to the
         # main thread with this pass's final apply.
         after_first_sync = self._first_sync_ended
@@ -4113,7 +4098,7 @@ class MonitorApp(App):
             full = False
             start_walk = self._listing is None
             if start_walk:
-                # The one full walk at start (#204, #210), off the UI thread.
+                # The one full walk at start, off the UI thread.
                 self._force_discover = False
                 refs, discover_s = self._full_discovery()
                 full = True
@@ -4204,13 +4189,13 @@ class MonitorApp(App):
                     batch, cheap_batch = [], []
                     last_apply = time.monotonic()
             # A Job the person has moved away from, and whose process is gone,
-            # keeps no full state (#204, #208): its cache entry keeps what was
+            # keeps no full state: its cache entry keeps what was
             # read, and the row shows the cheap status from now on.
             for job in jobs:
                 liveness = live[job.label]
                 # The selection can move while a pass runs: read the live
                 # label, so a Job the person has just opened is not released.
-                # The pair view's second job counts as opened (#243).
+                # The pair view's second job counts as opened.
                 if (not job.parsed or job.label == self.selected_label
                         or job.label == self._pair_beside_label):
                     continue
@@ -4242,7 +4227,7 @@ class MonitorApp(App):
         discovery's, and every job it read with its parse time, slowest
         first. A job the pass skipped is absent. A full pass is a whole walk
         -- at start, on `r`, on a sync that moved anything, or on a focus's
-        rescan (#210): `last_full` repeats those four values of the last one,
+        rescan: `last_full` repeats those four values of the last one,
         since only a full pass has a walk and the finished jobs, and the next
         pass follows seconds later. Written
         atomically beside the view file, by this TUI alone, after each pass
@@ -4280,7 +4265,7 @@ class MonitorApp(App):
 
     def _release(self, job: Job, offsets: dict) -> None:
         """Drop a Job's full state after writing its cache entry, so the next
-        full read resumes from it (#204, #208). Scan thread."""
+        full read resumes from it. Scan thread."""
         with job.lock:
             if self.use_cache:
                 cache.save(job.state)
@@ -4289,7 +4274,7 @@ class MonitorApp(App):
 
     def _full_discovery(self) -> tuple[list, float]:
         """Walk the whole tree once, timing it, and keep the listing the
-        later ticks re-list from (#204, #210). Runs on the scan thread; the
+        later ticks re-list from. Runs on the scan thread; the
         walk's states are handed to `Listing` so the tree is not walked a
         second time."""
         states: dict = {}
@@ -4444,7 +4429,7 @@ class MonitorApp(App):
 
     def open_folder(self, folder: str) -> None:
         # A fold -- `l`/`h`, `E`/`W`, `⏎`, a click on a folder row -- is the
-        # person acting (#212, #217).
+        # person acting.
         self._opening_armed = False
         if self.jobs_list.open_folder(folder):
             self._rebuild_rows()
@@ -4488,8 +4473,8 @@ class MonitorApp(App):
         if selected_removed:
             self.selected_label = successor
         if first and self.jobs:
-            # The first Jobs arrive from the worker's walk (#204, #210): the
-            # tree opens on the Job the list names (#212, #216) -- with no
+            # The first Jobs arrive from the worker's walk: the
+            # tree opens on the Job the list names -- with no
             # status known yet, the one with the newest input or log.
             label = self.jobs_list.opening(self._opening_facts())
             if label is not None:
@@ -4508,7 +4493,7 @@ class MonitorApp(App):
         """Tell the person about a job event: the terminal's own notification
         (bell, OSC 9/777 -- through ssh, and through tmux with passthrough on)
         and the `--on-event` hook. A job event raises no notice on the status
-        line and no toast (#204, #206): the person asked for these with
+        line and no toast: the person asked for these with
         `--notify` and `--on-event`, and the lines are for refusals and
         consequences."""
         driver = self._driver
@@ -4542,10 +4527,10 @@ class MonitorApp(App):
                     full: bool = False, after_first_sync: bool = False) -> None:
         """Apply a batch of scan results on the main thread and repaint the
         status cells. `batch` is the Jobs a pass read in full; `cheap` names
-        the Jobs it gave the cheap status (#204). The JobsList returns the
+        the Jobs it gave the cheap status. The JobsList returns the
         events the full reads raised; they are announced once, when `final`
         says the scan is done. `after_first_sync` is the pass-start fact that
-        lets a remote root end the startup opening rule (#212, #220)."""
+        lets a remote root end the startup opening rule."""
         raised = self.jobs_list.apply_scan(batch, cheap)
         if raised:
             self._pending_events.extend(raised)
@@ -4593,7 +4578,7 @@ class MonitorApp(App):
             self._announce(announced)
         if final:
             # The startup opening rule retires for the rest of the session
-            # (#212, #217, #220). A local root retires it at the end of the
+            #. A local root retires it at the end of the
             # first full pass that held a Job. A remote root retires it at
             # the end of the first pass that starts after the first sync has
             # ended, whether that sync succeeded or failed: a pass over a
@@ -4657,7 +4642,7 @@ class MonitorApp(App):
             return
         if not job.parsed:
             # The cheap status is known while the full read is still going
-            # (#204, #208): show the Job's identity and status at once, and
+            #: show the Job's identity and status at once, and
             # fill the rest when the scan's read finishes. A pane that already
             # draws this Job keeps its geometry and picks; a new one clears
             # what the last Job left, edits included.
@@ -4700,7 +4685,7 @@ class MonitorApp(App):
         geometry.show_job(job, point)
         # The second job of a pair stays opened while the pair lasts, and an
         # open pair's request is still pending; otherwise the scan is free to
-        # release it (#243).
+        # release it.
         if geometry.session.pair is not None:
             self._pair_beside_label = geometry.session.pair.labels[1]
         elif self._pending_focus is None:
@@ -4762,7 +4747,7 @@ class MonitorApp(App):
             "qm_change": None,
             "as_derive": None,
             # The pair view's second job and every pick with its own job
-            # (#243); both are empty or None for a single job.
+            #; both are empty or None for a single job.
             "beside": None,
             "picks": [],
             "focus": self._last_focus,
@@ -4772,7 +4757,7 @@ class MonitorApp(App):
         # it does not publish them either: they stay the session's, for the
         # single view it leaves to.
         if geometry.session.edits and pair is None:
-            # #124: every pending edit, oldest first; `action` stays the
+            #: every pending edit, oldest first; `action` stays the
             # newest so a reader of an older document still works.
             actions = [edit.action for edit in geometry.session.edits]
             doc["draft"] = {"action": actions[-1], "actions": actions}
@@ -4799,7 +4784,7 @@ class MonitorApp(App):
             }
             doc["as_xyz"] = shlex.join(["orcamon", "geom", file, *args])
             if pair is not None:
-                # The pair view (#243): `selection`, `selection_atoms` and
+                # The pair view: `selection`, `selection_atoms` and
                 # `measurement` are the first job's picks in its own
                 # numbering, `picks` gives every pick with the job it belongs
                 # to, and every command stays None because the view is
@@ -4912,14 +4897,14 @@ class MonitorApp(App):
         what the atoms the person picked measure on it, and the pending edits:
         one names its action, several name their count and the newest action,
         with the new bonds the composite made against the job's geometry; the
-        step hint appears only while the newest edit is live (D7, #121). The
+        step hint appears only while the newest edit is live (D7). The
         bottom border names the job the pane draws, so a maximized pane still
         names its file (D3).
 
-        The pair view (#243) names both jobs as `A | B`. A measurement is drawn
+        The pair view names both jobs as `A | B`. A measurement is drawn
         only between picks inside one molecule -- two to four of them, in that
         molecule's own numbering -- and never across the two, which is an
-        artefact of the layout (#245); the first job's is preferred when both
+        artefact of the layout; the first job's is preferred when both
         molecules have two picks. The `view` document's `measurement` stays the
         first job's, so picks inside the second job draw a title measurement
         but no document one."""
@@ -5002,7 +4987,7 @@ class MonitorApp(App):
         label = job.label if job is not None else ""
         self._geometry_label = _border_content(label)
         # A maximized pane carries the status line's notice on its bottom
-        # border until the notice clears (#206).
+        # border until the notice clears.
         if self._status_message is not None and self.maximized:
             return
         self._write_border(geometry, self._geometry_label)

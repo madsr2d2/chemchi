@@ -51,7 +51,7 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
             lost = LOST_IMAGE_RE.search(line)
             if lost is not None:
                 # The image's own xtb error, beside the output: why its GBW
-                # file was never written (#317).
+                # file was never written.
                 image = path.parent / f"{lost.group(1)}_im{lost.group(2)}.xtberr"
                 try:
                     text = image.read_text().strip()

@@ -309,8 +309,7 @@ def _provenance_line(bonds_from: str | None, fukui: dict | None) -> str:
 
 def _class_notes(rows: list[dict]) -> list[str]:
     """One line per class with more than one atom among the rows the text
-    prints: the class's atoms in descending number, so its name (the smallest
-    atom) comes last."""
+    prints: the class's atoms in descending number, so its name (the smallest atom) comes last."""
     from ...build.sites import ROLE_ORDER
 
     printed: set[int] = set()

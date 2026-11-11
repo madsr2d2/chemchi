@@ -73,7 +73,7 @@ def handler(args, job) -> Result:
     person's screen.
 
     With `--beside`, the second job and its own atoms are checked the same
-    way and the one pane shows both (#243); the request waits for the TUI to
+    way and the one pane shows both; the request waits for the TUI to
     echo the pair back, because a TUI from before the pair view would
     silently show only the first job. `--mode` and `--group` cannot be
     combined with it, and neither job may be named twice."""
