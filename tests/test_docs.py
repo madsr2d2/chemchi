@@ -13,6 +13,7 @@ from support.runner import (  # noqa: E402
     suite_tmpdir,
 )
 from support.fixtures import (  # noqa: E402
+    skill_body,
     ReadHelperArm,
     _READ_HELPER_ATOMS,
     _Tree,
@@ -1164,8 +1165,8 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
 
 def test_the_skill_names_every_command():
     print("\nthe skill names every command, and only commands that exist")
-    from orcamon.cli import build_parser, skill, subcommands
-    body = skill.body()
+    from orcamon.cli import build_parser, subcommands
+    body = skill_body()
     registered = set(subcommands(build_parser()))
     mentioned = _skill_mentions(body)
     check("every registered command appears in the hand-written body",
@@ -1176,9 +1177,8 @@ def test_the_skill_names_every_command():
 
 def test_the_skill_examples_run():
     print("\nevery example in the skill runs, with the exit code it states")
-    from orcamon.cli import skill
-    check("the skill has runnable examples", len(_skill_examples(skill.body())) >= 5,
-          f"{len(_skill_examples(skill.body()))}")
+    check("the skill has runnable examples", len(_skill_examples(skill_body())) >= 5,
+          f"{len(_skill_examples(skill_body()))}")
     with _Tree() as t:
         # Only jobs with nothing wrong, so an example's exit states the
         # command's behaviour rather than the tree's contents. The displace
@@ -1191,7 +1191,7 @@ def test_the_skill_examples_run():
         _displace_job(clean)
         (clean / "modes_all" / "job.hess").write_text("hessian\n")
         examples = _skill_examples(
-            skill.body(), {**_SKILL_PLACEHOLDERS, "JOB": "modes_all",
+            skill_body(), {**_SKILL_PLACEHOLDERS, "JOB": "modes_all",
                            "DIR": str(clean / "escape_draft")})
         saved_state = os.environ.get("XDG_STATE_HOME")
         os.environ["XDG_STATE_HOME"] = str(clean.parent / "state")
@@ -1628,7 +1628,7 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
 def test_the_skill_is_general():
     print("\nthe shipped skill says nothing about this repository")
     from orcamon.cli import build_parser, skill
-    text = skill.full_text(build_parser())
+    text = ("\n".join(skill.all_files(build_parser()).values()))
     deny = ("masterThesis", "computational/C", "C8_", "orca_io", "homelab")
     found = [word for word in deny if word in text]
     check("none of this repository's names or paths", not found, f"{found}")
@@ -1951,7 +1951,7 @@ def test_the_docs_name_xtb_and_crest():
     check("the README keeps the section and points at crest.md",
           "## xtb and CREST" in readme and "crest.md" in section,
           "the section or its pointer is missing")
-    text = skill.full_text(build_parser())
+    text = ("\n".join(skill.all_files(build_parser()).values()))
     check("the shipped skill names CREST and the no_log flag",
           "CREST" in text and "no_log" in text, "CREST or no_log is missing")
 
@@ -2033,7 +2033,7 @@ def test_the_docs_name_group_selection():
           "orcamon select" in editing and "--clean-cuts" in editing
           and "ctrl+click" in editing.lower() and "focus JOB --group" in editing,
           "the topic or one of the terms is missing")
-    body = skill.body()
+    body = skill_body()
     check("the shipped skill says when and how to select atoms",
           "## Selecting atoms" in body and "as select" in body
           and "--molecule" in body and "--clean-cuts" in body,
@@ -2061,7 +2061,7 @@ def test_the_docs_name_group_moves():
     check("the skill's new-jobs topic names the QMAtoms rewrite",
           all(term in new_jobs for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in new_jobs))
-    body = skill.body()
+    body = skill_body()
     terms = ["--move-group", "--remove-qm", "partial", "qm_boundary_cut"]
     check("the shipped skill names the move and QMAtoms flags and the bond-order warning",
           all(term in body for term in terms),
@@ -2127,7 +2127,7 @@ def test_the_docs_name_the_job_workflow():
     check("the skill's new-jobs topic names deriving, replacing, cleaning and files",
           all(term in new_jobs for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in new_jobs))
-    body = skill.body()
+    body = skill_body()
     check("the shipped skill has the derivation section and the pidfile note",
           "## Deriving a job" in body and "liveness: pidfile" in body,
           "the section or the pidfile note is missing")
@@ -2197,7 +2197,7 @@ def test_the_docs_describe_building():
           "orcamon[build]" in building and "ETKDGv3" in building
           and "MMFF94" in building,
           "the extra or a SMILES caveat is missing")
-    text = skill.full_text(build_parser())
+    text = ("\n".join(skill.all_files(build_parser()).values()))
     terms = ["orcamon build", "orcamon new", "[*:1]"]
     check("the shipped skill names new and build and the fragment's ends",
           all(term in text for term in terms),
@@ -2221,7 +2221,7 @@ def test_the_docs_name_displace():
           "--help and lists it in the global command list",
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
-    text = skill.full_text(build_parser())
+    text = ("\n".join(skill.all_files(build_parser()).values()))
     terms = ["orcamon displace", "--direction", "--amplitude"]
     check("the shipped skill names displace, the direction and the amplitude",
           all(term in text for term in terms),
@@ -2692,7 +2692,7 @@ def test_the_docs_describe_running_xtb_and_crest():
     check("the README keeps the section and points at crest.md",
           "## Running CREST" in readme and "crest.md" in section,
           "the section or its pointer is missing")
-    text = skill.full_text(build_parser())
+    text = ("\n".join(skill.all_files(build_parser()).values()))
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")

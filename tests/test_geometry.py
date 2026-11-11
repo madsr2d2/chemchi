@@ -1169,12 +1169,12 @@ def test_the_job_list_searches():
           "")
 
     got = [(r.key, r.text, r.depth, r.job, r.folder) for r in
-           jobtree.build_flat_rows(E, "o", files)]
+           jobtree.build_view(E, set(), "o", files)]
     check("every match is a flat row naming the job's full label, in order",
           got == [(label, label, 0, label, None) for label, _ in E], f"{got}")
 
     check("a query that matches nothing gives no rows",
-          jobtree.build_flat_rows(E, "zzz", files) == [], "")
+          jobtree.build_view(E, set(), "zzz", files) == [], "")
 
     folds = {"calc", "calc/mol_opt"}
     check("with no query the view is the tree, unchanged",
@@ -1182,8 +1182,9 @@ def test_the_job_list_searches():
           "")
 
     check("with a query the view is the flat list",
-          jobtree.build_view(E, folds, "scan", files)
-          == jobtree.build_flat_rows(E, "scan", files), "")
+          [(row.key, row.depth, row.job) for row in
+           jobtree.build_view(E, folds, "scan", files)]
+          == [("calc/scan", 0, "calc/scan")], "")
 
 
 def test_the_job_list_sorts():
@@ -1260,13 +1261,13 @@ def test_the_job_list_ranks_substring_matches():
          ("a__b", "a__b/job.out")]
     files = {label: shown for label, shown in E}
 
-    order = [r.key for r in jobtree.build_flat_rows(E, "ab", files)]
+    order = [r.key for r in jobtree.build_view(E, set(), "ab", files)]
     check("jobs holding the query as one piece come first, each group in the "
           "entries' order",
           order == ["abinitio", "scan", "a_b", "axb", "a__b"], f"{order}")
 
     check("the ranking ignores case, as the predicate does",
-          [r.key for r in jobtree.build_flat_rows(E, "AB", files)] == order, "")
+          [r.key for r in jobtree.build_view(E, set(), "AB", files)] == order, "")
 
     got = [r.key for r in
            jobtree.build_view(E, set(), "ab", files, sort=("job", False))]
@@ -1284,9 +1285,8 @@ def test_the_flat_list_shows_the_tail_of_a_long_label():
          ("a/deep/very_long_directory/calc_b",
           "a/deep/very_long_directory/calc_b/job.out"),
          ("short", "short/job.out")]
-    files = {label: "job.out" for label, _ in E}
-
-    got = jobtree.build_flat_rows(E, "", files, width=20)
+    # A flat row's own layout, with no search to pick the rows for it.
+    got = jobtree._flat_rows([label for label, _ in E], width=20)
     check("a flat label too long for the column starts with an ellipsis and "
           "ends with its tail",
           got[0].text == "…ng_directory/calc_a", f"{got[0].text!r}")
@@ -2712,7 +2712,8 @@ def test_a_folder_row_counts_its_worst_kind():
     from orcamon.tui import jobtree
 
     folder = jobtree.Row("dir:a", "a/", 0, None, "a", False)
-    rollup = lambda *pairs: jobtree.folder_rollup(folder, list(pairs))
+    rollup = lambda *pairs: jobtree._folder_rollup(folder.is_open,
+                                                   folder.holds_file, list(pairs))
 
     check("failed or stopped is the worst kind, counted together",
           rollup("failed", "stopped", "running") == ("failed", 2),
@@ -2737,12 +2738,14 @@ def test_a_folder_row_counts_its_worst_kind():
 
     open_over_a_file = jobtree.Row("dir:a/b", "b/", 0, None, "a/b", True, True)
     check("a row open directly over a file row carries nothing (D10)",
-          jobtree.folder_rollup(open_over_a_file, ["failed"]) is None,
-          f"{jobtree.folder_rollup(open_over_a_file, ['failed'])}")
+          jobtree._folder_rollup(open_over_a_file.is_open,
+                                 open_over_a_file.holds_file, ["failed"]) is None,
+          f"{jobtree._folder_rollup(open_over_a_file.is_open, open_over_a_file.holds_file, ['failed'])}")
+    closed_holding_a_file = jobtree.Row("dir:a", "a/", 0, None, "a", False, True)
     check("a closed folder holding a file still counts what is below it (D10)",
-          jobtree.folder_rollup(
-              jobtree.Row("dir:a", "a/", 0, None, "a", False, True),
-              ["failed"]) == ("failed", 1), "")
+          jobtree._folder_rollup(closed_holding_a_file.is_open,
+                                 closed_holding_a_file.holds_file,
+                                 ["failed"]) == ("failed", 1), "")
 
     # Every folder row's rollup, as the list memoises them: a folder a fold
     # hides needs one too, so the reopened row shows the count it now has.

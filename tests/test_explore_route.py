@@ -4611,12 +4611,9 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         (tree / "answer.json").write_text(json.dumps(
             {"answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
              "set": recorded_set}))
-        found = explore._answering_candidate(folder, document,
-                                             {"scan": name, "answer": 1})
         rank = explore.scan_answer_rank(folder, document, scan)
         check("a saddle whose set has gone answers to no Candidate",
-              found is None and rank is None,
-              f"{found} {rank}")
+              rank is None, f"{rank}")
         _route_saddle(folder, name, bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
         (folder / "candidates.json").write_text(json.dumps(document))
@@ -4796,94 +4793,6 @@ def test_lowering_starts_keeps_a_found_ts():
               f"{code} {(out + err)[-300:]} {table[:500]}")
 
 
-def test_explore_duplicate_rule_reads_a_high_start_number():
-    print("\n#350: two pool starts numbered 7 and 33 are compared by the "
-          "duplicate rule, with no range(1, number) reading")
-    from types import SimpleNamespace
-    from orcamon.core import chain
-
-    class View:
-        def __init__(self):
-            self.reader = SimpleNamespace(
-                json=lambda *argv: {"mode": {"atoms": [{"atom": 0},
-                                                       {"atom": 5}]}})
-
-        def exists(self, job):
-            return job in ("c1/ec-7/ts", "c1/ec-33/ts")
-
-        def final_energy(self, job):
-            return -75.0
-
-        def imaginary(self, job):
-            return [{"cm1": -150.0, "mode": 6}]
-
-        def measure(self, job, one, other):
-            return 1.52
-
-    plan = SimpleNamespace(view=View(), numbers=[7, 33], pool=True,
-                           set_pairs=lambda ec: [(0, 5)])
-    check("ec-33 is a duplicate of ec-7",
-          chain.duplicate(plan, "c1/ec-33/ts", 33, "c1/ec-33") == "ec-7",
-          chain.duplicate(plan, "c1/ec-33/ts", 33, "c1/ec-33"))
-    check("and ec-7 is a duplicate of ec-33 when it is the one searched second",
-          chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7") == "ec-33",
-          chain.duplicate(plan, "c1/ec-7/ts", 7, "c1/ec-7"))
-
-
-def test_the_duplicate_rule_compares_the_ts_not_the_path_end():
-    print("\n#345: the duplicate rule reads each NEB-TS's optimised saddle, "
-          "not its path's last image")
-    import tempfile
-    from pathlib import Path
-    from types import SimpleNamespace
-    from orcamon.core import chain
-
-    # The two jobs' two quantities. `show` gives each NEB-TS's final single
-    # point (the optimised TS); `energies` gives its path's last image. The
-    # old rule read the second; the new rule must read the first.
-    ts = {"c1/ec-1/ts": -75.0, "c1/ec-2/ts": -75.0}
-    path_end = {"c1/ec-1/ts": -75.0, "c1/ec-2/ts": -75.0}
-
-    class Reader:
-        def __init__(self, tree):
-            self.tree = tree
-
-        def json(self, *argv):
-            if argv[0] == "show":
-                return {"job": {"energy_eh": ts[argv[1]]}}
-            if argv[0] == "energies":
-                return {"rows": [{"energy_eh": path_end[argv[1]]}]}
-            if argv[0] == "freqs":
-                return {"mode": {"atoms": [{"atom": 0}, {"atom": 5}]}}
-            return {"value": 1.52}
-
-    class View(chain.View):
-        def exists(self, job):
-            return job in ts
-
-        def imaginary(self, job):
-            return [{"cm1": -150.0, "mode": 6}]
-
-        def measure(self, job, one, other):
-            return 1.52
-
-    # 1.6 kJ/mol, from the spec's checked pair, against the rule's 0.4.
-    apart = 1.6 / 2625.4996
-    with tempfile.TemporaryDirectory() as tmp:
-        plan = SimpleNamespace(view=View(Reader(Path(tmp))), numbers=[1, 2],
-                               set_pairs=lambda ec: [(0, 5)])
-        path_end["c1/ec-2/ts"] = -75.0 + apart
-        check("path ends 1.6 kJ/mol apart, TS energies equal: one saddle",
-              chain.duplicate(plan, "c1/ec-2/ts", 2, "c1/ec-2") == "ec-1",
-              f"{chain.duplicate(plan, 'c1/ec-2/ts', 2, 'c1/ec-2')}")
-
-        path_end["c1/ec-2/ts"] = -75.0
-        ts["c1/ec-2/ts"] = -75.0 + apart
-        check("path ends agree, TS energies 1.6 kJ/mol apart: not one saddle",
-              chain.duplicate(plan, "c1/ec-2/ts", 2, "c1/ec-2") is None,
-              f"{chain.duplicate(plan, 'c1/ec-2/ts', 2, 'c1/ec-2')}")
-
-
 def test_an_open_exploration_starts_at_two():
     print("\n#369: open exploration stores two starts, as a known reaction does")
     import json
@@ -5044,42 +4953,6 @@ def test_the_stand_in_neb_ts_ends_below_its_ts():
               rows and rows[-1] < energy - 0.04, f"{rows} TS {energy}")
         check("the path's peak is an interior image, so the chain goes on",
               rows and max(rows) not in (rows[0], rows[-1]), f"{rows}")
-
-
-def test_explore_negative_ceiling_prints_one_sign():
-    print("\n#330: a ceiling below zero reads with its own sign")
-    from orcamon.core import explore
-
-    line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
-                                 "ceiling": -100})
-    check("no +- in the bounds line", "ceiling -100" in line and "+-" not in line,
-          line)
-    line = explore._bounds_line({"bounds": {"max_form": 2, "max_break": 2},
-                                 "ceiling": 250})
-    check("a positive ceiling keeps its plus", "ceiling +250" in line, line)
-
-
-def test_explore_minutes_count_irc_once():
-    print("\n#342: two jobs of 60 s, one of them ts/irc, read 2.0 min")
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import explore
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp)
-        for job in ("c1/ec-1/ts", "c1/ec-1/ts/irc"):
-            (tree / job).mkdir(parents=True)
-            (tree / job / "job.inp").write_text("")
-
-        class Reader:
-            def json(self, *argv):
-                return {"job": {"wall_time_s": 60.0}}
-
-        got = explore._recorded_minutes(Reader(), tree,
-                                        explore._TIER_PATTERNS["ts"])
-        check("each job's 60 s is counted once",
-              got == 2.0, f"two jobs of 60 s each read {got} min")
 
 
 def test_explore_wait_timeout_is_not_a_neb_failure():
@@ -6542,7 +6415,6 @@ def test_an_exception_during_a_read_never_shifts_the_next_reply():
 
 SLOW_TESTS = [
     "test_the_route_adds_little_between_jobs",
-    "test_explore_duplicate_rule_reads_a_high_start_number",
     "test_explore_refuses_top",
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_summary_is_the_same_on_a_second_render",
@@ -6645,17 +6517,13 @@ TESTS = [
     "test_a_second_ts_leaves_the_first_routes_record",
     "test_a_stop_marker_beats_a_fresh_file_under_mtime",
     "test_a_guess_waiting_for_its_full_optts_is_not_gate_failed",
-    "test_explore_duplicate_rule_reads_a_high_start_number",
-    "test_the_duplicate_rule_compares_the_ts_not_the_path_end",
     "test_an_open_exploration_starts_at_two",
     "test_a_known_reaction_reports_its_hit",
     "test_a_mapped_reaction_has_no_ceiling_on_the_route",
     "test_explore_refuses_top",
     "test_explore_ts_resumes_without_starting_a_finished_job",
     "test_explore_summary_is_the_same_on_a_second_render",
-    "test_explore_minutes_count_irc_once",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
-    "test_explore_negative_ceiling_prints_one_sign",
     "test_explore_wait_timeout_is_not_a_neb_failure",
     "test_connectivity_names_a_ring_that_left_its_chair",
     "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",

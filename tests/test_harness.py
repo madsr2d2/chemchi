@@ -1809,15 +1809,15 @@ def _bench_push_fallback(tree, entry, energies=None, aligned=-75.02,
 
 
 
-def test_the_benchmark_scorer_uses_the_packages_ec_stage():
-    print("\n#313: the scorer defines no EC stage classification of its own; "
-          "it imports the package's, and its stage names come from there too")
+def test_the_benchmark_keeps_the_old_chains_stage_rules():
+    print("\n#313, #438: the replaced chain's EC stage classification and stage "
+          "names live in the benchmark, beside the scorer that asks them")
     import sys
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "docs" / "skill-evals"))
-    from benchmark import scorer
+    from benchmark import scorer, stages
 
     from orcamon.core import explore
 
@@ -1825,18 +1825,19 @@ def test_the_benchmark_scorer_uses_the_packages_ec_stage():
     check("scorer.py defines no EC stage classification of its own",
           "def _ec_stage" not in source and "def reacted_changes" not in source,
           "scorer.py still defines its own stage logic")
-    check("it uses the package's classification and stage names",
-          getattr(scorer, "ec_stage", None) is getattr(explore, "ec_stage", None)
-          and getattr(scorer, "STAGES", None) is getattr(explore, "STAGES", None)
-          and getattr(scorer, "rank", None) is getattr(explore, "rank", None),
+    check("the scorer's classification and stage names are the benchmark's",
+          getattr(scorer, "ec_stage", None) is stages.ec_stage
+          and getattr(scorer, "STAGES", None) is stages.STAGES
+          and getattr(scorer, "rank", None) is stages.rank,
           f"{getattr(scorer, 'ec_stage', None)} {getattr(scorer, 'STAGES', None)}")
-
-
-
-
-
-
-
+    check("the package no longer defines them",
+          not hasattr(explore, "ec_stage") and not hasattr(explore, "rank"),
+          f"{hasattr(explore, 'ec_stage')} {hasattr(explore, 'rank')}")
+    check("not finished is a line, not a stage, and ranks below every stage",
+          stages.NOT_FINISHED not in stages.STAGES
+          and stages.rank(stages.NOT_FINISHED)
+          < min(stages.rank(stage) for stage in stages.STAGES),
+          f"{stages.rank(stages.NOT_FINISHED)}")
 
 def _bench_fallback_tree(root, entry, energies, target_atoms, aligned=-75.02,
                          passed=False):
@@ -3278,61 +3279,6 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
 
 
 
-
-
-
-
-def test_the_benchmark_duplicate_measures_each_ecs_own_pairs():
-    print("\n#283: two ECs that resolved the set to equivalent atoms, and reach the "
-          "same TS, are duplicates")
-    import sys
-    import types
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
-    from benchmark import arm
-
-    # EC atoms: 0 C, 1 O (formaldehyde), 2 O, 3 H, 4 H (water). The set forms
-    # O2-C0 and H-O1 and breaks O2-H. ec-1 resolved the moving H to 3, ec-2 to
-    # 4; the two TSs are the same up to the swap of the water hydrogens.
-    pairs = {"ec-1": [(2, 0), (3, 1), (2, 3)], "ec-2": [(2, 0), (4, 1), (2, 4)]}
-    ts = {"ec-1/ts": {(2, 0): 1.9, (3, 1): 1.3, (2, 3): 1.2,
-                      (4, 1): 2.9, (2, 4): 0.97},
-          "ec-2/ts": {(2, 0): 1.9, (4, 1): 1.3, (2, 4): 1.2,
-                      (3, 1): 2.9, (2, 3): 0.97}}
-
-    class View:
-        def final_energy(self, job):
-            return -20.0
-
-        def imaginary(self, job):
-            return [{"mode": 6, "cm1": -900.0}]
-
-        def measure(self, job, one, other, point=None):
-            return ts[job][(one, other)]
-
-        def exists(self, job):
-            return job in ts
-
-    view = View()
-    # The gate passes both TSs on the set's changes: both atoms of the first
-    # change, (2, 0), are among the mode's atoms.
-    view.reader = types.SimpleNamespace(
-        json=lambda *argv: {"mode": {"atoms": [{"atom": 2}, {"atom": 0},
-                                               {"atom": 1}]}})
-    plan = types.SimpleNamespace(view=view, set_pairs=lambda ec: pairs[ec])
-    check("ec-2's TS is a duplicate of ec-1's: the same saddle up to the water "
-          "hydrogen swap",
-          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") == "ec-1",
-          f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
-
-    # The same two ECs whose TSs differ in one set bond by more than the arm's
-    # 0.02 A tolerance are not duplicates.
-    ts["ec-2/ts"][(4, 1)] = 1.35
-    check("a set bond 0.05 A apart is not a duplicate",
-          arm.duplicate(plan, "ec-2/ts", 2, "ec-2") is None,
-          f"{arm.duplicate(plan, 'ec-2/ts', 2, 'ec-2')}")
 
 
 
@@ -5171,7 +5117,7 @@ TESTS = [
     "test_the_benchmark_scores_the_product_graph_diagnostic",
     "test_the_benchmark_gates_a_ts_both_ways",
     "test_the_benchmark_scores_a_barrierless_neb_path",
-    "test_the_benchmark_scorer_uses_the_packages_ec_stage",
+    "test_the_benchmark_keeps_the_old_chains_stage_rules",
     "test_the_benchmark_gate_reads_the_sets_changes",
     "test_the_benchmark_fails_on_endpoints",
     "test_the_benchmark_scorer_reads_no_scan_path",
@@ -5229,7 +5175,6 @@ TESTS = [
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
     "test_the_benchmark_arm_reads_the_ecs_own_elements",
     "test_propose_product_writes_one_set_and_the_benchmark_line_runs",
-    "test_the_benchmark_duplicate_measures_each_ecs_own_pairs",
     "test_the_benchmark_solution_record_has_its_own_folder",
 ]
 

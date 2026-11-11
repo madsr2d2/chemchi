@@ -52,10 +52,6 @@ FORMED_BOND = Chem.BondType.DOUBLE
 BROKEN_BOND = Chem.BondType.TRIPLE
 
 
-class EnumerationError(ValueError):
-    """An enumeration that cannot run, with the reason as its message."""
-
-
 def total_charge(partners) -> int:
     """The partners' total formal charge, as their SMILES state it. A partner
     with no SMILES lineage contributes the neutral 0: a set file holds no
@@ -172,14 +168,6 @@ def _partner_separation(labels, bonds, charge) -> int:
     if products is None:
         return abs(charge)
     return sum(charge_separation(product["smiles"]) for product in products)
-
-
-def bond_order_assignment(labels, bonds, charge):
-    """The product molecules `bonds` give at `charge`, made public for the
-    names `explore.md` prints (#339, gate 6): each fragment's canonical
-    SMILES, charge and unpaired electrons, or None when RDKit cannot assign
-    valid bond orders and sanitise the result."""
-    return _products(labels, bonds, charge)
 
 
 def _symmetry_key(labels, before, after) -> str:

@@ -12,6 +12,7 @@ from support.runner import (  # noqa: E402
     run_script,
 )
 from support.fixtures import (  # noqa: E402
+    summary_plain,
     CREST_DONE_LOG,
     CREST_KILLED_LOG,
     MODE_FREQS,
@@ -46,10 +47,8 @@ from orcamon.core.status import compute_status
 from orcamon.core.orca_input import describe_spin
 from orcamon.core.report import geometry_shown
 from orcamon.core.orca_input import parse_input
-from orcamon.core.report import render_markup
 from orcamon.core.report import render_plain
-from orcamon.core.report import render_steps_markup
-from orcamon.core.report import render_summary_plain
+from orcamon.core.report import render_steps_plain
 from orcamon.core.report import scan_profile
 from orcamon.core.report import steps_rows
 
@@ -406,7 +405,7 @@ def test_the_steps_pane_shows_the_latest_cycle():
           RMS step            0.0020825435            0.0020000000      NO
           MAX step            0.0192646101            0.0040000000      YES
 """)
-    lines = render_steps_markup(steps_rows(state)).split("\n")
+    lines = render_steps_plain(steps_rows(state)).split("\n")
     check("one row per cycle, header and tolerances above",
           len(lines) == STEP_ROWS + 2, f"{len(lines)} lines")
     check("and the last row is the newest cycle", lines[-1].lstrip().startswith("10 "),
@@ -471,7 +470,7 @@ Your calculation utilizes the auxiliary basis: def2-mTZVP/J
           state.basis == "def2-mTZVP", f"{state.basis}")
 
     job = report_job(state, "! B97-3c Opt\n* xyz 0 1\n*\n", Liveness(True, "process"))
-    text = render_markup(build_report(job))
+    text = render_plain(build_report(job))
     check("and the summary names it alone",
           "basis  def2-mTZVP\n" in text and "/J" not in text, text)
 
@@ -2322,7 +2321,7 @@ def test_an_xtb_and_a_crest_report():
           f"{opt.delta_kj_mol} {opt.imaginary_freqs} {opt.conformers}")
 
     check("its summary says xtb in the run row",
-          render_summary_plain(opt).split("\n") == [
+          summary_plain(opt).split("\n") == [
               "status   finished · 0:01:02",
               "run      xtb · Opt + Freq · VeryTightOpt",
               "level    GFN2-xTB",
@@ -2334,7 +2333,7 @@ def test_an_xtb_and_a_crest_report():
               "energy   -5.085021 Eh",
               "! 1 imaginary frequency after a minimum search",
           ],
-          render_summary_plain(opt))
+          summary_plain(opt))
 
     check("show's run line speaks for the program too",
           "xtb · Opt Freq VeryTightOpt  GFN2-xTB ALPB(water)"
@@ -2354,7 +2353,7 @@ def test_an_xtb_and_a_crest_report():
           f"{done.run_types} {done._path_summary!r}")
 
     check("its summary names CREST and the ensemble",
-          render_summary_plain(done).split("\n") == [
+          summary_plain(done).split("\n") == [
               "status   finished · 1:02:03",
               "run      CREST · Conformers + NCI",
               "level    GFN2-xTB",
@@ -2364,7 +2363,7 @@ def test_an_xtb_and_a_crest_report():
               "path     ensemble   3 conformers",
               "energy   -12.512340 Eh (lowest conformer)",
           ],
-          render_summary_plain(done))
+          summary_plain(done))
 
     killed_state = CrestState(path=P, stem="crest")
     killed_state.feed_text(CREST_KILLED_LOG)
@@ -2377,7 +2376,7 @@ def test_an_xtb_and_a_crest_report():
 
     no_log_state = XtbState(path=P, stem="xtb")
     no_log = report_of("xtb", "xtb", no_log_state, None)
-    run_row = next(line for line in render_summary_plain(no_log).split("\n")
+    run_row = next(line for line in summary_plain(no_log).split("\n")
                    if line.startswith("run"))
     check("a run with no log says so in the run row",
           run_row == "run      xtb · no log found", run_row)

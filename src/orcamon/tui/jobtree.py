@@ -7,12 +7,12 @@ The trie and the row layout live here, free of Textual and numpy, so
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
 directory's folder. A folder row shows only its most severe kind and its
-count: `folder_rollup` decides both, unthemed, and `folder_rollups` gives it
+count: `_folder_rollup` decides both, unthemed, and `folder_rollups` gives it
 for every folder of a tree, the ones a fold hides included. A search flattens
 the tree:
 `matches` is the label-or-file predicate, `match_rank` puts the query's
-contiguous matches above its subsequence-only ones, and `build_flat_rows` the
-matching rows, with `build_view` choosing between the flat list and the tree.
+contiguous matches above its subsequence-only ones, and `build_view` builds
+the matching rows as a flat list.
 A sort also flattens it: `status_rank` orders the statuses, `sort_entries`
 orders the matching jobs, and `build_view` carries the `(column, reverse)`
 choice. `row_path` names the filesystem path one row stands for, for a
@@ -115,19 +115,11 @@ def folder_text(rollup: tuple[str, int] | None) -> str:
     kind, count = rollup
     return f"{count} {FOLDER_SHORT[kind]}"
 
-def folder_rollup(row: Row, statuses: list[str]) -> tuple[str, int] | None:
-    """A folder row's status (D5, D9): the most severe kind among the jobs
-    below it and that kind's count, in `FOLDER_KINDS` order, or None when
-    nothing needs a look, or while the row is open directly over a file row
-    that carries the status (D10). `statuses` are each job's status value
-    (#209); the caller themes the kind and words it with `folder_text`."""
-    return _folder_rollup(row.is_open, row.holds_file, statuses)
-
 
 def _folder_rollup(is_open: bool, holds_file: bool,
                    statuses: list[str]) -> tuple[str, int] | None:
-    """`folder_rollup` from the two row flags, so `folder_rollups` can roll a
-    folder it has not built a filler `Row` for."""
+    """A folder row's rollup from its two flags, so `folder_rollups` can roll
+    a folder it has not built a filler `Row` for."""
     if is_open and holds_file:
         return None
     failed = sum(status in ("failed", "stopped") for status in statuses)
@@ -213,11 +205,11 @@ def folder_rollups(
     statuses: dict[str, str],
 ) -> dict[str, tuple[str, int] | None]:
     """Every folder row's rollup, keyed by the folder path its row is keyed by
-    (D5, D9, D10): `folder_rollup` for each folder of the tree, whether a fold
-    shows it or not, so a caller can memoise a hidden folder's count and a
-    reopened row shows what it now has. `statuses` maps a job's label to its
-    status value, as `folder_rollup` takes it; a job they do not name -- one
-    the scan has not parsed yet -- counts as nothing."""
+    (D5, D9, D10): `_folder_rollup` for each folder of the tree, whether a
+    fold shows it or not, so a caller can memoise a hidden folder's count and
+    a reopened row shows what it now has. `statuses` maps a job's label to
+    its status value; a job they do not name -- one the scan has not parsed
+    yet -- counts as nothing."""
     rollups: dict[str, tuple[str, int] | None] = {}
 
     def walk(node: _Node) -> None:
@@ -331,16 +323,6 @@ def sort_entries(
         key = lambda entry: (status_rank(statuses.get(entry[0], "not run")),
                              entry[0])
     return sorted(chosen, key=key, reverse=reverse)
-
-
-def build_flat_rows(entries: list[tuple[str, str]], query: str,
-                    shown_files: dict[str, str], width: int = 40) -> list[Row]:
-    """The flat list while only a search is active: one row per job whose
-    label or shown file matches `query`, in the entries' order, each row
-    showing the job's full label, or its end when the column is too narrow
-    for it."""
-    chosen = sort_entries(entries, query, shown_files, {}, None)
-    return _flat_rows([label for label, _ in chosen], width)
 
 
 def build_view(entries: list[tuple[str, str]], open_folders: set[str],

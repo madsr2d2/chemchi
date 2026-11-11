@@ -203,14 +203,6 @@ def duplicates(one: Resolved, other: Resolved, energy_one: float,
     return True
 
 
-def score(document: dict, atoms, bonds=None) -> float | None:
-    """A pose's forming-distance sum, or None when the set does not map onto
-    it. It is `resolve`'s score: every formed bond, inside a partner or
-    between partners, with the mapping that makes the sum smallest."""
-    found = resolve(document, atoms, bonds)
-    return None if found is None else found.score
-
-
 def shortlist(document: dict, poses, count: int | None = None) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a

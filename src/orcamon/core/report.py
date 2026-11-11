@@ -458,10 +458,6 @@ def render_plain(report: JobReport) -> str:
     return _plain(report_lines(report))
 
 
-def render_markup(report: JobReport) -> str:
-    return _markup(report_lines(report))
-
-
 # --- the summary pane (D2) --------------------------------------------------
 #
 # The TUI's summary, not `orcamon show`: one labelled row per fact, so what
@@ -655,10 +651,6 @@ def summary_lines(report: JobReport) -> list[Line]:
     return lines
 
 
-def render_summary_plain(report: JobReport) -> str:
-    return _plain(summary_lines(report))
-
-
 def render_summary_markup(report: JobReport) -> str:
     return _markup(summary_lines(report))
 
@@ -732,19 +724,7 @@ def render_steps_plain(rows: list[dict]) -> str:
     return "\n".join(line.rstrip() for line in _plain(_steps_lines(rows)).split("\n"))
 
 
-def render_steps_markup(rows: list[dict]) -> str:
-    return _markup(_steps_lines(rows))
-
-
 # --- the geometry a point stands for ---------------------------------------
-
-
-def cycle_label(state: JobState) -> str:
-    if not state.cycle:
-        return "-"
-    if state.scan_step is not None:
-        return f"{state.scan_step}·{state.cycle}"
-    return str(state.cycle)
 
 
 def geometry_shown(job: Job | None, point) -> tuple[list, object]:

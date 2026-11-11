@@ -31,9 +31,11 @@ from . import cgr
 
 # The reader and the rules the chain decides a step by live in the package,
 # so `orcamon explore` and the arm read one tree the same way. The encounter
-# complex's stage classification is the package's too, not a second copy.
+# complex's stage classification is the replaced chain's, which the package no
+# longer reads: it lives in `benchmark.stages`, beside the scorer that asks it.
 from orcamon.core.chain import Reader
-from orcamon.core.explore import (  # noqa: F401 -- re-exported as scorer.<name>
+
+from .stages import (  # noqa: F401 -- re-exported as scorer.<name>
     JOB_FAILED, LIMIT, OUT_OF_SCOPE, STAGES, ec_stage, rank,
 )
 

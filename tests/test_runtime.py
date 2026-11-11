@@ -12,6 +12,7 @@ from support.runner import (  # noqa: E402
     suite_tmpdir,
 )
 from support.fixtures import (  # noqa: E402
+    skill_body,
     BENCH_CREST_LOG,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
@@ -1550,8 +1551,7 @@ def test_stop_ends_the_whole_run():
                   and not any(runner.alive(p) for p in terminated),
                   f"{code} {out!r} {err!r} | {code2} {doc} {err2!r}")
 
-            from orcamon.cli import skill
-            body = skill.body()
+            body = skill_body()
             check("the skill names run and stop, and no longer forbids stopping "
                   "on your own initiative",
                   "`orcamon run`" in body and "`orcamon stop`" in body

@@ -62,15 +62,6 @@ def stated_state(smiles: str) -> tuple | None:
             sum(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms()))
 
 
-def species(smiles: str, charge: int, unpaired: int) -> Species | None:
-    """The molecule `smiles` describes, embedded and cleaned up, or None when
-    RDKit cannot read, embed or relax it."""
-    mol = Chem.MolFromSmiles(smiles)
-    if mol is None:
-        return None
-    return _embedded(mol, smiles, charge, unpaired)
-
-
 def species_forms(smiles: str, charge: int, unpaired: int) -> list[Species]:
     """Every stereoisomer `smiles` leaves open, embedded and cleaned up: one
     when its stereochemistry is already stated, and empty when RDKit cannot

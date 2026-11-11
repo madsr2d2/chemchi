@@ -11,6 +11,7 @@ from support.runner import (  # noqa: E402
     suite_tmpdir,
 )
 from support.fixtures import (  # noqa: E402
+    skill_body,
     DONE,
     MODE_FREQS,
     MODE_VECTORS,
@@ -973,7 +974,6 @@ def test_the_view_document_lists_every_pending_edit():
     import time as _time
     from pathlib import Path
 
-    from orcamon.cli import skill
     from orcamon.core import steer
     from orcamon.core.geometry import measure
     from orcamon.core.report import geometry_shown
@@ -1072,7 +1072,7 @@ def test_the_view_document_lists_every_pending_edit():
                   in out.strip().split("\n"),
                   f"{code} {out!r} {err!r}")
 
-            body = skill.body()
+            body = skill_body()
             check("the skill says view's draft names every pending edit",
                   "`draft` line naming every pending edit, oldest first" in body,
                   "the draft sentence is missing")

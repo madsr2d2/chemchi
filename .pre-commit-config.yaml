@@ -8,3 +8,8 @@ repos:
         entry: .venv/bin/ruff check .
         language: system
         pass_filenames: false
+      - id: reachability
+        name: every top-level definition is reached
+        entry: .venv/bin/python tools/reachability.py
+        language: system
+        pass_filenames: false

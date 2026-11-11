@@ -4586,3 +4586,25 @@ def _read_helper_pair(reader, bin_dir, env, tree, *argv):
 def _same_reply(helper, real):
     return ((helper.returncode, helper.stdout, helper.stderr)
             == (real.returncode, real.stdout, real.stderr))
+
+
+def skill_body() -> str:
+    """Every hand-written skill file's text, joined, in the package's order."""
+    from orcamon.cli import skill
+    return "\n".join(skill.files().values())
+
+
+def skill_full_text(parser) -> str:
+    """Every skill file as printed: the hand-written ones and the generated
+    command reference."""
+    from orcamon.cli import skill
+    return "\n".join(skill.all_files(parser).values())
+
+
+def summary_plain(report) -> str:
+    """The summary pane's rows as plain text: the markup the TUI draws, with
+    its styles stripped."""
+    from rich.text import Text
+    from orcamon.core.report import render_summary_markup
+    return "\n".join(Text.from_markup(line).plain
+                     for line in render_summary_markup(report).split("\n"))

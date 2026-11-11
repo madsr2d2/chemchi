@@ -12,6 +12,7 @@ from support.runner import (  # noqa: E402
     suite_tmpdir,
 )
 from support.fixtures import (  # noqa: E402
+    skill_body,
     BENCH_MAPPED_ETHANE_354,
     BRIDGE,
     CREST_CONFORMERS_XYZ,
@@ -43,10 +44,8 @@ from support.fixtures import (  # noqa: E402
     _displace_job,
     _distinct_ensemble,
     _dock_guest,
-    _explore_chain_env,
     _explore_entry,
     _explore_folder,
-    _explore_three_ec_folder,
     _fake_orca,
     _finished_one_crest,
     _finished_supplied_search,
@@ -98,7 +97,6 @@ from support.fixtures import (  # noqa: E402
     bench_arm_standins,
     bench_candidates_document,
     bench_irc10,
-    bench_job,
     bench_pair_at,
     bench_pair_atoms,
     bench_write_set,
@@ -1998,7 +1996,6 @@ def test_the_changes_json_keys_and_registration():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli import skill
     from orcamon.cli.commands import COMMANDS
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2013,7 +2010,7 @@ def test_the_changes_json_keys_and_registration():
 
     names = [command.name for command in COMMANDS]
     check("changes is in COMMANDS", "changes" in names, f"{names[-8:]}")
-    body = skill.body()
+    body = skill_body()
     check("the skill's prose names orcamon changes", "orcamon changes" in body,
           f"{'orcamon changes' in body}")
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
@@ -3302,50 +3299,6 @@ def test_a_mapped_reaction_runs_two_starts():
                   f"{code} {folders} {(out + err)[:400]}")
 
 
-def test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored():
-    print("\n#323: the chain's own job paths are the only ones a scan reads")
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain, explore
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        for name in ("ts.crashed", "old/ts", "push/ts-old", "push/s2-unheld-1",
-                     "ts.crashed/RC", "x/push/s1"):
-            job = bench_job(folder, f"c1/ec-1/{name}", "! XTB Opt",
-                             bench_pair_atoms(2.00))
-            (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
-        bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                   bench_pair_atoms(2.00))
-        standins = bench_arm_standins(root)
-        with _explore_chain_env(root, folder, prepared):
-            with explore.launcher() as launcher:
-                arm = explore.Arm(launcher[0], launcher[1])
-                jobs = explore._chain_jobs(chain.Reader(arm, folder),
-                                           "c1/ec-1")
-        del standins
-        moved = ("crashed", "old", "unheld", "ts-old", "x/")
-        check("the chain's own jobs are scanned",
-              "c1/ec-1/ts" in jobs and "c1/ec-1/push/s1" in jobs, f"{jobs}")
-        check("a folder that is not a chain job is not, wherever it was moved",
-              not any(word in job for job in jobs for word in moved), f"{jobs}")
-
-
-def test_not_finished_is_not_a_stage():
-    print("\n#323: not finished is a line, not a stage: STAGES lacks it and "
-          "ranks below every stage")
-    from orcamon.core import explore
-
-    check("STAGES does not hold not finished",
-          "not finished" not in explore.STAGES, f"{explore.STAGES}")
-    check("and it ranks below every stage",
-          explore.rank(explore.NOT_FINISHED) < min(
-              explore.rank(stage) for stage in explore.STAGES),
-          f"{explore.rank(explore.NOT_FINISHED)}")
-
-
 def test_the_duplicate_rule_merges_swapped_symmetric_atoms():
     print("\n#348: two poses swapped by symmetry are one; a contact or an energy "
           "difference keeps them two")
@@ -4090,8 +4043,6 @@ TESTS = [
     "test_a_merged_candidates_set_can_be_the_hit",
     "test_host_point_writes_only_guest_jobs",
     "test_a_mapped_reaction_runs_two_starts",
-    "test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored",
-    "test_not_finished_is_not_a_stage",
     "test_the_pair_layout_turns_the_picks_face_to_face",
     "test_the_pair_layout_brings_b_beside_a_in_any_frame",
     "test_the_pair_layout_never_leaves_b_inside_a_hollow_host",

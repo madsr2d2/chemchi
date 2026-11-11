@@ -3833,9 +3833,9 @@ def test_the_screen_retries_a_failed_embedding():
         return real(mol, count, params, **kwargs)
 
     with mock.patch.object(AllChem, "EmbedMultipleConfs", first_fails):
-        built = screen.species("CCO", 0, 0)
+        built = screen.species_forms("CCO", 0, 0)
     check("the retry runs from random coordinates and builds the species",
-          built is not None and calls == [False, True], f"{calls} {built}")
+          len(built) == 1 and calls == [False, True], f"{calls} {built}")
 
 
 def test_the_screen_expands_unassigned_stereo():
@@ -3859,7 +3859,7 @@ def test_the_screen_expands_unassigned_stereo():
     check("an unreadable SMILES gives no forms",
           screen.species_forms("not a smiles", 0, 0) == [], "")
 
-    form = screen.species("CC(Cl)Br", 0, 0)
+    form = screen.species_forms("CC(Cl)Br", 0, 0)[0]
     held = {"energy": -20.0, "converged": True, "bonds": form.bonds}
     higher = {"energy": -10.0, "converged": True, "bonds": form.bonds}
     moved = {"energy": -30.0, "converged": True, "bonds": set()}

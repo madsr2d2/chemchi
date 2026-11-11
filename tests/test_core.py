@@ -12,6 +12,7 @@ from support.runner import (  # noqa: E402
     run_script,
 )
 from support.fixtures import (  # noqa: E402
+    summary_plain,
     CREST_CONFORMERS_MORE_XYZ,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
@@ -55,14 +56,9 @@ from orcamon.core.status import attention
 from orcamon.core.report import build_report
 from orcamon.core.status import compute_status
 from orcamon.core.report import geometry_shown
-from orcamon.core.report import render_markup
 from orcamon.core.report import render_plain
-from orcamon.core.report import render_steps_markup
-from orcamon.core.report import render_steps_plain
 from orcamon.core.report import render_summary_markup
-from orcamon.core.report import render_summary_plain
 from orcamon.core.report import status_style
-from orcamon.core.report import steps_rows
 from orcamon.core.report import summary_lines
 
 CREST_SEGV_LOG = CREST_HEAD + '''
@@ -307,32 +303,6 @@ def test_orca_says_why_it_converged():
     check("and the JSON contract does not change", not any("reason" in k for k in report.to_dict()))
 
 
-def test_plain_and_markup_say_the_same_thing():
-    print("\nthe plain and the markup renderings say the same thing")
-    from rich.text import Text
-    state = JobState(path=Path("/nonexistent"))
-    state.feed_text(SYNTHETIC_OUTPUT.replace("                 ****ORCA TERMINATED NORMALLY****\n", ""))
-    feed_state(state, "There was an error in the QM2 calculation\nAborting the run [because of x]")
-    job = report_job(state, _MULTILAYER_INPUT, Liveness(False, "process"))
-    job.label = "rxn/[odd] label/ts"
-    report = build_report(job, now=1_000_000.0)
-    plain = render_plain(report).split("\n")
-    markup = render_markup(report).split("\n")
-    stripped = [Text.from_markup(line).plain for line in markup]
-    check("line for line, once the markup is stripped", stripped == plain,
-          f"{[(a, b) for a, b in zip(stripped, plain) if a != b][:3]}")
-    check("with the attention flags in both", any("QM2 error" in line for line in plain)
-          and any(line.startswith("! ") for line in plain))
-    check("and a literal '[' survives the markup", "rxn/[odd] label/ts" in stripped[0], stripped[0])
-
-    rows = steps_rows(state)
-    steps_plain = render_steps_plain(rows).split("\n")
-    steps_markup = [Text.from_markup(line).plain.rstrip() for line in render_steps_markup(rows).split("\n")]
-    check("and the steps table too", steps_markup == steps_plain, f"{steps_markup} / {steps_plain}")
-    check("which marks the met criterion in the text, not only in colour",
-          any("*" in line for line in steps_plain[2:]))
-
-
 def test_the_summary_rows():
     print("\nthe summary rows label what the job is, one fact per line")
     from rich.text import Text
@@ -397,11 +367,11 @@ def test_the_summary_rows():
         "energy   -76.100000 Eh",
     ]
     check("a finished multilayer job renders its 10 rows exactly",
-          render_summary_plain(finished).split("\n") == finished_plain,
-          render_summary_plain(finished))
+          summary_plain(finished).split("\n") == finished_plain,
+          summary_plain(finished))
     check("a running job renders its 6 rows exactly",
-          render_summary_plain(running).split("\n") == running_plain,
-          render_summary_plain(running))
+          summary_plain(running).split("\n") == running_plain,
+          summary_plain(running))
 
     both = [(finished, finished_plain), (running, running_plain)]
     stripped, status_styles = [], []
@@ -435,16 +405,16 @@ def test_the_summary_and_show_report_hessian_progress():
         _path_summary=None, _path_progress=None,
     )
     check("the summary has a hessian row",
-          "hessian  250/822 gradients" in render_summary_plain(report).split("\n"),
-          render_summary_plain(report))
+          "hessian  250/822 gradients" in summary_plain(report).split("\n"),
+          summary_plain(report))
     check("and show prints the same fact",
           "Hessian    250/822 gradients" in render_plain(report).split("\n"),
           render_plain(report))
     empty = dataclasses.replace(report, hessian_done=None, hessian_total=None)
     check("with no numerical Hessian neither renders a gradients line",
-          not any("gradients" in line for line in render_summary_plain(empty).split("\n"))
+          not any("gradients" in line for line in summary_plain(empty).split("\n"))
           and not any("gradients" in line for line in render_plain(empty).split("\n")),
-          render_summary_plain(empty))
+          summary_plain(empty))
 
 
 def test_a_scan_summary_names_the_step_not_the_cycle():
@@ -467,10 +437,10 @@ def test_a_scan_summary_names_the_step_not_the_cycle():
         scan_max_at=None, qm2_errors=0, crash_lines=[], attention=[],
         _converged_reason="gradient overachieved",
     )
-    rows = [line for line in render_summary_plain(scan).split("\n")
+    rows = [line for line in summary_plain(scan).split("\n")
             if line.startswith("result")]
     stopped = dataclasses.replace(scan, status="stopped", scan_step=4, opt_converged=False)
-    stopped_rows = [line for line in render_summary_plain(stopped).split("\n")
+    stopped_rows = [line for line in summary_plain(stopped).split("\n")
                     if line.startswith("result")]
     check("the result is the scan step, with the last step's convergence after it",
           rows == ["result   scan step 15/15 · last step converged"]
@@ -737,7 +707,7 @@ def test_the_summary_shows_the_input():
                     "frozen   3 atoms\n"
                     "coords   xyz\n"
                     "procs    4 · 2000 MB/core")
-        shown = render_summary_plain(build_report(job))
+        shown = summary_plain(build_report(job))
         check("an input-only job's summary is the input's own setup",
               shown == expected, f"{shown!r}")
 
@@ -3024,7 +2994,7 @@ def test_a_crest_job_shows_its_threads():
         ref = next(r for r in discover(root) if r.program == "crest")
         job = Job.from_ref(ref, root)
         job.refresh(Liveness(None, "mtime"))
-        shown = render_summary_plain(build_report(job))
+        shown = summary_plain(build_report(job))
         check("the job.toml's threads reach the summary's threads row",
               shown == ("status   not run · -\n"
                         "run      CREST · Opt\n"
@@ -3687,7 +3657,6 @@ TESTS = [
     "test_attention_flags",
     "test_a_finished_freq_job_with_no_result_is_flagged",
     "test_orca_says_why_it_converged",
-    "test_plain_and_markup_say_the_same_thing",
     "test_the_summary_rows",
     "test_the_summary_and_show_report_hessian_progress",
     "test_a_scan_summary_names_the_step_not_the_cycle",

@@ -2418,7 +2418,7 @@ def _job_on_disk(job: Job) -> bool:
         return False
 
 
-# D5, D9: the style each kind `jobtree.folder_rollup` yields takes in a folder
+# D5, D9: the style each kind a folder row's rollup holds takes in its
 # row's status cell. The precedence and the plain wording stay in the pure
 # tree, so the application only maps a kind to the palette.
 FOLDER_STYLE = {

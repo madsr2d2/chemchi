@@ -646,13 +646,6 @@ def _arm(flags: _Flags, binaries: dict, launcher):
     return explore.Arm(bin_dir, env)
 
 
-def _dockings(document: dict, candidates: list) -> dict:
-    groups = {}
-    for candidate in candidates:
-        groups.setdefault(explore.docking_name(document, candidate), []).append(candidate)
-    return groups
-
-
 def _record_starts(flags: _Flags, document: dict, path: Path) -> None:
     """Store `--starts N` in candidates.json before a tier reads it (#351)."""
     if flags.starts is None:
@@ -913,7 +906,6 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
             record["state"] = "below_floor"
         records[name] = record
         reports.append(explore.crest_line(name, record))
-
 
 
 def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
@@ -1812,13 +1804,6 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
     return lines, extra
 
 
-def chain_view(folder: Path, arm) -> object:
-    """A `View` of the Reaction folder, for the driver's status checks."""
-    from ...core.chain import Reader, View
-
-    return View(Reader(arm, folder))
-
-
 class _ReferenceNotReady(Exception):
     """The reference cannot be made now: an unfinished CREST job, an xtb
     failure, or a partner with no SMILES. No file is written and the next
@@ -1878,25 +1863,6 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
         return explore.write_reference(folder, document, partners)
     finally:
         reader.close()
-
-
-def _reference_for(arm, folder: Path, document: dict, binaries=None,
-                   env=None) -> tuple:
-    """The folder's reference document and, when it is due but cannot be
-    made, why. An existing file is read and starts nothing; a folder with no
-    optimised EC or TS has none due; otherwise the tier makes it once
-    (#338)."""
-    existing = explore.read_reference(folder)
-    if existing is not None:
-        return existing, None
-    if binaries is None or not explore.reference_wanted(folder):
-        return None, None
-    try:
-        return _make_reference(arm, folder, document, binaries, env or {}), None
-    except _ReferenceNotReady as exc:
-        return None, " ".join(str(exc).split())
-    except Exception as exc:  # noqa: BLE001 -- rendering never raises (#338)
-        return None, " ".join(str(exc).split()) or "the reference could not be made"
 
 
 def _render_summary(arm, folder: Path, document: dict, cores: int = 1,

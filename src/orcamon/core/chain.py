@@ -25,7 +25,6 @@ import os
 import re
 import select
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -36,29 +35,11 @@ from pathlib import Path
 
 from . import bondset, crestsearch
 
-# The package's own graph module, under the name the chain's lines were
-# written with: a Bond-change set's CGR compares to a geometry's by
-# isomorphism, labels and all.
-from . import graph as cgr
-from . import parser
-
-# The chain's own rules, shared with the benchmark's scorer so there is one
-# implementation: a loose complex's soft mode, a refusal that says the EC
-# already holds the product, and one that says it has reacted elsewhere.
+# A loose complex's soft mode: an imaginary frequency at or below this is a
+# mode the set's own atoms do not move.
 SOFT_MODE = 50.0   # cm-1
-PRODUCT_REACHED = "already holds the set's product"
-REACTED = "the complex has reacted"
-
-# The miss stages the chain itself ends a Candidate at.
-STAGE_BUILT_FAILED = "built failed"
-STAGE_NO_STABLE_PRODUCT = "no stable product"
-STAGE_PRODUCT_REACHED = "barrierless, product reached"
-STAGE_ANOTHER_REACTION = "another reaction"
 
 _EC_DIR = re.compile(r"^ec-(\d+)$")
-
-
-
 
 
 def mode_moves_the_set(rows, pairs) -> bool:
@@ -451,39 +432,10 @@ BOND_TOLERANCE = 1.2
 H_H_BOND = 1.0
 
 
-PUSH_STEPS = 6
-
-
-PUSH_REDOS = 2        # a push step that leaves the set is redone at most this often
-
-
-ALIGN_STEPS = 6       # the approach to the Aligned EC, the last step its constrained job
-
-
-FRAMES = 50
-
-
 MAX_ITER = 400       # the optimised EC's %geom MaxIter, which every later draft keeps
 
 
-ONE_ENERGY = 0.4      # kJ/mol, the duplicate's energy
-
-
-ONE_FREQUENCY = 5.0   # cm-1, the duplicate's imaginary frequency
-
-
-ONE_DISTANCE = 0.02   # A, the duplicate's pair distance
-
-
 DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner (#377)
-
-
-HARTREE_KJ = 2625.5
-
-
-class ArmError(Exception):
-    """The arm cannot plan a run: a draft it refused, or a tree it cannot
-    read."""
 
 
 def bond_pairs(atoms) -> list:
@@ -558,34 +510,6 @@ def source_of(ec: str, document, finished, measure) -> str:
     return aligned
 
 
-def parse_xyz(text: str) -> list:
-    lines = text.splitlines()
-    try:
-        count = int(lines[0])
-    except (ValueError, IndexError):
-        raise ArmError("no atom count on the geometry's first line") from None
-    atoms = []
-    for line in lines[2:2 + count]:
-        parts = line.split()
-        if len(parts) < 4:
-            raise ArmError(f"a geometry line is short: {line!r}")
-        try:
-            atoms.append((parts[0], float(parts[1]), float(parts[2]), float(parts[3])))
-        except ValueError:
-            raise ArmError(f"a geometry line is not numbers: {line!r}") from None
-    if len(atoms) != count:
-        raise ArmError(f"the geometry says {count} atoms and holds {len(atoms)}")
-    return atoms
-
-
-def graph_of(elements, bonds) -> "cgr.Graph":
-    edges = {index: {} for index in range(len(elements))}
-    for one, other in bonds:
-        edges[one][other] = ""
-        edges[other][one] = ""
-    return cgr.Graph(elements, edges)
-
-
 def physical_cores() -> int:
     """The machine's physical core count, as `explore.md` reads it from
     `lscpu`: cores per socket times sockets."""
@@ -654,82 +578,6 @@ class Draft:
     @property
     def count(self) -> int:
         return len(self.atoms)
-
-
-class Drafts:
-    """The arm's drafts, written with its own `orcamon` and cached by SMILES,
-    so runs that share a partner write it once."""
-
-    def __init__(self, arm, scratch: Path):
-        self.arm = arm
-        self.scratch = Path(scratch)
-        self._cache = {}
-
-    def _run(self, tree: Path, *argv):
-        return subprocess.run([str(self.arm.bin / "orcamon"), *argv], cwd=tree,
-                              env=self.arm.check_env(tree), capture_output=True,
-                              text=True, timeout=180)
-
-    def _build(self, tree: Path, name: str, smiles: str, mult=None) -> None:
-        extra = ["--mult", str(mult)] if mult is not None else []
-        built = self._run(tree, "new", "--smiles", smiles, *extra, "--no-focus",
-                          "--draft", f"partners/{name}")
-        if built.returncode != 0:
-            raise ArmError(f"new --smiles {smiles!r} was refused: "
-                           f"{(built.stdout + built.stderr).strip()[-300:]}")
-
-    def _as_meant(self, tree: Path, name: str, smiles: str, draft: Draft,
-                  meant) -> Draft:
-        """The draft rebuilt with `--mult meant` when `new` read another spin
-        state from the SMILES, as explore.md's step 1 says to keep the
-        multiplicity you meant. Only a spin state is kept this way: a
-        multiplicity of the other parity is another electron count, and the
-        scorer names it as built failed."""
-        if (meant is None or draft.mult is None or draft.mult == meant
-                or (draft.mult - meant) % 2):
-            return draft
-        shutil.rmtree(Path(tree) / "partners" / name)
-        self._build(Path(tree), name, smiles, meant)
-        rebuilt = self.read(tree, name, smiles)
-        rebuilt.mult_given = meant
-        return rebuilt
-
-    def get(self, smiles: str, name: str, meant=None) -> Draft:
-        key = (smiles, meant)
-        if key in self._cache:
-            return self._cache[key]
-        cache = self.scratch / "drafts" / f"draft-{len(self._cache)}"
-        (cache / "partners").mkdir(parents=True, exist_ok=True)
-        self._build(cache, name, smiles)
-        draft = self._as_meant(cache, name, smiles, self.read(cache, name, smiles),
-                               meant)
-        self._cache[key] = draft
-        return draft
-
-    def read(self, tree: Path, name: str, smiles: str) -> Draft:
-        job = f"partners/{name}"
-        try:
-            atoms = parse_xyz((Path(tree) / job / "job.xyz").read_text())
-        except OSError:
-            raise ArmError(f"{job}: no geometry was written") from None
-        shown = self._run(Path(tree), "input", job, "--json")
-        try:
-            data = (json.loads(shown.stdout).get("input") or {})
-        except ValueError:
-            raise ArmError(f"{job}: its charge and multiplicity cannot be read") from None
-        sites = self._run(Path(tree), "sites", job, "--no-fukui", "--json")
-        try:
-            flexibility = json.loads(sites.stdout).get("flexibility") or {}
-        except ValueError:
-            flexibility = {}
-        return Draft(name, smiles, data.get("charge"), data.get("mult"), atoms,
-                     bond_pairs(atoms), bool(flexibility.get("rigid")))
-
-    def ensure(self, tree: Path, name: str, smiles: str, meant=None) -> Draft:
-        tree = Path(tree)
-        if not (tree / "partners" / name / "job.inp").is_file():
-            self._build(tree, name, smiles)
-        return self._as_meant(tree, name, smiles, self.read(tree, name, smiles), meant)
 
 
 class View:
@@ -817,18 +665,6 @@ class View:
                 return row.get("coordinate")
         return None
 
-def clean(line: str) -> str:
-    return " ".join(line.split())
-
-
-def keywords(run_type: str, pal: str, solvent: str | None = None) -> str:
-    """A job's keyword line: the xtb level, its run type, the core count, and
-    the ALPB solvent when the set names one."""
-    line = "! XTB" + (f" {run_type}" if run_type else "") + pal
-    if solvent:
-        line += f" ALPB({solvent})"
-    return f"'{line}'"
-
 
 @dataclass(frozen=True)
 class JobEnd:
@@ -844,9 +680,6 @@ class JobEnd:
     kind: str
     status: str = ""
     reason: str = ""
-
-
-ENDED_KINDS = ("finished", "failed")
 
 
 def job_end(view, job: str) -> JobEnd:
@@ -876,23 +709,6 @@ def job_end(view, job: str) -> JobEnd:
     if status == "not run":
         return JobEnd("never run", status)
     return JobEnd("absent", status)
-
-
-def job_failed(view, job: str) -> bool:
-    """Whether a job's output shows an ORCA error, so its chain has failed.
-    A job that only stopped shows no error and is not failed."""
-    return job_end(view, job).kind == "failed"
-
-
-def gstep_abort(view, job: str) -> bool:
-    """Whether `job` ended on ORCA's GSTEP abort. The constraints cannot be
-    imposed at all, so the same input ends the same way; the chain ends its
-    EC instead of retrying it (#334)."""
-    if view is None or not view.exists(job):
-        return False
-    document = view.reader.json("show", job, "--json") or {}
-    lines = (document.get("job") or {}).get("crash_lines") or []
-    return any(parser.GSTEP_ABORT in line for line in lines)
 
 
 class Plan:
@@ -1061,7 +877,6 @@ class Plan:
                        for atom in pair})
 
 
-
     def set_pairs(self, ec: str) -> list:
         """Every changed bond's two atoms in the EC's numbering, in the set's
         order: the gate and the duplicates compare these, never one pair."""
@@ -1097,9 +912,6 @@ class Plan:
         return read_failure(self.tree, ec)
 
 
-
-
-
     def moved(self, one: str, two: str):
         """Whether `changes` lists a bond formed or broken between two jobs:
         True, False, or None when the tree cannot answer. Cached as `check`
@@ -1116,13 +928,6 @@ class Plan:
         return answer
 
 
-
-
-
-
-
-
-
 def gate(view: View, job: str, pairs) -> bool:
     """Exactly one imaginary mode of `SOFT_MODE` or more, with any
     softer ones beside it, and it moves the set: the scorer's rule,
@@ -1136,73 +941,6 @@ def gate(view: View, job: str, pairs) -> bool:
     document = view.reader.json("freqs", job, "--mode", str(stiff[0]["mode"]), "--json")
     rows = ((document or {}).get("mode") or {}).get("atoms") or []
     return mode_moves_the_set(rows, pairs)
-
-
-def passing_ts(view: View, ec: str, pairs):
-    """The TS of one encounter complex that passed the gate: its NEB-TS
-    `ec/ts` or its fallback `ec/push/ts`."""
-    for job in (f"{ec}/ts", f"{ec}/push/ts"):
-        if view.exists(job) and gate(view, job, pairs):
-            return job
-    return None
-
-
-def duplicate(plan: Plan, job: str, number: int, ec: str):
-    """The EC whose passing TS this one repeats, or None: the optimised TS
-    energies within 0.4 kJ/mol, the imaginary frequency within 5 cm-1 and
-    every changed bond in the set within 0.02 A. Each EC's pairs are measured
-    on its own TS (#283), so two ECs that resolved the set to different
-    symmetry-equivalent atoms still merge. Only a TS that passed the gate is compared; an EC the
-    pool did not shortlist is none. The comparison is over the plan's actual
-    EC numbers -- a Start pool's poses are 7 and 33, not 1 and 2 (#350)."""
-    view = plan.view
-    energy = view.final_energy(job)
-    imaginary = stiff_modes(view.imaginary(job))
-    pairs = plan.set_pairs(ec)
-    if energy is None or not imaginary or not pairs:
-        return None
-    distances = [view.measure(job, one, other) for one, other in pairs]
-    if any(distance is None for distance in distances):
-        return None
-    numbers = list(getattr(plan, "numbers", None) or range(1, number + 1))
-    prefix = ec.rsplit("/", 1)[0] + "/" if "/" in ec else ""
-    for lower in sorted(n for n in numbers if n != number):
-        lower_ec = f"{prefix}ec-{lower}"
-        lower_pairs = plan.set_pairs(lower_ec) or pairs
-        earlier = passing_ts(view, lower_ec, lower_pairs)
-        if earlier is None:
-            continue
-        other_energy = view.final_energy(earlier)
-        other_imaginary = stiff_modes(view.imaginary(earlier))
-        if other_energy is None or not other_imaginary:
-            continue
-        if abs(energy - other_energy) * HARTREE_KJ > ONE_ENERGY:
-            continue
-        if abs(imaginary[0]["cm1"] - other_imaginary[0]["cm1"]) > ONE_FREQUENCY:
-            continue
-        if len(lower_pairs) != len(pairs):
-            continue
-        agrees = True
-        for (one, other), distance, (lower_one, lower_other) in zip(
-                pairs, distances, lower_pairs):
-            other_distance = view.measure(earlier, lower_one, lower_other)
-            if other_distance is None or abs(distance - other_distance) > ONE_DISTANCE:
-                agrees = False
-                break
-        if agrees:
-            return f"ec-{lower}"
-    return None
-
-
-def run_env(arm, tree, binaries: dict) -> dict:
-    """The environment a step runs in: the arm's scratch home, XDG
-    directories and own `orcamon`, with the binaries the person named."""
-    env = arm.root_env(Path(tree), "procedure")
-    env["ORCAMON_ORCA"] = binaries["ORCA"]
-    env["ORCAMON_XTB"] = binaries["xtb"]
-    env["ORCAMON_CREST"] = binaries["CREST"]
-    env["XTBEXE"] = binaries["xtb"]
-    return env
 
 
 def _job_of(line: str) -> str:
@@ -1301,37 +1039,8 @@ def execute(arm, tree, env, line: str):
     return done
 
 
-def restore_unheld(tree, job: str) -> bool:
-    """A held redo of a push step that ORCA refused, such as one whose holds
-    it could not impose together: the redo is moved aside as `-refused` and
-    the step's latest unheld run moved back, so the guard never ends a chain
-    the push without it would have gone on with. False for any other job."""
-    if not re.fullmatch(r"(?:c\d+/)?ec-\d+/push/s\d+", job):
-        return False
-    tree = Path(tree)
-    runs = [number for number in range(1, PUSH_REDOS + 1)
-            if (tree / f"{job}-unheld-{number}").is_dir()]
-    if not runs or (tree / f"{job}-refused").exists():
-        return False
-    (tree / job).rename(tree / f"{job}-refused")
-    (tree / f"{job}-unheld-{runs[-1]}").rename(tree / job)
-    return True
-
-
 # A chain that ended on a failed job: the job and the reason the table names.
 JOB_FAILED_FILE = "job.failed"
-# An EC whose NEB-TS failed: its next pass goes to the push fallback.
-NEB_FAILED_FILE = "neb.failed"
-
-
-def _record(tree, ec: str, name: str, job: str, reason: str) -> None:
-    path = Path(tree) / ec / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # One line, so a table row that carries the reason stays one row (#321).
-    single = " ".join(str(reason).split())
-    path.write_text(json.dumps({"job": job, "reason": single}) + "\n")
-
-
 def _recorded(tree, ec: str, name: str) -> dict | None:
     try:
         document = json.loads((Path(tree) / ec / name).read_text())
@@ -1342,45 +1051,9 @@ def _recorded(tree, ec: str, name: str) -> dict | None:
     return {"job": str(document["job"]), "reason": str(document.get("reason") or "")}
 
 
-def write_failure(tree, ec: str, job: str, reason: str,
-                  keep_first: bool = False) -> None:
-    """Record that this EC's chain ended on `job` (#316). The stage names it
-    only while that job is still there and unfinished. `keep_first` keeps a
-    failure already recorded, so a NEB-TS's reason survives the fallback that
-    was tried because of it."""
-    if keep_first and read_failure(tree, ec) is not None:
-        return
-    _record(tree, ec, JOB_FAILED_FILE, job, reason)
-
-
 def read_failure(tree, ec: str) -> dict | None:
     """The failed job an EC's chain ended on: `{"job", "reason"}`, or None."""
     return _recorded(tree, ec, JOB_FAILED_FILE)
-
-
-def write_neb_failure(tree, ec: str, job: str, reason: str) -> None:
-    """Record that this EC's NEB-TS failed, so the next pass goes to the push
-    fallback instead of drafting it again (#316)."""
-    _record(tree, ec, NEB_FAILED_FILE, job, reason)
-
-
-def read_neb_failure(tree, ec: str) -> dict | None:
-    return _recorded(tree, ec, NEB_FAILED_FILE)
-
-
-def clear_finished_failure(view, tree, ec: str) -> None:
-    """Drop a recorded failure whose job no longer shows an ORCA error -- it
-    finished, was killed, is running again, or is gone -- so a stale record
-    never hides what the job says now (#323)."""
-    found = read_failure(tree, ec)
-    if found is None or view is None:
-        return
-    if job_end(view, found["job"]).kind == "failed":
-        return
-    try:
-        (Path(tree) / ec / JOB_FAILED_FILE).unlink()
-    except OSError:
-        pass
 
 
 def geom_lines(path, lines: list) -> None:
@@ -1482,13 +1155,6 @@ def draft_pal(path, pal: str) -> None:
         return
 
 
-def run_key(run: dict) -> tuple:
-    """A run's own key: its reactant pair, its CGR class and the route it is
-    given its set by. The run's position in the list is not part of it, so a
-    benchmark narrowed by --entries and a full one find the same runs."""
-    return (run["pair_key"], run["cgr"], run.get("given") or "set")
-
-
 def _draft_of(line: str) -> str:
     """The draft a writer line would write, or "" when it names none."""
     argv = shlex.split(line)
@@ -1496,6 +1162,5 @@ def _draft_of(line: str) -> str:
         return ""
     position = argv.index("--draft") + 1
     return argv[position] if position < len(argv) else ""
-
 
 

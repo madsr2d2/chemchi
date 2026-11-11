@@ -49,11 +49,6 @@ def files() -> dict[str, str]:
     return {name: directory.joinpath(name).read_text(encoding="utf-8") for name in names}
 
 
-def body() -> str:
-    """Every hand-written file's text, joined, in `files()` order."""
-    return "\n".join(files().values())
-
-
 def skill_md() -> str:
     """SKILL.md's text."""
     return files()["SKILL.md"]
@@ -114,11 +109,6 @@ def all_files(parser: argparse.ArgumentParser) -> dict[str, str]:
     """The skill as printed and installed: the hand-written files plus the
     generated `reference.md`."""
     return {**files(), "reference.md": reference(parser)}
-
-
-def full_text(parser: argparse.ArgumentParser) -> str:
-    """Every file of `all_files`, joined."""
-    return "\n".join(all_files(parser).values())
 
 
 def stamped(text: str) -> str:
