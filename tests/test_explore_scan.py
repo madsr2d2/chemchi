@@ -797,7 +797,7 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
-        nested = [scan for scan in exrecords.read_nested(folder) or []
+        nested = [scan for scan in exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
                   if scan["kind"] == "nested"]
         nested_folders = list((folder / "scans").glob("p1-nested-*"))
         check("the route exits 0", code == 0, f"{code} {(out + err)[-500:]}")
@@ -806,8 +806,8 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
               f"{nested} {nested_folders}")
         check("the Nested scan's own reaction becomes the Candidate's stage",
               row["stage"] == "hit",
-              f"{row} {exrecords.read_saddles(folder)} "
-              f"{exrecords.read_nested(folder)} {out} {err}")
+              f"{row} {exrecords.read_saddles(folder, exrecords.kept_for(folder))} "
+              f"{exrecords.read_nested(folder, exrecords.kept_for(folder))} {out} {err}")
 
 
 def test_a_nested_scan_that_finds_nothing_leaves_a_clear_no_hit():
@@ -1121,7 +1121,7 @@ def test_two_candidates_never_share_a_nested_folder():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "4")
-        nested = exrecords.read_nested(folder) or []
+        nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
         names = [explanning.scan_folder_name(attempt) for attempt in nested]
         answers = {}
         for name in set(names):
@@ -2077,11 +2077,11 @@ def test_table_of_a_dropped_scan_with_a_gone_set():
         (folder / "scans" / name / "saddle.json").write_text(
             json.dumps(record))
         in_plan = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder), tree=folder)
+            document, plan, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
         plan2 = {**plan, "scans": [scan for scan in plan["scans"]
                                    if explanning.scan_folder_name(scan) != name]}
         dropped = exstatus.render_route_table(
-            document, plan2, exrecords.read_saddles(folder), tree=folder)
+            document, plan2, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
         row = lambda text: [line for line in text.splitlines()
                             if line.startswith("| ") and "/ts" in line]
         check("the dropped scan's saddle names no Candidate",

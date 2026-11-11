@@ -1,0 +1,650 @@
+{
+ "schema": 1,
+ "attempts": [
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 1.62,
+   "answer": 1,
+   "atoms": [
+    0,
+    1,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-ef4925b6"
+  },
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 1.82,
+   "answer": 1,
+   "atoms": [
+    0,
+    1,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-7f388f05"
+  },
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 2.02,
+   "answer": 1,
+   "atoms": [
+    0,
+    1,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-fc03c65b"
+  },
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 1.62,
+   "answer": 2,
+   "atoms": [
+    0,
+    1,
+    2,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      0,
+      2
+     ],
+     "kind": "broken"
+    },
+    {
+     "bond": [
+      1,
+      2
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "A",
+       2
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "broken"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       2
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-4c817584"
+  },
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 1.82,
+   "answer": 2,
+   "atoms": [
+    0,
+    1,
+    2,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      0,
+      2
+     ],
+     "kind": "broken"
+    },
+    {
+     "bond": [
+      1,
+      2
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "A",
+       2
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "broken"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       2
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-c5396669"
+  },
+  {
+   "kind": "nested",
+   "pose": 1,
+   "bonds": [
+    [
+     0,
+     5
+    ],
+    [
+     1,
+     6
+    ]
+   ],
+   "held": [
+    1,
+    6
+   ],
+   "scanned": [
+    0,
+    5
+   ],
+   "held_separation": 2.02,
+   "answer": 2,
+   "atoms": [
+    0,
+    1,
+    2,
+    5,
+    6
+   ],
+   "changes": [
+    {
+     "bond": [
+      0,
+      5
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      1,
+      6
+     ],
+     "kind": "formed"
+    },
+    {
+     "bond": [
+      0,
+      2
+     ],
+     "kind": "broken"
+    },
+    {
+     "bond": [
+      1,
+      2
+     ],
+     "kind": "formed"
+    }
+   ],
+   "set": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "A",
+       2
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "broken"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       2
+      ],
+      [
+       "B",
+       1
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "folder": "p1-nested-12888217"
+  }
+ ]
+}

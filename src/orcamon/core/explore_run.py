@@ -48,6 +48,7 @@ def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tupl
             interrupted = True
             notes = ["interrupted: the run was stopped"]
         saddles = write_route_table(folder, document, plan, notes, arm=arm)
+        saddles = [dict(saddle) for saddle in saddles]
         guesses = (0 if interrupted else result["guesses"])
         scans = (len(plan.scans or []) if interrupted
                  else result["scans"])

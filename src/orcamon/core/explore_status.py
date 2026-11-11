@@ -3,7 +3,6 @@ tables, the funnel, the status rows and the CREST facts they print.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from . import bondset, crestsearch, liveness, runner
@@ -13,11 +12,21 @@ from .parser import new_parser, update_job
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
-from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
+from .explore_shared import kept_sets, set_signature, REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
 from .explore_planning import _scan_shared_with, chosen, one_consent, scan_folder_name, source_poses
-from .explore_records import as_candidates, as_plan, _pass_records, _record_name, _recorded_answer, _same_saddle, answer_ranks, plan_path, pool_record, read_answers, read_nested, read_plan, read_reference, read_saddles, saddle_members
+from .explore_records import (as_candidates, as_plan, _record_name, _same_saddle,
+                              answer_ranks, plan_path, pool_record, read_answers,
+                              read_nested, read_passes, read_plan, read_reference,
+                              read_saddles, saddle_members)
 from .explore_route import _comment_energy, _normal_termination, _route_owner
 from .explore_species import _lone_h, _matches_answering_candidate, _record_reaction, _reverse_reaction, docking_answer, reactant_species, same_species
+
+def _kept(tree, document, plan, strict: bool = False):
+    """The kept set of the plan that now stands, for a derived record's
+    reader."""
+    return kept_sets(document, document.ceiling, bool(document.open_shell),
+                     read_reference(tree, strict=strict))
+
 
 def route_marks(tree, document: dict, record: dict,
                 answers: dict | None = None,
@@ -146,7 +155,7 @@ def route_funnel(tree, document: dict, plan: dict,
     guesses = len(list(Path(tree).glob("scans/*/ts-active")))
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
     if saddles is None:
-        saddles = read_saddles(tree)
+        saddles = read_saddles(tree, _kept(tree, document, plan))
     return {
         "candidates": len(document.candidates),
         "stable": stable,
@@ -292,14 +301,15 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
     scans = (plan.scans if plan else []) or []
     names = {scan_folder_name(scan) for scan in scans}
     names |= {record.get("scan") for record in saddles if record.get("scan")}
-    answers = {name: _recorded_answer(tree, name) for name in names}
+    kept = _kept(tree, document, plan)
+    answers = read_answers(tree, kept)
     saddle_scans = [{"scan": record.get("scan"),
                      "answer": record.get("answer")} for record in saddles]
-    ranks = answer_ranks(tree, document, [*scans, *saddle_scans], answers)
+    ranks = answer_ranks(document, [*scans, *saddle_scans], answers)
     saddles = [{**record, "candidate": ranks.get(record.get("scan"))}
                for record in saddles]
-    passes = _pass_records(tree)
-    members = saddle_members(tree, document, saddles, answers, passes=passes)
+    passes = read_passes(tree, kept)
+    members = saddle_members(document, saddles, answers, passes)
     folded = _folded_passes(saddles, passes)
     marks = {record.get("scan"): route_marks(
                  tree, document, record, answers,
@@ -560,7 +570,7 @@ def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
     }
     counts["scans"] = counts["plan"]["scans"]
     if saddles is None:
-        saddles = read_saddles(tree)
+        saddles = read_saddles(tree, _kept(tree, document, plan))
     counts["saddles"] = saddles
     counts["funnel"] = route_funnel(tree, document, plan, saddles=saddles)
     counts["reactions"] = len(route_groups(tree, document, saddles,
@@ -699,12 +709,16 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     plan = as_plan(plan)
     rank = candidate["rank"]
     all_scans = plan.scans or []
+    standing = _kept(tree, document, plan)
+    if answers is None:
+        answers = read_answers(tree, standing)
     if ranks is None:
-        ranks = answer_ranks(tree, document, all_scans)
+        ranks = answer_ranks(document, all_scans, answers)
     if saddles is None:
-        saddles = read_saddles(tree)
+        saddles = read_saddles(tree, standing)
     if members is None:
-        members = saddle_members(tree, document, saddles, answers)
+        members = saddle_members(document, saddles, answers,
+                                 read_passes(tree, standing))
     scans = []
     for scan in all_scans:
         name = scan_folder_name(scan)
@@ -862,10 +876,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         counts["kept"] = len(kept)
         kept_ranks = {candidate["rank"] for candidate in kept}
     plan = read_plan(tree, strict=strict)
-    nested = read_nested(tree, strict=strict)
-    saddles = read_saddles(tree, strict=strict)
-    passes = _pass_records(tree, strict=strict)
-    answers = read_answers(tree, strict=strict)
+    kept = _kept(tree, document, plan, strict=strict)
+    nested = read_nested(tree, kept, strict=strict)
+    answers = read_answers(tree, kept, strict=strict)
+    saddles = read_saddles(tree, kept, strict=strict, answers=answers)
+    passes = read_passes(tree, kept, strict=strict, answers=answers)
     if plan is None:
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
@@ -873,7 +888,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
             for candidate in document.candidates]
         return counts
     all_scans = plan.scans or []
-    ranks = answer_ranks(tree, document, all_scans, answers)
+    ranks = answer_ranks(document, all_scans, answers)
     sets: dict = {}
     set_keys: dict = {}
     for candidate in document.candidates:
@@ -887,12 +902,12 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
             setdoc = None
         sets[candidate["rank"]] = setdoc
         if setdoc is not None and setdoc.changes == changes:
-            set_keys[candidate["rank"]] = json.dumps(changes, sort_keys=True)
+            set_keys[candidate["rank"]] = set_signature(changes)
     source = ((plan.pool or {}).get("source")) or "dock"
     pool_poses_list = source_poses(tree, source)
     poses = {pose.index: pose for pose in pool_poses_list}
     bonds: dict = {}
-    members = saddle_members(tree, document, saddles, answers, passes=passes)
+    members = saddle_members(document, saddles, answers, passes)
     marks = {record.get("scan"): route_marks(
                  tree, document, record, answers,
                  members.get(record.get("scan")))
@@ -901,6 +916,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
                   plan=plan)
     counts["crest"] = _status_crest(tree, plan, strict=strict)
     counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
+    counts["saddles"] = [dict(saddle) for saddle in counts.get("saddles") or []]
     counts["candidates"] = [
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,

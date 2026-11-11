@@ -9,8 +9,10 @@ from . import bondset, chain
 from . import graph as cgr
 from .geometry import read_xyz
 
+from .explore_shared import kept_sets
 from .explore_planning import _partner_offsets, plan_for, pool_poses
-from .explore_records import as_candidates, as_set, read_set, saddle_members
+from .explore_records import (as_candidates, as_set, as_saddle, read_answers,
+                              read_passes, read_set, saddle_members)
 
 def _saddle_end(tree, record: dict, side: str):
     """One IRC end of a saddle: its elements, bond graph and species."""
@@ -51,7 +53,10 @@ def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PL
     if reaction is None:
         return False
     if members is None:
-        members = saddle_members(tree, document, [record], answers).get(
+        kept = kept_sets(document, None, True)
+        members = saddle_members(document, [as_saddle(record)],
+                                 answers or read_answers(tree, kept),
+                                 read_passes(tree, kept)).get(
             record.get("scan")) or set()
     for rank in members:
         candidate = next((candidate for candidate in document.candidates

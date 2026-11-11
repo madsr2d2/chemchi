@@ -155,12 +155,69 @@ def test_propose_resolve_rewrites_a_base_set():
               if (root / "ec.json").is_file() else "no ec.json")
 
 
+
+
+def test_each_derived_record_round_trips_its_base_bytes():
+    print("\n#467: every derived record reads a base-branch copy and writes "
+          "it back byte for byte")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore_shared
+    from orcamon.core import explore_records as records
+
+    base = Path(DATA)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        answer_raw = json.loads((base / "answer.json").read_text())
+        kept = explore_shared.Kept(
+            {explore_shared.set_signature(answer_raw.get("set"))}, {1})
+        scan = tree / "scans" / "p1-0-5"
+        scan.mkdir(parents=True)
+        (scan / "answer.json").write_bytes((base / "answer.json").read_bytes())
+        answer = records.read_answers(tree, kept)["p1-0-5"]
+        records.write_answer(scan, answer)
+        check("answer.json reads and writes back byte for byte",
+              (scan / "answer.json").read_bytes()
+              == (base / "answer.json").read_bytes(),
+              f"{(scan / 'answer.json').read_text()[:200]}")
+        (scan / "pass.json").write_bytes((base / "pass.json").read_bytes())
+        pass_record = records.read_passes(tree, kept)[0][1]
+        records.write_pass(scan, pass_record)
+        check("pass.json reads and writes back byte for byte",
+              (scan / "pass.json").read_bytes()
+              == (base / "pass.json").read_bytes(),
+              f"{(scan / 'pass.json').read_text()[:200]}")
+        (scan / "saddle.json").write_bytes((base / "saddle.json").read_bytes())
+        saddle = records.read_saddles(tree, kept)[0]
+        records.write_saddle(tree, {"kind": "one-bond", "pose": 1,
+                                    "bonds": [[0, 5]]}, saddle)
+        check("saddle.json reads and writes back byte for byte",
+              (scan / "saddle.json").read_bytes()
+              == (base / "saddle.json").read_bytes(),
+              f"{(scan / 'saddle.json').read_text()[:200]}")
+        nested_raw = json.loads((base / "nested.json").read_text())
+        nested_kept = explore_shared.Kept(
+            {explore_shared.set_signature(item["set"])
+             for item in nested_raw["attempts"]},
+            {item["answer"] for item in nested_raw["attempts"]})
+        (tree / "nested.json").write_bytes((base / "nested.json").read_bytes())
+        attempts = records.read_nested(tree, nested_kept)
+        records.write_nested(tree, attempts)
+        check("nested.json reads and writes back byte for byte",
+              (tree / "nested.json").read_bytes()
+              == (base / "nested.json").read_bytes(),
+              f"{(tree / 'nested.json').read_text()[:200]}")
+
+
 SLOW_TESTS = []
 
 TESTS = [
     "test_each_document_record_round_trips_its_base_bytes",
     "test_the_plan_rewrites_the_candidates_document_and_the_plan",
     "test_propose_resolve_rewrites_a_base_set",
+    "test_each_derived_record_round_trips_its_base_bytes",
 ]
 
 

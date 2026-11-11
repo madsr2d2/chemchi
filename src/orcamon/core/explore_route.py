@@ -25,9 +25,12 @@ from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
+from .explore_shared import kept_sets, BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
 from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
-from .explore_records import as_candidates, as_plan, _same_saddle, _write_saddle, read_reference, read_saddles, read_set, route_scan_entries, saddle_members, saddle_path, write_nested
+from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, read_answers,
+                              read_passes, read_reference, read_saddles, read_set,
+                              route_scan_entries, saddle_members, saddle_path,
+                              write_answer, write_nested, write_pass, write_saddle)
 from .explore_species import _record_reaction, candidate_graph, graph_mapping, reaction_between
 
 def route_pid_path(tree) -> Path:
@@ -550,6 +553,13 @@ class RouteRun:
         self.reference: dict | None = None
         self.notes: list = []
 
+    def kept_set(self):
+        """The kept set of the plan that now stands, for the derived records'
+        readers."""
+        return kept_sets(self.document, self.plan.ceiling,
+                         bool(self.document.open_shell),
+                         read_reference(self.tree))
+
     # -- the phases -------------------------------------------------------
     def run(self) -> dict:
         with signal_handlers(self.interrupt):
@@ -611,8 +621,11 @@ class RouteRun:
             self.document, self.plan.ceiling,
             bool(self.document.open_shell), read_reference(self.tree))}
         sets = self._nested_sets(kept_ranks)
-        saddles = read_saddles(self.tree)
-        members = saddle_members(self.tree, self.document, saddles)
+        kept = self.kept_set()
+        saddles = read_saddles(self.tree, kept)
+        members = saddle_members(self.document, saddles,
+                                 read_answers(self.tree, kept),
+                                 read_passes(self.tree, kept))
         attempts = nested_attempts(self.tree, self.document, self.plan,
                                    self.entries, saddles, members, sets,
                                    self.poses)
@@ -651,7 +664,7 @@ class RouteRun:
         return sets
 
     def _accept_nested(self, nested_passes: list) -> list:
-        existing = read_saddles(self.tree)
+        existing = read_saddles(self.tree, self.kept_set())
         accepted = []
         for pass_record in sorted(
                 nested_passes,
@@ -676,12 +689,12 @@ class RouteRun:
         if not answer.is_file():
             recorded = next((candidate for candidate in self.document.candidates
                              if candidate["rank"] == scan["answer"]), None)
-            answer.write_text(json.dumps({
-                "answer": scan["answer"], "atoms": scan["atoms"],
-                "changes": scan["changes"],
-                "set": scan.get("set") if scan.get("set") is not None
-                else (None if recorded is None
-                      else recorded.get("changes"))}, indent=1) + "\n")
+            write_answer(folder, Answer(
+                answer=scan["answer"], atoms=scan["atoms"],
+                changes=scan["changes"],
+                set=(scan.get("set") if scan.get("set") is not None
+                     else (None if recorded is None
+                           else recorded.get("changes")))))
         if self.stop.is_set():
             return
         pose = self.poses.get(scan["pose"])
@@ -731,7 +744,7 @@ class RouteRun:
         if passed is None:
             return
         record = self._pass_record(name, scan, passed)
-        (folder / "pass.json").write_text(json.dumps(record, indent=1) + "\n")
+        write_pass(folder, record)
         self.passes.append(record)
 
     def _entry(self, name: str) -> dict:
@@ -818,17 +831,16 @@ class RouteRun:
             return None
         return energy, stiff, imaginary, pairs
 
-    def _pass_record(self, name: str, scan: dict, passed) -> dict:
+    def _pass_record(self, name: str, scan: dict, passed) -> Pass:
         energy, stiff, imaginary, pairs = passed
-        return {"scan": name, "kind": scan["kind"],
-                "answer": scan["answer"],
-                "energy_eh": energy, "imaginary": stiff[0]["cm1"],
-                "imaginary_modes": [mode["cm1"] for mode in imaginary],
-                "pairs": pairs}
+        return Pass(scan=name, kind=scan["kind"], answer=scan["answer"],
+                    energy_eh=energy, imaginary=stiff[0]["cm1"],
+                    imaginary_modes=[mode["cm1"] for mode in imaginary],
+                    pairs=pairs)
 
     # -- the merge and the ends -------------------------------------------
     def _fold_passes(self) -> None:
-        existing = read_saddles(self.tree)
+        existing = read_saddles(self.tree, self.kept_set())
         kept = []
         merged_into = {}
         for candidate in sorted(self.passes, key=lambda item: (item["energy_eh"],
@@ -869,7 +881,7 @@ class RouteRun:
             except (OSError, ValueError):
                 continue
             record["merged_into"] = into
-            path.write_text(json.dumps(record, indent=1) + "\n")
+            write_pass(path.parent, record)
 
     def _record_unverified(self) -> None:
         for pass_record in self.kept:
@@ -897,7 +909,7 @@ class RouteRun:
                 "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
                 "barrier_kj": None,
             }
-            _write_saddle(self.tree, scan, record)
+            write_saddle(self.tree, scan, record)
 
     def _already_verified(self, scan: dict) -> bool:
         path = saddle_path(self.tree, scan)
@@ -955,7 +967,7 @@ class RouteRun:
         reaction = reaction_between(ends["F"]["elements"],
                                     ends["F"]["bonds"], ends["B"]["bonds"])
         record = self._irc_record(scan, pass_record, ends, reaction)
-        _write_saddle(self.tree, scan, record)
+        write_saddle(self.tree, scan, record)
 
     def _irc_ends(self, name: str, irc: Path, solvent):
         ends = {}
@@ -1052,7 +1064,7 @@ class RouteRun:
                 handle.write(json.dumps(row) + "\n")
 
     def result(self) -> dict:
-        return {"saddles": read_saddles(self.tree),
+        return {"saddles": read_saddles(self.tree, self.kept_set()),
                 "guesses": len(self.guesses),
                 "scans": len(self.entries), "notes": self.notes}
 

@@ -4,6 +4,7 @@ planning and the route need.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from . import bondset
@@ -97,6 +98,86 @@ class TimedOut(Exception):
     unfinished docking is an error and writes no plan."""
 
 PLAN_SCHEMA = 5
+
+
+# --------------------------------------------------------------------------
+# The identity a derived record carries, and the kept set a reader filters by
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SetIdentity:
+    """A per-Candidate record's identity: the Candidate's own Bond-change
+    set, as the canonical signature the plan's Candidates answer to."""
+    signature: tuple
+
+
+@dataclass(frozen=True)
+class ScanIdentity:
+    """A shared scan's identity: its scan spec, and the first Candidate in
+    rank order that planned it (the record's `answer`)."""
+    pose: int
+    answer: int
+    bonds: tuple = ()
+    held: tuple = ()
+    scanned: tuple = ()
+
+
+class Kept:
+    """The kept set of the plan that now stands: the set signatures and the
+    ranks of the Candidates it keeps. A derived record belongs to it when its
+    own set signature is one of them, or -- for a record that names only a
+    rank -- when that rank is kept."""
+
+    def __init__(self, signatures=(), ranks=(), known_signatures=(),
+                 known_ranks=()):
+        self.signatures = frozenset(signatures)
+        self.ranks = frozenset(ranks)
+        self.known_signatures = frozenset(known_signatures)
+        self.known_ranks = frozenset(known_ranks)
+
+    def holds(self, identity) -> bool:
+        if isinstance(identity, SetIdentity) and identity.signature is not None:
+            if identity.signature in self.signatures:
+                return True
+            # A set the document no longer names belongs to no Candidate the
+            # plan can drop: the record is shown, and answers to none.
+            return identity.signature not in self.known_signatures
+        answer = getattr(identity, "answer", None)
+        if answer in self.ranks:
+            return True
+        return answer not in self.known_ranks
+
+    def __bool__(self) -> bool:
+        return bool(self.signatures or self.ranks)
+
+    def __repr__(self) -> str:
+        return (f"Kept({len(self.signatures)} signatures, "
+                f"{len(self.ranks)} ranks)")
+
+
+def set_signature(changes) -> tuple:
+    """A Bond-change set's canonical signature: its changes as sorted JSON,
+    so two records of one set compare equal whatever order the file lists
+    them in."""
+    return tuple(sorted(json.dumps(change, sort_keys=True)
+                        for change in changes or []))
+
+
+def kept_sets(document, ceiling, allow_open_shell, reference=None) -> Kept:
+    """The kept set of the plan that now stands, for a derived record's
+    reader: the signatures and ranks of the Candidates `chosen` keeps."""
+    from .explore_planning import chosen
+
+    if ceiling is None:
+        # No ceiling has dropped anything: the folder's own document is the
+        # plan that stands, and every Candidate in it is kept.
+        kept = list(getattr(document, "candidates", []) or [])
+    else:
+        kept = chosen(document, ceiling, allow_open_shell, reference)
+    known = list(getattr(document, "candidates", []) or [])
+    return Kept({set_signature(candidate.get("changes")) for candidate in kept},
+                {candidate["rank"] for candidate in kept},
+                {set_signature(candidate.get("changes")) for candidate in known},
+                {candidate["rank"] for candidate in known})
 
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 

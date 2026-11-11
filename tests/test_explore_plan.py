@@ -2066,7 +2066,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        nested = exrecords.read_nested(folder) or []
+        nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
         dropped_work = [attempt for attempt in nested
                         if attempt["answer"] == 2]
         check("the replan keeps only c1",
@@ -2778,7 +2778,8 @@ def test_a_planned_scan_answers_after_renumbering():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        rank = exrecords.scan_answer_rank(folder, fresh_doc, scan)
+        rank = exrecords.scan_answer_rank(fresh_doc, scan,
+                                                  exrecords.read_answers(folder, exrecords.kept_for(folder)))
         check("a scan planned for the set now at c2 reads c2",
               code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
 
@@ -2854,7 +2855,7 @@ def test_an_unplanned_reaction_is_in_the_table():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder)
+        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
         groups = exstatus.route_groups(folder, document, saddles)
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)

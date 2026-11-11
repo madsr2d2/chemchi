@@ -1,0 +1,19 @@
+{
+ "scan": "p1-0-5",
+ "kind": "one-bond",
+ "answer": 1,
+ "job": "scans/p1-0-5/full",
+ "energy_eh": -74.998,
+ "imaginary": -460.0,
+ "imaginary_modes": [
+  -460.0
+ ],
+ "height_kj": -91887.23480332154,
+ "verified": false,
+ "no_irc": true,
+ "reaction": null,
+ "ends": null,
+ "rc_energy_eh": null,
+ "pc_energy_eh": null,
+ "barrier_kj": null
+}

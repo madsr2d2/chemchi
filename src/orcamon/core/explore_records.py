@@ -13,13 +13,13 @@ exploration reads the fields.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
-from .explore_shared import NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import ScanIdentity, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 class Missing:
@@ -59,7 +59,8 @@ class Document:
 
     def keys(self) -> tuple:
         return tuple(item.name for item in fields(self)
-                     if getattr(self, item.name) is not MISSING)
+                     if getattr(self, item.name) is not MISSING
+                     and not item.metadata.get("derived"))
 
     def items(self) -> tuple:
         return tuple((key, self[key]) for key in self)
@@ -77,7 +78,8 @@ def _json(value):
     if isinstance(value, Document):
         return {item.name: _json(getattr(value, item.name))
                 for item in fields(value)
-                if getattr(value, item.name) is not MISSING}
+                if getattr(value, item.name) is not MISSING
+                and not item.metadata.get("derived")}
     if isinstance(value, dict):
         return {key: _json(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -566,49 +568,285 @@ def _same_saddle(one: dict, other: dict) -> bool:
             and abs(one["imaginary"] - other["imaginary"]) <= ROUTE_FREQUENCY)
 
 
+def scan_folder(tree, name: str) -> Path:
+    return Path(tree) / "scans" / name
+
+
+def _sibling_set(tree, name: str, strict: bool):
+    """The Bond-change set the scan folder's `answer.json` names, for a record
+    that does not carry one, or None when there is no answer."""
+    path = scan_folder(tree, name) / "answer.json"
+    document = _read_record(tree, path, strict)
+    if not isinstance(document, dict):
+        return MISSING, None
+    return document.get("set"), document.get("answer")
+
+
 def saddle_path(tree, scan: dict) -> Path:
     from .explore_planning import scan_folder_name
 
-    return Path(tree) / "scans" / scan_folder_name(scan) / "saddle.json"
+    return scan_folder(tree, scan_folder_name(scan)) / "saddle.json"
 
 
-def read_saddles(tree, *, strict: bool = False) -> list:
-    """Every saddle the route finished, from each scan folder's
-    `saddle.json`, ordered by energy. `--status` reads them strictly."""
-    found = []
-    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
-        record = _read_record(tree, path, strict)
-        if isinstance(record, dict):
-            found.append(record)
-    found.sort(key=lambda item: (item.get("energy_eh") is None,
-                                 item.get("energy_eh") or 0.0,
-                                 item.get("scan") or ""))
-    return found
+# --------------------------------------------------------------------------
+# The four derived records: answer, pass, saddle and the Nested record
+# --------------------------------------------------------------------------
+@dataclass
+class Answer(Document):
+    answer: int
+    atoms: list
+    changes: list
+    set: list | None
+
+    @property
+    def identity(self):
+        return SetIdentity(set_signature(self.set))
 
 
-def _write_saddle(tree, scan: dict, record: dict) -> None:
-    path = saddle_path(tree, scan)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=1) + "\n")
+@dataclass
+class Pass(Document):
+    scan: str
+    kind: str
+    answer: int
+    energy_eh: float | None
+    imaginary: float | None
+    imaginary_modes: list
+    pairs: list
+    merged_into: object = MISSING
+    scan_set: object = field(default=MISSING, metadata={"derived": True})
+
+    @property
+    def identity(self):
+        if self.scan_set is not MISSING and self.scan_set is not None:
+            return SetIdentity(set_signature(self.scan_set))
+        return ScanIdentity(pose=0, answer=self.answer)
 
 
-def _recorded_answer(tree, scan_name: str, *, strict: bool = False) -> dict | None:
-    """The Candidate a finished scan answered to, from its `answer.json`.
-    `--status` reads it strictly."""
-    path = Path(tree) / "scans" / scan_name / "answer.json"
-    found = _read_record(tree, path, strict)
-    return found if isinstance(found, dict) else None
+@dataclass
+class Saddle(Document):
+    scan: str
+    kind: str
+    answer: int
+    job: str
+    energy_eh: float | None
+    imaginary: float | None
+    imaginary_modes: list
+    height_kj: float | None
+    verified: bool
+    no_irc: bool
+    reaction: dict | None
+    ends: dict | None
+    rc_energy_eh: float | None
+    pc_energy_eh: float | None
+    barrier_kj: float | None
+    scan_set: object = field(default=MISSING, metadata={"derived": True})
+
+    @property
+    def identity(self):
+        if self.scan_set is not MISSING and self.scan_set is not None:
+            return SetIdentity(set_signature(self.scan_set))
+        return ScanIdentity(pose=0, answer=self.answer)
 
 
-def read_answers(tree, *, strict: bool = False) -> dict:
-    """Every scan folder's `answer.json`, keyed by folder name, read once
-    each. `--status` reads them strictly."""
+@dataclass
+class NestedAttempt(Document):
+    kind: str
+    pose: int
+    bonds: list
+    held: list
+    scanned: list
+    held_separation: float
+    answer: int
+    atoms: list
+    changes: list
+    set: list
+    folder: object = MISSING
+
+    @property
+    def identity(self):
+        return SetIdentity(set_signature(self.set))
+
+
+@dataclass
+class Nested(Document):
+    schema: int
+    attempts: list
+
+
+def _answer_from(document: dict) -> Answer:
+    return Answer(answer=document["answer"], atoms=document.get("atoms") or [],
+                  changes=document.get("changes") or [],
+                  set=document.get("set"))
+
+
+def _pass_from(document: dict, scan_set=MISSING) -> Pass:
+    return Pass(scan=document.get("scan"), kind=document.get("kind"),
+                answer=document.get("answer"),
+                energy_eh=document.get("energy_eh"),
+                imaginary=document.get("imaginary"),
+                imaginary_modes=document.get("imaginary_modes") or [],
+                pairs=document.get("pairs") or [],
+                merged_into=document.get("merged_into", MISSING),
+                scan_set=scan_set)
+
+
+def _saddle_from(document: dict, scan_set=MISSING) -> Saddle:
+    return Saddle(scan=document.get("scan"), kind=document.get("kind"),
+                  answer=document.get("answer"), job=document.get("job"),
+                  energy_eh=document.get("energy_eh"),
+                  imaginary=document.get("imaginary"),
+                  imaginary_modes=document.get("imaginary_modes") or [],
+                  height_kj=document.get("height_kj"),
+                  verified=bool(document.get("verified")),
+                  no_irc=bool(document.get("no_irc")),
+                  reaction=document.get("reaction"),
+                  ends=document.get("ends"),
+                  rc_energy_eh=document.get("rc_energy_eh"),
+                  pc_energy_eh=document.get("pc_energy_eh"),
+                  barrier_kj=document.get("barrier_kj"),
+                  scan_set=scan_set)
+
+
+def _nested_from(document: dict) -> NestedAttempt:
+    return NestedAttempt(kind=document.get("kind"), pose=document.get("pose"),
+                         bonds=document.get("bonds") or [],
+                         held=document.get("held") or [],
+                         scanned=document.get("scanned") or [],
+                         held_separation=document.get("held_separation") or 0.0,
+                         answer=document.get("answer"),
+                         atoms=document.get("atoms") or [],
+                         changes=document.get("changes") or [],
+                         set=document.get("set") or [],
+                         folder=document.get("folder", MISSING))
+
+
+def read_answers(tree, kept, *, strict: bool = False) -> dict:
+    """Every scan folder's `answer.json` whose Candidate is in the kept set,
+    keyed by folder name, read once each. `--status` reads them strictly."""
     found = {}
     for path in sorted(Path(tree).glob("scans/*/answer.json")):
-        record = _read_record(tree, path, strict)
-        if isinstance(record, dict):
-            found[path.parent.name] = record
+        document = _read_record(tree, path, strict)
+        if not isinstance(document, dict):
+            continue
+        answer = _answer_from(document)
+        if kept.holds(answer.identity):
+            found[path.parent.name] = answer
     return found
+
+
+def _record_set(tree, folder_name: str, strict: bool, answers):
+    """The set a record's sibling `answer.json` names, from a reader's one
+    read of the answers when it has them, else from the file."""
+    if answers is not None:
+        answer = answers.get(folder_name)
+        return answer.set if answer is not None else MISSING
+    return _sibling_set(tree, folder_name, strict)[0]
+
+
+def read_passes(tree, kept, *, strict: bool = False, answers=None) -> list:
+    """Every gate pass the route recorded whose Candidate is in the kept set,
+    as `(scan name, pass record)`. A guess that merged into another
+    Candidate's saddle still holds its own pass, which is how a saddle knows
+    every Candidate it belongs to. `--status` reads them strictly."""
+    found = []
+    for path in sorted(Path(tree).glob("scans/*/pass.json")):
+        document = _read_record(tree, path, strict)
+        if not isinstance(document, dict):
+            continue
+        name = document.get("scan") or path.parent.name
+        scan_set = _record_set(tree, path.parent.name, strict, answers)
+        record = _pass_from(document, scan_set)
+        if kept.holds(record.identity):
+            found.append((name, record))
+    return found
+
+
+def read_saddles(tree, kept, *, strict: bool = False, answers=None) -> list:
+    """Every saddle the route finished whose Candidate is in the kept set,
+    from each scan folder's `saddle.json`, ordered by energy. `--status`
+    reads them strictly."""
+    found = []
+    for path in sorted(Path(tree).glob("scans/*/saddle.json")):
+        document = _read_record(tree, path, strict)
+        if not isinstance(document, dict):
+            continue
+        scan_set = _record_set(tree, path.parent.name, strict, answers)
+        record = _saddle_from(document, scan_set)
+        if kept.holds(record.identity):
+            found.append(record)
+    found.sort(key=lambda item: (item.energy_eh is None, item.energy_eh or 0.0,
+                                 item.scan or ""))
+    return found
+
+
+def as_saddle(record):
+    """A saddle record, whether the caller holds the record or a mapping."""
+    if isinstance(record, Saddle) or not isinstance(record, dict):
+        return record
+    return _saddle_from(record)
+
+
+def kept_for(tree):
+    """The kept set the folder's standing plan keeps, for a derived record's
+    reader. A folder that holds no readable Candidates document keeps
+    nothing."""
+    from .explore_shared import kept_sets
+
+    try:
+        document = read_candidates(Path(tree) / "candidates.json")
+    except candidates.CandidatesFileError:
+        return kept_sets(None, None, True)
+    return kept_sets(document, document.ceiling, bool(document.open_shell),
+                     read_reference(tree))
+
+
+def write_answer(folder, answer) -> None:
+    """Write one scan folder's `answer.json`."""
+    if isinstance(answer, dict):
+        answer = _answer_from(answer)
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    (Path(folder) / "answer.json").write_text(
+        json.dumps(_json(answer), indent=1) + "\n")
+
+
+def write_pass(folder, record) -> None:
+    """Write one scan folder's `pass.json`, the merge's rewrite included."""
+    if isinstance(record, dict):
+        record = _pass_from(record)
+    (Path(folder) / "pass.json").write_text(
+        json.dumps(_json(record), indent=1) + "\n")
+
+
+def write_saddle(tree, scan: dict, record) -> None:
+    if isinstance(record, dict):
+        record = _saddle_from(record)
+    path = saddle_path(tree, scan)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(_json(record), indent=1) + "\n")
+
+
+def write_nested(tree, attempts: list) -> None:
+    """Write `nested.json`: the Nested attempts, in the order they were
+    planned."""
+    record = Nested(schema=NESTED_SCHEMA,
+                    attempts=[attempt if isinstance(attempt, NestedAttempt)
+                              else _nested_from(attempt)
+                              for attempt in attempts])
+    (Path(tree) / "nested.json").write_text(
+        json.dumps(_json(record), indent=1) + "\n")
+
+
+def read_nested(tree, kept, *, strict: bool = False) -> list | None:
+    """The Nested attempts this folder's route recorded whose Candidate is in
+    the kept set, or None when it recorded none. `--status` reads it strictly
+    and once per status."""
+    document = _read_record(tree, Path(tree) / "nested.json", strict)
+    if not isinstance(document, dict) \
+            or document.get("schema") != NESTED_SCHEMA:
+        return None
+    attempts = [_nested_from(item) for item in document.get("attempts") or []
+                if isinstance(item, dict)]
+    return [attempt for attempt in attempts if kept.holds(attempt.identity)]
 
 
 def _rank_of_set(document, wanted) -> int | None:
@@ -621,8 +859,7 @@ def _rank_of_set(document, wanted) -> int | None:
     return None
 
 
-def scan_answer_rank(tree, document, scan: dict,
-                     answers: dict | None = None) -> int | None:
+def scan_answer_rank(document, scan: dict, answers: dict) -> int | None:
     """The rank a scan answers to in `document` now, or None when its set has
     left the document.
 
@@ -630,98 +867,85 @@ def scan_answer_rank(tree, document, scan: dict,
     keeps the Candidate it answered to even when a wider region renumbers the
     Candidates. Its recorded set is matched against the document's
     Candidates; when that set is gone the scan answers to no Candidate.
-    A scan not yet run answers to the set the plan recorded,
-    else to the rank the plan named. `answers` is a render's one read of each
-    `answer.json`."""
+    A scan not yet run answers to the set the plan recorded, else to the rank
+    the plan named. `answers` is a render's one read of each `answer.json`."""
     document = as_candidates(document)
     from .explore_planning import scan_folder_name
 
     name = scan.get("scan") or scan_folder_name(scan)
-    recorded = (answers.get(name) if answers is not None
-                else _recorded_answer(tree, name))
+    recorded = answers.get(name)
     if recorded is not None:
-        wanted = recorded.get("set")
+        wanted = recorded.set
         if wanted is not None:
             return _rank_of_set(document, wanted)
-        return scan["answer"]
+        return scan.get("answer")
     wanted = scan.get("set")
     if wanted is not None:
         found = _rank_of_set(document, wanted)
         if found is not None:
             return found
-    return scan["answer"]
+    return scan.get("answer")
 
 
-def answer_ranks(tree, document, scans: list,
-                 answers: dict | None = None) -> dict:
+def answer_ranks(document, scans: list, answers: dict) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
     document = as_candidates(document)
     from .explore_planning import scan_folder_name
 
     return {(scan.get("scan") or scan_folder_name(scan)):
-            scan_answer_rank(tree, document, scan, answers)
+            scan_answer_rank(document, scan, answers)
             for scan in scans}
 
 
-def _pass_records(tree, *, strict: bool = False) -> list:
-    """Every gate pass the route recorded, as `(scan name, pass record)`.
-    A guess that merged into another Candidate's saddle still holds its own
-    pass, which is how a saddle knows every Candidate it belongs to.
-    `--status` reads them strictly."""
-    found = []
-    for path in sorted(Path(tree).glob("scans/*/pass.json")):
-        record = _read_record(tree, path, strict)
-        if isinstance(record, dict):
-            found.append((record.get("scan") or path.parent.name, record))
-    return found
-
-
-def saddle_members(tree, document, saddles: list,
-                   answers: dict | None = None,
-                   passes: list | None = None) -> dict:
+def saddle_members(document, saddles: list, answers: dict,
+                   passes: list) -> dict:
     """Each saddle's scan folder mapped to every rank whose guess is that
     saddle: the scan's own answer and every pass within the merge's energy
     and frequency."""
     document = as_candidates(document)
-    if passes is None:
-        passes = _pass_records(tree)
     found = {}
     for saddle in saddles:
-        name = saddle.get("scan")
+        name = saddle.scan if isinstance(saddle, Document) else saddle.get("scan")
+        answer = (saddle.answer if isinstance(saddle, Document)
+                  else saddle.get("answer"))
         ranks = set()
-        own = scan_answer_rank(tree, document, saddle, answers)
+        own = scan_answer_rank(document, {"scan": name, "answer": answer},
+                               answers)
         if own is not None:
             ranks.add(own)
         for pass_name, record in passes:
             if not _same_saddle(record, saddle):
                 continue
-            recorded = (answers.get(pass_name) if answers is not None
-                        else _recorded_answer(tree, pass_name))
-            if recorded is not None:
-                wanted = recorded.get("set")
+            answer = answers.get(pass_name)
+            if answer is not None:
+                wanted = answer.set
                 rank = (_rank_of_set(document, wanted)
-                        if wanted is not None else record.get("answer"))
+                        if wanted is not None else record.answer)
             else:
-                rank = record.get("answer")
+                rank = record.answer
             if rank is not None:
                 ranks.add(rank)
         found[name] = ranks
     return found
 
 
-def write_nested(tree, attempts: list) -> None:
-    (Path(tree) / "nested.json").write_text(json.dumps(
-        {"schema": NESTED_SCHEMA, "attempts": attempts}, indent=1) + "\n")
+def _same_saddle(one, other) -> bool:
+    """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
+    the lowest imaginary mode within 5 cm-1."""
+    energy, imaginary = _saddle_facts(one)
+    other_energy, other_imaginary = _saddle_facts(other)
+    if energy is None or imaginary is None:
+        return False
+    if other_energy is None or other_imaginary is None:
+        return False
+    return (abs(energy - other_energy) * EH_TO_KJ_PER_MOL <= ROUTE_ENERGY
+            and abs(imaginary - other_imaginary) <= ROUTE_FREQUENCY)
 
 
-def read_nested(tree, *, strict: bool = False) -> list | None:
-    """The Nested attempts this folder's route recorded, or None when it
-    recorded none. `--status` reads it strictly and once per status."""
-    document = _read_record(tree, Path(tree) / "nested.json", strict)
-    if not isinstance(document, dict) \
-            or document.get("schema") != NESTED_SCHEMA:
-        return None
-    return document.get("attempts") or []
+def _saddle_facts(record):
+    if isinstance(record, Document):
+        return record.energy_eh, record.imaginary
+    return record.get("energy_eh"), record.get("imaginary")
 
 
 def route_scan_entries(tree) -> list:

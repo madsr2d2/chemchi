@@ -2050,9 +2050,9 @@ def test_a_lone_h_end_reads_h_atom_lost():
         broken = list(bench_pair_atoms(1.40))
         broken[1] = ("H", 20.0, 0.0, 0.0)
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10), broken)
-        groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder))
+        groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder, exrecords.kept_for(folder)))
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder), tree=folder)
+                                          exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
         check("the saddle reads H atom lost",
               len(groups["h_lost"]) == 1 and not groups["reactions"],
               f"{groups}")
@@ -2335,20 +2335,20 @@ def test_status_reads_a_record_that_is_not_utf8():
                     lambda: exrecords.read_reference(tree, strict=True),
                     lambda: exrecords.read_reference(tree)),
                    ("nested.json", tree / "nested.json",
-                    lambda: exrecords.read_nested(tree, strict=True),
-                    lambda: exrecords.read_nested(tree))]
+                    lambda: exrecords.read_nested(tree, exrecords.kept_for(tree), strict=True),
+                    lambda: exrecords.read_nested(tree, exrecords.kept_for(tree)))]
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         records += [
             ("saddle.json", scan / "saddle.json",
-             lambda: exrecords.read_saddles(tree, strict=True),
-             lambda: exrecords.read_saddles(tree)),
+             lambda: exrecords.read_saddles(tree, exrecords.kept_for(tree), strict=True),
+             lambda: exrecords.read_saddles(tree, exrecords.kept_for(tree))),
             ("answer.json", scan / "answer.json",
-             lambda: exrecords.read_answers(tree, strict=True),
-             lambda: exrecords.read_answers(tree)),
+             lambda: exrecords.read_answers(tree, exrecords.kept_for(tree), strict=True),
+             lambda: exrecords.read_answers(tree, exrecords.kept_for(tree))),
             ("pass.json", scan / "pass.json",
-             lambda: exrecords._pass_records(tree, strict=True),
-             lambda: exrecords._pass_records(tree))]
+             lambda: exrecords.read_passes(tree, exrecords.kept_for(tree), strict=True),
+             lambda: exrecords.read_passes(tree, exrecords.kept_for(tree)))]
         for name, path, strict, tolerant in records:
             path.write_bytes(b"\xff\xfe not UTF-8")
             try:
