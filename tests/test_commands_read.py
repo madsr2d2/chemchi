@@ -60,6 +60,7 @@ from support.fixtures import (
     _one_candidate,
     _one_molecule_image_document,
     _one_partner_draft,
+    _coords,
     _opt,
     _plan_folder,
     _plan_two_flexible,
@@ -919,6 +920,73 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_a_cache_entry_at_any_cut_point_resumes_like_a_fresh_parse():
+    print("\nthe cache carries the parser's state between blocks: a parse "
+          "resumed at any cut point equals a fresh one")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import cache
+    from orcamon.core.parser import new_parser, update_job
+
+    def coords(z):
+        return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+                "---------------------------------\n"
+                f"  O      0.000000    0.000000    {z:.6f}\n"
+                "  H      0.960000    0.000000    0.000000\n"
+                "  H     -0.240000    0.930000    0.000000\n\n")
+
+    def cycle(number, z):
+        return ("         *                GEOMETRY OPTIMIZATION CYCLE   "
+                f"{number}            *\n" + coords(z)
+                + f"FINAL SINGLE POINT ENERGY      -75.9{number}0000\n")
+
+    cycles = cycle(1, 0.0) + cycle(2, 0.1) + cycle(3, 0.2)
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            cuts = [
+                ("at a frequency block",
+                 SYNTHETIC_OUTPUT.index("VIBRATIONAL FREQUENCIES")),
+                ("partway through a convergence table",
+                 SYNTHETIC_OUTPUT.index("          MAX gradient")),
+                ("after a cycle's block",
+                 cycles.index("         *                GEOMETRY OPTIMIZATION "
+                              "CYCLE   3")),
+            ]
+            for label, (phrase, cut) in enumerate(cuts):
+                text = cycles if label == 2 else SYNTHETIC_OUTPUT
+                job_dir = Path(tmp) / f"cut{label}"
+                job_dir.mkdir()
+                out = job_dir / "job.out"
+                out.write_text(text[:cut])
+                first = new_parser(job_dir)
+                update_job(first)
+                check(f"{phrase}: an entry is written", cache.save(first))
+                with open(out, "a") as handle:
+                    handle.write(text[cut:])
+                resumed = new_parser(job_dir)
+                check(f"{phrase}: and read back", cache.restore(resumed))
+                update_job(resumed)
+                fresh = new_parser(job_dir)
+                update_job(fresh)
+                a, b = state_fields(resumed.state), state_fields(fresh.state)
+                differ = [key for key in a
+                          if key not in ("mtime",) and a[key] != b[key]]
+                check(f"{phrase}: resumed equals fresh", not differ,
+                      f"{differ}")
+                check(f"{phrase}: start_atoms is the first point's own atoms",
+                      any(point.atoms is resumed.state.start_atoms
+                          for point in resumed.state.points),
+                      f"{[(point.key, point.atoms is resumed.state.start_atoms) for point in resumed.state.points]}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 def test_the_cli_uses_the_cache_and_can_refuse_it():
     print("\nthe CLI reads through the cache, and --no-cache bypasses it")
     from orcamon.core import cache
@@ -932,6 +1000,79 @@ def test_the_cli_uses_the_cache_and_can_refuse_it():
         check("and a second run from it reports the same", first == second or
               {k: v for k, v in first["job"].items() if k != "last_output_age_s"}
               == {k: v for k, v in second["job"].items() if k != "last_output_age_s"})
+
+
+def test_a_cached_connectivity_run_equals_the_cold_run():
+    print("\na cached connectivity run keeps the start geometry's identity, "
+          "so it prints what a cold run prints")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        first = root / "bo_first"
+        first.mkdir(parents=True)
+        (first / "job.inp").write_text(_OPT_FREQ)
+        (first / "job.out").write_text(
+            _opt(1, [-80.00])
+            + "  Mayer bond orders larger than 0.100000\n"
+            + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
+            + "\n".join([_CYCLE.format(n=2), _coords(0.2),
+                         "FINAL SINGLE POINT ENERGY     -80.100000000",
+                         _TABLE.format(g=5e-3, c="YES")]) + "\n"
+            + _CONVERGED + "\n" + DONE + "\n")
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            argv = ["--root", str(root), "--liveness", "mtime",
+                    "connectivity", "bo_first", "--json"]
+            cold_code, cold, cold_err = run_orcamon(argv)
+            warm_code, warm, warm_err = run_orcamon(argv)
+            cold_orders = json.loads(cold).get("bond_orders") if cold_code == 0 else None
+            warm_orders = json.loads(warm).get("bond_orders") if warm_code == 0 else None
+            check("the cold run reports the first geometry's bond orders",
+                  cold_code == 0 and cold_orders is not None
+                  and cold_orders.get("point") == "cycle 1",
+                  f"{cold_code} {cold_orders} {cold_err[-300:]}")
+            check("the cached run reports the same",
+                  warm_code == 0 and warm == cold and warm_err == cold_err,
+                  f"{warm_code} {warm_orders} {warm_err[-300:]}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
+def test_an_xtb_or_crest_cache_entry_is_read_back():
+    print("\nan xtb and a CREST cache entry restore, as the pickle did")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import cache
+    from orcamon.core.parser import new_parser, update_job
+
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            for program, name, text in (
+                    ("xtb", "xtb.log", XTB_OPT_LOG),
+                    ("crest", "crest.log", CREST_DONE_LOG)):
+                job_dir = Path(tmp) / program
+                job_dir.mkdir()
+                (job_dir / name).write_text(text)
+                parser = new_parser(job_dir, "job", program, name)
+                update_job(parser)
+                check(f"{program}: an entry is written", cache.save(parser))
+                resumed = new_parser(job_dir, "job", program, name)
+                check(f"{program}: and read back", cache.restore(resumed))
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
 
 
 def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
@@ -3866,11 +4007,12 @@ def test_the_cache_version_and_record_shape_stay_in_step():
     import re
 
     from orcamon.core import cache, parser as core_parser
-    from orcamon.core.crestlog import CrestState
-    from orcamon.core.xtblog import XtbState
+    from orcamon.core.crestlog import CrestParser, CrestState
+    from orcamon.core.xtblog import XtbParser, XtbState
 
-    # Bump both this version and this digest when a record field changes.
-    expected = (1, "1e28e2eff22f5537a408a8d95cbf5298b8797e1cf54b649473286a28d840b2f6")
+    # Bump both this version and this digest when a record or a parser field
+    # changes.
+    expected = (2, "d0ab0b51094a99cc0753e8d1051a352d7e011c0c9b1de47e516c088cdda7e838")
     lines = []
     seen = set()
 
@@ -3887,6 +4029,11 @@ def test_the_cache_version_and_record_shape_stay_in_step():
 
     for cls in (core_parser.JobState, XtbState, CrestState):
         walk(cls)
+    for cls in (core_parser.Parser, XtbParser, CrestParser):
+        for item in dataclasses.fields(cls):
+            if item.name == "state":
+                continue
+            lines.append(f"{cls.__name__}.{item.name}: {item.type}")
     digest = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()
     check("the cache version and the record's declared shape match the stored pair",
           (cache.CACHE_VERSION, digest) == expected,
@@ -4007,6 +4154,7 @@ TESTS = [
     "test_tail_grep_searches_the_whole_log",
     "test_input_names_one_frozen_atom",
     "test_a_cached_state_equals_a_fresh_parse",
+    "test_a_cache_entry_at_any_cut_point_resumes_like_a_fresh_parse",
     "test_the_cache_version_and_record_shape_stay_in_step",
     "test_an_old_pickle_cache_entry_is_no_entry",
     "test_the_cheap_status_reads_each_programs_tail",
@@ -4017,6 +4165,8 @@ TESTS = [
     "test_the_rows_agree_with_ls",
     "test_the_status_sort_ranks_by_status_alone",
     "test_the_cli_uses_the_cache_and_can_refuse_it",
+    "test_a_cached_connectivity_run_equals_the_cold_run",
+    "test_an_xtb_or_crest_cache_entry_is_read_back",
     "test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it",
     "test_the_order_cache_notices_a_late_block",
     "test_summary_rows_wrap_under_their_value",

@@ -25,7 +25,7 @@ from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import kept_sets, BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
+from .explore_shared import every_kept, BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
 from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
 from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, read_answers,
                               read_passes, read_reference, read_saddles, read_set,
@@ -554,11 +554,10 @@ class RouteRun:
         self.notes: list = []
 
     def kept_set(self):
-        """The kept set of the plan that now stands, for the derived records'
-        readers."""
-        return kept_sets(self.document, self.plan.ceiling,
-                         bool(self.document.open_shell),
-                         read_reference(self.tree))
+        """Every Candidate the document names and every scan the plan lists:
+        the route merges against and returns what the base branch showed, so
+        its readers are not filtered by the ceiling (see `every_kept`)."""
+        return every_kept(self.document, self.plan, self.tree)
 
     # -- the phases -------------------------------------------------------
     def run(self) -> dict:
@@ -1277,28 +1276,8 @@ def interrupt_signals():
         chain.stop_children()
         raise KeyboardInterrupt
 
-    previous = previous_int = None
-    try:
-        previous = signal.signal(signal.SIGTERM, interrupt)
-    except (ValueError, AttributeError):
-        pass
-    try:
-        previous_int = signal.signal(signal.SIGINT, interrupt)
-    except (ValueError, AttributeError):
-        pass
-    try:
+    with signal_handlers(interrupt):
         yield
-    finally:
-        if previous is not None:
-            try:
-                signal.signal(signal.SIGTERM, previous)
-            except (ValueError, AttributeError):
-                pass
-        if previous_int is not None:
-            try:
-                signal.signal(signal.SIGINT, previous_int)
-            except (ValueError, AttributeError):
-                pass
 
 def _preexisting(tree) -> set:
     """Every job folder the tree already holds, so a draft a cut run left is

@@ -32,10 +32,11 @@ from pathlib import Path
 from . import parser
 from .parser import Parser, Program
 
-# A change to a record's declared fields is a change to what an entry means:
-# bump this with it. `test_the_cache_version_and_record_shape_stay_in_step`
-# pins the pair, so a field added without a deliberate bump fails.
-CACHE_VERSION = 1
+# A change to a record's or a parser's declared fields is a change to what an
+# entry means: bump this with it.
+# `test_the_cache_version_and_record_shape_stay_in_step` pins the pair, so a
+# field added without a deliberate bump fails.
+CACHE_VERSION = 2
 
 ENTRY_SUFFIX = ".json"
 
@@ -90,9 +91,14 @@ def _encode_tagged(value):
 
 
 def _record_type(name: str):
-    found = getattr(parser, name, None)
-    if isinstance(found, type) and is_dataclass(found):
-        return found
+    # The xtb and CREST records live beside their parsers, which import this
+    # module, so they are looked up only here, at decode time.
+    from . import crestlog, xtblog
+
+    for module in (parser, xtblog, crestlog):
+        found = getattr(module, name, None)
+        if isinstance(found, type) and is_dataclass(found):
+            return found
     raise ValueError(f"unknown record type {name!r}")
 
 
@@ -130,6 +136,53 @@ def _decode_dict(value):
     raise ValueError("unknown cache value")
 
 
+def _point_index(points, point):
+    """Where `point` sits in `points`, by identity, or None."""
+    for index, candidate in enumerate(points):
+        if candidate is point:
+            return index
+    return None
+
+
+def _parser_fields(parser: Parser) -> dict:
+    """The parser's own fields beside its record: the pending values and
+    flags that last outside a block, and `_start_point` as the index of the
+    record point it names, so a restore can put the same object back."""
+    saved = {}
+    for item in fields(parser):
+        if item.name == "state":
+            continue
+        value = getattr(parser, item.name)
+        if item.name == "_start_point":
+            value = _point_index(parser.state.points, value)
+        saved[item.name] = value
+    return saved
+
+
+def _restore_parser_fields(parser: Parser, saved: dict) -> None:
+    for name, value in saved.items():
+        if name == "_start_point":
+            points = parser.state.points
+            value = points[value] if isinstance(value, int) \
+                and 0 <= value < len(points) else None
+        setattr(parser, name, value)
+
+
+def _relink(state, start_point=None) -> None:
+    """Put back the identities a pickle kept and JSON cannot: the first
+    point's atoms are `start_atoms` itself, so a lookup by `is` still finds
+    the first geometry."""
+    if not state.start_atoms:
+        return
+    if start_point is not None and start_point.atoms == state.start_atoms:
+        start_point.atoms = state.start_atoms
+        return
+    for point in state.points:
+        if point.atoms == state.start_atoms:
+            point.atoms = state.start_atoms
+            break
+
+
 def restore(parser: Parser) -> bool:
     """Replace `parser`'s record with the cached entry for its log, when one
     exists at this version and is still valid. Returns whether it did."""
@@ -147,6 +200,7 @@ def restore(parser: Parser) -> bool:
             return False
         if cached.inode != st.st_ino or st.st_size < cached.offset:
             return False
+        saved = _decode(document.get("parser") or {})
     except Exception:  # any bad entry is simply no entry
         return False
     # Keep the caller's identity (path as it resolved THIS time), take the
@@ -154,6 +208,8 @@ def restore(parser: Parser) -> bool:
     cached.path, cached.stem = state.path, state.stem
     cached.job_stem = state.job_stem
     state.__dict__.update(cached.__dict__)
+    _restore_parser_fields(parser, saved)
+    _relink(state, parser._start_point)
     return True
 
 
@@ -167,7 +223,8 @@ def save(parser: Parser) -> bool:
     if out is None or not state.has_out or state.offset == 0 or parser._in_block():
         return False
     target = entry_path(out)
-    document = {"version": CACHE_VERSION, "record": _encode(state)}
+    document = {"version": CACHE_VERSION, "record": _encode(state),
+                "parser": _encode(_parser_fields(parser))}
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")

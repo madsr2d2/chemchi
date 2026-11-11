@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import bondset
 from . import graph as cgr
@@ -112,10 +113,11 @@ class SetIdentity:
 
 @dataclass(frozen=True)
 class ScanIdentity:
-    """A shared scan's identity: its scan spec, and the first Candidate in
-    rank order that planned it (the record's `answer`)."""
-    pose: int
+    """A shared scan's identity: the scan's folder name and spec, and the
+    first Candidate in rank order the standing plan says planned it."""
     answer: int
+    name: str = ""
+    pose: int = 0
     bonds: tuple = ()
     held: tuple = ()
     scanned: tuple = ()
@@ -123,18 +125,29 @@ class ScanIdentity:
 
 class Kept:
     """The kept set of the plan that now stands: the set signatures and the
-    ranks of the Candidates it keeps. A derived record belongs to it when its
-    own set signature is one of them, or -- for a record that names only a
-    rank -- when that rank is kept."""
+    ranks of the Candidates it keeps, and the scans it holds. A derived
+    record belongs to it when its own set signature is one of them, or --
+    for a record that names only a rank -- when that rank is kept. A shared
+    scan's record belongs to the plan that still holds its scan; a scan the
+    plan no longer lists is unattributable and stays, answering to none."""
 
     def __init__(self, signatures=(), ranks=(), known_signatures=(),
-                 known_ranks=()):
+                 known_ranks=(), scans=None):
         self.signatures = frozenset(signatures)
         self.ranks = frozenset(ranks)
         self.known_signatures = frozenset(known_signatures)
         self.known_ranks = frozenset(known_ranks)
+        # None when the caller built the set without a plan: a shared
+        # record's identity then falls back to the rank it names. A mapping
+        # is a ready set of identities; a callable works one out on demand.
+        self.scans = scans
 
     def holds(self, identity) -> bool:
+        if isinstance(identity, ScanIdentity) and self.scans is not None:
+            # The plan holds every scan it lists; one it no longer lists is
+            # unattributable and stays. A lower ceiling can drop the
+            # Candidate a scan first answered to without dropping the scan.
+            return True
         if isinstance(identity, SetIdentity) and identity.signature is not None:
             if identity.signature in self.signatures:
                 return True
@@ -146,6 +159,25 @@ class Kept:
             return True
         return answer not in self.known_ranks
 
+    def holds_rank(self, rank) -> bool:
+        """Whether the plan keeps the Candidate `rank` names; a rank the
+        document no longer lists is unattributable and stays."""
+        if rank in self.ranks:
+            return True
+        return rank not in self.known_ranks
+
+    def scan_identity(self, name: str, answer) -> ScanIdentity:
+        """The identity of the shared scan in folder `name`: its standing
+        plan row's spec and the first Candidate in rank order that planned
+        it, else the rank the record itself names."""
+        if callable(self.scans):
+            return self.scans(name, answer)
+        if self.scans is not None:
+            found = self.scans.get(name)
+            if found is not None:
+                return found
+        return ScanIdentity(answer=answer, name=name)
+
     def __bool__(self) -> bool:
         return bool(self.signatures or self.ranks)
 
@@ -154,17 +186,92 @@ class Kept:
                 f"{len(self.ranks)} ranks)")
 
 
-def set_signature(changes) -> tuple:
+def set_signature(changes) -> str:
     """A Bond-change set's canonical signature: its changes as sorted JSON,
     so two records of one set compare equal whatever order the file lists
-    them in."""
-    return tuple(sorted(json.dumps(change, sort_keys=True)
-                        for change in changes or []))
+    them in. A Nested scan's folder name carries the same string, so one
+    signature names both a set and the folder that answers to it."""
+    return json.dumps(
+        sorted(changes or [], key=lambda change: json.dumps(change,
+                                                            sort_keys=True)),
+        sort_keys=True, separators=(",", ":"))
 
 
-def kept_sets(document, ceiling, allow_open_shell, reference=None) -> Kept:
+def _scan_spec(scan) -> tuple:
+    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan.get("bonds") or []))
+    held = round(float(scan.get("held_separation") or 0.0), 6)
+    return (scan.get("kind"), scan.get("pose"), bonds, held,
+            tuple(sorted(scan.get("scanned") or ())))
+
+
+def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0913
+                   sets=None, poses=None):
+    """A function from a scan's folder to its identity: the scan's spec and
+    the first Candidate in rank order that planned it. The answer is read
+    from the plan that now stands, never from the sibling `answer.json`.
+    `sets` and `poses` are a render's one read of them, so a caller that
+    already has them passes them and reads nothing twice. Identities are
+    worked out on the first record that asks for one, not for every scan."""
+    from .explore_records import read_set
+    from .explore_planning import _scan_shared_with, scan_folder_name, source_poses
+
+    scans = getattr(plan, "scans", None) or []
+    rows = {scan_folder_name(scan): scan for scan in scans}
+    kept_ranks = {candidate["rank"] for candidate in kept_candidates}
+    ordered = sorted((candidate for candidate
+                      in getattr(document, "candidates", []) or []
+                      if candidate["rank"] in kept_ranks),
+                     key=lambda candidate: candidate["rank"])
+    tree = Path(tree)
+    memo: dict = {}
+    cache: dict = {}
+
+    def resolve(name: str, answer) -> ScanIdentity:
+        if name in memo:
+            return memo[name]
+        scan = rows.get(name)
+        if scan is None:
+            found = ScanIdentity(answer=answer, name=name)
+        else:
+            nonlocal sets, poses
+            if sets is None:
+                sets = {}
+                for candidate in getattr(document, "candidates", []) or []:
+                    try:
+                        setdoc = read_set(
+                            tree / f"c{candidate['rank']}" / "set.json")
+                    except (OSError, bondset.SetFileError):
+                        continue
+                    if setdoc.changes == candidate.get("changes"):
+                        setdoc = next(
+                            (other for other in sets.values()
+                             if other.changes == setdoc.changes), setdoc)
+                        sets[candidate["rank"]] = setdoc
+            if poses is None:
+                source = ((getattr(plan, "pool", None) or {}).get("source")) \
+                    or "dock"
+                poses = {pose.index: pose
+                         for pose in source_poses(tree, source)}
+            first = scan.get("answer")
+            for candidate in ordered:
+                if _scan_shared_with(tree, scan, candidate, sets=sets,
+                                     poses=poses, cache=cache):
+                    first = candidate["rank"]
+                    break
+            kind, pose, bonds, held, scanned = _scan_spec(scan)
+            found = ScanIdentity(answer=first, name=name, pose=pose,
+                                 bonds=bonds, held=held, scanned=scanned)
+        memo[name] = found
+        return found
+
+    return resolve
+
+
+def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: PLR0913
+              plan=None, tree=None, sets=None, poses=None) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
-    reader: the signatures and ranks of the Candidates `chosen` keeps."""
+    reader: the signatures and ranks of the Candidates `chosen` keeps, and
+    the scans the plan lists."""
     from .explore_planning import chosen
 
     if ceiling is None:
@@ -174,10 +281,25 @@ def kept_sets(document, ceiling, allow_open_shell, reference=None) -> Kept:
     else:
         kept = chosen(document, ceiling, allow_open_shell, reference)
     known = list(getattr(document, "candidates", []) or [])
+    scans = (_scan_resolver(tree, document, plan, kept, sets=sets,
+                            poses=poses)
+             if plan is not None and tree is not None else None)
     return Kept({set_signature(candidate.get("changes")) for candidate in kept},
                 {candidate["rank"] for candidate in kept},
                 {set_signature(candidate.get("changes")) for candidate in known},
-                {candidate["rank"] for candidate in known})
+                {candidate["rank"] for candidate in known},
+                scans=scans)
+
+
+def every_kept(document, plan=None, tree=None, *, sets=None, poses=None) -> Kept:
+    """The kept set that holds every Candidate the document names, and every
+    scan the standing plan lists. The callers whose output the base branch
+    showed unfiltered -- the route status, the funnel, the route table and
+    `explore.md`, the route's merge and the saddles the route returns --
+    pass this, so their output does not change; a reader that shows only the
+    Candidates a new ceiling keeps uses `kept_sets` instead."""
+    return kept_sets(document, None, True, plan=plan, tree=tree,
+                     sets=sets, poses=poses)
 
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 

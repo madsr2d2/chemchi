@@ -12,7 +12,7 @@ from .parser import new_parser, update_job
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
-from .explore_shared import kept_sets, set_signature, REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
+from .explore_shared import every_kept, REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
 from .explore_planning import _scan_shared_with, chosen, one_consent, scan_folder_name, source_poses
 from .explore_records import (as_candidates, as_plan, _record_name, _same_saddle,
                               answer_ranks, plan_path, pool_record, read_answers,
@@ -21,11 +21,22 @@ from .explore_records import (as_candidates, as_plan, _record_name, _same_saddle
 from .explore_route import _comment_energy, _normal_termination, _route_owner
 from .explore_species import _lone_h, _matches_answering_candidate, _record_reaction, _reverse_reaction, docking_answer, reactant_species, same_species
 
-def _kept(tree, document, plan, strict: bool = False):
-    """The kept set of the plan that now stands, for a derived record's
-    reader."""
-    return kept_sets(document, document.ceiling, bool(document.open_shell),
-                     read_reference(tree, strict=strict))
+def _kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
+          sets=None, poses=None):
+    """Every Candidate the document names and every scan the plan lists: the
+    status, the funnel and the route table show what the base branch showed,
+    so their readers are not filtered by a lower ceiling (see `every_kept`)."""
+    read_reference(tree, strict=strict)
+    return every_kept(document, as_plan(plan), tree, sets=sets, poses=poses)
+
+
+def _chosen_kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
+                 sets=None, poses=None):
+    """The set the plan's current ceiling keeps, for the one status question
+    that asks it: whether a dropped Candidate's Nested attempt is pending
+    work now."""
+    return exrecords.kept_for(tree, document, as_plan(plan), strict=strict,
+                              sets=sets, poses=poses)
 
 
 def route_marks(tree, document: dict, record: dict,
@@ -693,8 +704,6 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
                      members: dict | None = None,
                      sets: dict | None = None, poses: dict | None = None,
                      bonds: dict | None = None,
-                     set_keys: dict | None = None,
-                     kept: set | None = None,
                      nested: list | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
@@ -709,7 +718,9 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     plan = as_plan(plan)
     rank = candidate["rank"]
     all_scans = plan.scans or []
-    standing = _kept(tree, document, plan)
+    standing = None
+    if answers is None or saddles is None or nested is None:
+        standing = _kept(tree, document, plan, sets=sets, poses=poses)
     if answers is None:
         answers = read_answers(tree, standing)
     if ranks is None:
@@ -723,8 +734,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     for scan in all_scans:
         name = scan_folder_name(scan)
         if ranks.get(name) == rank or _scan_shared_with(
-                tree, scan, candidate, sets=sets, poses=poses, cache=bonds,
-                keys=set_keys):
+                tree, scan, candidate, sets=sets, poses=poses, cache=bonds):
             scans.append(scan)
     guesses = [scan for scan in scans
                if (Path(tree) / "scans" / scan_folder_name(scan)
@@ -812,15 +822,12 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     # Nested scan is pending, the Candidate says what it waits on; once every
     # Nested scan has finished, the ordinary stage returns. `running` and
     # `stopped` keep their precedence. A Candidate the plan no longer keeps
-    # gets no Nested work, so an attempt an earlier ceiling recorded is not
-    # pending work now.
-    if kept is not None and rank not in kept:
-        attempts = []
-    else:
-        if nested is None:
-            nested = read_nested(tree, standing)
-        attempts = [attempt for attempt in (nested or [])
-                    if attempt.get("answer") == rank]
+    # gets no Nested work: `nested` was read with the ceiling's kept set, so
+    # an attempt an earlier ceiling recorded is not pending work now.
+    if nested is None:
+        nested = read_nested(tree, standing)
+    attempts = [attempt for attempt in (nested or [])
+                if attempt.get("answer") == rank]
     if attempts and stage != "hit":
         pending = [attempt for attempt in attempts
                    if not _scan_finished(tree, scan_folder_name(attempt))]
@@ -868,16 +875,40 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         "reactions": 0, "neb": 0,
     }
     ceiling = document.ceiling
-    kept_ranks = None
     reference = read_reference(tree, strict=strict)
     if ceiling is not None or one_consent(document):
         kept = chosen(document, ceiling, bool(document.open_shell),
                       reference)
         counts["kept"] = len(kept)
-        kept_ranks = {candidate["rank"] for candidate in kept}
     plan = read_plan(tree, strict=strict)
-    kept = _kept(tree, document, plan, strict=strict)
-    nested = read_nested(tree, kept, strict=strict)
+    sets: dict = {}
+    pool_poses_list: list = []
+    poses: dict = {}
+    if plan is not None:
+        for candidate in document.candidates:
+            changes = candidate.get("changes") or []
+            if changes and "bond" in changes[0]:
+                continue
+            try:
+                setdoc = exrecords.read_set(
+                    tree / f"c{candidate['rank']}" / "set.json")
+            except (OSError, bondset.SetFileError):
+                setdoc = None
+            if setdoc is not None and setdoc.changes == changes:
+                # One object per distinct set: `_candidate_bonds` caches a
+                # resolved set by the object it read, so two Candidates with
+                # the same changes share the one resolution.
+                setdoc = next((other for other in sets.values()
+                               if other is not None
+                               and other.changes == setdoc.changes), setdoc)
+            sets[candidate["rank"]] = setdoc
+        source = ((plan.pool or {}).get("source")) or "dock"
+        pool_poses_list = source_poses(tree, source)
+        poses = {pose.index: pose for pose in pool_poses_list}
+    kept = _kept(tree, document, plan, strict=strict, sets=sets, poses=poses)
+    nested = read_nested(tree, _chosen_kept(tree, document, plan,
+                                            strict=strict, sets=sets,
+                                            poses=poses), strict=strict)
     answers = read_answers(tree, kept, strict=strict)
     saddles = read_saddles(tree, kept, strict=strict, answers=answers)
     passes = read_passes(tree, kept, strict=strict, answers=answers)
@@ -889,23 +920,6 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         return counts
     all_scans = plan.scans or []
     ranks = answer_ranks(document, all_scans, answers)
-    sets: dict = {}
-    set_keys: dict = {}
-    for candidate in document.candidates:
-        changes = candidate.get("changes") or []
-        if changes and "bond" in changes[0]:
-            continue
-        try:
-            setdoc = exrecords.read_set(
-                tree / f"c{candidate['rank']}" / "set.json")
-        except (OSError, bondset.SetFileError):
-            setdoc = None
-        sets[candidate["rank"]] = setdoc
-        if setdoc is not None and setdoc.changes == changes:
-            set_keys[candidate["rank"]] = set_signature(changes)
-    source = ((plan.pool or {}).get("source")) or "dock"
-    pool_poses_list = source_poses(tree, source)
-    poses = {pose.index: pose for pose in pool_poses_list}
     bonds: dict = {}
     members = saddle_members(document, saddles, answers, passes)
     marks = {record.get("scan"): route_marks(
@@ -921,7 +935,6 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         route_status_row(tree, document, plan, candidate, ranks=ranks,
                          saddles=saddles, marks=marks, answers=answers,
                          members=members, sets=sets, poses=poses, bonds=bonds,
-                         set_keys=set_keys, kept=kept_ranks,
                          nested=nested or [])
         for candidate in document.candidates]
     return counts

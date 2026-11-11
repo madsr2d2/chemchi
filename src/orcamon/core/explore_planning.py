@@ -5,7 +5,6 @@ signature and the Nested bound.
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import re
 from pathlib import Path
@@ -400,15 +399,6 @@ def _scan_key(scan: dict) -> tuple:
     held = round(float(scan.get("held_separation") or 0.0), 6)
     return (scan["kind"], scan["pose"], bonds, held)
 
-def _set_signature(changes) -> str:
-    """A Candidate's changes as one stable string, for a Nested folder's
-    identity: a Nested attempt answers to one Candidate, so two Candidates
-    with the same changed heavy bonds but different H bonds must not collide."""
-    return json.dumps(
-        sorted(changes or [], key=lambda change: json.dumps(change,
-                                                            sort_keys=True)),
-        sort_keys=True, separators=(",", ":"))
-
 def _is_hydrogen(element: str) -> bool:
     return element == "H"
 
@@ -609,7 +599,7 @@ def scan_folder_name(scan: dict) -> str:
                 tuple(sorted(scanned or ())),
                 round(float(scan.get("held_separation") or 0.0), 6))
         if scan["kind"] == "nested":
-            spec += (_set_signature(scan.get("set")),)
+            spec += (shared.set_signature(scan.get("set")),)
         digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
         word = "proton" if scan["kind"] == "proton-transfer" else "nested"
         return f"p{scan['pose']}-{word}-{digest}"
@@ -648,22 +638,21 @@ def refuse_unknown_sets(tree) -> None:
 
 def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0912, PLR0913
                      sets: dict | None = None, poses: dict | None = None,
-                     cache: dict | None = None,
-                     keys: dict | None = None) -> set:
+                     cache: dict | None = None) -> set:
     """A Candidate's own changed bonds on a scan's pose, as pose atom pairs.
     A Candidate's set names partner atoms, so it is mapped onto the pose the
     plan mapped it; a test's set that already names pose atoms is read
     directly. A `set.json` whose changes are not this Candidate's is stale
     and gives it no bonds, as `write_set` compares them.
-    `sets`, `poses`, `keys` and `cache` let one render read each file once
-    and resolve a shared set once per pose."""
+    `sets`, `poses` and `cache` let one render read each file once and
+    resolve a shared set once per pose: two Candidates whose sets are equal
+    share one answer."""
     rank = candidate["rank"]
-    cache_key = (keys.get(rank, rank) if keys is not None else rank,
-                 pose_index)
-    if cache is not None and cache_key in cache:
-        return cache[cache_key]
     changes = candidate.get("changes") or []
     if changes and "bond" in changes[0]:
+        cache_key = (id(changes), pose_index)
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
         found = {tuple(sorted(change["bond"])) for change in changes}
         if cache is not None:
             cache[cache_key] = found
@@ -675,7 +664,14 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
             setdoc = read_set(Path(tree) / f"c{rank}" / "set.json")
         except (OSError, bondset.SetFileError):
             setdoc = None
-    if setdoc is None or setdoc.changes != changes:
+    valid = setdoc is not None and setdoc.changes == changes
+    if valid:
+        cache_key = ((id(setdoc) if sets is not None else rank), pose_index)
+    else:
+        cache_key = (("stale", rank), pose_index)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
+    if not valid:
         found = set()
     else:
         if poses is not None:
@@ -695,8 +691,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
 
 def _scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
                       sets: dict | None = None, poses: dict | None = None,
-                      cache: dict | None = None,
-                      keys: dict | None = None) -> bool:
+                      cache: dict | None = None) -> bool:
     """Whether a Candidate shares a scan: a one-bond scan
     when its bond is one of the Candidate's own, a Concerted scan when its
     bond list is the Candidate's own."""
@@ -704,7 +699,7 @@ def _scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
     if not bonds:
         return False
     own = _candidate_bonds(tree, candidate, scan.get("pose"), sets=sets,
-                           poses=poses, cache=cache, keys=keys)
+                           poses=poses, cache=cache)
     if not own:
         return False
     if scan.get("kind") == "concerted":

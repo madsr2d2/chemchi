@@ -19,7 +19,7 @@ from pathlib import Path
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
-from .explore_shared import ScanIdentity, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import every_kept, ScanIdentity, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 class Missing:
@@ -556,18 +556,6 @@ def pose_entries(poses) -> list:
             for pose in poses]
 
 
-def _same_saddle(one: dict, other: dict) -> bool:
-    """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
-    the lowest imaginary mode within 5 cm-1."""
-    if one.get("energy_eh") is None or other.get("energy_eh") is None:
-        return False
-    if one.get("imaginary") is None or other.get("imaginary") is None:
-        return False
-    return (abs(one["energy_eh"] - other["energy_eh"]) * EH_TO_KJ_PER_MOL
-            <= ROUTE_ENERGY
-            and abs(one["imaginary"] - other["imaginary"]) <= ROUTE_FREQUENCY)
-
-
 def scan_folder(tree, name: str) -> Path:
     return Path(tree) / "scans" / name
 
@@ -619,7 +607,7 @@ class Pass(Document):
     def identity(self):
         if self.scan_set is not MISSING and self.scan_set is not None:
             return SetIdentity(set_signature(self.scan_set))
-        return ScanIdentity(pose=0, answer=self.answer)
+        return ScanIdentity(answer=self.answer, name=self.scan)
 
 
 @dataclass
@@ -645,7 +633,7 @@ class Saddle(Document):
     def identity(self):
         if self.scan_set is not MISSING and self.scan_set is not None:
             return SetIdentity(set_signature(self.scan_set))
-        return ScanIdentity(pose=0, answer=self.answer)
+        return ScanIdentity(answer=self.answer, name=self.scan)
 
 
 @dataclass
@@ -743,36 +731,55 @@ def _record_set(tree, folder_name: str, strict: bool, answers):
     return _sibling_set(tree, folder_name, strict)[0]
 
 
+def _record_identity(kept, folder_name: str, answer, scan_set):
+    """A shared scan's record is identified by its scan's spec, its folder
+    and the first Candidate the standing plan says planned it; a Nested
+    record answers to its own Candidate's set signature."""
+    if scan_set is not MISSING:
+        return SetIdentity(set_signature(scan_set))
+    return kept.scan_identity(folder_name, answer)
+
+
+def _is_nested(name: str, document: dict) -> bool:
+    return document.get("kind") == "nested" or "-nested-" in name
+
+
 def read_passes(tree, kept, *, strict: bool = False, answers=None) -> list:
-    """Every gate pass the route recorded whose Candidate is in the kept set,
-    as `(scan name, pass record)`. A guess that merged into another
-    Candidate's saddle still holds its own pass, which is how a saddle knows
-    every Candidate it belongs to. `--status` reads them strictly."""
+    """Every gate pass the route recorded that belongs to the kept set, as
+    `(scan name, pass record)`. A guess that merged into another Candidate's
+    saddle still holds its own pass, which is how a saddle knows every
+    Candidate it belongs to. `--status` reads them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/pass.json")):
         document = _read_record(tree, path, strict)
         if not isinstance(document, dict):
             continue
         name = document.get("scan") or path.parent.name
-        scan_set = _record_set(tree, path.parent.name, strict, answers)
+        scan_set = MISSING
+        if _is_nested(path.parent.name, document):
+            scan_set = _record_set(tree, path.parent.name, strict, answers)
         record = _pass_from(document, scan_set)
-        if kept.holds(record.identity):
+        if kept.holds(_record_identity(kept, path.parent.name, record.answer,
+                                       scan_set)):
             found.append((name, record))
     return found
 
 
 def read_saddles(tree, kept, *, strict: bool = False, answers=None) -> list:
-    """Every saddle the route finished whose Candidate is in the kept set,
-    from each scan folder's `saddle.json`, ordered by energy. `--status`
-    reads them strictly."""
+    """Every saddle the route finished that belongs to the kept set, from
+    each scan folder's `saddle.json`, ordered by energy. `--status` reads
+    them strictly."""
     found = []
     for path in sorted(Path(tree).glob("scans/*/saddle.json")):
         document = _read_record(tree, path, strict)
         if not isinstance(document, dict):
             continue
-        scan_set = _record_set(tree, path.parent.name, strict, answers)
+        scan_set = MISSING
+        if _is_nested(path.parent.name, document):
+            scan_set = _record_set(tree, path.parent.name, strict, answers)
         record = _saddle_from(document, scan_set)
-        if kept.holds(record.identity):
+        if kept.holds(_record_identity(kept, path.parent.name, record.answer,
+                                       scan_set)):
             found.append(record)
     found.sort(key=lambda item: (item.energy_eh is None, item.energy_eh or 0.0,
                                  item.scan or ""))
@@ -786,18 +793,35 @@ def as_saddle(record):
     return _saddle_from(record)
 
 
-def kept_for(tree):
+def kept_for(tree, document=None, plan=None, *, strict: bool = False,  # noqa: PLR0913
+             sets=None, poses=None):
     """The kept set the folder's standing plan keeps, for a derived record's
     reader. A folder that holds no readable Candidates document keeps
-    nothing."""
+    nothing. A caller that already read the document and plan passes them,
+    so neither is read twice."""
     from .explore_shared import kept_sets
 
+    if document is None:
+        try:
+            document = read_candidates(Path(tree) / "candidates.json")
+        except candidates.CandidatesFileError:
+            return kept_sets(None, None, True)
+    if plan is None:
+        plan = read_plan(tree, strict=strict)
+    return kept_sets(document, document.ceiling, bool(document.open_shell),
+                     read_reference(tree, strict=strict), plan=plan, tree=tree,
+                     sets=sets, poses=poses)
+
+
+def all_kept_for(tree):
+    """Every Candidate the folder's document names, and every scan its plan
+    lists: the set a caller passes when the base branch's output showed the
+    route's records unfiltered."""
     try:
         document = read_candidates(Path(tree) / "candidates.json")
     except candidates.CandidatesFileError:
-        return kept_sets(None, None, True)
-    return kept_sets(document, document.ceiling, bool(document.open_shell),
-                     read_reference(tree))
+        return every_kept(None)
+    return every_kept(document, read_plan(tree), tree)
 
 
 def write_answer(folder, answer) -> None:
@@ -846,7 +870,10 @@ def read_nested(tree, kept, *, strict: bool = False) -> list | None:
         return None
     attempts = [_nested_from(item) for item in document.get("attempts") or []
                 if isinstance(item, dict)]
-    return [attempt for attempt in attempts if kept.holds(attempt.identity)]
+    # A Nested attempt belongs to one Candidate: its set signature decides,
+    # and its rank decides when the set no longer answers to any Candidate.
+    return [attempt for attempt in attempts
+            if kept.holds(attempt.identity) and kept.holds_rank(attempt.answer)]
 
 
 def _rank_of_set(document, wanted) -> int | None:

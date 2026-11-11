@@ -94,8 +94,11 @@ from support.fixtures import (
     _route_saddle,
     _route_table_folder,
     _route_ts,
+    _same_heavy_bonds_entry,
     _same_reply,
     _scan,
+    _heavy_pair_atoms,
+    _two_heavy_entry,
     _screen_folder,
     _select_jobs,
     _settle,
@@ -4569,6 +4572,153 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
               table[:800])
 
 
+def _status_with_a_lower_ceiling(root, folder, standins, xtb):
+    arms = ["--orca", str(standins["orca"]), "--xtb", str(xtb),
+            "--crest", str(standins["crest"]), "--cores", "1"]
+    with _route_env(root, folder, root / "prepared"):
+        code, out, err = explore_route(root, folder, "--plan", "--ceiling",
+                                        "250", *arms)
+        assert code == 0, (out + err)[-400:]
+        code, document, err = explore_route(root, folder, "--status", "--json",
+                                            *arms)
+        assert code == 0, (document + err)[-400:]
+        text_code, text, text_err = explore_route(root, folder, "--status",
+                                                  *arms)
+    return json.loads(document), text, text_code != 0 or bool(text_err)
+
+
+def test_a_shared_scan_saddle_stays_after_its_first_candidate_drops():
+    print("\n#471: a shared scan's saddle stays when a lower ceiling drops "
+          "the Candidate that first planned it")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    saved = {key: os.environ.get(key)
+             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for key in saved:
+            os.environ[key] = str(root / key)
+        try:
+            other = _same_heavy_bonds_entry("c2", (2, 7),
+                                            [(2, 6, "formed")])
+            folder, plan, standins, xtb = _route_folder(
+                root, [{"rank": 1, "entry": _two_heavy_entry(),
+                        "product": {"smiles": "CC", "charge": 0,
+                                    "unpaired": 0}},
+                       {"rank": 2, "entry": other,
+                        "product": {"smiles": "CC", "charge": 0,
+                                    "unpaired": 0}}],
+                poses=[_heavy_pair_atoms(2.0)],
+                partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                               _heavy_pair_atoms(2.0)[5:]))
+            document = json.loads((folder / "candidates.json").read_text())
+            shared = [scan for scan in plan["scans"]
+                      if scan["answer"] == 1
+                      and scan["kind"] == "one-bond"]
+            check("the fixture planned a scan two Candidates share",
+                  bool(shared), f"{plan['scans']}")
+            scan = shared[0]
+            name = explanning.scan_folder_name(scan)
+            atoms = _heavy_pair_atoms(2.0)
+            _route_saddle(folder, name, atoms, atoms)
+            (folder / "scans" / name / "answer.json").write_text(json.dumps(
+                {"answer": 1, "atoms": scan["atoms"],
+                 "changes": scan["changes"],
+                 "set": document["candidates"][0]["changes"]}, indent=1) + "\n")
+            document["candidates"][0]["screen"]["product_energy_kj"] = 1000.0
+            (folder / "candidates.json").write_text(
+                json.dumps(document, indent=1))
+            status, text, text_failed = _status_with_a_lower_ceiling(
+                root, folder, standins, xtb)
+            standing = json.loads((folder / "plan.json").read_text())
+            check("the standing plan still holds the shared scan",
+                  name in {explanning.scan_folder_name(item)
+                           for item in standing["scans"]},
+                  f"{standing['scans']}")
+            check("its saddle stays in the status and the funnel",
+                  status.get("ts") == 1
+                  and (status.get("funnel") or {}).get("saddles") == 1,
+                  f"{status.get('ts')} {status.get('funnel')}")
+            check("and the text status names it", text_failed is False
+                  and text.count(f"scans/{name}") >= 1,
+                  f"{text_failed} {text[:400]}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def test_a_dropped_candidates_saddle_stays_in_the_status():
+    print("\n#471: a saddle a lower ceiling's Candidate drop left behind "
+          "stays in the status and explore.md, as on the base branch")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    saved = {key: os.environ.get(key)
+             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for key in saved:
+            os.environ[key] = str(root / key)
+        try:
+            dropped = _same_heavy_bonds_entry("c2", (2, 7),
+                                              [(2, 6, "formed")])
+            folder, plan, standins, xtb = _route_folder(
+                root, [{"rank": 1, "entry": _two_heavy_entry(),
+                        "product": {"smiles": "CC", "charge": 0,
+                                    "unpaired": 0}},
+                       {"rank": 2, "entry": dropped,
+                        "product": {"smiles": "CC", "charge": 0,
+                                    "unpaired": 0}}],
+                poses=[_heavy_pair_atoms(2.0)],
+                partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                               _heavy_pair_atoms(2.0)[5:]))
+            document = json.loads((folder / "candidates.json").read_text())
+            scan = next(item for item in plan["scans"]
+                        if item["answer"] == 2)
+            name = explanning.scan_folder_name(scan)
+            atoms = _heavy_pair_atoms(2.0)
+            record = _route_saddle(folder, name, atoms, atoms)
+            record["answer"] = 2
+            (folder / "scans" / name / "saddle.json").write_text(
+                json.dumps(record, indent=1) + "\n")
+            (folder / "scans" / name / "answer.json").write_text(json.dumps(
+                {"answer": 2, "atoms": scan["atoms"],
+                 "changes": scan["changes"],
+                 "set": document["candidates"][1]["changes"]}, indent=1) + "\n")
+            document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
+            (folder / "candidates.json").write_text(
+                json.dumps(document, indent=1))
+            status, text, text_failed = _status_with_a_lower_ceiling(
+                root, folder, standins, xtb)
+            check("the replan dropped the Candidate",
+                  sorted({item["answer"]
+                          for item in json.loads(
+                              (folder / "plan.json").read_text())["scans"]})
+                  == [1],
+                  f"{json.loads((folder / 'plan.json').read_text())['scans']}")
+            check("the status counts the saddle and its funnel",
+                  status.get("ts") == 1
+                  and (status.get("funnel") or {}).get("saddles") == 1
+                  and len(status.get("saddles") or []) == 1,
+                  f"{status.get('ts')} {status.get('funnel')} "
+                  f"{status.get('saddles')}")
+            check("the text status names the saddle's scan",
+                  text_failed is False and text.count(name) >= 1,
+                  f"{text_failed} {text[:400]}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
 def test_a_killed_optts_reads_job_failed():
     from pathlib import Path
     print("\n#380: a killed OptTS with no process and no error line reads "
@@ -6462,6 +6612,8 @@ TESTS = [
     "test_ts_active_death_with_a_gate_failure_reads_gate_failed",
     "test_a_running_optts_is_not_job_failed",
     "test_a_gone_candidate_is_not_answered_by_its_old_rank",
+    "test_a_shared_scan_saddle_stays_after_its_first_candidate_drops",
+    "test_a_dropped_candidates_saddle_stays_in_the_status",
     "test_a_killed_optts_reads_job_failed",
     "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_second_ts_leaves_the_first_routes_record",
