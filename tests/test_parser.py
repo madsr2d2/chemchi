@@ -17,6 +17,8 @@ from support.fixtures import (
     CREST_KILLED_LOG,
     MODE_FREQS,
     MODE_VECTORS,
+    RING_BOAT,
+    RING_CHAIR,
     SELECT_ATOMS,
     SYNTHETIC_OUTPUT,
     WATER_XYZ,
@@ -2404,6 +2406,21 @@ def test_scans_read_less():
           answers == [True, False, False, True, False, False], f"{answers}")
 
 
+def test_a_ring_shape_is_read():
+    print("\nring shapes: the six-rings of the bond graph and the chairs among them (D11)")
+    from orcamon.core.rings import is_chair, shape_changes, six_rings
+
+    ring = (0, 1, 2, 3, 4, 5)
+    check("six_rings reads the one ring in ring order, and the chair is a chair",
+          six_rings(RING_CHAIR) == [ring] and is_chair(RING_CHAIR, ring) is True,
+          f"{six_rings(RING_CHAIR)} {is_chair(RING_CHAIR, ring)}")
+    check("the boat is not a chair", is_chair(RING_BOAT, ring) is False,
+          f"{is_chair(RING_BOAT, ring)}")
+    check("the chair-to-boat change is named once, and an unchanged ring is not",
+          shape_changes(RING_CHAIR, RING_BOAT) == [(ring, True, False)]
+          and shape_changes(RING_CHAIR, RING_CHAIR) == [],
+          f"{shape_changes(RING_CHAIR, RING_BOAT)} {shape_changes(RING_CHAIR, RING_CHAIR)}")
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2470,6 +2487,7 @@ TESTS = [
     "test_text_fog_mixes_by_depth_third",
     "test_an_xtb_and_a_crest_report",
     "test_scans_read_less",
+    "test_a_ring_shape_is_read",
 ]
 
 

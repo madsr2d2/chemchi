@@ -254,7 +254,7 @@ def test_the_whole_suite_runs_with_no_arguments():
     check("the first and last registered tests both run, and the run is green",
           code == 0
           and "a multilayer energy is the total" in out
-          and "one process-table read per scan" in out
+          and "ring shapes: the six-rings" in out
           and out.rstrip().splitlines()[-1] == "0 failure(s)",
           out[-400:])
 
