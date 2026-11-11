@@ -58,6 +58,13 @@ files, the only top-level name defined in more than one is `TESTS` or
 second file needs live in `tests/support/` (`runner.py` and `fixtures.py`), so
 no test file is also a library.
 
+Textual's `Pilot` mouse helpers hand events to the screen directly and skip
+`App.on_event`, so a test of App-level mouse handling delivers its events
+through `app._driver.process_message(...)`, as `from_the_terminal` in
+`test_a_scroll_of_the_jobs_list_stands_against_the_opening` does. A wheel
+scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
+`MouseScrollLeft`, `MouseScrollRight`.
+
 ## Rules
 
 - **The core and the CLI are standard library only** at module level

@@ -345,20 +345,6 @@ H    -0.240000     0.927000     0.000000
 '''
 
 
-WATER_MOL = '''water
-  orcamon
-
-  3  2  0  0  0  0  0  0  0  0999 V2000
-    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
-    0.9570    0.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
-   -0.2400    0.9270    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
-  1  2  1  0
-  1  3  1  0
-M  END
-$$$$
-'''
-
-
 DIOL_XYZ = '''26
 
 O     -2.963638    1.297439    0.005651
@@ -412,28 +398,6 @@ H -0.757 0.586 0.000
 O 0.000 0.000 3.000
 H 0.757 0.586 3.000
 H -0.757 0.586 3.000
-*
-'''
-
-
-PROPANE_QMXTB_INP = '''! QM/XTB B97-3c Opt
-%qmmm
-  QMAtoms {0:2} end
-  Charge_Total 0
-  Mult_Total 1
-end
-* xyz 0 1
-C   0.000  0.000  0.000
-C   1.520  0.000  0.000
-C   3.040  0.000  0.000
-H  -0.363  1.028  0.000
-H  -0.363 -0.514  0.890
-H  -0.363 -0.514 -0.890
-H   1.520  0.629  0.890
-H   1.520  0.629 -0.890
-H   3.403  1.028  0.000
-H   3.403 -0.514  0.890
-H   3.403 -0.514 -0.890
 *
 '''
 
@@ -1231,15 +1195,6 @@ def bench_entry(entry_id, atoms, bonds, smiles=("[C]", "[O]"), forming=(),
     }
 
 
-def bench_set(root, entries):
-    import json
-    path = root / "set.json"
-    path.write_text(json.dumps({"notice": "MIT License", "source": {
-        "commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc", "citations": []},
-        "entries": entries}))
-    return path
-
-
 def bench_write_set(tree, ec, entry, resolved=None):
     """The set `propose --resolve` would write for one EC: an entry's changes
     in partner numbering, with `resolved` their EC numbering (default: the
@@ -1293,34 +1248,6 @@ def bench_write_set(tree, ec, entry, resolved=None):
     return job / "set.json"
 
 
-BENCH_RC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
-             ("H", 2.26, 0.0, 0.0), ("H", -2.50, 0.0, 0.0)]
-
-
-BENCH_PC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
-             ("H", 2.26, 0.0, 0.0), ("H", 0.0, -1.09, 0.0)]
-
-
-BENCH_ATOMS = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0), (5, "H", 1)]
-
-
-BENCH_BONDS = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept"), (1, 5, "formed")]
-
-
-BENCH_CREST_TOML = '''# orcamon crest job: partners/B \u00b7 input geometry, job.xyz
-input = "job.xyz"
-runtype = "imtd-gc"
-threads = 8
-
-[calculation]
-
-[[calculation.level]]
-method = "gfn2"
-chrg = 0
-uhf = 0
-'''
-
-
 BENCH_CREST_LOG = '''       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
        \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
        \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
@@ -1356,9 +1283,6 @@ BENCH_PAIR_TEN = [("C", 0.0, 0.0, 0.0), ("H", 0.0, 1.09, 0.0),
                    ("H", 0.0, 0.0, -1.09), ("C", 1.52, 0.0, 0.0),
                    ("H", 1.52, 0.0, -1.09), ("H", 1.52, 0.0, 1.09),
                    ("H", 1.52, 1.09, 0.0), ("H", 1.52, -1.09, 0.0)]
-
-
-BENCH_METHANE = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
 
 
 BENCH_TS_MODE = {6: [0.90, 0.10, 0.10, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
@@ -1405,89 +1329,6 @@ Convergence thresholds                0.002000  0.000500
 """
 
 
-def bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
-    """A finished relaxed scan at `name`, each step's printed coordinate
-    2.50 - 0.09 (step - 1): the values the real scan prints."""
-
-    steps = steps or len(energies)
-    atoms = atoms or bench_pair_atoms(2.00)
-    keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " "
-                + str(pair[1]) + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
-    job = bench_job(root, name, keywords, atoms)
-    out = ["There is 1 parameter to be scanned.",
-           f"There will be   {steps} constrained geometry optimizations."]
-    for step, energy in enumerate(energies, 1):
-        value = 2.50 - (step - 1) * 0.09
-        out += ["         *********************************************************"
-                "****",
-                f"         *               RELAXED SURFACE SCAN STEP   {step}"
-                "               *",
-                f"         *                 Bond ({pair[0]}, {pair[1]})  :   "
-                f"{value:.8f}           *",
-                "         *********************************************************"
-                "****"]
-        out.append(bench_cycle(1, atoms))
-        out.append(f"FINAL SINGLE POINT ENERGY     {energy:.9f}")
-        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
-    out.append("                             ****ORCA TERMINATED NORMALLY****")
-    (job / "job.out").write_text("\n".join(out) + "\n")
-    return job
-
-
-@contextlib.contextmanager
-def bench_orcamon_on_path(repo, tree):
-    """A PATH whose `orcamon` is this branch's CLI and whose ORCA, xtb and
-    CREST are stand-ins that start nothing, so a printed line can be run as
-    printed (and the wrong line the test adds is refused by argparse)."""
-    import os
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        bin_dir = Path(tmp) / "bin"
-        bin_dir.mkdir()
-        shim = bin_dir / "orcamon"
-        shim.write_text(f"#!{sys.executable}\nimport sys\n"
-                        "from orcamon.cli import main\n"
-                        "raise SystemExit(main(sys.argv[1:]))\n")
-        shim.chmod(0o755)
-        orca = bin_dir / "orca"
-        orca.write_text("#!/bin/sh\nexit 0\n")
-        orca.chmod(0o755)
-        for n in range(10):
-            (bin_dir / f"orca_{n}").write_text("")
-        for name in ("xtb", "crest"):
-            script = bin_dir / name
-            script.write_text("#!/bin/sh\n"
-                              'if [ "$1" = "--version" ]; then\n'
-                              f'  echo "{name} version 1.0 (fake)"\n'
-                              "  exit 0\nfi\nexit 0\n")
-            script.chmod(0o755)
-        env = child_environment(checkout=repo)
-        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-        for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
-                    "XDG_DATA_HOME"):
-            env[key] = str(Path(tmp) / key.lower())
-        env.pop("ORCAMON_ROOT", None)
-        yield env
-
-
-def bench_pair_entry(entry_id, first, second, forming, smiles):
-    """An entry from two partners written as (elements, bonds): the maps run
-    1..n over the first partner then the second, and `forming` is in maps."""
-    atoms, bonds, offset = [], [], 0
-    for partner, (elements, edges) in enumerate((first, second)):
-        for index, element in enumerate(elements):
-            atoms.append((offset + index + 1, element, partner))
-        for one, other in edges:
-            bonds.append((offset + one + 1, offset + other + 1, "kept"))
-        offset += len(elements)
-    for one, other in forming:
-        bonds.append((one, other, "formed"))
-    return bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming)
-
-
 def bench_pair_atoms(distance=1.52):
     atoms = list(BENCH_PAIR_TEN)
     atoms[5] = ("C", distance, 0.0, 0.0)
@@ -1500,14 +1341,6 @@ def bench_pair_at(distance=1.52):
     shift = distance - 1.52
     return [(element, x + shift, y, z) if index >= 5 else (element, x, y, z)
             for index, (element, x, y, z) in enumerate(BENCH_PAIR_TEN)]
-
-
-def bench_pool_dock(tree, atoms=None, energy=-75.0):
-    """A finished one-pose Start pool at `tree/dock`, its pose the pair's."""
-    from pathlib import Path
-
-    pool_docker_job(Path(tree) / "dock",
-                     [(atoms or bench_pair_atoms(2.00), energy)])
 
 
 def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
@@ -1542,39 +1375,6 @@ def bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
     }
     (tree / "candidates.json").write_text(json.dumps(payload, indent=1) + "\n")
     return payload
-
-
-def bench_chain_ready(tree, entry, aligned=2.00, target=None,
-                       ec="c1/ec-1", starts=3):
-    """A pool-based tree ready for an EC's Target stage, read as the
-    benchmark's `--tree` mode reads a Reaction folder: the one unbiased
-    docking, the Candidate's partner set and candidates.json, the optimised
-    EC, its resolved set, and the Aligned EC's constrained and free jobs.
-    `target` adds the Target complex's two jobs at that pair distance."""
-    from pathlib import Path
-
-    tree = Path(tree)
-    bench_pool_dock(tree)
-    for name, atoms in (("A", bench_pair_atoms(2.00)[:5]),
-                        ("B", bench_pair_atoms(2.00)[5:])):
-        bench_opt(tree, f"partners/{name}", atoms)
-        (tree / "partners" / name / "job.xyz").write_text(bench_xyz(atoms))
-    bench_candidates_document(tree, entry, starts=starts)
-    bench_opt(tree, f"{ec}/opt", bench_pair_atoms(2.00))
-    bench_write_set(tree, ec, entry)
-    bench_opt(tree, f"{ec}/aligned-constrained", bench_pair_atoms(2.00))
-    bench_opt(tree, f"{ec}/aligned", bench_pair_atoms(aligned))
-    if target is not None:
-        bench_opt(tree, f"{ec}/target-constrained", bench_pair_atoms(aligned))
-        bench_opt(tree, f"{ec}/target", bench_pair_atoms(target))
-    return tree
-
-
-def bench_option(line, flag):
-    import shlex
-
-    argv = shlex.split(line)
-    return argv[argv.index(flag) + 1] if flag in argv else None
 
 
 BENCH_ARM_STANDIN = '''#!/usr/bin/env python3
@@ -1816,59 +1616,6 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
         + bench_frame(pc, "IRC backward"))
     (Path(root) / "scan-peaks.json").write_text(json.dumps(modes))
     return prepared
-
-
-BENCH_AGENT_DRIVER = '''#!/usr/bin/env python3
-"""The agent arm's stand-in driver: it records its arguments, counts its
-turns, dumps its environment when asked, and prints Claude Code's event
-stream with a question on the turns the mode names."""
-import json, os, shutil, sys
-
-args = sys.argv[1:]
-calls = os.environ.get("ORCAMON_TEST_DRIVER_CALLS")
-if calls:
-    with open(calls, "a") as handle:
-        handle.write(json.dumps(args) + "\\n")
-statefile = os.environ.get("ORCAMON_TEST_DRIVER_STATE")
-turn = 0
-if statefile and os.path.exists(statefile):
-    turn = int(open(statefile).read().strip() or "0")
-turn += 1
-if statefile:
-    with open(statefile, "w") as handle:
-        handle.write(str(turn))
-dump = os.environ.get("ORCAMON_TEST_DRIVER_ENV")
-if dump:
-    with open(dump, "w") as handle:
-        for key in sorted(os.environ):
-            handle.write(f"{key}={os.environ[key]}\\n")
-
-copy_from = os.environ.get("ORCAMON_TEST_DRIVER_COPY")
-if copy_from and turn == 1:
-    for name in os.listdir(copy_from):
-        source = os.path.join(copy_from, name)
-        target = os.path.join(os.getcwd(), name)
-        if os.path.isdir(source):
-            shutil.copytree(source, target, dirs_exist_ok=True)
-
-mode = os.environ.get("ORCAMON_TEST_DRIVER_MODE", "ask-once")
-if mode == "ask-once":
-    text = ("Shall I use the recommended pair (option A is recommended)?"
-            if turn == 1 else "I explored the reaction and left the tree.")
-elif mode == "always-ask":
-    text = f"Shall I continue with the next step (question {turn})?"
-else:
-    text = "I explored the reaction and left the tree."
-print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
-print(json.dumps({"type": "assistant",
-                  "message": {"content": [{"type": "text", "text": text}]}}))
-print(json.dumps({"type": "result", "subtype": "success", "result": text,
-                  "session_id": "ses-1"}))
-'''
-
-
-BENCH_METHANOL = (["C", "H", "H", "H", "O", "H"],
-                   [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5)])
 
 
 class ReadHelperArm:
@@ -3692,10 +3439,6 @@ def _route_plan(scans=3, poses=2):
             "charged_skipped": [], "charged_concerted": False}
 
 
-def _plan_pose(distance=2.0):
-    return bench_pair_at(distance)
-
-
 def _one_molecule_image_document():
     """A one-molecule Candidates document whose c2 is a symmetry image of c1:
     both changes carry the classes [2, 9]. c3's classes [2, 3] match no
@@ -3995,74 +3738,6 @@ def _explore_entry(second=True, entry_id="S2"):
                         smiles=("C", "C"), forming=[[1, 6]])
 
 
-def _explore_target(second=True, broken=False):
-    """The Target complex's geometry: the carbons at a bond's length, and --
-    when the set forms H1-H2 too -- those two hydrogens together. With
-    `broken`, H2 also leaves C0: two hydrogens bond and one C-H bond breaks."""
-    atoms = list(bench_pair_atoms(1.40))
-    if second:
-        atoms[1], atoms[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    if broken:
-        atoms[1], atoms[2] = ("H", 0.0, 0.9, 0.0), ("H", 0.0, 1.7, 0.0)
-    return atoms
-
-
-def _explore_docker(root, atoms):
-    """The docking job's prepared output: one guest at `atoms`."""
-    from pathlib import Path
-
-    job = Path(root)
-    job.mkdir(parents=True, exist_ok=True)
-    frame = bench_frame(atoms, "2 Eopt=-10.0100000000 (Eh) "
-                                "Einter=-5.000000 (kcal/mol)")
-    (job / "job.docker.xyz").write_text(bench_frame(atoms, "-10.0100000000"))
-    (job / "job.docker.struc1.all.optimized.xyz").write_text(frame)
-    (job / "job.docker.struc1.all.preoptimized.xyz").write_text(frame)
-    (job / "job.out").write_text(
-        "Number of structures read from file  1\n"
-        "Docking approach                     independent\n"
-        "All preoptimized structures saved to:      "
-        "job.docker.struc1.all.preoptimized.xyz\n"
-        "All optimized structures saved to  :      "
-        "job.docker.struc1.all.optimized.xyz\n"
-        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
-        "The lowest energy structure was 1, with energy -10.010000.\n"
-        "Docked structures saved to    job.docker.xyz\n"
-        "                             ****ORCA TERMINATED NORMALLY****\n")
-    return job
-
-
-def _explore_prepare(root, ranks, entries, pushes=None, starts=None, poses=None):
-    """The stand-in ORCA's outputs, one folder per job: the Start pool's
-    docking and each Candidate's chain through the Target complex for the
-    ECs in `starts` (default: the first). `pushes` gives each Candidate's
-    push-step energies; `poses` gives the pool's pose geometries."""
-    from pathlib import Path
-
-    prepared = Path(root) / "prepared"
-    if poses is None:
-        _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
-    else:
-        pool_docker_job(prepared / "dock", poses)
-    for position, rank in enumerate(ranks):
-        for number in (starts or {}).get(rank) or [1]:
-            base = f"c{rank}/ec-{number}"
-            atoms = bench_pair_atoms(2.00)
-            bench_opt(prepared, f"{base}/opt", atoms)
-            for step in range(1, 6):
-                bench_opt(prepared, f"{base}/align/s{step}", atoms)
-            bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-            bench_opt(prepared, f"{base}/aligned", atoms)
-            energies = (pushes or {}).get(rank) or [0.001 * step for step in range(1, 7)]
-            for step in range(1, 7):
-                bench_opt(prepared, f"{base}/push/s{step}", atoms,
-                           energy=-75.0 + energies[step - 1])
-            target = (entries[position].get("target")
-                      or _explore_target(entries[position].get("second", True)))
-            bench_opt(prepared, f"{base}/target", target)
-    return prepared
-
-
 def _explore_folder(root, entries, products, source=None, partner_atoms=None):
     """A Reaction folder: the partners' jobs, each Candidate's partner set,
     and candidates.json with the screen not yet run. Each entry is a dict:
@@ -4211,180 +3886,6 @@ def _publish_once(name, root):
         pass
 
 
-def _fixture_pushed(root, name, items, source=None):
-    """`_explore_ts_folder`'s screen and push chain, run once and shared: the
-    tree a test only continues from."""
-    def build(where):
-        _explore_ts_folder(where, items, source)
-
-    return _built_once(name, build, root)
-
-
-def _fixture_searched_with_opt(root, name, items, opt_atoms,
-                               extra=("--ts",)):
-    """`_fixture_searched`, for a tree whose EC optimisation is at
-    `opt_atoms[rank]`."""
-    def build(where):
-        folder, prepared, standins = _explore_ts_folder_with_opt(
-            where, items, opt_atoms)
-        with _explore_chain_env(where, folder, prepared):
-            code, out, err = explore_route(where, folder, *extra,
-                                      *_explore_binaries(where, standins),
-                                      "--cores", "1")
-        if code != 0:
-            raise AssertionError(
-                f"fixture {name}: --ts exited {code}: {(out + err)[:400]}")
-
-    return _built_once(name, build, root)
-
-
-def _top_items():
-    """Three Candidates with different push peaks: every one is searched now
-    that --top is gone."""
-    return [
-        {"rank": 1, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.99}},
-        {"rank": 2, "second": False, "target": _explore_target(False),
-         "push": [0.0, 0.004, 0.003, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.98}},
-        {"rank": 3, "second": True, "broken": True,
-         "target": _explore_target(True, True),
-         "push": [0.0, 0.002, 0.0015, 0.001, 0.0005, 0.0002],
-         "ts": {"ts_energy": -74.97}},
-    ]
-
-
-def _push_a_folder(root, entries, folder, standins, starts=None, poses=None):
-    """Screen and push a Reaction folder through the stand-in, after writing
-    the pool and push outputs `_explore_prepare` needs."""
-    prepared = _explore_prepare(root, [item["rank"] for item in entries],
-                                entries, starts=starts, poses=poses)
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  "none", "--xtb", str(screen), "--cores", "1")
-    with _explore_chain_env(root, folder, prepared):
-        code, out, err = explore_route(root, folder, "--push",
-                                  *_explore_binaries(root, standins),
-                                  "--cores", "1")
-    return prepared, code, out + err
-
-
-def _starts_folder(root, starts):
-    """A Reaction folder whose one Candidate has a Start pool of `len(starts)`
-    poses, all pushed: each start's push profile, Target complex, Aligned EC
-    and (when `ts`) its TS outputs. The push-chosen order is the test's."""
-
-    entries = [{"rank": 1, "entry": _explore_entry(True, "S2"),
-                "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-                "second": True}]
-    folder, written = _explore_folder(root, entries, None)
-    poses = [(bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
-             for number in range(1, len(starts) + 1)]
-    prepared = _explore_prepare(root, [1], written,
-                                starts={1: list(range(1, len(starts) + 1))},
-                                poses=poses)
-    for number, start in enumerate(starts, 1):
-        atoms = start.get("opt") or bench_pair_at(2.0)
-        bench_opt(prepared, f"c1/ec-{number}/opt", atoms)
-        aligned = start.get("aligned") or bench_pair_at(2.0)
-        bench_opt(prepared, f"c1/ec-{number}/aligned", aligned,
-                   energy=start.get("aligned_energy", -75.0))
-        for step, energy in enumerate(start["push"], 1):
-            bench_opt(prepared, f"c1/ec-{number}/push/s{step}", atoms,
-                       energy=-75.0 + energy)
-        bench_opt(prepared, f"c1/ec-{number}/target",
-                   start.get("target") or _explore_target(True))
-        if start.get("ts", True):
-            _explore_ts_outputs(prepared, 1, ec=f"ec-{number}",
-                                ts_energy=start.get("ts_energy", -74.99))
-            if start.get("barrierless"):
-                # The path's highest image is its last: no barrier to the
-                # product (#351).
-                bench_neb_below_its_ts(
-                    prepared, f"c1/ec-{number}/ts",
-                    (start.get("ts_energy", -74.99) - 0.02,
-                     start.get("ts_energy", -74.99) - 0.01,
-                     start.get("ts_energy", -74.99) + 0.01))
-        elif start.get("gate_failed"):
-            bench_ts(prepared, f"c1/ec-{number}/push/ts", atoms,
-                      imaginary=(-20.0,))
-    standins = bench_arm_standins(root)
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  "none", "--xtb", str(screen), "--cores", "1")
-    with _explore_chain_env(root, folder, prepared):
-        code, out, err = explore_route(root, folder, "--push",
-                                  *_explore_binaries(root, standins),
-                                  "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"the starts fixture's --push exited {code}: "
-                             f"{(out + err)[:400]}")
-    return folder, prepared, standins
-
-
-def _tops(value):
-    """A push profile of six steps whose highest is the given value."""
-    return [value] + [value * fraction for fraction in
-                      (0.8, 0.6, 0.4, 0.2, 0.1)]
-
-
-def _four_change_target():
-    """The Target complex of ethane + H2: the carbons at a bond's length, and
-    each partner's H1 together as H2 (the test's own hand-worked product)."""
-    atoms = list(bench_pair_atoms(1.40))
-    atoms[1], atoms[6] = ("H", 0.0, 2.00, 0.0), ("H", 0.0, 2.90, 0.0)
-    return atoms
-
-
-def _given_reaction_three_starts(root, propose):
-    """A Reaction folder made by `propose` (a mapped reaction or a product),
-    screened, pushed and prepared with three shortlisted starts. Returns
-    `(document, prepared, standins)`; the folder is `root` itself."""
-    import json
-
-    failed = partner_drafts(root, [("A", "C"), ("B", "C")])
-    if failed:
-        raise AssertionError(failed)
-    code, out, err = propose(root)
-    if code != 0:
-        raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
-    document = json.loads((root / "candidates.json").read_text())
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -10.0},
-        "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
-        "[H][H]|0|0": {"energy": -1.0}})
-    with screen_env(root):
-        code, out, err = explore_route(root, root, "--screen", "--solvent", "none",
-                                  "--xtb", str(screen), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
-    poses = [(bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
-             for number in (1, 2, 3)]
-    prepared = _explore_prepare(root, [1],
-                                [{"second": True,
-                                  "target": _four_change_target()}],
-                                starts={1: [1, 2, 3]}, poses=poses)
-    # Three distinct Aligned ECs, so the duplicate rule keeps all three
-    # starts, and a passing TS under each so the tier searches rather than
-    # retrying a failed stand-in.
-    for number, distance in ((1, 2.00), (2, 2.40), (3, 2.80)):
-        bench_opt(prepared, f"c1/ec-{number}/aligned", bench_pair_at(distance))
-        _explore_ts_outputs(prepared, 1, ec=f"ec-{number}")
-    standins = bench_arm_standins(root)
-    with _explore_chain_env(root, root, prepared):
-        code, out, err = explore_route(root, root, "--push",
-                                  *_explore_binaries(root, standins),
-                                  "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"push exited {code}: {(out + err)[:400]}")
-    return document, prepared, standins
-
-
 BENCH_MAPPED_ETHANE_354 = (
     "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
     "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
@@ -4431,184 +3932,6 @@ def _given_reaction_route(root, propose):
     if code != 0:
         raise AssertionError(f"plan exited {code}: {(out + err)[:500]}")
     return document, standins, xtb
-
-
-def _reacted_pool_folder(root):
-    """A Reaction folder whose Start pool holds a reacted pose matching
-    Candidate 1's product, two poses of one other reaction, and one unreacted
-    pose. Candidate 2's product is above the ceiling."""
-
-    def moved(atoms, index, where=(8.0, 8.0, 8.0)):
-        atoms = list(atoms)
-        atoms[index] = (atoms[index][0], *where)
-        return atoms
-
-    first = bench_pair_atoms(1.40)
-    other_one = moved(first, 1)
-    other_two = moved(bench_pair_atoms(1.50), 1)
-    # Energies descend, so the pose numbers are the list's order: 1 is the
-    # reacted target, 4 the unreacted pose.
-    poses = [(_explore_target(True), -75.004),
-             (other_one, -75.003),
-             (other_two, -75.002),
-             (bench_pair_at(2.0), -75.001)]
-    entries = [
-        {"rank": 1, "entry": _explore_entry(True, "S2"),
-         "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
-         "second": True},
-        {"rank": 2, "entry": _explore_entry(False, "S3"),
-         "product": {"smiles": "CCO", "charge": 0, "unpaired": 0},
-         "second": False},
-    ]
-    folder, written = _explore_folder(root, entries, None)
-    prepared = _explore_prepare(root, [1], written, starts={1: [4]}, poses=poses)
-    standins = bench_arm_standins(root)
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0},
-        "CCO|0|0": {"energy": -30.0 + 300 / 2625.4996}})
-    with screen_env(root):
-        code, out, err = explore_route(root, folder, "--screen", "--solvent",
-                                  "none", "--xtb", str(screen), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"the reacted fixture's --screen exited {code}: "
-                             f"{(out + err)[:400]}")
-    with _explore_chain_env(root, folder, prepared):
-        code, out, err = explore_route(root, folder, "--push", "--ceiling", "250",
-                                  *_explore_binaries(root, standins),
-                                  "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"the reacted fixture's --push exited {code}: "
-                             f"{(out + err)[:400]}")
-    return folder, prepared, standins
-
-
-def _kj_above(partners_eh, value_kj):
-    """A product's energy that many kJ/mol above the partners, in Hartree."""
-    return partners_eh + value_kj / 2625.4996
-
-
-def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
-                        imaginary=-150.0, barriered=True, product=None,
-                        ec="ec-1", rc=None):
-    """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
-    and the two endpoints, as `bench_arm_prepare` writes them. `product`
-    gives the PC's geometry and `rc` the RC's when the set needs its own."""
-    from pathlib import Path
-
-    base = Path(prepared) / f"c{rank}" / ec
-    atoms = bench_pair_atoms(1.52)
-    modes = (tuple(imaginary) if isinstance(imaginary, (tuple, list))
-             else (imaginary,))
-    amplitudes = {index: BENCH_TS_MODE[6]
-                  for index in range(6, 6 + len(modes))}
-    bench_ts(prepared, f"c{rank}/{ec}/ts",
-              atoms, imaginary=modes, amplitudes=amplitudes,
-              energy=ts_energy)
-    # A real NEB-TS's path peaks near its TS and ends far below it, so a reading
-    # that takes a job's last row is wrong here too (#344).
-    bench_neb_below_its_ts(prepared, f"c{rank}/{ec}/ts",
-                            (ts_energy - 0.03, ts_energy, ts_energy - 0.05))
-    (base / "ts" / "job.hess").write_text(
-        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
-                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    bench_opt(prepared, f"c{rank}/{ec}/ts/RC",
-               rc or bench_pair_atoms(2.10))
-    pc = list(product or bench_pair_atoms(1.52))
-    if second and product is None:
-        pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    bench_opt(prepared, f"c{rank}/{ec}/ts/PC", pc)
-
-
-def _explore_ts_folder(root, items, source=None):
-    """A Reaction folder ready for `--ts`: the screen run, the push run, and
-    each item's TS outputs. `items` carries `second`, `broken`, `target`,
-    `push`, and optional `ts` (ts_energy, imaginary) per Candidate."""
-    entries = []
-    for item in items:
-        entry = _explore_entry(item.get("second", True), f"c{item['rank']}")
-        if item.get("broken"):
-            entry["bonds"].append({"atoms": [1, 3], "state": "broken"})
-        entries.append({**item, "entry": entry})
-    folder, prepared_entries = _explore_folder(root, entries, None, source=source)
-    prepared = root / "prepared"
-    _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
-    for item in prepared_entries:
-        base = f"c{item['rank']}/ec-1"
-        atoms = bench_pair_atoms(2.00)
-        bench_opt(prepared, f"{base}/opt", atoms)
-        for step in range(1, 6):
-            bench_opt(prepared, f"{base}/align/s{step}", atoms)
-        bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        bench_opt(prepared, f"{base}/aligned", atoms,
-                   energy=item.get("aligned_energy", -75.0))
-        for step in range(1, 7):
-            bench_opt(prepared, f"{base}/push/s{step}", atoms,
-                       energy=-75.0 + item["push"][step - 1])
-        bench_opt(prepared, f"{base}/target", item["target"])
-    standins = bench_arm_standins(root)
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
-        "CCO|0|0": {"energy": -29.84}})
-    with screen_env(root):
-        explore_route(root, folder, "--screen", "--solvent", "none",
-                 "--xtb", str(screen), "--cores", "1")
-    with _explore_chain_env(root, folder, prepared):
-        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
-                 "--cores", "1")
-    for item in prepared_entries:
-        if item.get("ts"):
-            _explore_ts_outputs(prepared, item["rank"],
-                                item.get("second", True), **item["ts"])
-            modes = item["ts"].get("imaginary", -150.0)
-            first = modes[0] if isinstance(modes, (tuple, list)) else modes
-            if float(first) < 0:
-                # A NEB-TS that fails the gate is followed by the push
-                # fallback. Without this output the stand-in would exit with
-                # no output, and the chain would name the fallback crashed
-                # (#321) rather than failing its gate.
-                bench_ts(prepared, f"c{item['rank']}/ec-1/push/ts",
-                          bench_pair_atoms(1.52), imaginary=(-20.0,))
-    return folder, prepared, standins
-
-
-def _explore_ts_folder_with_opt(root, items, opt_atoms):
-    """`_explore_ts_folder`, with each rank's EC optimisation at
-    `opt_atoms[rank]` when given, so a Candidate can already hold its
-    product before the set is resolved."""
-    entries = []
-    for item in items:
-        entry = _explore_entry(item.get("second", True), f"c{item['rank']}")
-        entries.append({**item, "entry": entry})
-    folder, prepared_entries = _explore_folder(root, entries, None)
-    prepared = root / "prepared"
-    _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
-    for item in prepared_entries:
-        base = f"c{item['rank']}/ec-1"
-        atoms = bench_pair_atoms(2.00)
-        bench_opt(prepared, f"{base}/opt", opt_atoms.get(item["rank"], atoms))
-        for step in range(1, 6):
-            bench_opt(prepared, f"{base}/align/s{step}", atoms)
-        bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        bench_opt(prepared, f"{base}/aligned", atoms)
-        for step in range(1, 7):
-            bench_opt(prepared, f"{base}/push/s{step}", atoms,
-                       energy=-75.0 + item["push"][step - 1])
-        bench_opt(prepared, f"{base}/target", item["target"])
-    standins = bench_arm_standins(root)
-    screen = screen_standin(root, {
-        "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0}})
-    with screen_env(root):
-        explore_route(root, folder, "--screen", "--solvent", "none",
-                 "--xtb", str(screen), "--cores", "1")
-    with _explore_chain_env(root, folder, prepared):
-        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
-                 "--cores", "1")
-    for item in prepared_entries:
-        if item.get("ts"):
-            _explore_ts_outputs(prepared, item["rank"],
-                                item.get("second", True), **item["ts"])
-    return folder, prepared, standins
 
 
 def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
@@ -4753,32 +4076,6 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     return folder, prepared, entry
 
 
-@contextlib.contextmanager
-def _explore_failure_env(fail=None, fail_if=None, kind="maxiter"):
-    """The stand-in ORCA's failure switches, for one command; every variable
-    touched is restored."""
-    import os
-
-    keys = ("ORCAMON_TEST_FAIL", "ORCAMON_TEST_FAIL_IF",
-            "ORCAMON_TEST_FAIL_KIND")
-    saved = {key: os.environ.get(key) for key in keys}
-    for key, value in (("ORCAMON_TEST_FAIL", fail),
-                       ("ORCAMON_TEST_FAIL_IF", fail_if),
-                       ("ORCAMON_TEST_FAIL_KIND", kind)):
-        if value is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = value
-    try:
-        yield
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-
-
 def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
     """The `job.toml` `chain.crest_line` derives for partner `name`: both
     levels, the dynamics level marked active, and the quick-mode flag."""
@@ -4835,330 +4132,6 @@ def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,
         text = text.replace("CREST terminated normally.", "")
     (job / "job.out").write_text(text)
     return job
-
-
-def _one_ts_row(folder, job="c1/ec-1/ts"):
-    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-    for line in text.splitlines():
-        if line.startswith(f"| {job} "):
-            return line
-    return ""
-
-
-def _graph_pair(distance, moves=None):
-    atoms = list(bench_pair_atoms(distance))
-    for index, position in (moves or {}).items():
-        atoms[index] = (atoms[index][0], *position)
-    return atoms
-
-
-def _graph_geometries():
-    return {
-        "r": bench_pair_atoms(2.10),
-        "p1": _graph_pair(1.52, {1: (0.0, 0.45, 0.0), 2: (0.0, -0.45, 0.0)}),
-        "p2": _graph_pair(1.52),
-        "p3": _graph_pair(1.52, {6: (1.52, 0.0, 4.0)}),
-        "x": _graph_pair(2.60, {1: (0.0, 0.0, 4.0)}),
-        "y": _graph_pair(1.52, {1: (0.0, 0.0, 4.0), 2: (0.0, 0.0, -4.0)}),
-        # Ethane and H2: a species whose molecules RDKit can assign.
-        "p4": [("C", 0.0, 0.0, 0.0), ("H", 0.0, 1.09, 0.0),
-               ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09),
-               ("H", 0.0, 0.0, 3.0), ("C", 1.52, 0.0, 0.0),
-               ("H", 1.52, 1.09, 0.0), ("H", 1.52, -1.09, 0.0),
-               ("H", 1.52, 0.0, 1.09), ("H", 0.0, 0.0, 3.74)],
-    }
-
-
-def _graph_item(rank, ts_energy, product=None, rc=None):
-    return {"rank": rank, "target": _explore_target(True),
-            "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-            "ts": {"ts_energy": ts_energy, "product": product, "rc": rc}}
-
-
-def _connect_items(geometries):
-    """One first step, a later one, a later step of that later one, a step
-    between two unrelated species, and a TS whose two ends are one species."""
-    return [
-        _graph_item(1, -75.00, product=geometries["p1"]),
-        _graph_item(2, -74.50, product=geometries["p2"], rc=geometries["p1"]),
-        _graph_item(3, -74.98, product=geometries["p3"], rc=geometries["p2"]),
-        _graph_item(4, -74.90, product=geometries["y"], rc=geometries["x"]),
-        _graph_item(5, -74.97, product=geometries["p1"], rc=geometries["p1"]),
-    ]
-
-
-def _routes_items(geometries):
-    """A product reached through P4 and directly: the lower maximum wins."""
-    return [
-        _graph_item(1, -75.00, product=geometries["p4"]),
-        _graph_item(2, -74.50, product=geometries["p2"], rc=geometries["p4"]),
-        _graph_item(3, -74.10, product=geometries["p2"]),
-    ]
-
-
-def _reverse_items(geometries):
-    """One step found in both directions."""
-    return [
-        _graph_item(1, -75.00, product=geometries["p1"]),
-        _graph_item(2, -74.40, product=geometries["r"], rc=geometries["p1"]),
-    ]
-
-
-def _fixture_graph(root, name, items, partner=-50.0):
-    """A shared tree whose real `--ts` ran with a reference the test's xtb
-    stand-in made: two partners at `partner` Eh each."""
-    def build(where):
-        folder, prepared, standins = _explore_ts_folder(where, items)
-        xtb = screen_standin(where, {"C|0|0": {"energy": partner}})
-        with screen_env(where):
-            with _explore_chain_env(where, folder, prepared):
-                code, out, err = explore_route(
-                    where, folder, "--ts",
-                    "--orca", str(standins["orca"]), "--xtb", str(xtb),
-                    "--crest", str(standins["crest"]), "--cores", "1")
-        if code != 0:
-            raise AssertionError(f"fixture {name}: --ts exited {code}: "
-                                 f"{(out + err)[:400]}")
-
-    return _built_once(name, build, root)
-
-
-def _graph_height(ts_energy, partner=-50.0):
-    """The test's own formula: E(TS) - the two partners, in kJ/mol. The
-    stand-in prints its last single point 0.002 Eh below the energy given."""
-    return (ts_energy + 0.002 - 2 * partner) * 2625.4996394799
-
-
-def _graph_complex(energy=-75.0, partner=-50.0):
-    return (energy + 0.002 - 2 * partner) * 2625.4996394799
-
-
-def _graph_headings(folder):
-    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-    return [line for line in text.splitlines() if line.startswith("### ")]
-
-
-def _graph_steps(folder):
-    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-    return [line for line in text.splitlines() if line.startswith("**Step ")]
-
-
-def _graph_summary(root, items, partner=-50.0, adjust=None):
-    """A real `--ts` run on a graph tree, with the test's two xtb partners at
-    `partner` Eh each. `adjust(folder, prepared)` edits the tree before the
-    run. Returns (folder, prepared, standins, xtb)."""
-    from pathlib import Path
-
-    folder, prepared, standins = _explore_ts_folder(Path(root), items)
-    if adjust is not None:
-        adjust(folder, prepared)
-    xtb = screen_standin(Path(root), {"C|0|0": {"energy": partner}})
-    with screen_env(Path(root)):
-        with _explore_chain_env(Path(root), folder, prepared):
-            code, out, err = explore_route(
-                Path(root), folder, "--ts",
-                "--orca", str(standins["orca"]), "--xtb", str(xtb),
-                "--crest", str(standins["crest"]), "--cores", "1")
-    if code != 0:
-        raise AssertionError(f"graph fixture: --ts exited {code}: "
-                             f"{(out + err)[:500]}")
-    return folder, prepared, standins, xtb
-
-
-def _graph_fixture(root, name, items, partner=-50.0, adjust=None):
-    """`_graph_summary`'s tree, built once per suite and copied thereafter:
-    the tree the read-only render tests share."""
-    def build(where):
-        _graph_summary(where, items, partner=partner, adjust=adjust)
-
-    return _built_once(name, build, root)
-
-
-def bench_neb_below_its_ts(prepared, job, images):
-    """Give a prepared TS job an NEB-TS output whose MEP trajectory's last
-    image has `images[-1]` Eh, as a real NEB-TS prints before the TS
-    optimisation that follows it (#342). The job's final single point stays
-    the TS's."""
-    from pathlib import Path
-
-    job = Path(prepared) / job
-    atoms = bench_pair_atoms(2.10)
-    body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
-                   for element, x, y, z in atoms)
-    (job / "job_MEP_trj.xyz").write_text("".join(
-        f"{len(atoms)}\nE {energy:.6f} image {index}\n{body}"
-        for index, energy in enumerate(images)))
-    output = (job / "job.out").read_text()
-    if "job_MEP_trj.xyz" in output:
-        return
-    (job / "job.out").write_text(
-        "Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS"
-        "     max(|FCI|)   RMS(FCI)\n"
-        "  LBFGS    14      4    0.064973    0.020692   0.001725  24.0491"
-        "    0.017823    0.002398\n"
-        "Current trajectory will be written to      .... job_MEP_trj.xyz\n"
-        + output)
-
-
-def _step_numbers(line):
-    """A step line's height and IRC-local, in kJ/mol, as it prints them."""
-    import re
-
-    found = re.search(r"height ([+-]?[\d.]+) kJ/mol . IRC-local ([+-]?[\d.]+)",
-                      line)
-    return (float(found.group(1)), float(found.group(2))) if found else (None, None)
-
-
-def _hyd_bonds(bonds, count):
-    degree = [0] * count
-    for one, other in bonds:
-        degree[one] += 1
-        degree[other] += 1
-    labels = ["C"] * count
-    every = list(bonds)
-    for carbon in range(count):
-        for _ in range(4 - degree[carbon]):
-            labels.append("H")
-            every.append((carbon, len(labels) - 1))
-    return labels, every
-
-
-def _review_hanging_standin(standins, job):
-    """Make the stand-in ORCA hang in `job`: it writes `running` to the
-    output, records its pid, and sleeps until the test kills it."""
-    text = standins["orca"].read_text()
-    marker = 'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
-    text = text.replace(marker, marker + (
-        f'if os.path.relpath(os.getcwd(), tree) == "{job}":\n'
-        '    open("job.out", "a").write("running\\n")\n'
-        '    with open(os.environ["REVIEW_PIDS"], "a") as handle:\n'
-        '        handle.write(str(os.getpid()) + "\\n")\n'
-        '    time.sleep(int(os.environ.get("REVIEW_HANG", "90")))\n'
-        '    sys.exit(0)\n'), 1)
-    standins["orca"].write_text(text)
-
-
-def _kill_standin_pids(path):
-    """Kill every stand-in ORCA the hanging test recorded, so none outlives
-    the test that started it."""
-    import signal
-    from pathlib import Path
-
-    if not Path(path).is_file():
-        return
-    for pid in Path(path).read_text().split():
-        try:
-            os.kill(int(pid), signal.SIGKILL)
-        except OSError:
-            pass
-
-
-def _review_push_folder(root, ranks=(1,)):
-    """A Reaction folder the push-failure tests play: one screened Candidate
-    per rank, with the stand-in's push outputs prepared. Returns (folder,
-    prepared, standins)."""
-    entries = [{"rank": rank, "entry": _explore_entry(True, "S2"),
-                "product": {"smiles": "C" * (rank + 1), "charge": 0,
-                            "unpaired": 0},
-                "second": True} for rank in ranks]
-    folder, prepared_entries = _explore_folder(root, entries, None)
-    prepared = _explore_prepare(root, list(ranks), prepared_entries)
-    standins = bench_arm_standins(root)
-    energies = {"C|0|0": {"energy": -10.0}}
-    for rank in ranks:
-        energies["C" * (rank + 1) + "|0|0"] = {"energy": -29.0 - rank}
-    screen = screen_standin(root, energies)
-    with screen_env(root):
-        explore_route(root, folder, "--screen", "--solvent", "none",
-                 "--xtb", str(screen), "--cores", "1")
-    return folder, prepared, standins
-
-
-def _explore_table_rows(folder, rank="c1"):
-    """The table's lines that name one Candidate."""
-    text = (folder / "explore.md").read_text() if (folder / "explore.md").is_file() else ""
-    return [line for line in text.splitlines()
-            if f"{rank} " in line or f"| {rank}" in line]
-
-
-_CRASHED_NEB_ROW = ("- c1 ended without a TS: job failed: c1/ec-1/ts "
-                    "(NEB image 4: Self consistent charge iterator did not converge)")
-
-
-def _died_without_a_flag_standin(standins):
-    """The stand-in ORCA, with the NEB-TS dying after a pause with partial
-    output and no termination line: its status is stopped."""
-    text = standins["orca"].read_text().replace(
-        'tree = os.environ.get("ORCAMON_TEST_TREE")\n',
-        'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
-        'if os.path.relpath(os.getcwd(), tree) == "c1/ec-1/ts":\n'
-        '    time.sleep(5)\n'
-        '    open("job.out", "w").write("partial output\\n")\n'
-        '    sys.exit(0)\n', 1)
-    standins["orca"].write_text(text)
-
-
-def _two_candidate_items():
-    return [
-        {"rank": 1, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.99}},
-        {"rank": 2, "second": True, "target": _explore_target(True),
-         "push": [0.0, 0.007, 0.004, 0.002, 0.001, 0.0005],
-         "ts": {"ts_energy": -74.98}},
-    ]
-
-
-def _age_job(job):
-    """Make every file of a job a day old, so its output reads as left behind."""
-    import os
-    import time
-
-    old = time.time() - 86400
-    for path in job.iterdir():
-        os.utime(path, (old, old))
-
-
-def _status_row_default_liveness(root, folder, rank="c1"):
-    """`--status`'s line for one Candidate, with the nested orcamon's own
-    liveness: an aged output with no process behind it reads stopped."""
-    import subprocess
-    import sys
-
-    done = subprocess.run(
-        [sys.executable, "-c", "import sys; from orcamon.cli import main; "
-         "sys.exit(main(sys.argv[1:]))", "--root", str(root), "--no-cache",
-         "explore", str(folder), "--status"],
-        capture_output=True, text=True, env=child_environment())
-    return next((line for line in done.stdout.splitlines()
-                 if line.startswith(rank + " ")), done.stdout[-200:])
-
-
-@contextlib.contextmanager
-def _standin_running_in(standins, job):
-    """A stand-in ORCA really running in `job`, for as long as the block lasts.
-    A fresh output alone reads running only where a scheduler's probe cannot
-    tell; the process table says stopped."""
-    import subprocess
-    import time
-
-    pidfile = standins["orca"].parent / "running.pid"
-    process = subprocess.Popen(
-        [str(standins["orca"]), "job.inp"], cwd=job,
-        env={**os.environ, "ORCAMON_TEST_SLEEP": "1",
-             "ORCAMON_TEST_PIDFILE": str(pidfile)})
-    try:
-        # It writes the file after it has renamed itself.
-        deadline = time.monotonic() + 30
-        while not (pidfile.is_file() and pidfile.read_text().strip()):
-            if time.monotonic() > deadline:
-                raise TimeoutError("the stand-in ORCA did not start")
-            time.sleep(0.01)
-        yield
-    finally:
-        process.kill()
-        process.wait()
-        pidfile.unlink(missing_ok=True)
 
 
 def _pool_document():
@@ -5312,14 +4285,6 @@ def _push_lines(formed, start, broken, target, step, count):
             f"{{ B {formed[0]} {formed[1]} {formed_value:.3f} C }}",
             f"{{ B {broken[0]} {broken[1]} {broken_value:.3f} C }}",
             "end", "end"]
-
-
-def _set_numbered_changes(document):
-    """A set's changes as this test writes them: `(kind, ((label, atom), ...))`
-    in the file's own order."""
-    return [(change["kind"],
-             tuple((atom[0], atom[1]) for atom in change["atoms"]))
-            for change in document["changes"]]
 
 
 async def _wait_for_jobs(app, pilot, seconds=8):
@@ -5516,26 +4481,6 @@ def _fake_xtb_on_path(binary_dir, values=None, fail=False, hang=False):
                 os.environ[key] = value
 
 
-BENCH_HYDROGEN = (["H", "H"], [(0, 1)])
-
-
-BENCH_BUTANE = (["C", "C", "C", "C"] + ["H"] * 10,
-                 [(0, 1), (0, 4), (0, 5), (0, 6), (1, 2), (1, 7), (1, 8),
-                  (2, 3), (2, 9), (2, 10), (3, 11), (3, 12), (3, 13)])
-
-
-def bench_ec_job(tree, pair=(0, 5), distance=1.52):
-    """The docking result: its input carries the EC atoms the plan reads, and
-    its output makes the job finished."""
-
-    atoms = bench_pair_atoms(distance)
-    job = bench_job(tree, "ec", "! XTB", atoms)
-    (job / "job.inp").write_text(f"# EC atoms: {pair[0]} {pair[1]}\n"
-                                 + (job / "job.inp").read_text())
-    (job / "job.out").write_text(bench_out(atoms))
-    return job
-
-
 def bench_irc10(root, name, distances, pair=(0, 5)):
     """A finished IRC over the ten-atom pair system: the pair's distance at
     the trajectory's ends is the test's (atom `pair[1]` moves)."""
@@ -5560,43 +4505,6 @@ def bench_irc10(root, name, distances, pair=(0, 5)):
     (job / "job_IRC_B_trj.xyz").write_text("".join(
         bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
     return job
-
-
-def _end_item(rank=1):
-    return {"rank": rank, "second": True, "target": _explore_target(True),
-            "push": [0.0, 0.006, 0.004, 0.002, 0.001, 0.0005], "ts": {"ts_energy": -74.99}}
-
-
-class _EndHang:
-    """The stand-in hangs in `job`; the wait times out after 5 s."""
-    def __init__(self, root, standins, job):
-        _review_hanging_standin(standins, job)
-        self.pids = root / "pids"
-    def __enter__(self):
-        from orcamon.core import explore
-        os.environ["REVIEW_PIDS"] = str(self.pids)
-        os.environ["REVIEW_HANG"] = "45"
-        self.saved = explore.STEP_TIMEOUT_S
-        explore.STEP_TIMEOUT_S = 5
-    def __exit__(self, *_):
-        from orcamon.core import explore
-        explore.STEP_TIMEOUT_S = self.saved
-        _kill_standin_pids(self.pids)
-        os.environ.pop("REVIEW_PIDS", None); os.environ.pop("REVIEW_HANG", None)
-
-
-def _end_killed(folder, name, keywords):
-    job = bench_job(folder, name, keywords, bench_pair_atoms(2.00))
-    (job / "job.out").write_text("partial output\n")
-    _age_job(job)
-    return job
-
-
-def _end_edge(job):
-    atoms = bench_pair_atoms(1.52)
-    body = "".join(f"{e} {x:.6f} {y:.6f} {z:.6f}\n" for e, x, y, z in atoms)
-    (job / "job_MEP_trj.xyz").write_text("".join(
-        f"{len(atoms)}\nE {-75.00 - 0.01 * i:.2f} frame\n{body}" for i in range(3)))
 
 
 _READ_HELPER_ATOMS = [

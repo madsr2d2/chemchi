@@ -838,7 +838,21 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
 
 SLOW_TESTS = []
 
-TESTS = ['test_the_tui_refuses_to_delete_on_a_remote_root', 'test_the_remote_helper_answers_in_its_protocol', 'test_a_remote_root_is_mirrored', 'test_a_remote_root_knows_what_runs_there', 'test_commands_answer_on_a_remote_root', 'test_derive_clean_and_files_refuse_a_remote_root', 'test_the_tui_watches_a_remote_root', 'test_new_and_build_refuse_a_remote_root', 'test_a_failed_remote_sync_takes_the_status_line_once', 'test_the_opening_follows_the_first_pass_on_a_remote_root', 'test_a_remote_first_sync_in_several_calls_keeps_the_opening', 'test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror', 'test_sites_refuses_a_bad_point_and_a_remote_root']
+TESTS = [
+    "test_a_failed_remote_sync_takes_the_status_line_once",
+    "test_the_opening_follows_the_first_pass_on_a_remote_root",
+    "test_a_remote_first_sync_in_several_calls_keeps_the_opening",
+    "test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror",
+    "test_the_tui_refuses_to_delete_on_a_remote_root",
+    "test_the_remote_helper_answers_in_its_protocol",
+    "test_a_remote_root_is_mirrored",
+    "test_a_remote_root_knows_what_runs_there",
+    "test_commands_answer_on_a_remote_root",
+    "test_derive_clean_and_files_refuse_a_remote_root",
+    "test_the_tui_watches_a_remote_root",
+    "test_new_and_build_refuse_a_remote_root",
+    "test_sites_refuses_a_bad_point_and_a_remote_root",
+]
 
 
 if __name__ == "__main__":

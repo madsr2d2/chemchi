@@ -22,7 +22,6 @@ from support.fixtures import (  # noqa: E402
     DONE,
     MODE_FREQS,
     MODE_VECTORS,
-    PROPANE_QMXTB_INP,
     SELECT_ATOMS,
     SET_TOP_KEYS,
     WATER_XYZ,
@@ -119,6 +118,29 @@ from support.fixtures import (  # noqa: E402
     screen_standin,
     xtb_dock_job,
 )
+
+
+PROPANE_QMXTB_INP = '''! QM/XTB B97-3c Opt
+%qmmm
+  QMAtoms {0:2} end
+  Charge_Total 0
+  Mult_Total 1
+end
+* xyz 0 1
+C   0.000  0.000  0.000
+C   1.520  0.000  0.000
+C   3.040  0.000  0.000
+H  -0.363  1.028  0.000
+H  -0.363 -0.514  0.890
+H  -0.363 -0.514 -0.890
+H   1.520  0.629  0.890
+H   1.520  0.629 -0.890
+H   3.403  1.028  0.000
+H   3.403 -0.514  0.890
+H   3.403 -0.514 -0.890
+*
+'''
+
 import json
 import os
 import sys
@@ -3975,9 +3997,105 @@ def test_the_pair_layout_never_leaves_b_inside_a_hollow_host():
               sum(p[1] for p in second) / 3 > sum(p[1] for p in first) / 24 + 1e-6,
               f"{second}")
 
-SLOW_TESTS = ['test_a_mapped_reaction_runs_two_starts']
+SLOW_TESTS = [
+    "test_a_mapped_reaction_runs_two_starts",
+]
 
-TESTS = ['test_the_core_needs_only_the_standard_library', 'test_the_jobs_list_modules_stay_terminal_free', 'test_the_xtb_pool_numbers_poses_by_energy', 'test_a_reacted_xtb_pose_is_never_a_start', 'test_a_path_is_listed_and_drawn', 'test_an_neb_is_listed_and_drawn', 'test_any_mode_is_drawn_and_described', 'test_the_other_commands_answer_boundedly', 'test_a_plateau_raises_no_event', 'test_v_cycles_the_three_representations', 'test_the_cell_size_comes_from_the_winsize', 'test_the_side_column_resizes', 'test_a_step_computes_the_bonds_once', 'test_g_moves_atoms_between_the_layers', 'test_escape_backs_out_one_step', 'test_draft_writers_take_a_note', 'test_note_refusals', 'test_single_point_leaves_no_dangling_block', 'test_boundary_hydrogens_are_one_warning', 'test_the_env_file_is_found_above_the_root', 'test_every_command_module_is_registered', 'test_the_project_copy_is_found_walking_up_and_the_user_copy_once', 'test_the_line_is_printed_once_a_day', 'test_xtb_and_crest_runs_are_jobs', 'test_xtb_and_crest_processes_are_seen', 'test_a_crest_ensemble_is_a_path', 'test_the_cli_refuses_a_running_crest_ensemble', 'test_ordinary_commands_answer_for_every_program', 'test_the_chain_refuses_a_schema_1_set_by_name', 'test_the_bond_change_set_from_a_mapped_reaction', 'test_a_bond_change_set_ignores_the_order_the_reaction_writes', 'test_the_writers_put_the_lowest_bond_formed_between_partners_first', 'test_the_set_file_keys_are_stable', 'test_the_changes_json_keys_and_registration', 'test_a_one_molecule_enumeration_keeps_every_symmetry_image', 'test_a_one_molecule_rank_is_the_atom_list_order', 'test_a_one_molecule_enumeration_computes_no_symmetry_key', 'test_a_given_product_keeps_a_charge_separated_product', 'test_a_neutral_homolysis_is_still_a_candidate', 'test_a_formed_only_charge_separation_is_refused', 'test_a_marked_symmetry_image_is_a_real_image', 'test_a_saturated_molecule_forms_no_bond', 'test_one_partner_refuses_mapped_and_product', 'test_the_candidates_file_keys_are_stable', 'test_plan_json_keys_are_stable', 'test_refresh_crest_all_covers_every_flexible_partner', 'test_consent_is_recorded_for_the_searches_identity', 'test_a_changed_partner_asks_again', 'test_a_thin_reused_search_is_refused_by_the_floor', 'test_chunk_progress_reaches_the_person_while_the_search_runs', 'test_a_partner_of_unknown_charge_is_a_one_line_refusal', 'test_a_changed_bond_graph_member_leaves_the_rigid_pool', 'test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b', 'test_a_supplied_pool_is_renumbered_into_the_molecules_order', 'test_a_supplied_pool_refuses_another_molecule_and_a_search_flag', 'test_a_supplied_pool_is_refused_for_two_partners', 'test_timings_name_every_job', 'test_a_refused_or_missing_partner_is_a_usage_error', 'test_hit_is_the_answering_candidates_set', 'test_the_seed_set_is_in_the_table', 'test_a_reacted_pose_with_a_candidates_product_is_in_the_table', 'test_charge_skips_reach_the_table_and_a_fresh_ts', 'test_a_crash_in_one_guess_ends_only_it', 'test_timings_hold_only_jobs_started', 'test_orcamon_overhead_on_an_orca_job', 'test_first_steps_are_counted_apart', 'test_a_same_graph_reaction_is_counted_and_marked', 'test_status_text_prints_only_findings_unless_all', 'test_crest_runs_gfnff_dynamics_and_gfn2_optimisation', 'test_a_merged_candidates_set_can_be_the_hit', 'test_host_point_writes_only_guest_jobs', 'test_a_failed_irc_retries_on_the_next_ts', 'test_push_is_gone', 'test_the_reference_replaces_a_one_molecules_provisional_base', 'test_a_mapped_reaction_runs_two_starts', 'test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored', 'test_not_finished_is_not_a_stage', 'test_the_duplicate_rule_merges_swapped_symmetric_atoms', 'test_the_shortlist_is_the_closest_forming_distances', 'test_a_one_molecule_shortlist_is_the_closest_forming_distances', 'test_propose_product_json_keys', 'test_a_pass_starting_right_after_another_resumes_a_released_job', 'test_the_full_states_follow_the_opened_and_running_jobs', 'test_a_warm_start_opens_on_the_same_job', 'test_a_row_carries_no_flag_marker', 'test_a_flag_event_comes_only_from_the_opened_job', 'test_the_walk_does_not_hold_the_screen', 'test_the_relisting_matches_a_full_walk', 'test_a_settled_directory_is_not_listed_again', 'test_no_periodic_whole_tree_walk', 'test_the_pair_layout_turns_the_picks_face_to_face', 'test_the_pair_layout_brings_b_beside_a_in_any_frame', 'test_the_pair_layout_never_leaves_b_inside_a_hollow_host']
+TESTS = [
+    "test_the_core_needs_only_the_standard_library",
+    "test_the_jobs_list_modules_stay_terminal_free",
+    "test_the_xtb_pool_numbers_poses_by_energy",
+    "test_a_reacted_xtb_pose_is_never_a_start",
+    "test_a_path_is_listed_and_drawn",
+    "test_an_neb_is_listed_and_drawn",
+    "test_any_mode_is_drawn_and_described",
+    "test_the_other_commands_answer_boundedly",
+    "test_a_pass_starting_right_after_another_resumes_a_released_job",
+    "test_the_full_states_follow_the_opened_and_running_jobs",
+    "test_a_warm_start_opens_on_the_same_job",
+    "test_a_row_carries_no_flag_marker",
+    "test_a_flag_event_comes_only_from_the_opened_job",
+    "test_the_walk_does_not_hold_the_screen",
+    "test_the_relisting_matches_a_full_walk",
+    "test_a_settled_directory_is_not_listed_again",
+    "test_no_periodic_whole_tree_walk",
+    "test_a_plateau_raises_no_event",
+    "test_v_cycles_the_three_representations",
+    "test_the_cell_size_comes_from_the_winsize",
+    "test_the_side_column_resizes",
+    "test_a_step_computes_the_bonds_once",
+    "test_g_moves_atoms_between_the_layers",
+    "test_escape_backs_out_one_step",
+    "test_draft_writers_take_a_note",
+    "test_note_refusals",
+    "test_single_point_leaves_no_dangling_block",
+    "test_boundary_hydrogens_are_one_warning",
+    "test_the_env_file_is_found_above_the_root",
+    "test_every_command_module_is_registered",
+    "test_the_project_copy_is_found_walking_up_and_the_user_copy_once",
+    "test_the_line_is_printed_once_a_day",
+    "test_xtb_and_crest_runs_are_jobs",
+    "test_xtb_and_crest_processes_are_seen",
+    "test_a_crest_ensemble_is_a_path",
+    "test_the_cli_refuses_a_running_crest_ensemble",
+    "test_ordinary_commands_answer_for_every_program",
+    "test_the_bond_change_set_from_a_mapped_reaction",
+    "test_a_bond_change_set_ignores_the_order_the_reaction_writes",
+    "test_the_writers_put_the_lowest_bond_formed_between_partners_first",
+    "test_the_set_file_keys_are_stable",
+    "test_a_one_molecule_enumeration_keeps_every_symmetry_image",
+    "test_a_one_molecule_rank_is_the_atom_list_order",
+    "test_a_one_molecule_enumeration_computes_no_symmetry_key",
+    "test_a_given_product_keeps_a_charge_separated_product",
+    "test_a_neutral_homolysis_is_still_a_candidate",
+    "test_a_formed_only_charge_separation_is_refused",
+    "test_a_marked_symmetry_image_is_a_real_image",
+    "test_a_saturated_molecule_forms_no_bond",
+    "test_one_partner_refuses_mapped_and_product",
+    "test_the_candidates_file_keys_are_stable",
+    "test_the_chain_refuses_a_schema_1_set_by_name",
+    "test_the_changes_json_keys_and_registration",
+    "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
+    "test_the_shortlist_is_the_closest_forming_distances",
+    "test_a_one_molecule_shortlist_is_the_closest_forming_distances",
+    "test_propose_product_json_keys",
+    "test_the_reference_replaces_a_one_molecules_provisional_base",
+    "test_plan_json_keys_are_stable",
+    "test_refresh_crest_all_covers_every_flexible_partner",
+    "test_consent_is_recorded_for_the_searches_identity",
+    "test_a_changed_partner_asks_again",
+    "test_a_thin_reused_search_is_refused_by_the_floor",
+    "test_chunk_progress_reaches_the_person_while_the_search_runs",
+    "test_a_partner_of_unknown_charge_is_a_one_line_refusal",
+    "test_a_refused_or_missing_partner_is_a_usage_error",
+    "test_hit_is_the_answering_candidates_set",
+    "test_the_seed_set_is_in_the_table",
+    "test_a_reacted_pose_with_a_candidates_product_is_in_the_table",
+    "test_charge_skips_reach_the_table_and_a_fresh_ts",
+    "test_a_crash_in_one_guess_ends_only_it",
+    "test_timings_hold_only_jobs_started",
+    "test_orcamon_overhead_on_an_orca_job",
+    "test_a_changed_bond_graph_member_leaves_the_rigid_pool",
+    "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
+    "test_a_supplied_pool_is_renumbered_into_the_molecules_order",
+    "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
+    "test_a_supplied_pool_is_refused_for_two_partners",
+    "test_timings_name_every_job",
+    "test_first_steps_are_counted_apart",
+    "test_a_same_graph_reaction_is_counted_and_marked",
+    "test_status_text_prints_only_findings_unless_all",
+    "test_push_is_gone",
+    "test_a_failed_irc_retries_on_the_next_ts",
+    "test_crest_runs_gfnff_dynamics_and_gfn2_optimisation",
+    "test_a_merged_candidates_set_can_be_the_hit",
+    "test_host_point_writes_only_guest_jobs",
+    "test_a_mapped_reaction_runs_two_starts",
+    "test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored",
+    "test_not_finished_is_not_a_stage",
+    "test_the_pair_layout_turns_the_picks_face_to_face",
+    "test_the_pair_layout_brings_b_beside_a_in_any_frame",
+    "test_the_pair_layout_never_leaves_b_inside_a_hollow_host",
+]
 
 
 if __name__ == "__main__":

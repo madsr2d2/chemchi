@@ -1346,7 +1346,26 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
 
 SLOW_TESTS = []
 
-TESTS = ['test_the_wire_backlog_reader_answers_the_writers_queue_depth', 'test_the_tui_starts_one_text_pane', 'test_the_text_pane_draws_with_the_cells_dot_aspect', 'test_the_text_pane_rocks_and_animates_at_the_pacers_rate', 'test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate', 'test_a_backlogged_wire_slows_the_text_pane', 'test_the_text_pane_styles_its_runs_in_256_colours', 'test_the_text_frame_fits_the_captured_repaint_budget', 'test_a_full_text_frame_grows_with_the_pane', 'test_the_text_palette_never_swallows_a_colour', 'test_the_text_pane_sends_only_the_cells_that_changed', 'test_the_text_pane_terminal_model_never_keeps_a_stale_cell', 'test_a_still_text_pane_writes_nothing', 'test_a_paced_span_keeps_the_panes_background', 'test_a_rocking_pane_never_draws_over_a_pop_up', 'test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell', 'test_textuals_own_repaint_after_a_span_write_sends_the_current_picture', 'test_a_covered_text_pane_keeps_turning_where_it_shows']
+TESTS = [
+    "test_the_wire_backlog_reader_answers_the_writers_queue_depth",
+    "test_the_tui_starts_one_text_pane",
+    "test_the_text_pane_draws_with_the_cells_dot_aspect",
+    "test_the_text_pane_sends_only_the_cells_that_changed",
+    "test_the_text_pane_terminal_model_never_keeps_a_stale_cell",
+    "test_a_still_text_pane_writes_nothing",
+    "test_a_paced_span_keeps_the_panes_background",
+    "test_a_rocking_pane_never_draws_over_a_pop_up",
+    "test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell",
+    "test_textuals_own_repaint_after_a_span_write_sends_the_current_picture",
+    "test_a_covered_text_pane_keeps_turning_where_it_shows",
+    "test_the_text_pane_styles_its_runs_in_256_colours",
+    "test_the_text_frame_fits_the_captured_repaint_budget",
+    "test_a_full_text_frame_grows_with_the_pane",
+    "test_the_text_palette_never_swallows_a_colour",
+    "test_the_text_pane_rocks_and_animates_at_the_pacers_rate",
+    "test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate",
+    "test_a_backlogged_wire_slows_the_text_pane",
+]
 
 
 if __name__ == "__main__":

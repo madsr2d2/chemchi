@@ -11,6 +11,7 @@ changes what it accepts or prints. The fixtures they share with the other suites
 live in `tests/support/`, with its `check` and `FAILURES`, so a failure in a
 shared helper fails this run.
 """
+import contextlib
 import os
 import sys
 
@@ -32,36 +33,23 @@ from support.runner import (  # noqa: E402
     suite_tmpdir,
 )
 from support.fixtures import (  # noqa: E402
-    BENCH_AGENT_DRIVER,
     BENCH_ARM_STANDIN,
-    BENCH_ATOMS,
-    BENCH_BONDS,
     BENCH_CREST_LOG,
-    BENCH_CREST_TOML,
     BENCH_IRC_OUT,
-    BENCH_METHANE,
-    BENCH_METHANOL,
-    BENCH_PC,
-    BENCH_RC,
     BENCH_TS_MODE,
     ReadHelperArm,
     bench_arm_entry,
     bench_arm_prepare,
     bench_arm_standins,
     bench_candidates_document,
-    bench_chain_ready,
+    bench_cycle,
     bench_entry,
     bench_frame,
     bench_job,
     bench_opt,
-    bench_option,
-    bench_orcamon_on_path,
     bench_out,
     bench_pair_atoms,
-    bench_pair_entry,
     bench_scan,
-    bench_scan_job,
-    bench_set,
     bench_ts,
     bench_write_set,
     bench_xyz,
@@ -70,9 +58,229 @@ from support.fixtures import (  # noqa: E402
     one_molecule_plan,
     one_molecule_rigid_folder,
     partner_drafts,
+    pool_docker_job,
     propose_product,
     run_json,
 )
+
+
+def bench_pool_dock(tree, atoms=None, energy=-75.0):
+    """A finished one-pose Start pool at `tree/dock`, its pose the pair's."""
+    from pathlib import Path
+
+    pool_docker_job(Path(tree) / "dock",
+                     [(atoms or bench_pair_atoms(2.00), energy)])
+
+
+
+def bench_set(root, entries):
+    import json
+    path = root / "set.json"
+    path.write_text(json.dumps({"notice": "MIT License", "source": {
+        "commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc", "citations": []},
+        "entries": entries}))
+    return path
+
+
+BENCH_RC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
+             ("H", 2.26, 0.0, 0.0), ("H", -2.50, 0.0, 0.0)]
+
+
+BENCH_PC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
+             ("H", 2.26, 0.0, 0.0), ("H", 0.0, -1.09, 0.0)]
+
+
+BENCH_ATOMS = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0), (5, "H", 1)]
+
+
+BENCH_BONDS = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept"), (1, 5, "formed")]
+
+
+BENCH_CREST_TOML = '''# orcamon crest job: partners/B \u00b7 input geometry, job.xyz
+input = "job.xyz"
+runtype = "imtd-gc"
+threads = 8
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+'''
+
+
+BENCH_METHANE = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
+
+
+def bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
+    """A finished relaxed scan at `name`, each step's printed coordinate
+    2.50 - 0.09 (step - 1): the values the real scan prints."""
+
+    steps = steps or len(energies)
+    atoms = atoms or bench_pair_atoms(2.00)
+    keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " "
+                + str(pair[1]) + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
+    job = bench_job(root, name, keywords, atoms)
+    out = ["There is 1 parameter to be scanned.",
+           f"There will be   {steps} constrained geometry optimizations."]
+    for step, energy in enumerate(energies, 1):
+        value = 2.50 - (step - 1) * 0.09
+        out += ["         *********************************************************"
+                "****",
+                f"         *               RELAXED SURFACE SCAN STEP   {step}"
+                "               *",
+                f"         *                 Bond ({pair[0]}, {pair[1]})  :   "
+                f"{value:.8f}           *",
+                "         *********************************************************"
+                "****"]
+        out.append(bench_cycle(1, atoms))
+        out.append(f"FINAL SINGLE POINT ENERGY     {energy:.9f}")
+        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    out.append("                             ****ORCA TERMINATED NORMALLY****")
+    (job / "job.out").write_text("\n".join(out) + "\n")
+    return job
+
+
+@contextlib.contextmanager
+def bench_orcamon_on_path(repo, tree):
+    """A PATH whose `orcamon` is this branch's CLI and whose ORCA, xtb and
+    CREST are stand-ins that start nothing, so a printed line can be run as
+    printed (and the wrong line the test adds is refused by argparse)."""
+    import os
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "orcamon"
+        shim.write_text(f"#!{sys.executable}\nimport sys\n"
+                        "from orcamon.cli import main\n"
+                        "raise SystemExit(main(sys.argv[1:]))\n")
+        shim.chmod(0o755)
+        orca = bin_dir / "orca"
+        orca.write_text("#!/bin/sh\nexit 0\n")
+        orca.chmod(0o755)
+        for n in range(10):
+            (bin_dir / f"orca_{n}").write_text("")
+        for name in ("xtb", "crest"):
+            script = bin_dir / name
+            script.write_text("#!/bin/sh\n"
+                              'if [ "$1" = "--version" ]; then\n'
+                              f'  echo "{name} version 1.0 (fake)"\n'
+                              "  exit 0\nfi\nexit 0\n")
+            script.chmod(0o755)
+        env = child_environment(checkout=repo)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
+                    "XDG_DATA_HOME"):
+            env[key] = str(Path(tmp) / key.lower())
+        env.pop("ORCAMON_ROOT", None)
+        yield env
+
+
+def bench_pair_entry(entry_id, first, second, forming, smiles):
+    """An entry from two partners written as (elements, bonds): the maps run
+    1..n over the first partner then the second, and `forming` is in maps."""
+    atoms, bonds, offset = [], [], 0
+    for partner, (elements, edges) in enumerate((first, second)):
+        for index, element in enumerate(elements):
+            atoms.append((offset + index + 1, element, partner))
+        for one, other in edges:
+            bonds.append((offset + one + 1, offset + other + 1, "kept"))
+        offset += len(elements)
+    for one, other in forming:
+        bonds.append((one, other, "formed"))
+    return bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming)
+
+
+def bench_chain_ready(tree, entry, aligned=2.00, target=None,
+                       ec="c1/ec-1", starts=3):
+    """A pool-based tree ready for an EC's Target stage, read as the
+    benchmark's `--tree` mode reads a Reaction folder: the one unbiased
+    docking, the Candidate's partner set and candidates.json, the optimised
+    EC, its resolved set, and the Aligned EC's constrained and free jobs.
+    `target` adds the Target complex's two jobs at that pair distance."""
+    from pathlib import Path
+
+    tree = Path(tree)
+    bench_pool_dock(tree)
+    for name, atoms in (("A", bench_pair_atoms(2.00)[:5]),
+                        ("B", bench_pair_atoms(2.00)[5:])):
+        bench_opt(tree, f"partners/{name}", atoms)
+        (tree / "partners" / name / "job.xyz").write_text(bench_xyz(atoms))
+    bench_candidates_document(tree, entry, starts=starts)
+    bench_opt(tree, f"{ec}/opt", bench_pair_atoms(2.00))
+    bench_write_set(tree, ec, entry)
+    bench_opt(tree, f"{ec}/aligned-constrained", bench_pair_atoms(2.00))
+    bench_opt(tree, f"{ec}/aligned", bench_pair_atoms(aligned))
+    if target is not None:
+        bench_opt(tree, f"{ec}/target-constrained", bench_pair_atoms(aligned))
+        bench_opt(tree, f"{ec}/target", bench_pair_atoms(target))
+    return tree
+
+
+def bench_option(line, flag):
+    import shlex
+
+    argv = shlex.split(line)
+    return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+BENCH_AGENT_DRIVER = '''#!/usr/bin/env python3
+"""The agent arm's stand-in driver: it records its arguments, counts its
+turns, dumps its environment when asked, and prints Claude Code's event
+stream with a question on the turns the mode names."""
+import json, os, shutil, sys
+
+args = sys.argv[1:]
+calls = os.environ.get("ORCAMON_TEST_DRIVER_CALLS")
+if calls:
+    with open(calls, "a") as handle:
+        handle.write(json.dumps(args) + "\\n")
+statefile = os.environ.get("ORCAMON_TEST_DRIVER_STATE")
+turn = 0
+if statefile and os.path.exists(statefile):
+    turn = int(open(statefile).read().strip() or "0")
+turn += 1
+if statefile:
+    with open(statefile, "w") as handle:
+        handle.write(str(turn))
+dump = os.environ.get("ORCAMON_TEST_DRIVER_ENV")
+if dump:
+    with open(dump, "w") as handle:
+        for key in sorted(os.environ):
+            handle.write(f"{key}={os.environ[key]}\\n")
+
+copy_from = os.environ.get("ORCAMON_TEST_DRIVER_COPY")
+if copy_from and turn == 1:
+    for name in os.listdir(copy_from):
+        source = os.path.join(copy_from, name)
+        target = os.path.join(os.getcwd(), name)
+        if os.path.isdir(source):
+            shutil.copytree(source, target, dirs_exist_ok=True)
+
+mode = os.environ.get("ORCAMON_TEST_DRIVER_MODE", "ask-once")
+if mode == "ask-once":
+    text = ("Shall I use the recommended pair (option A is recommended)?"
+            if turn == 1 else "I explored the reaction and left the tree.")
+elif mode == "always-ask":
+    text = f"Shall I continue with the next step (question {turn})?"
+else:
+    text = "I explored the reaction and left the tree."
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
+print(json.dumps({"type": "assistant",
+                  "message": {"content": [{"type": "text", "text": text}]}}))
+print(json.dumps({"type": "result", "subtype": "success", "result": text,
+                  "session_id": "ses-1"}))
+'''
+
+
+BENCH_METHANOL = (["C", "H", "H", "H", "O", "H"],
+                   [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5)])
+
 
 
 

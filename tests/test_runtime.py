@@ -19,7 +19,6 @@ from support.fixtures import (  # noqa: E402
     CREST_RUNNING_LOG,
     DONE,
     MEASURED_TS_FREQ_INPUT,
-    WATER_MOL,
     WATER_XYZ,
     XTB_ERROR_LOG,
     XTB_FAIL_LOG,
@@ -32,7 +31,6 @@ from support.fixtures import (  # noqa: E402
     _SP_INPUT,
     _TABLE,
     _Tree,
-    _age_job,
     _barrier_jobs,
     _built_once,
     _coords,
@@ -88,6 +86,31 @@ from support.fixtures import (  # noqa: E402
     screen_standin,
     xtb_dock_job,
 )
+
+
+WATER_MOL = '''water
+  orcamon
+
+  3  2  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    0.9570    0.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.2400    0.9270    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  1  3  1  0
+M  END
+$$$$
+'''
+
+
+def _age_job(job):
+    """Make every file of a job a day old, so its output reads as left behind."""
+    import os
+    import time
+
+    old = time.time() - 86400
+    for path in job.iterdir():
+        os.utime(path, (old, old))
+
 import json
 import os
 import signal
@@ -3751,9 +3774,81 @@ def test_run_wait_stop_and_derive_keep_real_processes():
               pidfile.read_text() if pidfile.exists() else "no pid file")
         reader.close()
 
-SLOW_TESTS = ['test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed']
+SLOW_TESTS = [
+    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+]
 
-TESTS = ['test_barrier_refuses_a_freq_job_without_thermochemistry', 'test_barrier_refuses_a_job_that_did_not_finish', 'test_a_job_argument_names_one_job', 'test_a_finished_freq_job_with_no_frequencies_is_flagged', 'test_a_docker_job_shows_the_docked_complex', 'test_a_docker_job_is_a_path_of_poses', 'test_a_one_guest_docker_job_numbers_poses_by_energy', 'test_a_multi_guest_docker_job_without_a_lowest_line', 'test_a_rerun_leaves_existing_pose_numbers', 'test_a_multilayer_job_uses_the_whole_system', 'test_wait_returns_when_the_job_is_done', 'test_wait_says_what_moved', 'test_wait_takes_crest_conditions', 'test_show_and_wait_report_the_phase', 'test_files_summarises_a_job_directory', 'test_a_fold_keeps_the_last_job_selected', 'test_escape_stops_an_animation', 'test_the_rerun_hint_names_the_job', 'test_the_runner_finds_orca_and_stops_what_it_started', 'test_run_reads_a_per_root_environment', 'test_show_says_whether_the_run_had_xtbexe', 'test_run_with_an_env_file_is_reported_by_show', 'test_a_launched_job_with_a_dead_pid_is_stopped', 'test_stop_ends_the_whole_run', 'test_clean_removes_only_scratch', 'test_clean_leaves_a_sibling_jobs_files', 'test_slurm_names_what_the_login_node_cannot_see', 'test_squeue_lines_parse', 'test_liveness_names_the_job_not_only_the_directory', 'test_a_run_says_how_it_stands', 'test_new_makes_a_job_from_a_structure_file', 'test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift', 'test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound', 'test_a_one_molecule_run_refuses_a_job_that_states_no_charge', 'test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge', 'test_a_first_crest_search_without_consent_stops', 'test_a_crest_search_outliving_a_chunk_is_waited_on_again', 'test_a_crest_search_that_dies_in_a_chunk_ends_the_wait', 'test_sigterm_during_a_one_molecule_conf_build_stops_the_member', 'test_the_run_cores_reach_docking_and_crest', 'test_a_candidate_whose_jobs_died_reads_job_failed', 'test_sigterm_during_an_orca_job_stops_the_run', 'test_a_stop_signals_only_the_runs_children', 'test_ctrl_c_during_an_orca_job_stops_the_run', 'test_ctrl_c_stops_the_queue', 'test_sigterm_leaves_the_orca_job_running', 'test_ctrl_c_stops_the_orca_job', 'test_a_stop_leaves_a_docking_it_did_not_start', 'test_a_stopped_job_does_not_read_running', 'test_a_stopped_job_reads_as_orcamon_stop_leaves_it', 'test_a_restarted_job_is_not_read_as_stopped', 'test_a_stopped_run_shows_what_finished', 'test_a_stopped_run_resumes_without_repeating', 'test_one_function_says_how_a_job_ended', 'test_a_job_file_is_a_job', 'test_check_reads_a_renamed_runs_job_file', 'test_check_warns_about_crest_run_state', 'test_run_and_stop_an_xtb_or_crest_job', 'test_a_crest_toml_job_is_found', 'test_a_newer_job_file_has_not_run', 'test_a_job_event_raises_no_notice', 'test_a_plateaued_live_job_reads_running_through_the_cli', 'test_a_plateaued_live_job_reads_running', 'test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one', 'test_an_opened_finished_job_that_is_rerun_reads_running', 'test_the_rows_have_their_statuses_from_the_first_pass', 'test_a_long_attention_message_keeps_the_job_rows', 'test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed', 'test_run_wait_stop_and_derive_keep_real_processes']
+TESTS = [
+    "test_run_wait_stop_and_derive_keep_real_processes",
+    "test_a_job_argument_names_one_job",
+    "test_a_finished_freq_job_with_no_frequencies_is_flagged",
+    "test_a_docker_job_shows_the_docked_complex",
+    "test_a_docker_job_is_a_path_of_poses",
+    "test_a_one_guest_docker_job_numbers_poses_by_energy",
+    "test_a_multi_guest_docker_job_without_a_lowest_line",
+    "test_a_rerun_leaves_existing_pose_numbers",
+    "test_a_multilayer_job_uses_the_whole_system",
+    "test_wait_returns_when_the_job_is_done",
+    "test_wait_says_what_moved",
+    "test_wait_takes_crest_conditions",
+    "test_show_and_wait_report_the_phase",
+    "test_files_summarises_a_job_directory",
+    "test_a_job_event_raises_no_notice",
+    "test_a_plateaued_live_job_reads_running",
+    "test_a_plateaued_live_job_reads_running_through_the_cli",
+    "test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one",
+    "test_an_opened_finished_job_that_is_rerun_reads_running",
+    "test_the_rows_have_their_statuses_from_the_first_pass",
+    "test_a_long_attention_message_keeps_the_job_rows",
+    "test_a_fold_keeps_the_last_job_selected",
+    "test_escape_stops_an_animation",
+    "test_the_rerun_hint_names_the_job",
+    "test_barrier_refuses_a_freq_job_without_thermochemistry",
+    "test_barrier_refuses_a_job_that_did_not_finish",
+    "test_the_runner_finds_orca_and_stops_what_it_started",
+    "test_run_reads_a_per_root_environment",
+    "test_show_says_whether_the_run_had_xtbexe",
+    "test_run_with_an_env_file_is_reported_by_show",
+    "test_a_launched_job_with_a_dead_pid_is_stopped",
+    "test_stop_ends_the_whole_run",
+    "test_clean_removes_only_scratch",
+    "test_clean_leaves_a_sibling_jobs_files",
+    "test_slurm_names_what_the_login_node_cannot_see",
+    "test_squeue_lines_parse",
+    "test_liveness_names_the_job_not_only_the_directory",
+    "test_a_run_says_how_it_stands",
+    "test_new_makes_a_job_from_a_structure_file",
+    "test_a_one_molecule_run_enumerates_acetaldehydes_keto_enol_shift",
+    "test_a_regionless_one_molecule_run_refuses_above_the_nonbond_bound",
+    "test_a_one_molecule_run_refuses_a_job_that_states_no_charge",
+    "test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge",
+    "test_a_first_crest_search_without_consent_stops",
+    "test_a_crest_search_outliving_a_chunk_is_waited_on_again",
+    "test_a_crest_search_that_dies_in_a_chunk_ends_the_wait",
+    "test_the_run_cores_reach_docking_and_crest",
+    "test_a_candidate_whose_jobs_died_reads_job_failed",
+    "test_sigterm_during_an_orca_job_stops_the_run",
+    "test_a_stop_signals_only_the_runs_children",
+    "test_ctrl_c_during_an_orca_job_stops_the_run",
+    "test_ctrl_c_stops_the_queue",
+    "test_sigterm_during_a_one_molecule_conf_build_stops_the_member",
+    "test_a_stopped_run_shows_what_finished",
+    "test_a_stopped_run_resumes_without_repeating",
+    "test_sigterm_leaves_the_orca_job_running",
+    "test_ctrl_c_stops_the_orca_job",
+    "test_a_stop_leaves_a_docking_it_did_not_start",
+    "test_a_stopped_job_does_not_read_running",
+    "test_a_stopped_job_reads_as_orcamon_stop_leaves_it",
+    "test_a_restarted_job_is_not_read_as_stopped",
+    "test_one_function_says_how_a_job_ended",
+    "test_a_job_file_is_a_job",
+    "test_check_reads_a_renamed_runs_job_file",
+    "test_check_warns_about_crest_run_state",
+    "test_run_and_stop_an_xtb_or_crest_job",
+    "test_a_crest_toml_job_is_found",
+    "test_a_newer_job_file_has_not_run",
+    "test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_failed",
+]
 
 
 if __name__ == "__main__":

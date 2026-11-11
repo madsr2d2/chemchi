@@ -4115,7 +4115,50 @@ def test_the_tui_starts_on_an_empty_root():
 
 SLOW_TESTS = []
 
-TESTS = ['test_the_tui_saves_its_cache_early', 'test_the_tui_starts_from_the_cache', 'test_the_tui_runs_headless', 'test_the_tui_scrubs_a_path', 'test_the_tui_cycles_real_modes', 'test_the_tui_selects_atoms_by_number', 'test_the_tui_searches_the_job_list', 'test_the_tui_sorts_the_job_list', 'test_the_tui_sort_starts_at_the_top', 'test_the_tui_warns_on_every_start_unless_silenced', 'test_the_tui_opens_the_selected_jobs_input', 'test_the_tui_survives_a_missing_geometry_pane', 'test_the_tui_deletes_a_file_row', 'test_the_tui_deletes_a_folder_row', 'test_the_tui_refuses_to_delete_a_running_job', 'test_the_tui_refuses_to_delete_a_gone_row', 'test_the_tui_deletes_through_a_link_only_the_link', 'test_the_tui_reports_a_partial_delete_failure', 'test_the_tui_previews_an_edit', 'test_the_tui_holds_several_edits', 'test_the_tui_counts_the_composites_new_bonds_in_the_title', 'test_the_tui_writes_several_edits_as_one_draft', 'test_the_tui_refuses_i_and_n_while_edits_are_pending', 'test_the_tui_warns_about_a_new_bond', 'test_the_tui_writes_a_draft_job', 'test_the_tui_drops_a_scans_block', 'test_the_tui_tells_the_agent_what_it_shows', 'test_the_tui_publishes_its_scan_cost', 'test_the_tui_publishes_the_numbering_it_shows', 'test_the_tui_publishes_an_edit_command', 'test_the_tui_picks_atoms_by_click', 'test_the_tui_shares_its_group_with_an_agent', 'test_the_tui_previews_a_group_move', 'test_the_tui_lists_the_pending_edits', 'test_the_tui_shows_a_running_crest_search_provisional', 'test_the_tui_follows_a_running_crest_searchs_conformers', 'test_the_tui_scrubs_an_ensemble', 'test_the_tui_scrubs_docker_poses', 'test_the_tui_charts_a_multi_guest_docker_job', 'test_the_tui_opens_on_the_newest_file_job', 'test_the_tui_scrolls_the_opening_row_into_view', 'test_the_tui_starts_on_an_empty_root']
+TESTS = [
+    "test_the_tui_opens_on_the_newest_file_job",
+    "test_the_tui_scrolls_the_opening_row_into_view",
+    "test_the_tui_starts_on_an_empty_root",
+    "test_the_tui_saves_its_cache_early",
+    "test_the_tui_starts_from_the_cache",
+    "test_the_tui_runs_headless",
+    "test_the_tui_scrubs_a_path",
+    "test_the_tui_cycles_real_modes",
+    "test_the_tui_selects_atoms_by_number",
+    "test_the_tui_searches_the_job_list",
+    "test_the_tui_sorts_the_job_list",
+    "test_the_tui_sort_starts_at_the_top",
+    "test_the_tui_warns_on_every_start_unless_silenced",
+    "test_the_tui_opens_the_selected_jobs_input",
+    "test_the_tui_survives_a_missing_geometry_pane",
+    "test_the_tui_deletes_a_file_row",
+    "test_the_tui_deletes_a_folder_row",
+    "test_the_tui_refuses_to_delete_a_running_job",
+    "test_the_tui_refuses_to_delete_a_gone_row",
+    "test_the_tui_deletes_through_a_link_only_the_link",
+    "test_the_tui_reports_a_partial_delete_failure",
+    "test_the_tui_previews_an_edit",
+    "test_the_tui_holds_several_edits",
+    "test_the_tui_counts_the_composites_new_bonds_in_the_title",
+    "test_the_tui_writes_several_edits_as_one_draft",
+    "test_the_tui_refuses_i_and_n_while_edits_are_pending",
+    "test_the_tui_warns_about_a_new_bond",
+    "test_the_tui_writes_a_draft_job",
+    "test_the_tui_drops_a_scans_block",
+    "test_the_tui_tells_the_agent_what_it_shows",
+    "test_the_tui_publishes_its_scan_cost",
+    "test_the_tui_publishes_the_numbering_it_shows",
+    "test_the_tui_publishes_an_edit_command",
+    "test_the_tui_picks_atoms_by_click",
+    "test_the_tui_shares_its_group_with_an_agent",
+    "test_the_tui_previews_a_group_move",
+    "test_the_tui_lists_the_pending_edits",
+    "test_the_tui_shows_a_running_crest_search_provisional",
+    "test_the_tui_follows_a_running_crest_searchs_conformers",
+    "test_the_tui_scrubs_an_ensemble",
+    "test_the_tui_scrubs_docker_poses",
+    "test_the_tui_charts_a_multi_guest_docker_job",
+]
 
 
 if __name__ == "__main__":

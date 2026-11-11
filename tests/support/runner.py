@@ -4,6 +4,7 @@
 processes that run a script's tests, and the environment every run and every
 child Python process starts from.
 """
+import atexit
 import contextlib
 import os
 import shutil
@@ -47,6 +48,10 @@ def isolate_environment():
                 _SCRATCH_ROOT = handed
             else:
                 _SCRATCH_ROOT = tempfile.mkdtemp(prefix="orcamon-run-")
+                # A root this process made is this process's to remove, as the
+                # temporary folder it replaced was; a handed-in root belongs to
+                # the suite that handed it.
+                atexit.register(shutil.rmtree, _SCRATCH_ROOT, True)
         finally:
             if saved is not None:
                 os.environ["TMPDIR"] = saved

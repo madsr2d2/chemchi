@@ -728,8 +728,10 @@ def test_the_suites_share_only_the_runner_scaffolding():
     # a cross-file name clash has no runtime observer: their sources are the
     # only seam that can see it. A fixture two files need lives in
     # `tests/support/`, not in either file.
-    shared = set.intersection(*(_top_level_names(path) for path in files))
-    extra = sorted(shared - allowed)
+    from collections import Counter
+    defined = Counter(name for path in files for name in _top_level_names(path))
+    extra = sorted(name for name, count in defined.items()
+                   if count > 1 and name not in allowed)
     check("the only names defined in more than one test file are TESTS and "
           "SLOW_TESTS", not extra, f"extra shared name(s): {', '.join(extra)}")
 
@@ -800,7 +802,33 @@ def test_the_environment_setup_replaces_a_callers_directories():
 
 SLOW_TESTS = []
 
-TESTS = ['test_the_test_scripts_import_their_own_checkout', 'test_named_tests_are_selected', 'test_a_named_test_runs_alone', 'test_a_name_that_matches_no_test_fails', 'test_the_whole_suite_runs_with_no_arguments', 'test_the_cli_script_selects_by_name_too', 'test_registration_failures_name_the_unlisted_and_the_undefined', 'test_the_run_fails_tests_that_are_not_registered', 'test_the_run_times_each_test', 'test_a_script_runs_its_tests_in_parallel_by_default', 'test_jobs_sets_the_process_count_and_the_flag_wins', 'test_a_bad_process_count_fails_the_run_and_runs_nothing', 'test_fast_leaves_out_the_declared_slow_tests', 'test_an_undeclared_test_over_the_process_line_fails_a_full_run', 'test_a_slow_name_that_is_not_listed_fails_the_run', 'test_fast_on_a_script_without_a_slow_list_is_refused', 'test_each_selected_test_runs_once_and_its_output_stays_together', 'test_a_failure_in_a_worker_fails_the_run_by_name', 'test_a_dead_worker_fails_its_test_and_the_others_still_run', 'test_a_worker_that_cannot_start_loses_no_test', 'test_stopping_the_run_stops_its_workers_and_their_children', 'test_each_worker_has_its_own_folders', 'test_the_suites_share_only_the_runner_scaffolding', 'test_a_child_from_a_copied_checkout_imports_the_copys_src', 'test_the_environment_setup_replaces_a_callers_directories']
+TESTS = [
+    "test_the_test_scripts_import_their_own_checkout",
+    "test_named_tests_are_selected",
+    "test_a_named_test_runs_alone",
+    "test_a_name_that_matches_no_test_fails",
+    "test_the_whole_suite_runs_with_no_arguments",
+    "test_the_cli_script_selects_by_name_too",
+    "test_registration_failures_name_the_unlisted_and_the_undefined",
+    "test_the_run_fails_tests_that_are_not_registered",
+    "test_the_run_times_each_test",
+    "test_a_script_runs_its_tests_in_parallel_by_default",
+    "test_jobs_sets_the_process_count_and_the_flag_wins",
+    "test_a_bad_process_count_fails_the_run_and_runs_nothing",
+    "test_fast_leaves_out_the_declared_slow_tests",
+    "test_an_undeclared_test_over_the_process_line_fails_a_full_run",
+    "test_a_slow_name_that_is_not_listed_fails_the_run",
+    "test_fast_on_a_script_without_a_slow_list_is_refused",
+    "test_each_selected_test_runs_once_and_its_output_stays_together",
+    "test_a_failure_in_a_worker_fails_the_run_by_name",
+    "test_a_dead_worker_fails_its_test_and_the_others_still_run",
+    "test_a_worker_that_cannot_start_loses_no_test",
+    "test_stopping_the_run_stops_its_workers_and_their_children",
+    "test_each_worker_has_its_own_folders",
+    "test_the_suites_share_only_the_runner_scaffolding",
+    "test_a_child_from_a_copied_checkout_imports_the_copys_src",
+    "test_the_environment_setup_replaces_a_callers_directories",
+]
 
 
 if __name__ == "__main__":

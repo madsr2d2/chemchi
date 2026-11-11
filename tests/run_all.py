@@ -13,7 +13,9 @@ TUI check cannot hide the harness's result. The last line is the total
 `N failure(s)`, and the exit status is non-zero exactly when it is not zero.
 """
 import ast
+import json
 import os
+import tempfile
 import re
 import subprocess
 import sys
@@ -130,22 +132,43 @@ def main(argv=None):
     else:
         run = [(path, []) for path in files]
 
+    # Each file writes its own times; the person's file gets them all, since
+    # one path handed to every file would keep only the last file's.
+    record = os.environ.get("ORCAMON_TEST_TIMES")
+    times = []
     total = 0
-    for path, file_patterns in run:
-        command = [sys.executable, str(path), *file_patterns]
-        if fast:
-            command.append("--fast")
-        if jobs is not None:
-            command += ["--jobs", jobs]
-        print(f"\n=== {path.name}")
-        done = subprocess.run(command, capture_output=True, text=True,
-                              env=child_environment())
-        text = done.stdout + done.stderr
-        print(text, end="" if text.endswith("\n") else "\n")
-        count = _failure_count(text, done.returncode)
-        if count == 0 and done.returncode != 0:
-            count = 1
-        total += count
+    with tempfile.TemporaryDirectory(prefix="orcamon-times-") as scratch:
+        for path, file_patterns in run:
+            command = [sys.executable, str(path), *file_patterns]
+            if fast:
+                command.append("--fast")
+            if jobs is not None:
+                command += ["--jobs", jobs]
+            print(f"\n=== {path.name}", flush=True)
+            env = child_environment()
+            own_times = os.path.join(scratch, path.stem + ".json")
+            if record:
+                env["ORCAMON_TEST_TIMES"] = own_times
+            # Streamed line by line, so a hung or cancelled file still shows
+            # which test it was on.
+            lines = []
+            with subprocess.Popen(command, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True,
+                                  env=env) as child:
+                for line in child.stdout:
+                    print(line, end="", flush=True)
+                    lines.append(line)
+            text = "".join(lines)
+            count = _failure_count(text, child.returncode)
+            if count == 0 and child.returncode != 0:
+                count = 1
+            total += count
+            if record and os.path.exists(own_times):
+                with open(own_times, encoding="utf-8") as handle:
+                    times.extend(json.load(handle))
+    if record:
+        with open(record, "w", encoding="utf-8") as handle:
+            json.dump(times, handle, indent=1)
     print(f"\n{total} failure(s)")
     return 0 if total == 0 else 1
 

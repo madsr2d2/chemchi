@@ -2686,7 +2686,40 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():
 
 SLOW_TESTS = []
 
-TESTS = ['test_notifications_reach_the_terminal_through_tmux', 'test_the_view_document_publishes_the_geometry_energy', 'test_the_view_document_publishes_null_for_an_unknown_energy', 'test_view_text_ignores_the_geometry_energy_keys', 'test_the_geometry_title_names_the_view_only', 'test_the_pair_view_draws_markup_like_labels_as_written', 'test_a_markup_like_root_path_draws_as_written_on_the_status_line', 'test_view_names_the_geometry_its_numbers_belong_to', 'test_view_hands_over_an_edit', 'test_view_prints_an_older_documents_draft_as_before', 'test_view_shows_a_pending_qm_change', 'test_focus_waits_for_the_tui_to_take_it', 'test_the_tui_takes_the_agents_focus', 'test_the_view_document_lists_every_pending_edit', 'test_focus_and_view_carry_a_group', 'test_view_hands_over_a_build', 'test_the_status_line_carries_each_notice_and_no_toast', 'test_a_maximized_pane_carries_the_status_line', 'test_notifications_are_off_by_default', 'test_a_waiting_focus_wins_over_the_opening', 'test_focus_beside_shows_the_pair_in_one_view', 'test_focus_beside_refuses_bad_requests_before_the_tui', 'test_focus_beside_needs_the_tuis_echo', 'test_the_pair_view_is_read_only_apart_from_the_picks', 'test_the_pair_view_leaves_on_every_way_it_should', 'test_the_pair_view_keeps_pending_work_and_the_snapshot', 'test_view_prints_the_pair', 'test_the_pair_view_s_names_each_atom_with_its_molecule', 'test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number', 'test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick', 'test_the_pair_view_measures_only_within_one_molecule', 'test_back_after_a_pair_view_names_atoms_of_the_job_it_shows']
+TESTS = [
+    "test_the_status_line_carries_each_notice_and_no_toast",
+    "test_a_maximized_pane_carries_the_status_line",
+    "test_notifications_are_off_by_default",
+    "test_a_waiting_focus_wins_over_the_opening",
+    "test_notifications_reach_the_terminal_through_tmux",
+    "test_the_view_document_publishes_the_geometry_energy",
+    "test_the_view_document_publishes_null_for_an_unknown_energy",
+    "test_view_text_ignores_the_geometry_energy_keys",
+    "test_the_geometry_title_names_the_view_only",
+    "test_the_pair_view_draws_markup_like_labels_as_written",
+    "test_a_markup_like_root_path_draws_as_written_on_the_status_line",
+    "test_view_names_the_geometry_its_numbers_belong_to",
+    "test_view_hands_over_an_edit",
+    "test_view_prints_an_older_documents_draft_as_before",
+    "test_view_shows_a_pending_qm_change",
+    "test_focus_waits_for_the_tui_to_take_it",
+    "test_the_tui_takes_the_agents_focus",
+    "test_the_view_document_lists_every_pending_edit",
+    "test_focus_and_view_carry_a_group",
+    "test_view_hands_over_a_build",
+    "test_focus_beside_shows_the_pair_in_one_view",
+    "test_focus_beside_refuses_bad_requests_before_the_tui",
+    "test_focus_beside_needs_the_tuis_echo",
+    "test_the_pair_view_is_read_only_apart_from_the_picks",
+    "test_the_pair_view_leaves_on_every_way_it_should",
+    "test_the_pair_view_keeps_pending_work_and_the_snapshot",
+    "test_view_prints_the_pair",
+    "test_the_pair_view_s_names_each_atom_with_its_molecule",
+    "test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number",
+    "test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick",
+    "test_the_pair_view_measures_only_within_one_molecule",
+    "test_back_after_a_pair_view_names_atoms_of_the_job_it_shows",
+]
 
 
 if __name__ == "__main__":

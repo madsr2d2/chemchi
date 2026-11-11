@@ -14,6 +14,7 @@ from support.runner import (  # noqa: E402
 from support.fixtures import (  # noqa: E402
     BENCH_IRC_OUT,
     BENCH_MAPPED_ETHANE_354,
+    BENCH_TS_MODE,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
     CREST_HEAD,
@@ -52,10 +53,8 @@ from support.fixtures import (  # noqa: E402
     _explore_binaries,
     _explore_chain_env,
     _explore_entry,
-    _explore_target,
+    _explore_folder,
     _explore_three_ec_folder,
-    _explore_ts_folder,
-    _explore_ts_outputs,
     _fake_orca,
     _fake_program,
     _fake_xtb_on_path,
@@ -70,7 +69,6 @@ from support.fixtures import (  # noqa: E402
     _geom_lines,
     _given_reaction_route,
     _hydride_set,
-    _kill_standin_pids,
     _normal_modes,
     _one_candidate,
     _one_molecule_flexible_folder,
@@ -90,7 +88,6 @@ from support.fixtures import (  # noqa: E402
     _read_helper_pair,
     _read_helper_report,
     _read_helper_tree,
-    _review_hanging_standin,
     _route_env,
     _route_folder,
     _route_plan,
@@ -111,9 +108,12 @@ from support.fixtures import (  # noqa: E402
     _with_prepared_crest,
     bench_arm_standins,
     bench_frame,
+    bench_irc10,
     bench_job,
+    bench_opt,
     bench_pair_at,
     bench_pair_atoms,
+    bench_ts,
     explore_route,
     multilayer_job,
     new_smiles_job,
@@ -122,9 +122,192 @@ from support.fixtures import (  # noqa: E402
     route_xtb,
     run_json,
     run_orcamon,
+    screen_env,
+    screen_standin,
     sites_cli,
     xtbopt_frame,
 )
+
+
+def bench_neb_below_its_ts(prepared, job, images):
+    """Give a prepared TS job an NEB-TS output whose MEP trajectory's last
+    image has `images[-1]` Eh, as a real NEB-TS prints before the TS
+    optimisation that follows it (#342). The job's final single point stays
+    the TS's."""
+    from pathlib import Path
+
+    job = Path(prepared) / job
+    atoms = bench_pair_atoms(2.10)
+    body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
+                   for element, x, y, z in atoms)
+    (job / "job_MEP_trj.xyz").write_text("".join(
+        f"{len(atoms)}\nE {energy:.6f} image {index}\n{body}"
+        for index, energy in enumerate(images)))
+    output = (job / "job.out").read_text()
+    if "job_MEP_trj.xyz" in output:
+        return
+    (job / "job.out").write_text(
+        "Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS"
+        "     max(|FCI|)   RMS(FCI)\n"
+        "  LBFGS    14      4    0.064973    0.020692   0.001725  24.0491"
+        "    0.017823    0.002398\n"
+        "Current trajectory will be written to      .... job_MEP_trj.xyz\n"
+        + output)
+
+
+
+def _explore_docker(root, atoms):
+    """The docking job's prepared output: one guest at `atoms`."""
+    from pathlib import Path
+
+    job = Path(root)
+    job.mkdir(parents=True, exist_ok=True)
+    frame = bench_frame(atoms, "2 Eopt=-10.0100000000 (Eh) "
+                                "Einter=-5.000000 (kcal/mol)")
+    (job / "job.docker.xyz").write_text(bench_frame(atoms, "-10.0100000000"))
+    (job / "job.docker.struc1.all.optimized.xyz").write_text(frame)
+    (job / "job.docker.struc1.all.preoptimized.xyz").write_text(frame)
+    (job / "job.out").write_text(
+        "Number of structures read from file  1\n"
+        "Docking approach                     independent\n"
+        "All preoptimized structures saved to:      "
+        "job.docker.struc1.all.preoptimized.xyz\n"
+        "All optimized structures saved to  :      "
+        "job.docker.struc1.all.optimized.xyz\n"
+        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
+        "The lowest energy structure was 1, with energy -10.010000.\n"
+        "Docked structures saved to    job.docker.xyz\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+    return job
+
+
+def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
+                        imaginary=-150.0, barriered=True, product=None,
+                        ec="ec-1", rc=None):
+    """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
+    and the two endpoints, as `bench_arm_prepare` writes them. `product`
+    gives the PC's geometry and `rc` the RC's when the set needs its own."""
+    from pathlib import Path
+
+    base = Path(prepared) / f"c{rank}" / ec
+    atoms = bench_pair_atoms(1.52)
+    modes = (tuple(imaginary) if isinstance(imaginary, (tuple, list))
+             else (imaginary,))
+    amplitudes = {index: BENCH_TS_MODE[6]
+                  for index in range(6, 6 + len(modes))}
+    bench_ts(prepared, f"c{rank}/{ec}/ts",
+              atoms, imaginary=modes, amplitudes=amplitudes,
+              energy=ts_energy)
+    # A real NEB-TS's path peaks near its TS and ends far below it, so a reading
+    # that takes a job's last row is wrong here too (#344).
+    bench_neb_below_its_ts(prepared, f"c{rank}/{ec}/ts",
+                            (ts_energy - 0.03, ts_energy, ts_energy - 0.05))
+    (base / "ts" / "job.hess").write_text(
+        "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
+    bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
+                 (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
+    bench_opt(prepared, f"c{rank}/{ec}/ts/RC",
+               rc or bench_pair_atoms(2.10))
+    pc = list(product or bench_pair_atoms(1.52))
+    if second and product is None:
+        pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+    bench_opt(prepared, f"c{rank}/{ec}/ts/PC", pc)
+
+
+
+def _explore_target(second=True, broken=False):
+    """The Target complex's geometry: the carbons at a bond's length, and --
+    when the set forms H1-H2 too -- those two hydrogens together. With
+    `broken`, H2 also leaves C0: two hydrogens bond and one C-H bond breaks."""
+    atoms = list(bench_pair_atoms(1.40))
+    if second:
+        atoms[1], atoms[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
+    if broken:
+        atoms[1], atoms[2] = ("H", 0.0, 0.9, 0.0), ("H", 0.0, 1.7, 0.0)
+    return atoms
+
+
+def _explore_ts_folder(root, items, source=None):
+    """A Reaction folder ready for `--ts`: the screen run, the push run, and
+    each item's TS outputs. `items` carries `second`, `broken`, `target`,
+    `push`, and optional `ts` (ts_energy, imaginary) per Candidate."""
+    entries = []
+    for item in items:
+        entry = _explore_entry(item.get("second", True), f"c{item['rank']}")
+        if item.get("broken"):
+            entry["bonds"].append({"atoms": [1, 3], "state": "broken"})
+        entries.append({**item, "entry": entry})
+    folder, prepared_entries = _explore_folder(root, entries, None, source=source)
+    prepared = root / "prepared"
+    _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
+    for item in prepared_entries:
+        base = f"c{item['rank']}/ec-1"
+        atoms = bench_pair_atoms(2.00)
+        bench_opt(prepared, f"{base}/opt", atoms)
+        for step in range(1, 6):
+            bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        bench_opt(prepared, f"{base}/aligned", atoms,
+                   energy=item.get("aligned_energy", -75.0))
+        for step in range(1, 7):
+            bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                       energy=-75.0 + item["push"][step - 1])
+        bench_opt(prepared, f"{base}/target", item["target"])
+    standins = bench_arm_standins(root)
+    screen = screen_standin(root, {
+        "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
+        "CCO|0|0": {"energy": -29.84}})
+    with screen_env(root):
+        explore_route(root, folder, "--screen", "--solvent", "none",
+                 "--xtb", str(screen), "--cores", "1")
+    with _explore_chain_env(root, folder, prepared):
+        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
+                 "--cores", "1")
+    for item in prepared_entries:
+        if item.get("ts"):
+            _explore_ts_outputs(prepared, item["rank"],
+                                item.get("second", True), **item["ts"])
+            modes = item["ts"].get("imaginary", -150.0)
+            first = modes[0] if isinstance(modes, (tuple, list)) else modes
+            if float(first) < 0:
+                # A NEB-TS that fails the gate is followed by the push
+                # fallback. Without this output the stand-in would exit with
+                # no output, and the chain would name the fallback crashed
+                # (#321) rather than failing its gate.
+                bench_ts(prepared, f"c{item['rank']}/ec-1/push/ts",
+                          bench_pair_atoms(1.52), imaginary=(-20.0,))
+    return folder, prepared, standins
+
+
+def _review_hanging_standin(standins, job):
+    """Make the stand-in ORCA hang in `job`: it writes `running` to the
+    output, records its pid, and sleeps until the test kills it."""
+    text = standins["orca"].read_text()
+    marker = 'tree = os.environ.get("ORCAMON_TEST_TREE")\n'
+    text = text.replace(marker, marker + (
+        f'if os.path.relpath(os.getcwd(), tree) == "{job}":\n'
+        '    open("job.out", "a").write("running\\n")\n'
+        '    with open(os.environ["REVIEW_PIDS"], "a") as handle:\n'
+        '        handle.write(str(os.getpid()) + "\\n")\n'
+        '    time.sleep(int(os.environ.get("REVIEW_HANG", "90")))\n'
+        '    sys.exit(0)\n'), 1)
+    standins["orca"].write_text(text)
+
+
+def _kill_standin_pids(path):
+    """Kill every stand-in ORCA the hanging test recorded, so none outlives
+    the test that started it."""
+    import signal
+    from pathlib import Path
+
+    if not Path(path).is_file():
+        return
+    for pid in Path(path).read_text().split():
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except OSError:
+            pass
+
 import contextlib
 import json
 import os
@@ -6357,9 +6540,136 @@ def test_an_exception_during_a_read_never_shifts_the_next_reply():
                   _read_helper_report("next", helper, real))
             reader.close()
 
-SLOW_TESTS = ['test_the_route_adds_little_between_jobs', 'test_explore_duplicate_rule_reads_a_high_start_number', 'test_explore_refuses_top', 'test_explore_ts_resumes_without_starting_a_finished_job', 'test_explore_summary_is_the_same_on_a_second_render', 'test_explore_wait_timeout_is_not_a_neb_failure']
+SLOW_TESTS = [
+    "test_the_route_adds_little_between_jobs",
+    "test_explore_duplicate_rule_reads_a_high_start_number",
+    "test_explore_refuses_top",
+    "test_explore_ts_resumes_without_starting_a_finished_job",
+    "test_explore_summary_is_the_same_on_a_second_render",
+    "test_explore_wait_timeout_is_not_a_neb_failure",
+]
 
-TESTS = ['test_barrier_reports_the_electronic_barrier', 'test_barrier_reports_the_free_energy_barrier', 'test_barrier_reports_the_wigner_coefficient_and_rates', 'test_barrier_refuses_a_ts_without_one_imaginary_frequency', 'test_a_numerical_hessian_job_reports_progress', 'test_only_orca_inputs_are_jobs', 'test_ls_lists_every_job_boundedly', 'test_ls_prints_labels_an_agent_can_pass_back', 'test_freqs_and_its_mode_agree_on_a_starting_hessian', 'test_freqs_mode_reports_the_host_share', 'test_displace_drafts_a_checked_job', 'test_compare_reports_the_rmsd_and_movers', 'test_geom_atoms_prints_a_subset', 'test_wait_reports_without_blocking', 'test_input_reports_the_setup', 'test_notes_prints_the_leading_comments', 'test_a_full_history_names_its_oldest_geometry_kept', 'test_each_job_opens_in_its_defaults', 'test_deleting_a_job_removes_its_row_live', 'test_b_does_not_leave_the_agents_mode_running', 'test_edit_sets_an_angle', 'test_edit_drafts_a_job', 'test_a_draft_carries_its_provenance_not_its_sources_note', 'test_derive_writes_an_neb_ts_job', 'test_derive_neb_ts_refusals', 'test_derive_neb_ts_warns_about_an_unconverged_end', 'test_derive_writes_an_neb_ts_image_count_and_guess', 'test_derive_neb_ts_refuses_a_bad_guess', 'test_check_reads_the_neb_ts_guess', 'test_an_irc_from_an_neb_ts_drops_the_neb_block', 'test_check_reports_an_unbalanced_block', 'test_check_counts_the_seed_hessian_of_an_optimization', 'test_select_saves_and_lists_named_groups', 'test_run_starts_orca_only_when_it_should', 'test_explore_md_runs_its_partners_line', 'test_the_old_class_route_is_gone', 'test_a_job_knows_its_program_and_log', 'test_a_directory_names_its_runs', 'test_new_smiles_reports_a_preferred_tautomer', 'test_changes_reports_the_bonds_between_two_geometries', 'test_the_pruned_count_counts_candidates', 'test_the_known_limits_name_linear_interpolation', 'test_the_route_finds_the_c9_hydration_saddle', 'test_a_flexible_one_molecule_route_reaches_hit_from_crest_a', 'test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool', 'test_a_supplied_pool_names_the_runtype_its_toml_states', 'test_the_route_runs_a_saddle_end_to_end', 'test_ts_active_uses_the_answering_candidate_atoms', 'test_ts_active_failure_does_not_stop_the_full_stage', 'test_two_guesses_reaching_one_saddle_get_one_irc', 'test_a_refused_job_ends_only_its_guess', 'test_the_route_runs_jobs_at_the_core_budget', 'test_a_charged_pair_carries_its_charge_through_the_route', 'test_explore_reference_refuses_an_unconverged_partner', 'test_explore_reference_not_ready_says_why', 'test_the_orca_inputs_are_the_measured_ones', 'test_no_irc_then_ts_runs_the_irc', 'test_ts_then_no_irc_keeps_the_verified_saddle', 'test_a_reaction_and_its_reverse_are_one_group', 'test_a_lower_pass_in_a_later_run_is_one_saddle', 'test_a_merged_ts_stays_readable_in_explore_md', 'test_a_folded_ts_is_named_under_the_saddle_it_merged_into', 'test_explore_every_tier_writes_the_summary', 'test_a_saddle_row_shows_its_reaction_changes', 'test_the_funnel_reads_the_route', 'test_the_route_table_marks_a_symmetry_image', 'test_the_route_adds_little_between_jobs', 'test_status_is_quick_on_a_large_route', 'test_status_starts_no_process_with_crest_searches', 'test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed', 'test_ts_active_death_with_a_gate_failure_reads_gate_failed', 'test_a_running_optts_is_not_job_failed', 'test_a_gone_candidate_is_not_answered_by_its_old_rank', 'test_a_killed_optts_reads_job_failed', 'test_a_second_ts_leaves_the_first_routes_record', 'test_a_stop_marker_beats_a_fresh_file_under_mtime', 'test_a_second_tier_changes_nothing_while_a_route_runs', 'test_a_guess_waiting_for_its_full_optts_is_not_gate_failed', 'test_lowering_starts_keeps_a_found_ts', 'test_explore_duplicate_rule_reads_a_high_start_number', 'test_the_duplicate_rule_compares_the_ts_not_the_path_end', 'test_an_open_exploration_starts_at_two', 'test_a_known_reaction_reports_its_hit', 'test_a_mapped_reaction_has_no_ceiling_on_the_route', 'test_explore_refuses_top', 'test_explore_ts_resumes_without_starting_a_finished_job', 'test_explore_summary_is_the_same_on_a_second_render', 'test_the_stand_in_neb_ts_ends_below_its_ts', 'test_explore_negative_ceiling_prints_one_sign', 'test_explore_minutes_count_irc_once', 'test_explore_wait_timeout_is_not_a_neb_failure', 'test_a_one_molecule_set_is_read_on_its_own_atoms', 'test_pool_scoring_starts_no_process', 'test_derive_writes_a_constraints_block', 'test_derive_replaces_a_constraints_group', 'test_derive_replaces_a_one_line_constraints_group', 'test_derive_push_starts_from_s_not_prev', 'test_derive_push_takes_an_ec_that_lists_b_first', 'test_derive_push_holds_a_broken_bond_past_its_target', 'test_connectivity_names_a_ring_that_left_its_chair', 'test_an_xtb_optimisation_keeps_its_frames_as_it_grows', 'test_a_renamed_run_carries_its_job_file', 'test_the_runner_starts_and_stops_xtb_and_crest', 'test_run_reports_a_quick_finish', 'test_a_burst_starts_from_the_ceiling_after_an_idle_gap', 'test_the_cheap_status_pins_its_documented_exceptions', 'test_a_finishing_running_job_raises_its_event', 'test_a_running_job_is_never_released_and_still_raises_its_event', 'test_a_job_left_while_quiet_is_released_with_its_entry', 'test_a_job_that_starts_later_does_not_pull_the_cursor', 'test_a_released_job_keeps_naming_its_log', 'test_a_folder_counts_no_flags', 'test_sites_splits_nucleophiles_by_protomer_availability', 'test_sites_lists_an_anionic_peroxide_as_an_electrophile', 'test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived', 'test_sites_lists_roles_when_the_fukui_indices_are_absent', 'test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder', 'test_sites_pairs_lists_candidate_forming_pairs', 'test_an_exception_during_a_read_never_shifts_the_next_reply']
+TESTS = [
+    "test_an_exception_during_a_read_never_shifts_the_next_reply",
+    "test_a_numerical_hessian_job_reports_progress",
+    "test_only_orca_inputs_are_jobs",
+    "test_ls_lists_every_job_boundedly",
+    "test_ls_prints_labels_an_agent_can_pass_back",
+    "test_freqs_and_its_mode_agree_on_a_starting_hessian",
+    "test_freqs_mode_reports_the_host_share",
+    "test_displace_drafts_a_checked_job",
+    "test_compare_reports_the_rmsd_and_movers",
+    "test_geom_atoms_prints_a_subset",
+    "test_wait_reports_without_blocking",
+    "test_input_reports_the_setup",
+    "test_notes_prints_the_leading_comments",
+    "test_the_cheap_status_pins_its_documented_exceptions",
+    "test_a_finishing_running_job_raises_its_event",
+    "test_a_running_job_is_never_released_and_still_raises_its_event",
+    "test_a_job_left_while_quiet_is_released_with_its_entry",
+    "test_a_job_that_starts_later_does_not_pull_the_cursor",
+    "test_a_released_job_keeps_naming_its_log",
+    "test_a_folder_counts_no_flags",
+    "test_a_full_history_names_its_oldest_geometry_kept",
+    "test_each_job_opens_in_its_defaults",
+    "test_a_burst_starts_from_the_ceiling_after_an_idle_gap",
+    "test_deleting_a_job_removes_its_row_live",
+    "test_b_does_not_leave_the_agents_mode_running",
+    "test_edit_sets_an_angle",
+    "test_edit_drafts_a_job",
+    "test_a_draft_carries_its_provenance_not_its_sources_note",
+    "test_derive_writes_an_neb_ts_job",
+    "test_derive_neb_ts_refusals",
+    "test_derive_neb_ts_warns_about_an_unconverged_end",
+    "test_derive_writes_an_neb_ts_image_count_and_guess",
+    "test_derive_neb_ts_refuses_a_bad_guess",
+    "test_check_reads_the_neb_ts_guess",
+    "test_an_irc_from_an_neb_ts_drops_the_neb_block",
+    "test_check_reports_an_unbalanced_block",
+    "test_check_counts_the_seed_hessian_of_an_optimization",
+    "test_barrier_reports_the_electronic_barrier",
+    "test_barrier_reports_the_free_energy_barrier",
+    "test_barrier_reports_the_wigner_coefficient_and_rates",
+    "test_barrier_refuses_a_ts_without_one_imaginary_frequency",
+    "test_select_saves_and_lists_named_groups",
+    "test_run_starts_orca_only_when_it_should",
+    "test_explore_md_runs_its_partners_line",
+    "test_the_old_class_route_is_gone",
+    "test_a_job_knows_its_program_and_log",
+    "test_a_directory_names_its_runs",
+    "test_new_smiles_reports_a_preferred_tautomer",
+    "test_the_pruned_count_counts_candidates",
+    "test_changes_reports_the_bonds_between_two_geometries",
+    "test_a_one_molecule_set_is_read_on_its_own_atoms",
+    "test_pool_scoring_starts_no_process",
+    "test_derive_writes_a_constraints_block",
+    "test_derive_replaces_a_constraints_group",
+    "test_derive_push_starts_from_s_not_prev",
+    "test_derive_push_takes_an_ec_that_lists_b_first",
+    "test_derive_push_holds_a_broken_bond_past_its_target",
+    "test_explore_reference_refuses_an_unconverged_partner",
+    "test_explore_reference_not_ready_says_why",
+    "test_the_orca_inputs_are_the_measured_ones",
+    "test_no_irc_then_ts_runs_the_irc",
+    "test_ts_then_no_irc_keeps_the_verified_saddle",
+    "test_a_reaction_and_its_reverse_are_one_group",
+    "test_a_lower_pass_in_a_later_run_is_one_saddle",
+    "test_a_merged_ts_stays_readable_in_explore_md",
+    "test_a_folded_ts_is_named_under_the_saddle_it_merged_into",
+    "test_explore_every_tier_writes_the_summary",
+    "test_a_flexible_one_molecule_route_reaches_hit_from_crest_a",
+    "test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool",
+    "test_a_supplied_pool_names_the_runtype_its_toml_states",
+    "test_the_route_runs_a_saddle_end_to_end",
+    "test_the_route_finds_the_c9_hydration_saddle",
+    "test_the_known_limits_name_linear_interpolation",
+    "test_ts_active_uses_the_answering_candidate_atoms",
+    "test_ts_active_failure_does_not_stop_the_full_stage",
+    "test_two_guesses_reaching_one_saddle_get_one_irc",
+    "test_a_refused_job_ends_only_its_guess",
+    "test_the_route_runs_jobs_at_the_core_budget",
+    "test_a_charged_pair_carries_its_charge_through_the_route",
+    "test_a_saddle_row_shows_its_reaction_changes",
+    "test_the_funnel_reads_the_route",
+    "test_the_route_table_marks_a_symmetry_image",
+    "test_the_route_adds_little_between_jobs",
+    "test_status_is_quick_on_a_large_route",
+    "test_status_starts_no_process_with_crest_searches",
+    "test_lowering_starts_keeps_a_found_ts",
+    "test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed",
+    "test_ts_active_death_with_a_gate_failure_reads_gate_failed",
+    "test_a_running_optts_is_not_job_failed",
+    "test_a_gone_candidate_is_not_answered_by_its_old_rank",
+    "test_a_killed_optts_reads_job_failed",
+    "test_a_second_tier_changes_nothing_while_a_route_runs",
+    "test_a_second_ts_leaves_the_first_routes_record",
+    "test_a_stop_marker_beats_a_fresh_file_under_mtime",
+    "test_a_guess_waiting_for_its_full_optts_is_not_gate_failed",
+    "test_explore_duplicate_rule_reads_a_high_start_number",
+    "test_the_duplicate_rule_compares_the_ts_not_the_path_end",
+    "test_an_open_exploration_starts_at_two",
+    "test_a_known_reaction_reports_its_hit",
+    "test_a_mapped_reaction_has_no_ceiling_on_the_route",
+    "test_explore_refuses_top",
+    "test_explore_ts_resumes_without_starting_a_finished_job",
+    "test_explore_summary_is_the_same_on_a_second_render",
+    "test_explore_minutes_count_irc_once",
+    "test_the_stand_in_neb_ts_ends_below_its_ts",
+    "test_explore_negative_ceiling_prints_one_sign",
+    "test_explore_wait_timeout_is_not_a_neb_failure",
+    "test_connectivity_names_a_ring_that_left_its_chair",
+    "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",
+    "test_a_renamed_run_carries_its_job_file",
+    "test_the_runner_starts_and_stops_xtb_and_crest",
+    "test_run_reports_a_quick_finish",
+    "test_sites_splits_nucleophiles_by_protomer_availability",
+    "test_sites_lists_an_anionic_peroxide_as_an_electrophile",
+    "test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived",
+    "test_sites_lists_roles_when_the_fukui_indices_are_absent",
+    "test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder",
+    "test_sites_pairs_lists_candidate_forming_pairs",
+    "test_derive_replaces_a_one_line_constraints_group",
+]
 
 
 if __name__ == "__main__":

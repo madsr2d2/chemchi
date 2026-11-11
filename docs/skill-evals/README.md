@@ -258,7 +258,7 @@ is a question counts one call named `question`.
 `fixtures/` holds trimmed real recordings used by
 `test_the_scenario_runner_scores_a_recorded_stream` and
 `test_the_scenario_runner_judges_before_and_after` in
-The harness suite (`tests/test_harness.py`, run by
+the harness suite (`tests/test_harness.py`, run by
 `tests/run_all.py --harness`): `opencode_stream.jsonl` and `claude_stream.jsonl`
 (one turn each, a read and a question), and `opencode_long_stream.jsonl`
 (a longer opencode turn, kept as the cheaper after-run's counterweight).

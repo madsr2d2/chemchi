@@ -1,7 +1,7 @@
 """The job list's rows, as a pure function (D8).
 
 The trie and the row layout live here, free of Textual and numpy, so
-`test_tui_parts.py` checks every layout rule in a millisecond and the widget
+`test_geometry.py` checks every layout rule in a millisecond and the widget
 (UX8) only has to fill its `DataTable`. A row is a folder or a job's file:
 `build_rows` turns `(label, tree_path)` entries and the set of open folders
 into them, `folders` lists what can be folded, and `ancestors` says which
