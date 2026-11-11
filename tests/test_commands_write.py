@@ -98,6 +98,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from orcamon.core import explore_planning as explanning, explore_route as exroute
 
 def _docker_input_without_a_result(root):
     """A hand-written `%DOCKER` input of the kind `orcamon dock` drafts, with
@@ -138,8 +139,8 @@ def _slow_dying_xtb(root):
 def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
     return subprocess.Popen(
         [sys.executable, "-c",
-         "import sys; from orcamon.core import explore; "
-         f"explore.STEP_TIMEOUT_S = {timeout}; "
+         "import sys; from orcamon.core import explore_shared as exshared; "
+         f"exshared.STEP_TIMEOUT_S = {timeout}; "
          "from orcamon.cli import main; sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
          "explore", str(folder), "--plan",
@@ -570,7 +571,6 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
     print("\n#358: a docking with no normal termination holds no pose")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -578,7 +578,7 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
         job = xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         (job / "job.out").write_text("abnormal termination of xtb\n")
         check("the failed job's final structures are not a pose",
-              explore.dock_pool(dock) == [], f"{explore.dock_pool(dock)}")
+              explanning.dock_pool(dock) == [], f"{explanning.dock_pool(dock)}")
         never = root / "never" / "g1"
         never.mkdir(parents=True)
         (never / "final_structures.xyz").write_text(
@@ -586,7 +586,7 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
                 f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                 for element, x, y, z in _xtb_pool_atoms(1.0)))
         check("a job that never ran holds no pose either",
-              explore.dock_pool(never.parent) == [], "no pose")
+              explanning.dock_pool(never.parent) == [], "no pose")
 
 
 def test_a_docking_killed_by_a_signal_names_the_build():
@@ -2404,15 +2404,14 @@ def test_a_real_dock_log_reads_as_finished():
           "job reads finished and `wait` returns at once")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         job = root / "dock" / "g1"
         job.mkdir(parents=True)
         atoms = bench_pair_at(2.0)
-        (job / "host.xyz").write_text(explore.scan_xyz(atoms[:5], "host"))
-        (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
+        (job / "host.xyz").write_text(exroute.scan_xyz(atoms[:5], "host"))
+        (job / "guest.xyz").write_text(exroute.scan_xyz(atoms[5:], "guest"))
         (job / "job.xtb").write_text(
             "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
         (job / "job.out").write_text(
@@ -2422,7 +2421,7 @@ def test_a_real_dock_log_reads_as_finished():
             "          omp threads                :                    32\n\n"
             "normal termination of xtb\n")
         (job / "final_structures.xyz").write_text(
-            explore.scan_xyz(atoms, "  -40.65502529078379"))
+            exroute.scan_xyz(atoms, "  -40.65502529078379"))
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "show", "dock/g1"])
         status = ((doc or {}).get("job") or {}).get("status")
@@ -2441,7 +2440,6 @@ def test_a_fast_first_guest_leaves_the_others_docked():
           "later guests from the plan")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2452,8 +2450,8 @@ def test_a_fast_first_guest_leaves_the_others_docked():
         for number in (1, 2):
             job = folder / "dock" / f"g{number}"
             job.mkdir(parents=True)
-            (job / "host.xyz").write_text(explore.scan_xyz(atoms[:5], "host"))
-            (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
+            (job / "host.xyz").write_text(exroute.scan_xyz(atoms[:5], "host"))
+            (job / "guest.xyz").write_text(exroute.scan_xyz(atoms[5:], "guest"))
             (job / "job.xtb").write_text(
                 "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
         xtb = route_xtb(root)

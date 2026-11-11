@@ -115,6 +115,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from orcamon.core import explore_planning as explanning, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 
 def _start_route(root, folder, standins, xtb, env):
     return subprocess.Popen(
@@ -178,7 +179,6 @@ def _stop_a_route_job(signum):
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -186,8 +186,8 @@ def _stop_a_route_job(signum):
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -230,15 +230,14 @@ def _stop_a_route_job(signum):
 def _route_stopped_folder(root):
     """A planned folder with one finished saddle, then a widened plan whose
     last new scan hangs in the stand-in. Returns what the stop tests need."""
-    from orcamon.core import explore
 
     poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
     folder, plan, standins, xtb = _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
         poses=poses)
-    first = explore.scan_folder_name(plan["scans"][0])
-    modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+    first = explanning.scan_folder_name(plan["scans"][0])
+    modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
     modes[first] = "interior"
     prepared = _route_prepare(root, folder, plan, modes)
     with _route_env(root, folder, prepared, modes):
@@ -253,7 +252,7 @@ def _route_stopped_folder(root):
         raise AssertionError(f"the stop fixture's widened --plan exited {code}: "
                              f"{out}{err}")
     widened = json.loads((folder / "plan.json").read_text())
-    names = [explore.scan_folder_name(scan) for scan in widened["scans"]]
+    names = [explanning.scan_folder_name(scan) for scan in widened["scans"]]
     fresh = [name for name in names if name not in modes]
     hang = fresh[-1]
     modes = {name: "last" for name in names}
@@ -502,15 +501,14 @@ def test_a_rerun_leaves_existing_pose_numbers():
           "every pose's number")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
         xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
-        first = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
-        second = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
+        first = [(pose.index, pose.label) for pose in explanning.dock_pool(dock)]
+        second = [(pose.index, pose.label) for pose in explanning.dock_pool(dock)]
         check("a second read gives every pose the same number and label",
               first == second, f"{first} {second}")
 
@@ -2090,22 +2088,21 @@ def test_a_crest_search_outliving_a_chunk_is_waited_on_again():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_one_flexible(root)
         _prepare_crest(root, "A", conformers=2)
         crest = _long_crest(root, 6)
-        saved = explore.CREST_CHUNK_S
-        explore.CREST_CHUNK_S = 0.5
+        saved = exshared.CREST_CHUNK_S
+        exshared.CREST_CHUNK_S = 0.5
         begin = time.monotonic()
         try:
             with _with_prepared_crest(root, root / "prepared"):
                 code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                              crest=crest)
         finally:
-            explore.CREST_CHUNK_S = saved
+            exshared.CREST_CHUNK_S = saved
         elapsed = time.monotonic() - begin
         text = out + err
         progress = [line for line in err.splitlines() if "still running" in line]
@@ -2128,20 +2125,19 @@ def test_a_crest_search_that_dies_in_a_chunk_ends_the_wait():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_one_flexible(root)
         crest = _long_crest(root, 4, die=True, name="dying-chunk-crest")
-        saved = explore.CREST_CHUNK_S
-        explore.CREST_CHUNK_S = 2.0
+        saved = exshared.CREST_CHUNK_S
+        exshared.CREST_CHUNK_S = 2.0
         begin = time.monotonic()
         try:
             code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                          crest=crest)
         finally:
-            explore.CREST_CHUNK_S = saved
+            exshared.CREST_CHUNK_S = saved
         elapsed = time.monotonic() - begin
         text = out + err
         progress = [line for line in out.splitlines() if "still running" in line]
@@ -2319,7 +2315,6 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
           "gate failed")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2327,9 +2322,9 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
+        name = explanning.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
-            scan = folder / "scans" / explore.scan_folder_name(item) / "scan"
+            scan = folder / "scans" / explanning.scan_folder_name(item) / "scan"
             scan.mkdir(parents=True, exist_ok=True)
             (scan / "job.out").write_text("normal termination of xtb\n")
         active = folder / "scans" / name / "ts-active"
@@ -2350,7 +2345,6 @@ def test_sigterm_during_an_orca_job_stops_the_run():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2358,8 +2352,8 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2406,7 +2400,6 @@ def test_a_stop_signals_only_the_runs_children():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2414,8 +2407,8 @@ def test_a_stop_signals_only_the_runs_children():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2460,7 +2453,6 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2469,7 +2461,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2610,7 +2602,6 @@ def test_a_stopped_job_does_not_read_running():
     print("\n#380: after the run's stop, nothing is left and --status does "
           "not read running")
     import time
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2618,8 +2609,8 @@ def test_a_stopped_job_does_not_read_running():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2641,7 +2632,7 @@ def test_a_stopped_job_does_not_read_running():
                 left = [item for item in _procs_under(folder)
                         if "orca" in item[2]]
             document = json.loads((folder / "candidates.json").read_text())
-            row = explore.read_status(folder, document)["candidates"][0]
+            row = exstatus.read_status(folder, document)["candidates"][0]
             check("after a stop, nothing is running and --status reads "
                   "stopped (gate 52)", not left and row["stage"] == "stopped",
                   f"left {left}; stage {row['stage']}")
@@ -2653,7 +2644,7 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
     from pathlib import Path
     print("\n#380: show after the run's stop reads the same as after "
           "orcamon stop, under every liveness mode")
-    from orcamon.core import explore, runner
+    from orcamon.core import runner
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2671,11 +2662,11 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
                     "run", name, "--orca", str(standins["orca"]),
                     "--settle", "0.5", "--local", "--no-focus"])
                 assert code == 0, (out, err)
-            with explore.launcher() as launcher:
-                arm = explore.Arm(launcher[0], launcher[1])
+            with exroute.launcher() as launcher:
+                arm = exroute.Arm(launcher[0], launcher[1])
                 run_env = arm.check_env(root)
                 # The run's own stop, and the stop command a person gives.
-                explore.stop_jobs(arm, root, run_env, ["one"])
+                exroute.stop_jobs(arm, root, run_env, ["one"])
                 run_orcamon(["--root", str(root), "--liveness", "process",
                           "--no-cache", "stop", "two"])
             for mode in ("auto", "process", "mtime"):
@@ -2879,7 +2870,7 @@ def test_one_function_says_how_a_job_ended():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2905,8 +2896,8 @@ def test_one_function_says_how_a_job_ended():
             "abnormal termination of xtb\n")
         standins = bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
-            with explore.launcher() as launcher:
-                arm = explore.Arm(launcher[0], launcher[1])
+            with exroute.launcher() as launcher:
+                arm = exroute.Arm(launcher[0], launcher[1])
                 view = chain.View(chain.Reader(arm, folder))
                 ends = {name: chain.job_end(view, f"c1/ec-1/{name}")
                         for name in (*cases, "target", "absent")}
@@ -3676,7 +3667,7 @@ def test_run_wait_stop_and_derive_keep_real_processes():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3691,10 +3682,10 @@ def test_run_wait_stop_and_derive_keep_real_processes():
                         "exit 0\n")
         shim.chmod(0o755)
         pidfile = root / "helper.pid"
-        with explore.launcher() as (_real_bin, launcher_env):
+        with exroute.launcher() as (_real_bin, launcher_env):
             environment = {**child_environment(), **launcher_env,
                            "ORCAMON_READ_HELPER_PID": str(pidfile)}
-            arm = explore.Arm(bin_dir, environment)
+            arm = exroute.Arm(bin_dir, environment)
         reader = chain.Reader(arm, tree)
         for name in ("run", "wait", "stop", "derive"):
             done = reader.command(name, "job")

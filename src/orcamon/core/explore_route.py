@@ -1,0 +1,1323 @@
+"""The exploration's route: the inputs a scan, a TS and an IRC job
+need, the route runner and one tier's steps.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import re
+import shlex
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from . import bondset, candidates, chain, liveness, pool, runner
+from .geometry import read_xyz, read_xyz_frames
+from .units import EH_TO_KJ_PER_MOL
+
+from . import explore_shared as shared
+from .explore_shared import BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
+from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
+from .explore_records import _same_saddle, _write_saddle, read_reference, read_saddles, route_scan_entries, saddle_members, saddle_path, write_nested
+from .explore_species import _record_reaction, candidate_graph, graph_mapping, reaction_between
+
+def route_pid_path(tree) -> Path:
+    return Path(tree) / ROUTE_PID
+
+def route_stopped_path(tree) -> Path:
+    return Path(tree) / ROUTE_STOPPED
+
+def write_route_pid(tree, kind: str = "route") -> None:
+    """Record this process as the owner of the folder's jobs, before it
+    starts any of them. `kind` is `route` for the TS tier and
+    `plan` for the plan tier: both hold the folder against a second writing
+    tier, but only a route runs scans and guesses, so only its
+    record speaks for them in a status read."""
+    pid = os.getpid()
+    route_pid_path(tree).write_text(
+        f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0} {kind}\n")
+
+def clear_route_pid(tree) -> None:
+    """Remove the route record, only when it is this process's: a second
+    `--ts` on the folder must not erase the first's."""
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        return
+    if fields and fields[0] != str(os.getpid()):
+        return
+    try:
+        route_pid_path(tree).unlink()
+    except OSError:
+        pass
+
+def clear_route_stopped(tree) -> None:
+    try:
+        route_stopped_path(tree).unlink()
+    except OSError:
+        pass
+
+def write_route_stopped(tree) -> None:
+    route_stopped_path(tree).write_text("stopped\n")
+
+def folder_owner(tree) -> str | None:
+    """The kind of writing tier holding the folder: `plan` or `route` while
+    its record names a live process, else None. A refusal names the tier it
+    found, so a second tier is told what is running."""
+    if _route_owner(tree, plans=True) != "running":
+        return None
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        return None
+    return fields[3] if len(fields) > 3 else "route"
+
+def _route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
+    """The route that owns the folder's jobs: `running` while the pid it
+    wrote is alive, `stopped` when it left its stop marker, `failed` when it
+    wrote a pid and that process is gone without a stop, and None when no
+    route record exists. Reads a live process and no output.
+
+    A live plan's record isn't a route: unless `plans`, it reads as though
+    the record were absent, so a stopped route's jobs still read `stopped`
+    while a later plan docks."""
+    tree = Path(tree)
+    try:
+        fields = route_pid_path(tree).read_text().split()
+    except OSError:
+        fields = []
+    if fields:
+        try:
+            pid = int(fields[0])
+        except ValueError:
+            pid = None
+        if pid is not None:
+            host = fields[1] if len(fields) > 1 else None
+            ticks = 0
+            if len(fields) > 2:
+                try:
+                    ticks = int(fields[2])
+                except ValueError:
+                    ticks = 0
+            same_host = host is None or host == socket.gethostname()
+            if same_host and runner.alive(pid) \
+                    and (not ticks or runner.start_ticks(pid) == ticks):
+                if plans or (fields[3] if len(fields) > 3 else "route") != "plan":
+                    return "running"
+                return "stopped" if route_stopped_path(tree).is_file() else None
+        if route_stopped_path(tree).is_file():
+            return "stopped"
+        return "failed"
+    if route_stopped_path(tree).is_file():
+        return "stopped"
+    return None
+
+def route_scan_paths(tree, scan: dict) -> Path:
+    return Path(tree) / "scans" / scan_folder_name(scan)
+
+def scan_xyz(atoms, comment: str) -> str:
+    return (f"{len(atoms)}\n{comment}\n"
+            + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                      for element, x, y, z in atoms))
+
+def scan_input(scan: dict, atoms, held_value: float | None = None,
+               held_auto: bool = False) -> str:
+    """The measured xtb `$scan` input: `$constrain` holds each scanned
+    coordinate, and `$scan` moves each bond from its start to its target in
+    19 points. A Concerted scan moves every bond together. A held bond is a
+    `mode=concerted` line with start = end; its `$constrain` value is `auto`
+    on a One-bond frame and the held separation in Bohr on the pose."""
+    elements = [atom[0] for atom in atoms]
+    changes = {tuple(sorted(change["bond"])): change
+               for change in scan["changes"]}
+    lines = ["$constrain", "  force constant=1.0"]
+    if scan["kind"] in ("proton-transfer", "nested"):
+        held = sorted(scan["held"])
+        if held_auto:
+            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, auto")
+        else:
+            stored = (scan["held_separation"] if held_value is None
+                      else held_value)
+            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, "
+                         f"{stored * BOHR_PER_ANGSTROM:.6f}")
+        scanned = (scan["proton"] if scan["kind"] == "proton-transfer"
+                   else scan["scanned"])
+        first, second = sorted(scanned)
+        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+        held_start = scan["held_separation"] if held_value is None else held_value
+        lines.append("$scan")
+        lines.append("  mode=concerted")
+        lines.append(f"  1: {held_start:.6f}, {held_start:.6f}, "
+                     f"{SCAN_POINTS}")
+        begin = math.dist(atoms[first][1:], atoms[second][1:])
+        if scan["kind"] == "proton-transfer":
+            target = bondset.covalent_sum(atoms[first][0], atoms[second][0])
+        else:
+            target = _scan_target(elements, changes[tuple(sorted((first, second)))])
+        lines.append(f"  2: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
+        lines.append("$end")
+        return "\n".join(lines) + "\n"
+    for bond in scan["bonds"]:
+        first, second = sorted(bond)
+        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+    lines.append("$scan")
+    if scan["kind"] == "concerted":
+        lines.append("  mode=concerted")
+    for number, bond in enumerate(scan["bonds"], 1):
+        first, second = sorted(bond)
+        begin = math.dist(atoms[first][1:], atoms[second][1:])
+        target = _scan_target(elements, changes[tuple(sorted(bond))])
+        lines.append(f"  {number}: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
+    lines.append("$end")
+    return "\n".join(lines) + "\n"
+
+def scan_command(xtb, solvent: str | None, charge: int, mult: int) -> list:
+    """The command a scan runs: xtb on the pose with the scan's own input."""
+    command = [str(xtb), "pose.xyz", "--opt", "--input", "scan.inp", "--gfn2"]
+    if solvent:
+        command += ["--alpb", solvent]
+    return command + ["--chrg", str(charge), "--uhf", str(mult - 1)]
+
+def read_scan_profile(path) -> list:
+    """A scan's frames as `(energy, atoms)`, from `xtbscan.log`'s comments
+    (`energy: E`). Frames without an energy are left out."""
+    found = []
+    for comment, atoms in read_xyz_frames(Path(path)):
+        match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+                          comment)
+        if match and atoms:
+            found.append((float(match.group(1)), atoms))
+    return found
+
+def scan_guess(profile: list):
+    """A scan's TS guess: the highest frame's atoms when the log holds exactly
+    19 frames and that frame is neither the first nor the last; else None."""
+    if len(profile) != SCAN_POINTS:
+        return None
+    top = max(range(len(profile)), key=lambda index: profile[index][0])
+    if top in (0, len(profile) - 1):
+        return None
+    return profile[top][1]
+
+def _route_keywords(run_type: str, solvent: str | None) -> str:
+    return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
+
+def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,  # noqa: PLR0913
+             guess: str, threads: int) -> str:
+    """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
+    Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
+    atoms, 0-based, with the Hessian taken over those atoms alone and
+    `MaxIter 100`. The full stage passes no `active`, so it takes the exact
+    Hessian of every atom and `MaxIter 300`; that is the stage the gate reads.
+    The first stage is a guess, so a search still running at 100
+    cycles is a failed one, and the route falls back to the scan's top frame."""
+    lines = []
+    if threads > 1:
+        lines.append(f"%pal nprocs {threads} end")
+    lines.append(_route_keywords("OptTS Freq", solvent))
+    lines.append("%geom")
+    lines.append("  Calc_Hess true")
+    if active is not None:
+        lines.append("  TS_Active_Atoms { "
+                     + " ".join(str(atom) for atom in active) + " } end")
+    lines.append(f"  MaxIter {100 if active is not None else 300}")
+    lines.append("end")
+    if active is not None:
+        # The first stage's curvature is the set's own: the host's soft modes
+        # never enter it, and the Hessian costs a fraction of a full one.  Its
+        # surface is modified, so it is a guess and not a saddle -- the full
+        # stage is the exact one.
+        lines.append("%freq")
+        lines.append("  Hybrid_Hess { "
+                     + " ".join(str(atom) for atom in active) + " } end")
+        lines.append("end")
+    lines.append(f"* xyzfile {charge} {mult} {guess}")
+    return "\n".join(lines) + "\n"
+
+def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: PLR0913
+              geometry: str, threads: int) -> str:
+    """The pinned IRC input: 50 cycles both ways, the full OptTS's Hessian
+    and a 0.1 initial displacement."""
+    lines = []
+    if threads > 1:
+        lines.append(f"%pal nprocs {threads} end")
+    lines.append(_route_keywords("IRC", solvent))
+    lines.append("%irc")
+    lines.append("  MaxIter 50")
+    lines.append("  Direction Both")
+    lines.append("  InitHess Read")
+    lines.append(f'  Hess_Filename "{hess}"')
+    lines.append("  DE_Init_Displ 0.1")
+    lines.append("end")
+    lines.append(f"* xyzfile {charge} {mult} {geometry}")
+    return "\n".join(lines) + "\n"
+
+def end_command(xtb, side: str, solvent: str | None, charge: int,
+                mult: int) -> list:
+    """One IRC end's xtb minimisation, read back from `min<side>.xtbopt.xyz`."""
+    command = [str(xtb), f"end{side}.xyz", "--opt", "tight", "--gfn2"]
+    if solvent:
+        command += ["--alpb", solvent]
+    return command + ["--chrg", str(charge), "--uhf", str(mult - 1),
+                      "--cycles", "500", "--namespace", f"min{side}"]
+
+def _comment_energy(comment: str) -> float | None:
+    match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
+                      comment)
+    if match is not None:
+        return float(match.group(1))
+    match = re.search(r"[-+]?\d+\.\d+", comment)
+    return float(match.group(0)) if match else None
+
+def read_end(path) -> dict | None:
+    """A minimised IRC end: its energy, elements and bond graph, read from
+    the geometry xtb wrote. None when the file cannot be read or has no
+    energy in its comment."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if len(lines) < 2:
+        return None
+    energy = _comment_energy(lines[1])
+    try:
+        atoms = read_xyz(path)
+    except (OSError, ValueError):
+        return None
+    if energy is None or not atoms:
+        return None
+    return {"energy_eh": energy, "atoms": atoms,
+            "elements": [atom[0] for atom in atoms],
+            "bonds": chain.bond_pairs(atoms)}
+
+def _job_converged(view, job: str) -> bool:
+    """Whether an ORCA optimisation converged, from `show --json`'s own
+    `opt_converged`. A TS-active stage that ran out of cycles is no guess: its
+    last geometry can be the product, and the full stage would start there."""
+    try:
+        shown = view.reader.json("show", job, "--json") or {}
+    except Exception:  # an unreadable job is no convergence
+        return False
+    return bool((shown.get("job") or {}).get("opt_converged"))
+
+def _one_bond_entry(entries: list, pose: int, bond) -> dict | None:
+    """The planned one-bond scan of `pose` and `bond`, whichever Candidate
+    planned it."""
+    wanted = tuple(sorted(bond))
+    for entry in entries:
+        if entry.get("kind") != "one-bond" or entry.get("pose") != pose:
+            continue
+        if tuple(sorted(entry["bonds"][0])) == wanted:
+            return entry
+    return None
+
+def _one_bond_profile(tree, entries: list, pose: int, bond) -> list:
+    """The frames of a pose and bond's One-bond scan, or an empty list when
+    that scan has no profile yet."""
+    entry = _one_bond_entry(entries, pose, bond)
+    if entry is None:
+        return []
+    return read_scan_profile(route_scan_paths(tree, entry) / "scan"
+                             / "xtbscan.log")
+
+def _nearest_frame(profile: list, first: int, second: int, separation: float):
+    """The frame nearest a held separation, as `(atoms, separation)`, or None
+    when no frame is within `HOLD_FRAME_TOLERANCE`."""
+    best = None
+    for _energy, atoms in profile:
+        if len(atoms) <= max(first, second):
+            continue
+        found = math.dist(atoms[first][1:], atoms[second][1:])
+        gap = abs(found - separation)
+        if best is None or gap < best[0]:
+            best = (gap, atoms, found)
+    if best is None or best[0] > HOLD_FRAME_TOLERANCE:
+        return None
+    return best[1], best[2]
+
+def _held_geometry(tree, entries: list, scan: dict, pose):
+    """A held scan's starting geometry: the nearest frame of the held bond's
+    One-bond scan, else the pose. Returns `(atoms, held separation, auto)`."""
+    held = sorted(scan["held"])
+    profile = _one_bond_profile(tree, entries, scan["pose"], held)
+    near = _nearest_frame(profile, held[0], held[1],
+                          float(scan["held_separation"]))
+    if near is not None:
+        return near[0], near[1], True
+    return pose.atoms, float(scan["held_separation"]), False
+
+def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
+    """Whether a reaction is the Candidate's own set or its reverse."""
+    if reaction is None:
+        return False
+    graph = candidate_graph(document, candidate)
+    if graph_mapping(graph, reaction["graph"]) is not None:
+        return True
+    reverse = reaction.get("reverse")
+    return (reverse is not None
+            and graph_mapping(graph, reverse) is not None)
+
+def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # noqa: PLR0913
+                       members: dict, entries: list, sets: dict,
+                       poses: dict) -> bool:
+    """The existing hit for one Candidate: a verified saddle of its own set
+    whose guess is that saddle through the merge, including a scan shared
+    with another Candidate."""
+    rank = candidate["rank"]
+    for record in saddles:
+        if not record.get("verified"):
+            continue
+        name = record.get("scan")
+        reaction = _record_reaction(tree, record)[0]
+        if reaction is None:
+            continue
+        if rank not in (members.get(name) or set()):
+            entry = next((item for item in entries
+                          if scan_folder_name(item) == name), None)
+            if entry is None or not _scan_shared_with(
+                    tree, entry, candidate, sets=sets, poses=poses):
+                continue
+        if _reaction_hits(document, candidate, reaction):
+            return True
+    return False
+
+def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
+    """The Nested fallback's order for one changed heavy bond: no interior
+    peak first, then the highest end above its own start, then the largest
+    pose-to-target change."""
+    profile = _one_bond_profile(tree, entries, pose.index, change["bond"])
+    rise = (profile[-1][0] - profile[0][0]) if profile else 0.0
+    first, second = change["bond"]
+    begin = math.dist(pose.atoms[first][1:], pose.atoms[second][1:])
+    target = _scan_target([atom[0] for atom in pose.atoms], change)
+    return (1.0 if scan_guess(profile) is None else 0.0, rise,
+            abs(begin - target))
+
+def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PLR0913
+                    saddles: list, members: dict, sets: dict,
+                    poses: dict) -> list:
+    """The Nested scans this run may start: one held bond, one scanned bond
+    and the rest relaxed, for each Candidate with at least two changed
+    heavy-atom bonds and no hit after the first pass. At most the plan's
+    `nested_bound` attempts are returned."""
+    attempts = []
+    for candidate in document["candidates"]:
+        setdoc = sets.get(candidate["rank"])
+        if setdoc is None or len(_set_heavy_changes(setdoc)) < 2:
+            continue
+        if _candidate_has_hit(tree, document, candidate, saddles, members,
+                              entries, sets, poses):
+            continue
+        if not candidates.charge_free(document, candidate, tree) \
+                and not plan.get("charged_concerted"):
+            continue
+        for pose in pool.shortlist(setdoc, list(poses.values()),
+                                   plan.get("starts") or 1):
+            found = pool.resolve(setdoc, pose.atoms)
+            if found is None:
+                continue
+            pairs = [tuple(sorted(pair)) for pair in found.changes]
+            changes = [{"bond": list(pair), "kind": change["kind"]}
+                       for pair, change in zip(pairs, setdoc["changes"])]
+            heavy = _heavy_changes(changes, pose.atoms)
+            if len(heavy) < 2:
+                continue
+            ranked = sorted(heavy, key=lambda change: _nested_rank(
+                tree, entries, pose, change), reverse=True)
+            held, scanned = ranked[0], ranked[1]
+            held_bond = sorted(held["bond"])
+            profile = _one_bond_profile(tree, entries, pose.index, held_bond)
+            peak = scan_guess(profile)
+            if peak is not None:
+                separations = [round(math.dist(peak[held_bond[0]][1:],
+                                               peak[held_bond[1]][1:]), 6)]
+            else:
+                covalent = bondset.covalent_sum(pose.atoms[held_bond[0]][0],
+                                                pose.atoms[held_bond[1]][0])
+                separations = [round(covalent + extra, 6)
+                               for extra in PROTON_HOLDS]
+            atoms = sorted({atom for change in changes
+                            for atom in change["bond"]})
+            for separation in separations:
+                attempts.append({
+                    "kind": "nested", "pose": pose.index,
+                    "bonds": sorted([held_bond, sorted(scanned["bond"])]),
+                    "held": held_bond, "scanned": sorted(scanned["bond"]),
+                    "held_separation": separation, "answer": candidate["rank"],
+                    "atoms": atoms, "changes": changes,
+                    "set": candidate["changes"]})
+    return attempts[:max(0, int(plan.get("nested_bound") or 0))]
+
+def run_route(arm, tree, env, document: dict, plan: dict, binaries: dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
+              cores: int, progress=None, no_irc: bool = False) -> dict:
+    """Run the route's jobs for a folder that holds `plan.json`: every
+    planned scan, each guess's two OptTS stages, the gate, the merge and one
+    IRC per distinct saddle, with both ends minimised. With `no_irc`, the
+    route stops at the merge and records unverified saddles. Returns the
+    saddles and the notes; a refused or failed job ends only its own guess."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    tree = Path(tree)
+    worker_count = max(1, cores // 2)
+    threads = ROUTE_THREADS if cores >= 2 else 1
+    run_env = dict(env)
+    run_env["OMP_NUM_THREADS"] = str(threads)
+    run_env["MKL_NUM_THREADS"] = str(threads)
+    run_env["OMP_STACKSIZE"] = "1G"
+    timings_lock = threading.Lock()
+    stop = threading.Event()
+    active = set()
+    active_lock = threading.Lock()
+    # Every ORCA job folder this run started, so a stop can end the job
+    # itself and not only the orcamon process waiting on it.
+    started_jobs = set()
+    started_lock = threading.Lock()
+
+    def remember(job: str) -> None:
+        with started_lock:
+            started_jobs.add(job)
+
+    def run_child(command, cwd) -> str:
+        """One xtb step, with its process registered so a SIGTERM that stops
+        the run ends it at once instead of waiting for it."""
+        process = subprocess.Popen(
+            command, cwd=cwd, env=run_env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        with active_lock:
+            active.add(process)
+        try:
+            out, _ = process.communicate()
+            return out
+        finally:
+            with active_lock:
+                active.discard(process)
+
+    def interrupt(signum, frame):
+        stop.set()
+        # This run's own `orcamon` children only, never a process by name:
+        # a bystander called `orca` is not ours to signal.
+        chain.stop_children()
+        with active_lock:
+            for process in list(active):
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+        raise KeyboardInterrupt
+
+    previous = None
+    try:
+        previous = signal.signal(signal.SIGTERM, interrupt)
+    except (ValueError, AttributeError):
+        pass
+    try:
+        previous_int = signal.signal(signal.SIGINT, interrupt)
+    except (ValueError, AttributeError):
+        previous_int = None
+
+    def timing(kind: str, scan: str, start: float, end: float,
+               job_span: tuple[float, float] | None = None) -> None:
+        row = {"kind": kind, "scan": scan, "start": start, "end": end}
+        if job_span is not None:
+            row["job_start"], row["job_end"] = job_span
+        with timings_lock:
+            path = tree / "timings.jsonl"
+            with path.open("a") as handle:
+                handle.write(json.dumps(row) + "\n")
+
+    def note(text: str) -> None:
+        if progress is not None:
+            progress(text)
+
+    clear_route_stopped(tree)
+    write_route_pid(tree)
+    try:
+        source = ((plan.get("pool") or {}).get("source")) or "dock"
+        poses = {pose.index: pose for pose in source_poses(tree, source)}
+        entries = route_scan_entries(tree)
+        notes = []
+        scans = {}
+        charge, mult = pair_charge_mult(arm, tree, document)
+
+        def run_scan(entry: dict) -> None:
+            scan = entry
+            folder = route_scan_paths(tree, scan)
+            job = folder / "scan"
+            job.mkdir(parents=True, exist_ok=True)
+            answer = folder / "answer.json"
+            if not answer.is_file():
+                recorded = next((candidate for candidate in document["candidates"]
+                                 if candidate["rank"] == scan["answer"]), None)
+                answer.write_text(json.dumps({
+                    "answer": scan["answer"], "atoms": scan["atoms"],
+                    "changes": scan["changes"],
+                    "set": scan.get("set") if scan.get("set") is not None
+                    else (None if recorded is None
+                          else recorded.get("changes"))}, indent=1) + "\n")
+            if stop.is_set():
+                return
+            pose = poses.get(scan["pose"])
+            if pose is None:
+                notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
+                return
+            if scan["kind"] in ("proton-transfer", "nested"):
+                geometry, held_value, held_auto = _held_geometry(
+                    tree, entries, scan, pose)
+            else:
+                geometry, held_value, held_auto = pose.atoms, None, False
+            if not (job / "pose.xyz").is_file():
+                (job / "pose.xyz").write_text(scan_xyz(geometry, pose.label))
+            if not (job / "scan.inp").is_file():
+                (job / "scan.inp").write_text(scan_input(
+                    scan, geometry, held_value, held_auto))
+            command = scan_command(binaries["xtb"], plan.get("solvent") or None,
+                                   charge, mult)
+            (job / "job.xtb").write_text(" ".join(command) + "\n")
+            finished = (job / "job.out").is_file() and _normal_termination(job / "job.out")
+            if not finished:
+                start = time.time()
+                try:
+                    text = run_child(command, job)
+                    (job / "job.out").write_text(text)
+                except OSError as exc:
+                    (job / "job.out").write_text(str(exc) + "\n")
+                timing("scan", entry["folder"], start, time.time())
+            profile = read_scan_profile(job / "xtbscan.log")
+            scans[entry["folder"]] = scan_guess(profile)
+
+        # One-bond and Concerted scans run first: a Proton-transfer or Nested
+        # scan reads the held bond's One-bond frames.
+        first = [entry for entry in entries
+                 if entry.get("kind") not in ("proton-transfer", "nested")]
+        later = [entry for entry in entries
+                 if entry.get("kind") in ("proton-transfer", "nested")]
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_scan, first))
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_scan, later))
+
+        guesses = {name: guess for name, guess in scans.items() if guess is not None}
+        passes = []
+
+        def run_stages(name: str) -> None:  # noqa: C901, PLR0912, PLR0915
+            if stop.is_set():
+                return
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            folder = route_scan_paths(tree, scan)
+            solvent = plan.get("solvent") or None
+            guess = guesses[name]
+            active = folder / "ts-active"
+            active.mkdir(parents=True, exist_ok=True)
+            (active / "guess.xyz").write_text(scan_xyz(guess, "the scan's top frame"))
+            if not (active / "job.inp").is_file():
+                (active / "job.inp").write_text(ts_input(
+                    scan["atoms"], scan["atoms"], solvent, charge, mult,
+                    "guess.xyz", threads))
+            start = time.time()
+            failure, started = _run_orca_job(
+                arm, tree, run_env, active.relative_to(tree),
+                on_start=remember)
+            if started:
+                timing("ts-active", name, start, time.time(),
+                       _job_span(arm, tree, active.relative_to(tree)))
+            if failure == "stopped" or stop.is_set():
+                return
+            if failure:
+                notes.append(f"{name} ts-active: {failure}")
+            view = chain.View(chain.Reader(arm, tree))
+            converged = failure is None and _job_converged(
+                view, str(active.relative_to(tree)))
+            if failure is None and not converged:
+                notes.append(
+                    f"{name}: the TS-active stage did not converge, so the "
+                    "full stage starts from the scan's top frame")
+            try:
+                final = (view.reader.json(
+                             "geom", str(active.relative_to(tree)), "--json")
+                         or {} if converged else {})
+            except Exception:  # a job without a geometry is no geometry
+                final = {}
+            full = folder / "full"
+            full.mkdir(parents=True, exist_ok=True)
+            atoms = final.get("atoms") or []
+            (full / "guess.xyz").write_text(
+                scan_xyz(atoms, "the TS-active final geometry") if atoms
+                else scan_xyz(guess, "the scan's top frame"))
+            if not (full / "job.inp").is_file():
+                (full / "job.inp").write_text(ts_input(
+                    scan["atoms"], None, solvent, charge, mult, "guess.xyz",
+                    threads))
+            start = time.time()
+            failure, started = _run_orca_job(
+                arm, tree, run_env, full.relative_to(tree),
+                on_start=remember)
+            if started:
+                timing("full", name, start, time.time(),
+                       _job_span(arm, tree, full.relative_to(tree)))
+            if failure:
+                if failure != "stopped":
+                    notes.append(f"{name} full: {failure}")
+                view.reader.close()
+                return
+            if stop.is_set():
+                view.reader.close()
+                return
+            pairs = [tuple(change["bond"]) for change in scan["changes"]]
+            if not chain.gate(view, str(full.relative_to(tree)), pairs):
+                view.reader.close()
+                return
+            geometry = view.reader.json("geom", str(full.relative_to(tree)), "--json") or {}
+            full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
+            if full_atoms:
+                (full / "ts.xyz").write_text(scan_xyz(full_atoms, "the full OptTS geometry"))
+            energy = view.final_energy(str(full.relative_to(tree)))
+            imaginary = view.imaginary(str(full.relative_to(tree))) or []
+            stiff = chain.stiff_modes(imaginary)
+            view.reader.close()
+            if energy is None or not stiff:
+                notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
+                return
+            pass_record = {"scan": name, "kind": scan["kind"],
+                           "answer": scan["answer"],
+                           "energy_eh": energy, "imaginary": stiff[0]["cm1"],
+                           "imaginary_modes": [mode["cm1"] for mode in imaginary],
+                           "pairs": pairs}
+            (folder / "pass.json").write_text(json.dumps(pass_record, indent=1) + "\n")
+            passes.append(pass_record)
+
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_stages, sorted(guesses)))
+
+        existing = read_saddles(tree)
+        kept = []
+        merged_into = {}
+        for candidate in sorted(passes, key=lambda item: (item["energy_eh"],
+                                                          item["scan"])):
+            same = [record for record in existing
+                    if _same_saddle(candidate, record)]
+            if same:
+                # A saddle an earlier run recorded stays that one, even when
+                # this pass is slightly lower. The scan that
+                # recorded it keeps its pass so a missing IRC can still run.
+                if any(record.get("scan") == candidate["scan"]
+                       for record in same):
+                    kept.append(candidate)
+                else:
+                    merged_into[candidate["scan"]] = same[0].get("scan")
+                continue
+            absorbed = next((known for known in kept
+                             if _same_saddle(candidate, known)), None)
+            if absorbed is not None:
+                merged_into[candidate["scan"]] = absorbed.get("scan")
+                continue
+            kept.append(candidate)
+        # Record the saddle each folded pass was absorbed by, so a render
+        # names it under that one saddle even when it is within the rule's
+        # thresholds of another.
+        for name, into in merged_into.items():
+            if into is None:
+                continue
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            path = route_scan_paths(tree, scan) / "pass.json"
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            record["merged_into"] = into
+            path.write_text(json.dumps(record, indent=1) + "\n")
+
+        reference = read_reference(tree)
+
+        if no_irc:
+            for pass_record in kept:
+                scan = next(entry for entry in entries
+                            if entry["folder"] == pass_record["scan"])
+                path = saddle_path(tree, scan)
+                if path.is_file():
+                    try:
+                        held = json.loads(path.read_text())
+                    except (OSError, ValueError):
+                        held = {}
+                    if held.get("verified"):
+                        # `--no-irc` after a verified run keeps the saddle.
+                        continue
+                record = {
+                    "scan": pass_record["scan"], "kind": scan["kind"],
+                    "answer": scan["answer"],
+                    "job": f"scans/{pass_record['scan']}/full",
+                    "energy_eh": pass_record["energy_eh"],
+                    "imaginary": pass_record["imaginary"],
+                    "imaginary_modes": pass_record["imaginary_modes"],
+                    "height_kj": (None if reference is None else
+                                  (pass_record["energy_eh"] - reference["energy_eh"])
+                                  * EH_TO_KJ_PER_MOL),
+                    "verified": False, "no_irc": True, "reaction": None,
+                    "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
+                    "barrier_kj": None,
+                }
+                _write_saddle(tree, scan, record)
+            return {"saddles": read_saddles(tree), "guesses": len(guesses),
+                    "scans": len(entries), "notes": notes}
+
+        def run_irc(pass_record: dict) -> None:  # noqa: C901, PLR0912
+            if stop.is_set():
+                return
+            name = pass_record["scan"]
+            scan = next(entry for entry in entries if entry["folder"] == name)
+            folder = route_scan_paths(tree, scan)
+            path = saddle_path(tree, scan)
+            if path.is_file():
+                try:
+                    held = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    held = {}
+                if held.get("verified"):
+                    return
+                # An unverified saddle from `--no-irc` still needs its IRC.
+            solvent = plan.get("solvent") or None
+            irc = folder / "irc"
+            irc.mkdir(parents=True, exist_ok=True)
+            hess = folder / "full" / "job.hess"
+            geometry = folder / "full" / "ts.xyz"
+            if not geometry.is_file():
+                notes.append(f"{name}: no full OptTS geometry for the IRC")
+                return
+            if not (irc / "job.inp").is_file():
+                (irc / "job.inp").write_text(irc_input(
+                    solvent, charge, mult, "../full/job.hess", "../full/ts.xyz",
+                    threads))
+            start = time.time()
+            failure, started = _run_orca_job(
+                arm, tree, run_env, irc.relative_to(tree),
+                retry=(irc / "job.out").is_file(), on_start=remember)
+            if started:
+                timing("irc", name, start, time.time(),
+                       _job_span(arm, tree, irc.relative_to(tree)))
+            if failure:
+                notes.append(f"{name} irc: {failure}")
+                return
+            if stop.is_set():
+                return
+            if not hess.is_file():
+                # A prepared or real full OptTS may write the Hessian under the
+                # job's own name; the IRC reads what is there.
+                notes.append(f"{name} irc: the full OptTS wrote no job.hess")
+            ends = {}
+            for side in ("F", "B"):
+                atoms = irc_end(folder / "irc", side)
+                if atoms is None:
+                    notes.append(f"{name} irc: no {side} end")
+                    return
+                (irc / f"end{side}.xyz").write_text(scan_xyz(atoms, f"IRC {side} end"))
+                product = irc / f"min{side}.xtbopt.xyz"
+                if not product.is_file():
+                    command = end_command(binaries["xtb"], side, solvent, charge, mult)
+                    start = time.time()
+                    try:
+                        text = run_child(command, irc)
+                        (irc / f"min{side}.out").write_text(text)
+                    except OSError as exc:
+                        (irc / f"min{side}.out").write_text(str(exc) + "\n")
+                    timing("end", name, start, time.time())
+                ends[side] = read_end(product)
+                if ends[side] is None:
+                    notes.append(f"{name} irc: the {side} end was not minimised")
+                    return
+            reaction = reaction_between(ends["F"]["elements"],
+                                        ends["F"]["bonds"], ends["B"]["bonds"])
+            record = {
+                "scan": name, "kind": scan["kind"], "answer": scan["answer"],
+                "job": f"scans/{name}/full", "energy_eh": pass_record["energy_eh"],
+                "imaginary": pass_record["imaginary"],
+                "imaginary_modes": pass_record["imaginary_modes"],
+                "height_kj": (None if reference is None else
+                              (pass_record["energy_eh"] - reference["energy_eh"])
+                              * EH_TO_KJ_PER_MOL),
+                "verified": reaction is not None,
+                "no_irc": False,
+                "reaction": None if reaction is None else {
+                    "formed": reaction["changes"]["formed"],
+                    "broken": reaction["changes"]["broken"]},
+                "ends": {"rc": f"scans/{name}/irc/minF.xtbopt",
+                         "pc": f"scans/{name}/irc/minB.xtbopt"},
+                "rc_energy_eh": ends["F"]["energy_eh"],
+                "pc_energy_eh": ends["B"]["energy_eh"],
+                "barrier_kj": (None if ends["F"]["energy_eh"] is None else
+                               (pass_record["energy_eh"] - ends["F"]["energy_eh"])
+                               * EH_TO_KJ_PER_MOL),
+            }
+            _write_saddle(tree, scan, record)
+
+        with ThreadPoolExecutor(max_workers=worker_count) as workers:
+            list(workers.map(run_irc, kept))
+
+        # The Nested fallback: one second phase, after the first pass's
+        # IRCs, for a concerted Candidate with no hit of its own. One held
+        # bond, one scanned bond and the rest relaxed, never a grid, and
+        # never under --no-irc (which returned above).
+        attempts = []
+        if not stop.is_set() and (plan.get("nested_bound") or 0) > 0:
+            # Only a Candidate the plan kept may spend the bound: a folder
+            # replanned to a lower ceiling leaves the dropped Candidate's
+            # `set.json` behind, and its work is work the plan never showed.
+            kept_ranks = {candidate["rank"] for candidate in chosen(
+                document, plan.get("ceiling"),
+                bool(document.get("open_shell")), read_reference(tree))}
+            sets = {}
+            for candidate in document["candidates"]:
+                if candidate["rank"] not in kept_ranks:
+                    continue
+                try:
+                    setdoc = bondset.read(
+                        tree / f"c{candidate['rank']}" / "set.json")
+                except (OSError, bondset.SetFileError):
+                    continue
+                if setdoc.get("changes") == candidate.get("changes"):
+                    sets[candidate["rank"]] = setdoc
+            saddles = read_saddles(tree)
+            members = saddle_members(tree, document, saddles)
+            attempts = nested_attempts(tree, document, plan, entries, saddles,
+                                       members, sets, poses)
+            for attempt in attempts:
+                attempt["folder"] = scan_folder_name(attempt)
+            if attempts:
+                write_nested(tree, attempts)
+                entries.extend(attempts)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_scan, attempts))
+                guesses.update({name: guess for name, guess in scans.items()
+                                if guess is not None and name not in guesses})
+                fresh = {name: guesses[name] for name in
+                         (attempt["folder"] for attempt in attempts)
+                         if guesses.get(name) is not None}
+                before = len(passes)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_stages, sorted(fresh)))
+                nested_passes = passes[before:]
+                existing = read_saddles(tree)
+                accepted = []
+                for pass_record in sorted(
+                        nested_passes,
+                        key=lambda item: (item["energy_eh"], item["scan"])):
+                    same = [record for record in [*existing, *accepted]
+                            if _same_saddle(pass_record, record)]
+                    if same:
+                        if any(record.get("scan") == pass_record["scan"]
+                               for record in same):
+                            accepted.append(pass_record)
+                        continue
+                    accepted.append(pass_record)
+                with ThreadPoolExecutor(max_workers=worker_count) as workers:
+                    list(workers.map(run_irc, accepted))
+
+        return {"saddles": read_saddles(tree), "guesses": len(guesses),
+                "scans": len(entries), "notes": notes}
+    finally:
+        if stop.is_set():
+            # A child the stop raced with is stopped before the command can
+            # leave it behind, and every ORCA job this run started is
+            # stopped by its folder. The marker is what a later
+            # `--status` reads in place of the route's pid.
+            write_route_stopped(tree)
+            chain.stop_children()
+            with started_lock:
+                jobs = sorted(started_jobs)
+            stop_jobs(arm, tree, run_env, jobs)
+        clear_route_pid(tree)
+        if previous is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous)
+            except (ValueError, AttributeError):
+                pass
+        if previous_int is not None:
+            try:
+                signal.signal(signal.SIGINT, previous_int)
+            except (ValueError, AttributeError):
+                pass
+
+def pair_charge_mult(arm, tree, document: dict) -> tuple:
+    """The system's charge and multiplicity, from each partner job's own
+    input: two partners' combined as the docking combines them, one
+    molecule's own."""
+    reader = chain.Reader(arm, tree)
+    try:
+        if len(document["partners"]) == 1:
+            found = reader.json("input", partner_jobs(document)["A"],
+                                "--json") or {}
+            data = found.get("input") or {}
+            return int(data.get("charge") or 0), max(1, int(data.get("mult") or 1))
+        charge, mult = 0, 1
+        for name, job in sorted(partner_jobs(document).items()):
+            found = reader.json("input", job, "--json") or {}
+            data = found.get("input") or {}
+            charge += int(data.get("charge") or 0)
+            mult += int(data.get("mult") or 1) - 1
+        return charge, max(1, mult)
+    finally:
+        reader.close()
+
+def _normal_termination(path) -> bool:
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return False
+    return any(line.strip() == "normal termination of xtb"
+               for line in text.splitlines())
+
+def irc_end(folder, side: str):
+    """An IRC's end geometry: `job_IRC_<side>.xyz`, else the last complete
+    frame of `job_IRC_<side>_trj.xyz`."""
+    single = Path(folder) / f"job_IRC_{side}.xyz"
+    if single.is_file():
+        try:
+            atoms = read_xyz(single)
+        except (OSError, ValueError):
+            atoms = []
+        if atoms:
+            return atoms
+    frames = read_xyz_frames(Path(folder) / f"job_IRC_{side}_trj.xyz")
+    return frames[-1][1] if frames else None
+
+def _job_span(arm, tree, job) -> tuple[float, float] | None:
+    """The job's own start and end as epoch seconds, from its `show`
+    record's wall time and last output age, or None when it has neither."""
+    view = chain.View(chain.Reader(arm, tree))
+    try:
+        document = view.reader.json("show", str(job), "--json") or {}
+    finally:
+        view.reader.close()
+    info = document.get("job") or {}
+    wall, age = info.get("wall_time_s"), info.get("last_output_age_s")
+    if not isinstance(wall, (int, float)) or not isinstance(age, (int, float)):
+        return None
+    end = time.time() - age
+    return end - wall, end
+
+def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0912, PLR0913
+                  retry: bool = False,
+                  on_start=None) -> tuple[str | None, bool]:
+    """Start and wait for one route job through the arm's own `orcamon`.
+    `(None, started)` when it finished, `(note, started)` when it was refused,
+    failed or stopped. `started` is False when this call started nothing, so
+    a resumed `--ts` writes no timing row for a job it did not start. `retry`
+    starts a job whose output ended badly again, keeping the old output: the
+    route retries a failed IRC on the next `--ts`."""
+    tree = Path(tree)
+    view = chain.View(chain.Reader(arm, tree))
+    try:
+        end = chain.job_end(view, job)
+        if end.kind == "finished":
+            return None, False
+        # A job that stopped without an answer is resumed; one that failed is
+        # this guess's answer and starts again only when the caller asks (an
+        # IRC retry). A job still running is stopped first: this tier owns it.
+        restart = retry or end.kind in ("killed", "running", "never run",
+                                        "absent")
+        if end.kind == "running":
+            chain.execute(arm, tree, env, f"orcamon stop {job} --grace 1")
+        if end.kind == "failed" and not retry:
+            return f"failed: {end.status or 'ended'}", False
+        if (tree / job / "job.out").is_file() and not restart:
+            return f"failed: {end.status or 'ended'}", False
+        # A short settle: the route starts many small jobs, and a program
+        # that died at once is still seen through run's own exit (ADR-0040).
+        line = f"orcamon run {job} --no-focus --settle 1"
+        if restart and (tree / job / "job.out").is_file():
+            line += " --rerun"
+        if on_start is not None:
+            on_start(str(job))
+        done = chain.execute(arm, tree, env, line)
+        if done is None:
+            return "stopped", False
+        if done.returncode < 0 or done.returncode == INTERRUPTED:
+            return "stopped", True
+        if done.returncode != 0:
+            text = (done.stdout + done.stderr).strip()[-300:]
+            if done.returncode == USAGE:
+                return f"refused: {text or 'refused'}", False
+            return f"failed: {text or 'failed'}", True
+        wait = chain.execute(
+            arm, tree, env,
+            f"orcamon wait {job} --until done --interval 1 "
+            f"--timeout {shared.STEP_TIMEOUT_S}")
+        if wait is None:
+            return "stopped", True
+        if wait.returncode < 0 or wait.returncode == INTERRUPTED:
+            return "stopped", True
+        status = view.status(str(job))
+        if status == "finished":
+            return None, True
+        text = (wait.stdout + wait.stderr).strip()[-300:]
+        return f"failed: {text or status}", True
+    finally:
+        view.reader.close()
+
+
+
+# --------------------------------------------------------------------------
+# Running the chain's lines
+# --------------------------------------------------------------------------
+class Arm:
+    """What `core.chain` needs of a caller: the folder its `orcamon` is in,
+    and the environment a step runs with. `orcamon explore` builds one around
+    a launcher for this checkout."""
+
+    def __init__(self, bin_dir, environment: dict):
+        self.bin = Path(bin_dir)
+        self.environment = dict(environment)
+
+    def check_env(self, tree) -> dict:
+        env = dict(self.environment)
+        env["PWD"] = str(tree)
+        env.pop("ORCAMON_ROOT", None)
+        return env
+
+    def root_env(self, tree, driver: str) -> dict:
+        return self.check_env(tree)
+
+@contextlib.contextmanager
+def launcher():
+    """A folder holding an `orcamon` that runs this checkout's code, and the
+    environment its children inherit. `core.chain` starts a step as a real
+    process and reads through a helper started from this same code, so both
+    need a real executable and this checkout on `PYTHONPATH`."""
+    with tempfile.TemporaryDirectory(prefix="orcamon_explore_") as scratch:
+        bin_dir = Path(scratch) / "bin"
+        bin_dir.mkdir()
+        source = str(Path(__file__).resolve().parents[2])
+        script = bin_dir / "orcamon"
+        script.write_text(f"#!{sys.executable}\n"
+                          "import sys\n"
+                          "from orcamon.cli import main\n"
+                          "raise SystemExit(main(sys.argv[1:]))\n")
+        script.chmod(0o755)
+        env = dict(os.environ)
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        yield bin_dir, env
+
+def stop_jobs(arm, tree, env, jobs, grace: float = 1) -> None:
+    """Stop the jobs this run started, by their folder and only those,
+    through what `orcamon stop` does. `chain.stop_children`
+    has already stopped the run's own `orcamon` children, so this starts the
+    stop command directly rather than through that (stopped) child table."""
+    command = str(Path(arm.bin) / "orcamon")
+    for job in sorted({str(item) for item in jobs if item}):
+        try:
+            subprocess.run([command, "stop", job, "--grace", f"{grace:g}"],
+                           cwd=tree, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True)
+        except OSError:
+            continue
+
+@contextlib.contextmanager
+def interrupt_signals():
+    """A SIGTERM or Ctrl-C during a planning tier stops the run's children
+    and ends the command through `KeyboardInterrupt`, so the caller can write
+    the table from what finished and exit 130."""
+    def interrupt(signum, frame):
+        chain.stop_children()
+        raise KeyboardInterrupt
+
+    previous = previous_int = None
+    try:
+        previous = signal.signal(signal.SIGTERM, interrupt)
+    except (ValueError, AttributeError):
+        pass
+    try:
+        previous_int = signal.signal(signal.SIGINT, interrupt)
+    except (ValueError, AttributeError):
+        pass
+    try:
+        yield
+    finally:
+        if previous is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous)
+            except (ValueError, AttributeError):
+                pass
+        if previous_int is not None:
+            try:
+                signal.signal(signal.SIGINT, previous_int)
+            except (ValueError, AttributeError):
+                pass
+
+def _preexisting(tree) -> set:
+    """Every job folder the tree already holds, so a draft a cut run left is
+    run again rather than written again."""
+    found = set()
+    for pattern in ("job.inp", "job.toml", "job.xtb"):
+        for path in Path(tree).rglob(pattern):
+            found.add(str(path.parent.relative_to(tree)))
+    return found
+
+def _refuse(tree, line, done) -> str:
+    """`propose` refused a set: write its message beside the set it could not
+    write, where the table's miss stage reads it."""
+    argv = shlex.split(line)
+    out = argv[argv.index("--out") + 1] if "--out" in argv else "set.json"
+    path = Path(tree) / out
+    text = "" if done is None else (done.stdout + done.stderr).strip()[-300:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / "set.refused").write_text(text + "\n")
+    return text
+
+def _reason(view, job: str, fallback: str = "") -> str:
+    """Why a failed job failed, from its own diagnostics (`chain.job_end`):
+    its iteration limit, else the failed flag's message (a lost NEB image names
+    its xtb error there), else `fallback`, else "failed". The reason is
+    always short: never `wait`'s printout."""
+    return chain.job_end(view, job).reason or fallback or "failed"
+
+def _ended(view, job: str, fallback: str = "") -> Failure | None:
+    """The `Failure` a job that ended badly makes, or None when it did not:
+    `failed` for an ORCA error, `killed` for a job stopped from outside."""
+    end = chain.job_end(view, job)
+    if end.kind == "failed":
+        return Failure(job, end.reason or fallback or "failed")
+    if end.kind == "killed":
+        return Failure(job, f"stopped: {end.reason}" if end.reason
+                       else "stopped", kind="killed")
+    return None
+
+def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PLR0912, PLR0913, PLR0915
+          progress=None, on_start=None, chunked=None, on_chunk=None) -> Failure | None:
+    """Run a chain's printed lines, resuming what the tree holds. Returns the
+    line whose job ended badly as a `Failure`, or None when every line ran. A
+    cut wait and a wait that timed out with its job still running raise
+    `Stopped` (the whole command stops); a `run` or `derive` the program
+    refused raises `Refused` (that EC ends): neither records a failure.
+    `progress`, when given, is told each job as it starts;
+    `on_start`, when given, is told each job this call starts, and never one
+    that was already running. A job in `chunked` waits in
+    chunks: a `wait` that times out while the job lives is run again, with
+    `on_chunk` told once per chunk it outlived, and a job that has gone ends
+    the loop."""
+    running_at_start = ({path.resolve()
+                         for path, entry in liveness.ProcessProbe()
+                         .snapshot().items() if entry.alive}
+                        if on_start is not None else set())
+    for line in lines:
+        if line.startswith(("mkdir ", "mv ")):
+            try:
+                chain.execute(arm, tree, env, line)
+            except OSError as exc:
+                return Failure(line, str(exc))
+            continue
+        if not line.startswith("orcamon "):
+            continue
+        argv = shlex.split(line)
+        verb = argv[1]
+        job = chain._job_of(line)
+        if verb == "run" and progress is not None:
+            progress(f"job: {job}")
+        if verb in ("derive", "displace"):
+            draft = chain._draft_of(line)
+            if draft:
+                (Path(tree) / Path(draft).parent).mkdir(parents=True,
+                                                          exist_ok=True)
+            if draft in preexisting and not view.finished(draft):
+                # The interrupted run wrote this draft; the run line after it
+                # starts it again.
+                continue
+        if verb == "run" and job in preexisting and not view.finished(job) \
+                and "--rerun" not in line:
+            # The tree's unfinished job is started again, as a rerun of a
+            # stopped or killed arm does.
+            line += " --rerun"
+        if verb == "run" and on_start is not None:
+            # Record only a job this run starts: one already running is the
+            # tree's, and the run line refuses it.
+            if (Path(tree) / job).resolve() not in running_at_start:
+                on_start(job)
+        if verb == "propose":
+            done = chain.execute(arm, tree, env, line)
+            if done is not None and done.returncode != 0:
+                return Failure("", _refuse(tree, line, done))
+            continue
+        draft = chain._draft_of(line) if verb in ("derive", "displace") else ""
+        done = chain.execute(arm, tree, env, line)
+        if verb == "wait" and job in (chunked or ()):
+            chunks = 0
+            while done is not None and done.returncode == TIMEOUT \
+                    and chain.job_end(view, job).kind == "running":
+                # The search outlived this chunk and is still alive: one
+                # progress line, then the same wait again. No total cap.
+                chunks += 1
+                if on_chunk is not None:
+                    on_chunk(f"{job}: still running · chunk {chunks} · "
+                             "waiting again")
+                done = chain.execute(arm, tree, env, line)
+        if done is None:
+            raise Stopped(f"{job or line}: the run was stopped")
+        if done.returncode < 0 or done.returncode == INTERRUPTED:
+            raise Stopped(f"{job or line}: the run was interrupted")
+        if done.returncode != 0:
+            text = (done.stdout + done.stderr).strip()[-300:]
+            if verb in ("derive", "displace"):
+                # `derive` refused the draft (a folder in its way, a blocked
+                # path): this EC ends with the note.
+                raise Refused(f"{draft or job or line}: {text or 'refused'}")
+            if verb == "run":
+                # `run` refused the command, so the job never started: no
+                # output, no failure. The next call starts it once the input
+                # is fixed. A run that started and whose program died
+                # at once exits EXIT_JOB_BAD instead, and is a failure like
+                # any other.
+                if done.returncode == USAGE:
+                    raise Refused(f"{job or line}: {text or 'refused'}")
+                if job and _normal_termination(Path(tree) / job / "job.out"):
+                    # `run` can report an exit inside its settle window for a
+                    # program that actually finished: its own termination line
+                    # is the finish.
+                    continue
+                return _ended(view, job, text) or Failure(job, text or "failed",
+                                                          kind="killed")
+            if verb == "wait":
+                ended = _ended(view, job)
+                if ended is None:
+                    shown = chain.job_end(view, job).status or "unknown"
+                    raise TimedOut(
+                        f"{job}: the wait stopped before it finished"
+                        f" ({text or shown})")
+                return ended
+            return Failure(job or line, _reason(view, job, text)
+                           if job else text or "failed")
+        if verb == "wait":
+            ended = _ended(view, job)
+            if ended is not None:
+                return ended
+    return None
+
+
+
+# --------------------------------------------------------------------------
+# One tier's steps
+# --------------------------------------------------------------------------
+def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | None:  # noqa: PLR0913
+    """Write Candidate N's partner set into its own folder, once.
+
+    A wider region renumbers the Candidates, so a rank's set may now be a
+    different one: a set whose changes are not this Candidate's is written
+    again."""
+    path = Path(tree) / f"c{candidate['rank']}" / "set.json"
+    if path.is_file():
+        try:
+            held = bondset.read(path)
+        except (OSError, bondset.SetFileError):
+            held = None
+        if held is not None and held.get("changes") == candidate.get("changes"):
+            return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = (f"orcamon propose --pick {candidate['rank']} --candidates "
+            f"candidates.json --out c{candidate['rank']}/set.json")
+    return drive(arm, tree, env, view, [line], _preexisting(tree))

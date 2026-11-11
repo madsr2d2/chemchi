@@ -1598,7 +1598,7 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
 
     from pathlib import Path
 
-    from orcamon.core import bondset, explore
+    from orcamon.core import bondset
 
     tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
@@ -1612,13 +1612,13 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
         "schema": 1, "energy_eh": -150.0, "partners": []}))
     xtb_dock_job(tree / "dock", 1, [(-41.0, bench_pair_atoms(2.00))])
     setdoc = bondset.read(tree / "c1" / "set.json")
-    poses = explore.dock_pool(tree / "dock")
-    scans, _skipped = explore.plan_scans(document, {1: setdoc}, poses, 3, False)
-    modes = {explore.scan_folder_name(scan): "last" for scan in scans}
+    poses = explanning.dock_pool(tree / "dock")
+    scans, _skipped = explanning.plan_scans(document, {1: setdoc}, poses, 3, False)
+    modes = {explanning.scan_folder_name(scan): "last" for scan in scans}
     chosen = next((scan for scan in scans
                    if scan["kind"] == "one-bond"
                    and sorted(scan["bonds"][0]) == [0, 5]), scans[0])
-    name = explore.scan_folder_name(chosen)
+    name = explanning.scan_folder_name(chosen)
     modes[name] = "interior"
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
@@ -1751,6 +1751,7 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
+from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil", "rdkit")
@@ -3124,10 +3125,9 @@ def _route_prepare(root, folder, plan, modes, full=None):
     TS-active, full and an IRC; and the xtb ends the IRC leaves."""
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
-    from orcamon.core import explore
 
     for scan in plan["scans"]:
-        name = explore.scan_folder_name(scan)
+        name = explanning.scan_folder_name(scan)
         if modes.get(name, "last") != "interior":
             continue
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
@@ -3200,12 +3200,11 @@ def _first_pass_irc_ends():
 def _write_heavy_profile(folder, plan, bond, mode):
     """A One-bond scan's profile in the route stand-in's mode: a 19-point
     interior peak or a falling end."""
-    from orcamon.core import explore
 
     scan = next(scan for scan in plan["scans"]
                 if scan["kind"] == "one-bond"
                 and sorted(scan["bonds"][0]) == sorted(bond))
-    job = folder / "scans" / explore.scan_folder_name(scan) / "scan"
+    job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
     atoms = _heavy_pair_atoms(2.0)
@@ -3236,9 +3235,8 @@ def _same_heavy_bonds_entry(entry_id, remove, added):
 
 def _finish_scan(tree, scan):
     """A scan's finished output without a profile: the scan ran and ended."""
-    from orcamon.core import explore
 
-    job = tree / "scans" / explore.scan_folder_name(scan) / "scan"
+    job = tree / "scans" / explanning.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
 
@@ -3276,11 +3274,10 @@ def _one_molecule_irc_ends(atoms):
 def _one_molecule_route_prepared(root, folder, plan):
     """The ORCA and xtb outputs one one-molecule scan needs: both OptTS
     stages, the gate's mode, an IRC and both minimised ends."""
-    from orcamon.core import explore
     from orcamon.core.geometry import read_xyz
 
     scan = plan["scans"][0]
-    name = explore.scan_folder_name(scan)
+    name = explanning.scan_folder_name(scan)
     reactant = read_xyz(folder / "partners" / "A" / "job.xyz")
     rc, pc, middle = _one_molecule_irc_ends(reactant)
     amplitudes = {6: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]
@@ -3427,24 +3424,23 @@ def _route_table_folder(root, entry=None):
 
 
 def _route_end(tree, scan, side, atoms, energy=-20.0):
-    from orcamon.core import explore
 
     path = tree / "scans" / scan / "irc" / f"end{side}.xyz"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(explore.scan_xyz(atoms, f"energy: {energy:.10f}"))
+    path.write_text(exroute.scan_xyz(atoms, f"energy: {energy:.10f}"))
     return path
 
 
 def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: PLR0913
                   verified=True):
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     _route_end(tree, scan, "F", rc)
     _route_end(tree, scan, "B", pc)
     for side, atoms in (("F", rc), ("B", pc)):
         (tree / "scans" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
-            explore.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
-    reaction = explore.reaction_between(
+            exroute.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
+    reaction = exspecies.reaction_between(
         [atom[0] for atom in rc], chain.bond_pairs(rc), chain.bond_pairs(pc))
     record = {
         "scan": scan, "kind": "one-bond", "answer": 1,
@@ -3696,7 +3692,6 @@ def _prepare_two_dock_jobs(root, folder):
 def _status_cost_folder(root, candidates=27, scans=300):
     """A planned folder with `candidates` sets on disk and a 45-job pool,
     for the status cost tests (#380, finding 4)."""
-    from orcamon.core import explore
 
     folder, plan, _standins, _xtb = _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
@@ -3719,7 +3714,7 @@ def _status_cost_folder(root, candidates=27, scans=300):
     scans = [{**plan["scans"][0], "pose": 1 + number % 45,
               "bonds": [[number, number + 1]], "answer": 1}
              for number in range(scans)]
-    explore.write_plan(folder, {**plan, "scans": scans})
+    exrecords.write_plan(folder, {**plan, "scans": scans})
     return folder, document
 
 

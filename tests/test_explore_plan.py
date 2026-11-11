@@ -113,6 +113,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -1793,9 +1794,8 @@ def test_ts_passes_refresh_crest_and_replans():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        from orcamon.core import explore
 
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
@@ -1883,9 +1883,8 @@ def test_ts_passes_crest_floor_and_replans():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        from orcamon.core import explore
 
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
@@ -1984,7 +1983,6 @@ def test_nested_scans_stay_within_the_plans_bound():
           "the plan's scans hold no nested entry")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1996,14 +1994,14 @@ def test_nested_scans_stay_within_the_plans_bound():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "last")
         _write_heavy_profile(folder, plan, [1, 6], "last")
-        modes = {explore.scan_folder_name(scan):
+        modes = {explanning.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explore.scan_folder_name(concerted)
+        name = explanning.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -2035,7 +2033,6 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     dropped = _same_heavy_bonds_entry("c2", (2, 7), [(2, 6, "formed")])
     with tempfile.TemporaryDirectory() as tmp:
@@ -2060,7 +2057,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
         plan = json.loads((folder / "plan.json").read_text())
         _write_heavy_profile(folder, plan, [0, 5], "interior")
         _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -2068,7 +2065,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        nested = explore.read_nested(folder) or []
+        nested = exrecords.read_nested(folder) or []
         dropped_work = [attempt for attempt in nested
                         if attempt["answer"] == 2]
         check("the replan keeps only c1",
@@ -2077,7 +2074,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
               f"{code} {plan['scans']} {(out + err)[-300:]}")
         check("the dropped Candidate gets no Nested scan",
               not dropped_work,
-              f"{[(a['answer'], explore.scan_folder_name(a)) for a in nested]}")
+              f"{[(a['answer'], explanning.scan_folder_name(a)) for a in nested]}")
 
 
 def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
@@ -2455,14 +2452,13 @@ def test_a_stopped_one_molecule_plan_keeps_charged_concerted():
     import tempfile
     from pathlib import Path
     from unittest import mock
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
         standins = bench_arm_standins(root)
-        with mock.patch.object(explore, "drive",
-                               side_effect=explore.Stopped("crest/A: stopped")):
+        with mock.patch.object(exroute, "drive",
+                               side_effect=exshared.Stopped("crest/A: stopped")):
             first, _, err1 = one_molecule_plan(
                 root, folder, "--charged-concerted",
                 "--crest", str(standins["crest"]), "--crest-ok", "A")
@@ -2485,14 +2481,13 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
     import tempfile
     from pathlib import Path
     from unittest import mock
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
         standins = bench_arm_standins(root)
-        with mock.patch.object(explore, "drive",
-                               side_effect=explore.Stopped("crest/A: stopped")):
+        with mock.patch.object(exroute, "drive",
+                               side_effect=exshared.Stopped("crest/A: stopped")):
             code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(standins["crest"]),
                 "--crest-ok", "A")
@@ -2511,7 +2506,7 @@ def test_a_late_guest_does_not_renumber_planned_poses():
     import math
     import tempfile
     from pathlib import Path
-    from orcamon.core import bondset, explore as core
+    from orcamon.core import bondset
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2525,17 +2520,17 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         done = (g2 / "job.out").read_text()
         (g2 / "job.out").write_text("still going\n")
         before = {pose.index: pose.atoms
-                  for pose in core.dock_pool(folder / "dock")}
+                  for pose in explanning.dock_pool(folder / "dock")}
         document = json.loads((folder / "candidates.json").read_text())
         sets = {1: bondset.read(folder / "c1" / "set.json")}
-        scans, _skip = core.plan_scans(document, sets,
-                                       core.dock_pool(folder / "dock"), 2)
-        core.write_plan(folder, {"schema": core.PLAN_SCHEMA, "solvent": None,
+        scans, _skip = explanning.plan_scans(document, sets,
+                                       explanning.dock_pool(folder / "dock"), 2)
+        exrecords.write_plan(folder, {"schema": exshared.PLAN_SCHEMA, "solvent": None,
                                  "ceiling": 250.0, "starts": 2, "poses": [],
                                  "scans": scans, "charged_skipped": []})
         (g2 / "job.out").write_text(done)
         after = {pose.index: pose.atoms
-                 for pose in core.dock_pool(folder / "dock")}
+                 for pose in explanning.dock_pool(folder / "dock")}
         moved = [number for number, atoms in before.items()
                  if after.get(number) != atoms]
         check("a pose a planned scan refers to keeps its number", not moved,
@@ -2545,7 +2540,7 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        name = core.scan_folder_name(scans[0])
+        name = explanning.scan_folder_name(scans[0])
         ran = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         lines = ran.splitlines()[2:]
         first = [float(x) for x in lines[0].split()[1:]]
@@ -2726,7 +2721,6 @@ def test_plan_catches_a_stopped_step():
     import tempfile
     from pathlib import Path
     from unittest import mock
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2736,16 +2730,16 @@ def test_plan_catches_a_stopped_step():
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with mock.patch.object(
-                explore, "drive",
-                side_effect=explore.TimedOut("dock/g1: timed out")):
+                exroute, "drive",
+                side_effect=exshared.TimedOut("dock/g1: timed out")):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("a timed-out docking exits non-zero with no plan",
               code == 2 and "timed out" in (out + err)
               and not (folder / "plan.json").is_file(),
               f"{code} {(out + err)[-300:]}")
-        with mock.patch.object(explore, "drive",
-                               side_effect=explore.Stopped("dock/g1: stopped")):
+        with mock.patch.object(exroute, "drive",
+                               side_effect=exshared.Stopped("dock/g1: stopped")):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("a person's stop exits as the other tiers do, with its note",
@@ -2759,7 +2753,6 @@ def test_a_planned_scan_answers_after_renumbering():
           "plan recorded")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2780,12 +2773,12 @@ def test_a_planned_scan_answers_after_renumbering():
                               "atoms": first["changes"][0]["atoms"][:1] + [["B", 1]]}]}
         fresh_doc = {**document, "candidates": [fresh, moved, other]}
         (folder / "candidates.json").write_text(json.dumps(fresh_doc))
-        modes = {explore.scan_folder_name(item): "last"
+        modes = {explanning.scan_folder_name(item): "last"
                  for item in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        rank = explore.scan_answer_rank(folder, fresh_doc, scan)
+        rank = exrecords.scan_answer_rank(folder, fresh_doc, scan)
         check("a scan planned for the set now at c2 reads c2",
               code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
 
@@ -2855,16 +2848,15 @@ def test_an_unplanned_reaction_is_in_the_table():
           "verified, and not a hit")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = explore.read_saddles(folder)
-        groups = explore.route_groups(folder, document, saddles)
-        text = explore.render_route_table(document, _route_plan(), saddles,
+        saddles = exrecords.read_saddles(folder)
+        groups = exstatus.route_groups(folder, document, saddles)
+        text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
         check("the reaction is in the table and verified",
               len(groups["reactions"]) == 1
@@ -2943,7 +2935,6 @@ def test_explore_status_names_the_plan_and_saddles():
           "saddles, and pins the route row keys")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2951,7 +2942,7 @@ def test_explore_status_names_the_plan_and_saddles():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
+        name = explanning.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3041,7 +3032,6 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
     print("\n#377: raising --conformers adds jobs and keeps the pinned poses")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3064,12 +3054,12 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
         for number in (1, 2, 3):
             _finish_dock_job(root / "dock" / f"g{number}", -41.0 - number / 100)
         first = [(pose.index, pose.label)
-                 for pose in explore.dock_pool(root / "dock")]
+                 for pose in explanning.dock_pool(root / "dock")]
         code2, out2, err2 = dock("--guest-points", "1,2,3,4", "--add")
         check("the rerun adds the fourth job", code2 == 0, f"{out2}{err2}")
         _finish_dock_job(root / "dock" / "g4", -42.0)
         second = [(pose.index, pose.label)
-                  for pose in explore.dock_pool(root / "dock")]
+                  for pose in explanning.dock_pool(root / "dock")]
         check("the rerun adds the fourth job and keeps the first three",
               code == 0 and code2 == 0
               and sorted(path.name for path in (root / "dock").iterdir()
@@ -3300,7 +3290,6 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
     import tempfile
     import time
     from pathlib import Path
-    from orcamon.core import explore
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _ = _plan_folder(
@@ -3315,9 +3304,9 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
         killed = folder / "scans" / "s2" / "ts-active"
         killed.mkdir(parents=True)
         (killed / "job.out").write_text("partial output\n")
-        explore.write_route_stopped(folder)
-        before = (explore._guess_state(folder, "s1"),
-                  explore._guess_state(folder, "s2"))
+        exroute.write_route_stopped(folder)
+        before = (exstatus._guess_state(folder, "s1"),
+                  exstatus._guess_state(folder, "s2"))
         standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
@@ -3336,9 +3325,9 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
                 time.sleep(0.2)
-            owner = explore._route_owner(folder)
-            during = (explore._guess_state(folder, "s1"),
-                      explore._guess_state(folder, "s2"))
+            owner = exroute._route_owner(folder)
+            during = (exstatus._guess_state(folder, "s1"),
+                      exstatus._guess_state(folder, "s2"))
             print(f"  before plan: {before}; owner during plan: {owner}; "
                   f"during plan: {during}")
             check("the stopped route's guesses read stopped before the plan",
@@ -3409,7 +3398,6 @@ def test_a_docking_that_times_out_is_not_a_clean_plan():
     import tempfile
     from pathlib import Path
     from unittest import mock
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3428,12 +3416,12 @@ def test_a_docking_that_times_out_is_not_a_clean_plan():
                         + _ROUTE_SCAN_XTB)
         slow.chmod(0o755)
         try:
-            with mock.patch.object(explore, "STEP_TIMEOUT_S", 6):
+            with mock.patch.object(exshared, "STEP_TIMEOUT_S", 6):
                 code, out, err = _route_plan_run(root, folder, standins, slow)
             check("a docking that outlives its wait exits non-zero",
                   code == 2 and not (folder / "plan.json").is_file(),
                   f"{code} {(out + err)[-400:]}")
-            with mock.patch.object(explore, "STEP_TIMEOUT_S", 6):
+            with mock.patch.object(exshared, "STEP_TIMEOUT_S", 6):
                 code, out, err = _route_ts(root, folder, standins, slow)
             check("--ts on it exits non-zero", code == 2,
                   f"{code} {(out + err)[-300:]}")
@@ -3446,7 +3434,6 @@ def test_lowering_the_ceiling_narrows_the_plan():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3464,8 +3451,8 @@ def test_lowering_the_ceiling_narrows_the_plan():
             _route_plan_run(root, folder, standins, xtb, "--ceiling", "-500")
             low = json.loads((folder / "plan.json").read_text())
             document = json.loads((folder / "candidates.json").read_text())
-            kept = explore.chosen(document, -500.0, False,
-                                  explore.read_reference(folder))
+            kept = explanning.chosen(document, -500.0, False,
+                                  exrecords.read_reference(folder))
         check("--starts 1 before any scan plans fewer scans than --starts 3",
               len(small["scans"]) < len(big["scans"]),
               f"{len(big['scans'])} -> {len(small['scans'])}")
@@ -3480,7 +3467,6 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3492,9 +3478,9 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
         widened = json.loads((folder / "plan.json").read_text())
-        third = next(explore.scan_folder_name(scan)
+        third = next(explanning.scan_folder_name(scan)
                      for scan in widened["scans"] if scan["pose"] == 3)
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in widened["scans"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
@@ -3503,7 +3489,7 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         check("the third pose's saddle is found",
               code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
               f"{code} {(out + err)[-300:]}")
-        dropped = [explore.scan_folder_name(scan)
+        dropped = [explanning.scan_folder_name(scan)
                    for scan in widened["scans"] if scan["pose"] != 1]
         before = {path: path.stat().st_mtime_ns
                   for path in (folder / "scans").rglob("job.out")
@@ -3559,7 +3545,6 @@ def test_a_charged_candidate_with_only_shared_scans_is_planned():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3570,14 +3555,14 @@ def test_a_charged_candidate_with_only_shared_scans_is_planned():
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": charged}],
             poses=[bench_pair_at(2.0)])
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
-                for row in explore.read_status(folder, document)["candidates"]}
+                for row in exstatus.read_status(folder, document)["candidates"]}
         check("c2 reads no peak on its shared finished bond",
               code == 0 and rows[2]["stage"] == "no peak"
               and rows[2]["scans"] > 0,
@@ -3764,7 +3749,6 @@ def test_a_lower_conformer_cap_docks_nothing_new():
 
 def test_a_failed_plan_keeps_its_conformer_cap():
     from pathlib import Path
-    from orcamon.core import explore
     print("\n#380: the --plan after a dead one keeps the conformer cap it "
           "was given")
     with tempfile.TemporaryDirectory() as tmp:
@@ -3777,13 +3761,13 @@ def test_a_failed_plan_keeps_its_conformer_cap():
         with _route_env(root, folder, root / "prepared"):
             first = _route_plan_run(root, folder, standins, dying,
                                     "--conformers", "4")
-            request = explore.read_request(folder / "dock")
+            request = exrecords.read_request(folder / "dock")
             marker.unlink()
             second = _route_plan_run(root, folder, standins, dying)
         jobs = _plan_job_names(folder)
         check("the dead plan wrote the request with its own keys",
               request is not None
-              and tuple(request) == explore.REQUEST_KEYS
+              and tuple(request) == exshared.REQUEST_KEYS
               and request["conformers"] == 4,
               f"{request}")
         check("the later plan docks at the cap it was given",
@@ -4055,7 +4039,6 @@ def test_plan_counts_equal_the_scans_ts_runs():
           "a pool where Candidates share a pose and bond")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4066,7 +4049,7 @@ def test_plan_counts_equal_the_scans_ts_runs():
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -4111,7 +4094,6 @@ def test_the_screen_runs_on_one_molecule_from_its_geometry():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore
     from orcamon.core.units import EH_TO_KJ_PER_MOL
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -4142,9 +4124,9 @@ def test_the_screen_runs_on_one_molecule_from_its_geometry():
               f"{(out + err).strip()[:300]}")
         check("its reaction energy is the products' energy minus the molecule's",
               one is not None
-              and abs(explore.candidate_reaction_energy(screened, one)
+              and abs(explanning.candidate_reaction_energy(screened, one)
                       - expected) < 1e-6,
-              f"{one and explore.candidate_reaction_energy(screened, one)} "
+              f"{one and explanning.candidate_reaction_energy(screened, one)} "
               f"expected {expected}")
         check("its next-step line names the pool, not a docking",
               "docking" not in out and "--plan for the pool" in out,

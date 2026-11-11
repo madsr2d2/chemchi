@@ -62,6 +62,14 @@ from support.fixtures import (
     propose_product,
     run_json,
 )
+from orcamon.core import (
+    explore_planning,
+    explore_records,
+    explore_route,
+    explore_shared,
+    explore_species,
+    explore_status,
+)
 
 
 def bench_pool_dock(tree, atoms=None, energy=-75.0):
@@ -1819,7 +1827,6 @@ def test_the_benchmark_keeps_the_old_chains_stage_rules():
     sys.path.insert(0, str(repo / "docs" / "skill-evals"))
     from benchmark import scorer, stages
 
-    from orcamon.core import explore
 
     source = (repo / "docs" / "skill-evals" / "benchmark" / "scorer.py").read_text()
     check("scorer.py defines no EC stage classification of its own",
@@ -1830,9 +1837,11 @@ def test_the_benchmark_keeps_the_old_chains_stage_rules():
           and getattr(scorer, "STAGES", None) is stages.STAGES
           and getattr(scorer, "rank", None) is stages.rank,
           f"{getattr(scorer, 'ec_stage', None)} {getattr(scorer, 'STAGES', None)}")
-    check("the package no longer defines them",
-          not hasattr(explore, "ec_stage") and not hasattr(explore, "rank"),
-          f"{hasattr(explore, 'ec_stage')} {hasattr(explore, 'rank')}")
+    modules = (explore_planning, explore_records, explore_route,
+               explore_shared, explore_species, explore_status)
+    found = [(module.__name__, name) for module in modules
+             for name in ("ec_stage", "rank") if hasattr(module, name)]
+    check("the package no longer defines them", not found, f"{found}")
     check("not finished is a line, not a stage, and ranks below every stage",
           stages.NOT_FINISHED not in stages.STAGES
           and stages.rank(stages.NOT_FINISHED)

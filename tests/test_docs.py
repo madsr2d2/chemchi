@@ -36,6 +36,7 @@ from support.fixtures import (
 import os
 import subprocess
 import sys
+from orcamon.core import explore_route as exroute
 
 _SKILL_PLACEHOLDERS = {
     "JOB": "opt_done", "REGEX": "FINAL", "COND": "done", "N": "3",
@@ -2859,14 +2860,14 @@ def test_the_read_helper_answers_every_read_like_a_process():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = _read_helper_tree(root)
-        with explore.launcher() as (bin_dir, env):
+        with exroute.launcher() as (bin_dir, env):
             pidfile = root / "helper.pid"
-            arm = explore.Arm(bin_dir, dict(env,
+            arm = exroute.Arm(bin_dir, dict(env,
                                            ORCAMON_READ_HELPER_PID=str(pidfile)))
             reader = chain.Reader(arm, tree)
             covered = set()
@@ -2911,7 +2912,7 @@ def test_a_read_helper_request_takes_its_own_environment_and_folder():
     import threading
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2924,8 +2925,8 @@ def test_a_read_helper_request_takes_its_own_environment_and_folder():
             return folder
 
         first, second = tree("first", -75.25), tree("second", -76.25)
-        with explore.launcher() as (bin_dir, env):
-            reader = chain.Reader(explore.Arm(bin_dir, env), first)
+        with exroute.launcher() as (bin_dir, env):
+            reader = chain.Reader(exroute.Arm(bin_dir, env), first)
 
             def energy(folder, run_env):
                 found = reader.command("show", "opt", "--json", cwd=folder,
@@ -3008,14 +3009,14 @@ def test_a_helper_killed_mid_run_falls_back_and_the_reads_finish():
     import time
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = _read_helper_tree(root)
-        with explore.launcher() as (bin_dir, env):
+        with exroute.launcher() as (bin_dir, env):
             pidfile = root / "helper.pid"
-            arm = explore.Arm(bin_dir, dict(env,
+            arm = exroute.Arm(bin_dir, dict(env,
                                            ORCAMON_READ_HELPER_PID=str(pidfile)))
             reader = chain.Reader(arm, tree)
             before = reader.command("show", "opt", "--json")
@@ -3166,17 +3167,17 @@ def test_a_helper_that_stops_answering_falls_back_on_that_read():
     import threading
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = _read_helper_tree(root)
-        with explore.launcher() as (bin_dir, env):
+        with exroute.launcher() as (bin_dir, env):
             for label, extra in (("a small request", {}),
                                  ("a request larger than a pipe", {"BIG": "x" * 100000})):
                 pidfile = root / "helper.pid"
                 pidfile.unlink(missing_ok=True)
-                arm = explore.Arm(bin_dir, dict(env, **extra,
+                arm = exroute.Arm(bin_dir, dict(env, **extra,
                                                 ORCAMON_READ_HELPER_PID=str(pidfile)))
                 reader = chain.Reader(arm, tree, timeout=5)
                 reader.command("geom", "opt", "--json")
@@ -3211,7 +3212,7 @@ def test_the_helper_imports_nothing_from_the_folder_it_reads():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3219,9 +3220,9 @@ def test_the_helper_imports_nothing_from_the_folder_it_reads():
         marker = root / "ran"
         (tree / "tempfile.py").write_text(f"open({str(marker)!r}, 'w').close()\n"
                                           "raise ImportError('shadowed')\n")
-        with explore.launcher() as (bin_dir, env):
+        with exroute.launcher() as (bin_dir, env):
             pidfile = root / "helper.pid"
-            arm = explore.Arm(bin_dir, dict(env, ORCAMON_READ_HELPER_PID=str(pidfile)))
+            arm = exroute.Arm(bin_dir, dict(env, ORCAMON_READ_HELPER_PID=str(pidfile)))
             reader = chain.Reader(arm, tree)
             done = reader.command("input", "opt", "--json")
             check("the read answers", done.returncode == 0, done.stderr[-300:])
@@ -3239,7 +3240,7 @@ def test_a_shebang_only_the_kernel_reads_still_starts_the_helper():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3252,9 +3253,9 @@ def test_a_shebang_only_the_kernel_reads_still_starts_the_helper():
         shim.write_text(f"#!{python}\nimport sys\nfrom orcamon.cli import main\n"
                         "raise SystemExit(main(sys.argv[1:]))\n")
         shim.chmod(0o755)
-        with explore.launcher() as (_, env):
+        with exroute.launcher() as (_, env):
             pidfile = root / "helper.pid"
-            arm = explore.Arm(folder, dict(env, ORCAMON_READ_HELPER_PID=str(pidfile)))
+            arm = exroute.Arm(folder, dict(env, ORCAMON_READ_HELPER_PID=str(pidfile)))
             reader = chain.Reader(arm, tree)
             helper, real = _read_helper_pair(reader, folder, arm.check_env(tree), tree,
                                              "input", "opt", "--json")

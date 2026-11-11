@@ -104,6 +104,7 @@ from support.fixtures import (
 import json
 import os
 import tempfile
+from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -115,10 +116,9 @@ _ITERATION_LIMIT_BOX = (
 
 def _status_record_cases(folder):
     """Each record #314 makes --status read strictly, with a scan name."""
-    from orcamon.core import explore
 
     plan = json.loads((folder / "plan.json").read_text())
-    name = explore.scan_folder_name(plan["scans"][0])
+    name = explanning.scan_folder_name(plan["scans"][0])
     scan = folder / "scans" / name
     return (("plan.json", folder / "plan.json"),
             ("reference.json", folder / "reference.json"),
@@ -1888,7 +1888,6 @@ def test_irc_input_quotes_the_hessian():
     print("\n#358: the IRC input names the full OptTS Hessian in quotes")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1896,8 +1895,8 @@ def test_irc_input_quotes_the_hessian():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -1914,7 +1913,6 @@ def test_table_reads_the_minimised_ends():
           "not the raw IRC ends")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1922,15 +1920,15 @@ def test_table_reads_the_minimised_ends():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         irc = prepared / "scans" / name / "irc"
         for side in "FB":
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                explore.scan_xyz(bench_pair_atoms(2.10),
+                exroute.scan_xyz(bench_pair_atoms(2.10),
                                  "energy: -20.0 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -1951,7 +1949,6 @@ def test_a_first_step_reads_from_the_partners():
           "barrier and RC energy from that side")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1963,7 +1960,7 @@ def test_a_first_step_reads_from_the_partners():
         data["pc_energy_eh"] = -74.99
         path.write_text(json.dumps(data))
         record = json.loads(path.read_text())
-        marks = explore.route_marks(folder, document, record)
+        marks = exstatus.route_marks(folder, document, record)
         expected = (-75.0 - -74.99) * 2625.4996
         check("the partners at the B end make it a first step",
               marks["first_step"] is True, f"{marks}")
@@ -1979,7 +1976,6 @@ def test_status_cost_on_a_large_document():
     import tempfile
     from pathlib import Path
     from unittest import mock
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2002,13 +1998,13 @@ def test_status_cost_on_a_large_document():
                   "changes": [],
                   "set": document["candidates"][number]["changes"]}
                  for number in range(800)]
-        plan = {"schema": explore.PLAN_SCHEMA, "solvent": None,
+        plan = {"schema": exshared.PLAN_SCHEMA, "solvent": None,
                 "ceiling": 250.0, "starts": 2,
                 "poses": [{"point": 1}], "scans": scans,
                 "charged_skipped": []}
-        explore.write_plan(folder, plan)
+        exrecords.write_plan(folder, plan)
         for scan in scans[:80]:
-            name = explore.scan_folder_name(scan)
+            name = explanning.scan_folder_name(scan)
             folder_ = folder / "scans" / name
             (folder_ / "scan").mkdir(parents=True, exist_ok=True)
             (folder_ / "scan" / "job.out").write_text(
@@ -2017,7 +2013,7 @@ def test_status_cost_on_a_large_document():
             _route_saddle(folder, name, bench_pair_atoms(2.10),
                           bench_pair_atoms(1.40))
         for scan in scans:
-            name = explore.scan_folder_name(scan)
+            name = explanning.scan_folder_name(scan)
             path = folder / "scans" / name
             path.mkdir(parents=True, exist_ok=True)
             (path / "answer.json").write_text(json.dumps(
@@ -2033,7 +2029,7 @@ def test_status_cost_on_a_large_document():
             return real(path, *args, **kwargs)
 
         with mock.patch.object(Path, "read_text", counted):
-            explore.read_status(folder, document, None)
+            exstatus.read_status(folder, document, None)
         check("each answer.json and saddle.json is opened at most once",
               reads and max(reads.values()) == 1,
               f"{max(reads.values()) if reads else 0} reads, "
@@ -2045,7 +2041,6 @@ def test_a_lone_h_end_reads_h_atom_lost():
           "is left out of the reactions")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2053,9 +2048,9 @@ def test_a_lone_h_end_reads_h_atom_lost():
         broken = list(bench_pair_atoms(1.40))
         broken[1] = ("H", 20.0, 0.0, 0.0)
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10), broken)
-        groups = explore.route_groups(folder, document, explore.read_saddles(folder))
-        text = explore.render_route_table(document, _route_plan(),
-                                          explore.read_saddles(folder), tree=folder)
+        groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder))
+        text = exstatus.render_route_table(document, _route_plan(),
+                                          exrecords.read_saddles(folder), tree=folder)
         check("the saddle reads H atom lost",
               len(groups["h_lost"]) == 1 and not groups["reactions"],
               f"{groups}")
@@ -2069,7 +2064,6 @@ def test_no_irc_reads_unverified():
           "own section and marks the saddle unverified")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2077,7 +2071,7 @@ def test_no_irc_reads_unverified():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
+        name = explanning.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2112,7 +2106,6 @@ def test_no_peak_is_never_barrierless():
           "only from a reacted pool pose")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2120,7 +2113,7 @@ def test_no_peak_is_never_barrierless():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -2158,12 +2151,11 @@ def test_the_report_states_the_known_limits():
     print("\n#358: explore.md states each of the known limits")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        text = explore.render_route_table(document, _route_plan(), [], tree=folder)
+        text = exstatus.render_route_table(document, _route_plan(), [], tree=folder)
         for phrase in ("three bonds", "+150 is an xtb height",
                        "not found in this search", "Charged pairs have never",
                        "conformer search takes hours",
@@ -2215,7 +2207,6 @@ def test_status_filters_the_rows_read_status_built():
     from pathlib import Path
     from unittest import mock
 
-    from orcamon.core import explore as core
 
     quiet = ("no plan", "not planned", "no peak")
     findings = ("job failed", "stopped", "running", "scans waiting",
@@ -2235,7 +2226,7 @@ def test_status_filters_the_rows_read_status_built():
         folder.mkdir()
         (folder / "candidates.json").write_text(
             json.dumps(_one_molecule_image_document(), indent=1))
-        with mock.patch.object(core, "read_status", return_value=counts) as read:
+        with mock.patch.object(exstatus, "read_status", return_value=counts) as read:
             code, out, err = explore_route(root, folder, "--status")
         printed = {int(line.split()[0][1:]) for line in out.splitlines()
                    if line.startswith("c") and line.split()[0][1:].isdigit()}
@@ -2332,31 +2323,30 @@ def test_status_reads_a_record_that_is_not_utf8():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
         records = [("plan.json", tree / "plan.json",
-                    lambda: explore.read_plan(tree, strict=True),
-                    lambda: explore.read_plan(tree)),
+                    lambda: exrecords.read_plan(tree, strict=True),
+                    lambda: exrecords.read_plan(tree)),
                    ("reference.json", tree / "reference.json",
-                    lambda: explore.read_reference(tree, strict=True),
-                    lambda: explore.read_reference(tree)),
+                    lambda: exrecords.read_reference(tree, strict=True),
+                    lambda: exrecords.read_reference(tree)),
                    ("nested.json", tree / "nested.json",
-                    lambda: explore.read_nested(tree, strict=True),
-                    lambda: explore.read_nested(tree))]
+                    lambda: exrecords.read_nested(tree, strict=True),
+                    lambda: exrecords.read_nested(tree))]
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         records += [
             ("saddle.json", scan / "saddle.json",
-             lambda: explore.read_saddles(tree, strict=True),
-             lambda: explore.read_saddles(tree)),
+             lambda: exrecords.read_saddles(tree, strict=True),
+             lambda: exrecords.read_saddles(tree)),
             ("answer.json", scan / "answer.json",
-             lambda: explore.read_answers(tree, strict=True),
-             lambda: explore.read_answers(tree)),
+             lambda: exrecords.read_answers(tree, strict=True),
+             lambda: exrecords.read_answers(tree)),
             ("pass.json", scan / "pass.json",
-             lambda: explore._pass_records(tree, strict=True),
-             lambda: explore._pass_records(tree))]
+             lambda: exrecords._pass_records(tree, strict=True),
+             lambda: exrecords._pass_records(tree))]
         for name, path, strict, tolerant in records:
             path.write_bytes(b"\xff\xfe not UTF-8")
             try:
@@ -2368,7 +2358,7 @@ def test_status_reads_a_record_that_is_not_utf8():
                 check(f"a render skips a non-UTF-8 {name}", True)
             try:
                 strict()
-            except explore.StatusRecordError as exc:
+            except exshared.StatusRecordError as exc:
                 check(f"--status names a non-UTF-8 {name}", name in str(exc),
                       str(exc))
             except Exception as exc:
@@ -2384,7 +2374,6 @@ def test_a_crest_output_that_cannot_be_read_is_named():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp)
@@ -2393,7 +2382,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
         (job / "job.out").mkdir()
         identity = {"elements": ["C"] * 2, "levels": [{"method": "gfn2"}]}
         try:
-            record = explore.crest_record("A", identity, None, tree,
+            record = exstatus.crest_record("A", identity, None, tree,
                                           "reused", None)
         except Exception as exc:
             check("a render skips an unreadable CREST output", False,
@@ -2403,9 +2392,9 @@ def test_a_crest_output_that_cannot_be_read_is_named():
                   record["conformers"] is None and record["lowest_eh"] is None,
                   f"{record}")
         try:
-            explore.crest_record("A", identity, None, tree, "reused", None,
+            exstatus.crest_record("A", identity, None, tree, "reused", None,
                                  strict=True)
-        except explore.StatusRecordError as exc:
+        except exshared.StatusRecordError as exc:
             check("--status names an unreadable CREST output",
                   "crest/A/job.out" in str(exc), str(exc))
         except Exception as exc:
@@ -2415,7 +2404,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
             check("--status names an unreadable CREST output", False,
                   "no error")
         (job / "job.out").rmdir()
-        record = explore.crest_record("A", identity, None, tree, "reused",
+        record = exstatus.crest_record("A", identity, None, tree, "reused",
                                       None, strict=True)
         check("a missing CREST output is still a normal absence",
               record["conformers"] is None and record["lowest_eh"] is None,
@@ -2427,14 +2416,13 @@ def test_pool_labels_name_the_partner():
           "both")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
         xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
         xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
-        poses = explore.dock_pool(dock)
+        poses = explanning.dock_pool(dock)
         labels = [pose.label for pose in poses]
         check("the pool names the guest and host conformers",
               labels == ["guest 1 · structure 1", "host 2 · structure 1"],
@@ -2475,7 +2463,6 @@ def test_point_reads_the_pinned_numbers():
     import math
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     gap = lambda atoms: round(math.dist(atoms[0][1:4], atoms[5][1:4]), 2)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2484,11 +2471,11 @@ def test_point_reads_the_pinned_numbers():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        explore.dock_pool(folder / "dock")
+        explanning.dock_pool(folder / "dock")
         xtb_dock_job(folder / "dock", 2,
                       [(-45.0, bench_pair_at(3.3))])
         pool = {pose.index: gap(pose.atoms)
-                for pose in explore.dock_pool(folder / "dock")}
+                for pose in explanning.dock_pool(folder / "dock")}
         code, doc, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "geom", str(folder / "dock"), "--point", "1", "--json"])
@@ -2502,13 +2489,13 @@ def test_status_reads_each_file_once():
     from pathlib import Path
     print("\n#380: --status reads each set.json once and the docking pool "
           "once")
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        from orcamon.core import bondset
         folder, document = _status_cost_folder(root, 5, 10)
-        real_read = explore.bondset.read
-        real_pool = explore.dock_pool
+        real_read = bondset.read
+        real_pool = explanning.dock_pool
         reads = {}
         pool_calls = []
 
@@ -2520,13 +2507,13 @@ def test_status_reads_each_file_once():
             pool_calls.append(str(directory))
             return real_pool(directory, *args, **kwargs)
 
-        explore.bondset.read = counted_read
-        explore.dock_pool = counted_pool
+        bondset.read = counted_read
+        explanning.dock_pool = counted_pool
         try:
-            explore.read_status(folder, document)
+            exstatus.read_status(folder, document)
         finally:
-            explore.bondset.read = real_read
-            explore.dock_pool = real_pool
+            bondset.read = real_read
+            explanning.dock_pool = real_pool
         # Only the set files are named; a private sees the reads, since a
         # public command would only show that --status finished (#380).
         check("every set.json is read once",
@@ -2542,13 +2529,12 @@ def test_status_time_with_real_sets():
     print("\n#380: --status on 27 Candidates and 300 scans with real sets "
           "stays under 5 s")
     import time
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _status_cost_folder(root, 27, 300)
         started = time.time()
-        explore.read_status(folder, document)
+        exstatus.read_status(folder, document)
         took = time.time() - started
         check("the status cost stays near a second", took < 5,
               f"{took:.1f} s")
@@ -2594,7 +2580,6 @@ def test_a_stale_rank_set_is_not_barrierless():
     from pathlib import Path
     print("\n#381: a stale rank-numbered set does not make its Candidate "
           "barrierless")
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2617,7 +2602,7 @@ def test_a_stale_rank_set_is_not_barrierless():
             + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                       for element, x, y, z in atoms))
         rows = {row["rank"]: row for row in
-                explore.read_status(folder, document)["candidates"]}
+                exstatus.read_status(folder, document)["candidates"]}
         check("c1 reads barrierless from its own set (control)",
               rows[1]["stage"] == "barrierless, product reached",
               rows[1]["stage"])
@@ -3538,14 +3523,14 @@ def test_a_read_that_is_neither_declared_nor_a_step_is_refused():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = root / "tree"
         tree.mkdir()
-        with explore.launcher() as (bin_dir, env):
-            reader = chain.Reader(explore.Arm(bin_dir, env), tree)
+        with exroute.launcher() as (bin_dir, env):
+            reader = chain.Reader(exroute.Arm(bin_dir, env), tree)
             try:
                 reader.command("standin", tree)
             except ValueError as exc:
@@ -3566,7 +3551,7 @@ def test_a_relative_tree_reads_as_a_process_does():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -3574,9 +3559,9 @@ def test_a_relative_tree_reads_as_a_process_does():
         here = os.getcwd()
         os.chdir(root)
         try:
-            with explore.launcher() as (bin_dir, env):
+            with exroute.launcher() as (bin_dir, env):
                 pidfile = root / "helper.pid"
-                arm = explore.Arm(bin_dir, dict(env,
+                arm = exroute.Arm(bin_dir, dict(env,
                                                 ORCAMON_READ_HELPER_PID=str(pidfile)))
                 relative = Path(tree.name)
                 reader = chain.Reader(arm, relative)
@@ -3599,7 +3584,7 @@ def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -3614,8 +3599,8 @@ def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does():
         here = os.getcwd()
         os.chdir(root / "work")
         try:
-            with explore.launcher() as (bin_dir, env):
-                arm = explore.Arm(bin_dir, env)
+            with exroute.launcher() as (bin_dir, env):
+                arm = exroute.Arm(bin_dir, env)
                 for label, path in (("relative", Path("link") / ".." / tree.name),
                                     ("absolute", root / "work" / "link" / ".." / tree.name)):
                     reader = chain.Reader(arm, path)
@@ -3636,13 +3621,13 @@ def test_a_tree_that_has_gone_fails_as_a_process_does():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = _read_helper_tree(root)
-        with explore.launcher() as (bin_dir, env):
-            arm = explore.Arm(bin_dir, env)
+        with exroute.launcher() as (bin_dir, env):
+            arm = exroute.Arm(bin_dir, env)
             reader = chain.Reader(arm, tree)
             reader.command("input", "opt", "--json")
             tree.rename(root / "moved")
@@ -3664,7 +3649,7 @@ def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import chain, explore
+    from orcamon.core import chain
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3675,8 +3660,8 @@ def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
         (tree / "crlf").mkdir()
         (tree / "crlf" / "job.inp").write_bytes(
             b"! XTB2 Opt\r\n# a comment\rmore\r\n* xyz 0 1\r\nH 0 0 0\r\nH 0 0 0.74\r\n*\r\n")
-        with explore.launcher() as (bin_dir, env):
-            arm = explore.Arm(bin_dir, env)
+        with exroute.launcher() as (bin_dir, env):
+            arm = exroute.Arm(bin_dir, env)
             cases = (["input", os.fsdecode(b"caf\xe9")],
                      ["input", "crlf"],
                      ["show", "no\rsuch"],

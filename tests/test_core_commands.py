@@ -142,6 +142,7 @@ import json
 import os
 import sys
 import tempfile
+from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_shared as exshared, explore_species as exspecies, explore_status as exstatus
 
 _JOBS_LIST_MODULES = ("orcamon.tui.jobslist", "orcamon.tui.jobtree")
 
@@ -229,14 +230,13 @@ def _status_findings_folder(root):
     nothing to report: the #399 image document plus a plan whose one scan
     answers c2, with no scan folder behind it."""
     import json
-    from orcamon.core import explore
 
     folder = root / "reaction"
     folder.mkdir()
     document = _one_molecule_image_document()
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-    explore.write_plan(folder, {
-        "schema": explore.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
+    exrecords.write_plan(folder, {
+        "schema": exshared.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
         "starts": 2, "poses": [{"point": 1}],
         "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
                    "answer": 2, "atoms": [0, 5], "changes": [], "set": []}],
@@ -279,7 +279,6 @@ def test_the_xtb_pool_numbers_poses_by_energy():
           "labelled guest N · structure M")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -288,7 +287,7 @@ def test_the_xtb_pool_numbers_poses_by_energy():
                                 (-40.99, _xtb_pool_atoms(2.0))])
         xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
                                 (-40.5, _xtb_pool_atoms(4.0))])
-        poses = explore.dock_pool(dock)
+        poses = explanning.dock_pool(dock)
         check("the four poses are one list by ascending energy",
               [(pose.index, pose.label) for pose in poses] == [
                   (1, "guest 2 · structure 1"), (2, "guest 1 · structure 1"),
@@ -317,7 +316,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
     import tempfile
     from pathlib import Path
     from types import SimpleNamespace
-    from orcamon.core import bondset, explore, pool
+    from orcamon.core import bondset, pool
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -333,13 +332,13 @@ def test_a_reacted_xtb_pose_is_never_a_start():
                                 (-40.8, bench_pair_at(2.0))])
         document = json.loads((tree / "candidates.json").read_text())
         setdoc = bondset.read(tree / "c1" / "set.json")
-        poses = explore.dock_pool(dock)
+        poses = explanning.dock_pool(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
               [pose.index for pose in starts] == [3], f"{[p.index for p in starts]}")
         plan = SimpleNamespace(tree=tree, dock="dock",
                                view=SimpleNamespace(tree=str(tree)))
-        reactions = explore.docking_reactions(None, tree, document, plan=plan)
+        reactions = exspecies.docking_reactions(None, tree, document, plan=plan)
         check("the other reaction is reported once, naming both its poses",
               len(reactions) == 1 and reactions[0]["poses"] == [1, 2],
               f"{reactions}")
@@ -2397,7 +2396,6 @@ def test_the_candidates_file_keys_are_stable():
 def test_plan_json_keys_are_stable():
     print("\n#358: plan.json's keys and schema are the contract")
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2424,7 +2422,7 @@ def test_plan_json_keys_are_stable():
               f"{[list(scan) for scan in plain]}")
         check("a Proton-transfer scan adds the held bond, the proton and "
               "its separation",
-              bool(proton) and all(set(scan) == set(explore.PROTON_SCAN_KEYS)
+              bool(proton) and all(set(scan) == set(exshared.PROTON_SCAN_KEYS)
                                    for scan in proton),
               f"{[list(scan) for scan in proton]}")
 
@@ -2573,19 +2571,18 @@ def test_chunk_progress_reaches_the_person_while_the_search_runs():
           "dies still leaves its progress lines, printed as each chunk ends")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_one_flexible(root)
         crest = _long_crest(root, 4, die=True, name="late-dying-crest")
-        saved = explore.CREST_CHUNK_S
-        explore.CREST_CHUNK_S = 0.5
+        saved = exshared.CREST_CHUNK_S
+        exshared.CREST_CHUNK_S = 0.5
         try:
             code, out, err = _crest_plan(root, folder, "--crest-ok", "A",
                                          crest=crest)
         finally:
-            explore.CREST_CHUNK_S = saved
+            exshared.CREST_CHUNK_S = saved
         text = out + err
         progress = [line for line in err.splitlines()
                     if line.startswith("crest/A: still running")]
@@ -2796,7 +2793,6 @@ def test_timings_name_every_job():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2804,7 +2800,7 @@ def test_timings_name_every_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
+        name = explanning.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2848,7 +2844,6 @@ def test_hit_is_the_answering_candidates_set():
     print("\n#358: a hit is the answering Candidate's set, not any Candidate's")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2861,7 +2856,7 @@ def test_hit_is_the_answering_candidates_set():
         document = json.loads((folder / "candidates.json").read_text())
         record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                                bench_pair_atoms(1.40))
-        marks = explore.route_marks(folder, document, record)
+        marks = exstatus.route_marks(folder, document, record)
         check("a saddle answering to c1 that shows c2's reaction is not a hit",
               marks["hit"] is False, f"hit={marks['hit']}")
 
@@ -2871,14 +2866,13 @@ def test_the_seed_set_is_in_the_table():
           "minimised ends")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
         record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                                bench_pair_atoms(1.40))
-        text = explore.render_route_table(document, _route_plan(),
+        text = exstatus.render_route_table(document, _route_plan(),
                                           [record], tree=folder)
         seed = text.split("## Seed set", 1)[-1].split("## Known limits", 1)[0]
         check("the Seed set names the pose, TS and minimised ends",
@@ -2941,7 +2935,6 @@ def test_a_crash_in_one_guess_ends_only_it():
     print("\n#358: a scan that crashes ends only its guess; the other runs")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2949,7 +2942,7 @@ def test_a_crash_in_one_guess_ends_only_it():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         bad = names[0]
@@ -2977,7 +2970,6 @@ def test_timings_hold_only_jobs_started():
           "start")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2985,8 +2977,8 @@ def test_timings_hold_only_jobs_started():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3006,7 +2998,6 @@ def test_orcamon_overhead_on_an_orca_job():
           "read from job_start and job_end")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3014,8 +3005,8 @@ def test_orcamon_overhead_on_an_orca_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last"
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3040,7 +3031,6 @@ def test_first_steps_are_counted_apart():
     print("\n#358: the partners at one end count as a first step; neither end does not")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3049,9 +3039,9 @@ def test_first_steps_are_counted_apart():
                               bench_pair_atoms(1.40), energy=-75.0)
         later = _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80),
                               bench_pair_atoms(1.30), energy=-75.0002)
-        checks = [explore.route_marks(folder, document, record)
+        checks = [exstatus.route_marks(folder, document, record)
                   for record in (first, later)]
-        text = explore.render_route_table(document, _route_plan(), [first, later],
+        text = exstatus.render_route_table(document, _route_plan(), [first, later],
                                           tree=folder)
         check("the first saddle's partner end makes it a first step",
               checks[0]["first_step"] is True, f"{checks[0]}")
@@ -3066,7 +3056,6 @@ def test_a_same_graph_reaction_is_counted_and_marked():
           "saddle is not a reaction")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3084,17 +3073,17 @@ def test_a_same_graph_reaction_is_counted_and_marked():
               ("C", 0.0, 0.0, 11.4), ("O", 1.4, 0.0, 0.0),
               ("C", 2.8, 0.0, 0.0)]
         _route_saddle(folder, "p1-0-5", rc, pc)
-        same = explore.route_marks(folder, document, explore.read_saddles(folder)[0])
+        same = exstatus.route_marks(folder, document, exrecords.read_saddles(folder)[0])
         check("the same-graph saddle is a reaction and is marked",
               same["same_graph"] is True and same["no_change"] is False,
               f"{same}")
         # Ends with one graph and no change at all are no reaction.
         _route_saddle(folder, "p2-0-5", rc, rc)
-        marks = [explore.route_marks(folder, document, record)
-                 for record in explore.read_saddles(folder)]
+        marks = [exstatus.route_marks(folder, document, record)
+                 for record in exrecords.read_saddles(folder)]
         no_change = [mark for mark in marks if mark["no_change"]]
-        text = explore.render_route_table(document, _route_plan(),
-                                          explore.read_saddles(folder), tree=folder)
+        text = exstatus.render_route_table(document, _route_plan(),
+                                          exrecords.read_saddles(folder), tree=folder)
         check("a saddle whose ends show no change is not a reaction",
               len(no_change) == 1 and "## No change of bonds" in text,
               f"{marks} {text[:600]}")
@@ -3153,7 +3142,6 @@ def test_a_merged_candidates_set_can_be_the_hit():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3163,21 +3151,21 @@ def test_a_merged_candidates_set_can_be_the_hit():
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explore.scan_folder_name(scan): "last"
+        modes = {explanning.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
-        one = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+        one = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 1)
-        two = next(explore.scan_folder_name(scan) for scan in plan["scans"]
+        two = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 2)
         modes[one] = modes[two] = "interior"
         full = {one: (-75.0, -460.5), two: (-75.0001, -460.0)}
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = explore.read_saddles(folder)
+        saddles = exrecords.read_saddles(folder)
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
-                for row in explore.read_status(folder, document)["candidates"]}
+                for row in exstatus.read_status(folder, document)["candidates"]}
         saddle = saddles[0] if saddles else {}
         check("the record sits on c2's scan",
               code == 0 and len(saddles) == 1 and saddle.get("scan") == two,
@@ -3210,7 +3198,6 @@ def test_a_failed_irc_retries_on_the_next_ts():
     print("\n#367: a failed IRC retries on the next --ts, and only it")
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3218,8 +3205,8 @@ def test_a_failed_irc_retries_on_the_next_ts():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explore.scan_folder_name(plan["scans"][0])
-        modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        name = explanning.scan_folder_name(plan["scans"][0])
+        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         irc = prepared / "scans" / name / "irc"
@@ -3276,7 +3263,6 @@ def test_the_reference_replaces_a_one_molecules_provisional_base():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore
     from orcamon.core.units import EH_TO_KJ_PER_MOL
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -3300,7 +3286,7 @@ def test_the_reference_replaces_a_one_molecules_provisional_base():
         code2, after, err2 = run_json(["--root", str(folder), "--liveness", "mtime",
                                     "--no-cache", "explore", str(folder),
                                     "--status"])
-        reference = explore.read_reference(folder)
+        reference = exrecords.read_reference(folder)
         one = next((candidate for candidate in document["candidates"]
                     if len(candidate["products"]) == 1
                     and candidate["screen"] and candidate["screen"]["stable"]), None)
@@ -3314,9 +3300,9 @@ def test_the_reference_replaces_a_one_molecules_provisional_base():
               f"{after and after.get('kept')} {(err2 or '')[:200]}")
         check("and the reaction energy is the products' minus the reference",
               one is not None and reference is not None
-              and abs(explore.candidate_reaction_energy(document, one, reference)
+              and abs(explanning.candidate_reaction_energy(document, one, reference)
                       - expected) < 1e-6,
-              f"{one and explore.candidate_reaction_energy(document, one, reference)} "
+              f"{one and explanning.candidate_reaction_energy(document, one, reference)} "
               f"expected {expected}")
 
 
@@ -3326,7 +3312,6 @@ def test_a_mapped_reaction_runs_two_starts():
     import json
     import tempfile
     from pathlib import Path
-    from orcamon.core import explore
 
     reaction = BENCH_MAPPED_ETHANE_354
     for name, propose in (
@@ -3338,7 +3323,7 @@ def test_a_mapped_reaction_runs_two_starts():
             root = Path(tmp)
             document, standins, xtb = _given_reaction_route(root, propose)
             plan = json.loads((root / "plan.json").read_text())
-            modes = {explore.scan_folder_name(scan): "last"
+            modes = {explanning.scan_folder_name(scan): "last"
                      for scan in plan["scans"]}
             with _route_env(root, root, root / "prepared", modes):
                 code, out, err = explore_route(root, root, "--ts",
