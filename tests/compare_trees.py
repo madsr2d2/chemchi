@@ -20,7 +20,8 @@ compared after each invocation. `view` runs against a stand-in live TUI; it is
 the only command whose case needs one.
 
 Nothing here starts ORCA, xtb or CREST and nothing reads a real job: `PATH` is
-the stand-ins and `/usr/bin:/bin`, every binary variable points at a stand-in,
+the stand-ins and the machine's programs less the schedulers, MPI, ssh and
+the job programs (`SYSTEM_DENIED`), every binary variable points at a stand-in,
 and every invocation works under its own scratch cache, state, config, temp
 and home directories.
 """
@@ -93,10 +94,9 @@ MAX_JOBS = 8
 class Entry:
     """One command's place in the matrix.
 
-    `args` are complete argument lists (without the command name and without a
-    JOB for a command the parser declares `takes_job`); `jobs` are the fixture
-    jobs a takes_job command runs on, appended after the flags unless
-    `job_first` puts the JOB before them. `writer` means the job root's files
+    `args` are complete argument lists (without the command name and without
+    the JOB when `jobs` is given); `jobs` are the fixture jobs the command runs
+    on, appended after the flags unless `job_first` puts the JOB before them. `writer` means the job root's files
     are compared after every case. `note` says why a case cannot run here,
     when one cannot.
     """
@@ -106,6 +106,10 @@ class Entry:
     writer: bool = False
     job_first: bool = False
     note: str = ""
+    # Complete argument lists naming a job that does not exist, for a command
+    # whose jobs are positionals it does not declare as `takes_job`, so its
+    # missing-job refusal is compared too.
+    missing: tuple[tuple[str, ...], ...] = ()
 
 
 # The data table the spec asks for. Keys must equal the names in COMMANDS;
@@ -117,11 +121,13 @@ MATRIX: dict[str, Entry] = {
     "files": Entry(jobs=("opt_done", "ts/final")),
     "conv": Entry(jobs=("opt_done", "scan_done")),
     "energies": Entry(jobs=("opt_done", "scan_done", "docker")),
-    "barrier": Entry(args=(("sp_ts", "sp_rc", "sp_pc"),)),
+    "barrier": Entry(args=(("sp_ts", "sp_rc", "sp_pc"),),
+                     missing=(("sp_ts", "sp_rc", "no-such-job"),)),
     "geom": Entry(jobs=("opt_done", "scan_done")),
     "measure": Entry(args=(("0", "1"), ("0", "1", "2")), jobs=("opt_done",),
                      job_first=True),
-    "compare": Entry(args=(("opt_done", "ts/final"), ("opt_done", "broken"))),
+    "compare": Entry(args=(("opt_done", "ts/final"), ("opt_done", "broken")),
+                     missing=(("opt_done", "no-such-job"), ("no-such-job", "opt_done"))),
     "select": Entry(args=(("--atoms", "0", "--molecule"),), jobs=("sel",)),
     "edit": Entry(args=(("--cycle", "1", "--set-distance", "0", "1", "1.1",
                          "-o", "edited.xyz"),),
@@ -129,7 +135,8 @@ MATRIX: dict[str, Entry] = {
     "derive": Entry(args=(("--draft", "derived", "--keywords", "! B97-3c Opt",
                            "--no-focus"),),
                     jobs=("opt_done",), writer=True),
-    "dock": Entry(args=(("water", "water", "--draft", "docked"),), writer=True),
+    "dock": Entry(args=(("water", "water", "--draft", "docked"),), writer=True,
+                  missing=(("water", "no-such-job", "--draft", "docked"),)),
     "new": Entry(args=(("--smiles", "O", "--draft", "newjob", "--no-focus"),),
                  writer=True),
     "build": Entry(args=(("diol", "--at", "1", "7", "--fragment", BRIDGE,
@@ -141,11 +148,13 @@ MATRIX: dict[str, Entry] = {
     "connectivity": Entry(jobs=("opt_done", "ts/final")),
     "sites": Entry(args=(("--no-fukui",),), jobs=("water", "sel")),
     "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
-                     writer=True),
+                     writer=True,
+                     missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
     "explore": Entry(args=(("reaction", "--status"),),
                      note="only its refusal: a full run needs an exploration plan fixture"),
     "changes": Entry(args=(("opt_done", "ts/final"),
-                           ("opt_done", "ts/final", "--against", "missing.json"))),
+                           ("opt_done", "ts/final", "--against", "missing.json")),
+                     missing=(("opt_done", "no-such-job"),)),
     "run": Entry(args=(("--dry-run",),), jobs=("notyet",),
                  note="dry-run only: a real start is the stand-in's own suites"),
     "stop": Entry(jobs=("opt_done",)),
@@ -242,7 +251,7 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:
         variants = entry.args or ((),)
         base_text: Case | None = None
         for variant in variants:
-            if takes_job and entry.jobs:
+            if entry.jobs:
                 for job in entry.jobs:
                     args = (*variant, job) if not entry.job_first else (job, *variant)
                     text = Case(f"{name}[{job}]", name, (name, *args), writer=entry.writer)
@@ -268,8 +277,11 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:
         cases.append(Case(f"{name}:usage-unknown", name, (name, "--no-such-option")))
         cases.append(Case(f"{name}:usage-choice", name,
                           (name, "--liveness", "no-such-choice")))
-        if takes_job:
+        if takes_job or entry.jobs:
             cases.append(Case(f"{name}:usage-no-job", name, (name, "no-such-job")))
+        for index, missing in enumerate(entry.missing):
+            cases.append(Case(f"{name}:usage-no-job[{index}]", name, (name, *missing),
+                              writer=entry.writer))
         if _has_option(name, "--max-lines", parsers) and base_text is not None:
             for value in ("0", "1", "2", "10000"):
                 cases.append(Case(
@@ -295,9 +307,10 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:
 # standard output, standard error and the text of a written file.
 NORMALISATIONS: list[tuple[str, str]] = [
     # The current time and a job's age, as JSON numbers: `updated_unix_s`,
-    # `age_s`, `last_output_age_s` and `requested_unix_s`.
+    # `age_s`, `last_output_age_s`, `requested_unix_s` and `ls --levels`'s
+    # `newest_age_s`.
     (r'("(?:updated_unix_s|requested_unix_s|age_s|last_output_age_s|wall_time_s|'
-     r'since_unix_s|started_unix_s)":\s*)[-+0-9.eE]+', r"\1<AGE>"),
+     r'since_unix_s|started_unix_s|newest_age_s)":\s*)[-+0-9.eE]+', r"\1<AGE>"),
     # An ISO timestamp, where a command prints one.
     (r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?\b", "<TIME>"),
     # An age in text, as `units.format_age` prints it ("<1 min", "7 min",
@@ -366,14 +379,46 @@ def _job(root: Path, name: str, inp: str, xyz: str | None = None) -> Path:
     return job
 
 
+# Programs a case must never reach on the machine: the job schedulers and MPI
+# (a real `squeue` would read the person's queue and steer liveness to SLURM),
+# ssh, and ORCA, xtb and CREST themselves.
+SYSTEM_DENIED = frozenset({
+    "squeue", "sinfo", "scancel", "sbatch", "srun", "salloc", "sacct", "scontrol",
+    "mpirun", "mpiexec", "ssh", "orca", "xtb", "crest"})
+SYSTEM_DENIED_PREFIXES = ("orca_", "otool_")
+
+
+def _system_directories() -> list[str]:
+    """The machine's program directories a case may use, from
+    `ORCAMON_COMPARE_SYSTEM_PATH` (a test plants a poisoned program there) or
+    `/usr/bin:/bin`."""
+    value = os.environ.get("ORCAMON_COMPARE_SYSTEM_PATH") or "/usr/bin:/bin"
+    return [part for part in value.split(os.pathsep) if part]
+
+
 def build_standins(directory: Path) -> Path:
-    """The fake orca, xtb, crest and ssh the suites use. No real program can
-    run: `PATH` is this directory and `/usr/bin:/bin`."""
+    """The fake orca, xtb, crest and ssh the suites use, and beside them in
+    `system/` a link to every machine program except `SYSTEM_DENIED`. `PATH`
+    is this directory then `system/`, so no real job program can run and
+    liveness reads the process table on every machine."""
     directory.mkdir(parents=True, exist_ok=True)
     _fake_orca(directory)
     _fake_program(directory, "xtb")
     _fake_program(directory, "crest")
     _fake_ssh(directory)
+    system = directory / "system"
+    system.mkdir(exist_ok=True)
+    for source in _system_directories():
+        try:
+            entries = sorted(os.scandir(source), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name
+            if (name in SYSTEM_DENIED or name.startswith(SYSTEM_DENIED_PREFIXES)
+                    or (system / name).exists() or (system / name).is_symlink()):
+                continue
+            (system / name).symlink_to(entry.path)
     return directory
 
 
@@ -428,7 +473,7 @@ def _case_environment(tree: Path, work: Path, standins: Path) -> dict[str, str]:
     PYTHONPATH, scratch XDG/TMPDIR/HOME, the stand-ins first on PATH, and every
     binary variable pointed at a stand-in."""
     return {
-        "PATH": f"{standins}:/usr/bin:/bin",
+        "PATH": f"{standins}{os.pathsep}{standins / 'system'}",
         "PYTHONPATH": str(tree / "src"),
         "PYTHONIOENCODING": "utf-8",
         "LC_ALL": "C.UTF-8",
@@ -633,7 +678,7 @@ def _list_cases(cases: list[Case]) -> str:
         lines.append(f"{kind:12} {case.display()}")
     seen = set()
     for case in cases:
-        if case.command in seen or not case.command:
+        if case.parser or case.command in seen or not case.command:
             continue
         seen.add(case.command)
         note = MATRIX[case.command].note

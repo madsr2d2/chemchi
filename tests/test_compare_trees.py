@@ -3,6 +3,7 @@ tested through the tool itself, as the suites run commands.
 
     python tests/test_compare_trees.py
 """
+import json
 import os
 import re
 import shutil
@@ -85,11 +86,12 @@ def _listed(checkout=None):
 
 
 def _poisoned_path(directory):
-    """Four programs a real run must never reach; each writes its marker."""
+    """Programs a real run must never reach; each writes its marker."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     marker = directory / "ran"
-    for program in ("orca", "xtb", "crest", "ssh"):
+    for program in ("orca", "xtb", "crest", "ssh", "squeue", "sinfo", "scancel",
+                    "mpirun"):
         script = directory / program
         script.write_text(f"#!/bin/sh\necho {program} >> {marker}\nexit 1\n")
         script.chmod(0o755)
@@ -150,6 +152,9 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
         marker = _poisoned_path(Path(tmp) / "bin")
         env = dict(os.environ)
         env["PATH"] = f"{Path(tmp) / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+        # The poisoned directory also stands first among the machine's program
+        # directories, where a real `squeue` or `mpirun` would sit.
+        env["ORCAMON_COMPARE_SYSTEM_PATH"] = f"{Path(tmp) / 'bin'}:/usr/bin:/bin"
         code, out, err = _tool(None, str(CHECKOUT), env=env)
         invocations, differences = _compare_summary(out)
         listed_code, listed, _ = _listed()
@@ -160,7 +165,8 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
               invocations == len(listed_cases) and invocations >= 4 * len(COMMAND_NAMES),
               f"{invocations} invocations, {len(listed_cases)} listed, "
               f"{len(COMMAND_NAMES)} commands")
-        check("no real orca, xtb, crest or ssh ran", not marker.exists(),
+        check("no real orca, xtb, crest, ssh, scheduler or mpirun ran",
+              not marker.exists(),
               marker.read_text() if marker.exists() else "")
         check("--list itself exits 0", listed_code == 0)
 
@@ -371,6 +377,64 @@ def test_compare_trees_a_timed_out_case_is_a_difference():
         check("the case names show", "case: show" in out, out[:3000])
 
 
+def test_compare_trees_list_with_two_only_names():
+    print("\n--list with two --only names lists both and exits 0")
+    code, out, err = _tool(None, "--list", "--only", "show", "--only", "conv")
+    check("--list exits 0", code == 0, err[-800:])
+    check("both commands are listed",
+          " show " in out and " conv " in out and "parser" in out, out[-800:])
+
+
+def test_compare_trees_a_missing_job_refusal_is_compared():
+    print("\na command whose jobs are positionals has its missing-job refusal compared")
+    with tempfile.TemporaryDirectory() as tmp:
+        old = _copy_src(tmp, "old")
+        new = _copy_src(tmp, "new", [(
+            "src/orcamon/cli/commands/compare.py",
+            "        if not atoms:\n            raise\n",
+            '        if not atoms:\n            raise UsageError("PLANTED no such job")\n')])
+        code, out, err = _tool(None, str(old), str(new), "--only", "compare")
+        check("the run exits 1", code == 1, (out + err)[-1500:])
+        check("the planted refusal is in a compare block",
+              "PLANTED no such job" in out and "case: compare:usage-no-job" in out,
+              out[:3000])
+    code, out, err = _tool(None, "--list", "--only", "wait")
+    check("wait runs on its fixture job",
+          any(" wait " in line and "opt_done" in line for line in out.splitlines()),
+          out[-800:])
+
+
+def test_compare_trees_liveness_reads_the_process_table():
+    # Whether a real `squeue` answered is visible only in a case's own output,
+    # which the tool prints solely when the trees differ, so this runs one case
+    # through the tool's `run_case` and reads its `ls --json` answer.
+    print("\nno machine squeue answers a case's liveness")
+    scratch = Path(tempfile.mkdtemp(prefix="compare-liveness-"))
+    try:
+        poison = Path(scratch) / "poison"
+        marker = _poisoned_path(poison)
+        previous = os.environ.get("ORCAMON_COMPARE_SYSTEM_PATH")
+        os.environ["ORCAMON_COMPARE_SYSTEM_PATH"] = f"{poison}:/usr/bin:/bin"
+        try:
+            template = compare_trees.build_fixtures(scratch / "fixtures")
+            standins = compare_trees.build_standins(scratch / "bin")
+        finally:
+            if previous is None:
+                os.environ.pop("ORCAMON_COMPARE_SYSTEM_PATH", None)
+            else:
+                os.environ["ORCAMON_COMPARE_SYSTEM_PATH"] = previous
+        case = next(case for case in _cases_for(["ls"]) if case.label == "ls:json")
+        outcome = compare_trees.run_case(case, Path(CHECKOUT), template, scratch / "w",
+                                         standins, None, None)
+        sources = {job.get("liveness_source")
+                   for job in json.loads(outcome.stdout)["jobs"]}
+        check("liveness is the process table", sources == {"process"}, sources)
+        check("no poisoned scheduler ran", not marker.exists(),
+              marker.read_text() if marker.exists() else "")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -384,6 +448,9 @@ TESTS = [
     "test_compare_trees_the_stand_in_tui_is_compared",
     "test_compare_trees_list_shows_remote_tui_and_writer_cases",
     "test_compare_trees_a_timed_out_case_is_a_difference",
+    "test_compare_trees_list_with_two_only_names",
+    "test_compare_trees_a_missing_job_refusal_is_compared",
+    "test_compare_trees_liveness_reads_the_process_table",
 ]
 
 
