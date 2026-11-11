@@ -882,13 +882,13 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
             check("restored, then updated with the appended bytes, it equals a fresh parse",
                   not differ, f"{differ}")
 
-            original_key = cache.CACHE_KEY
+            original_version = cache.CACHE_VERSION
             try:
-                cache.CACHE_KEY = "a different parser"
-                check("an entry written by another parser is refused",
+                cache.CACHE_VERSION = original_version + 1
+                check("an entry of another version is refused",
                       not cache.restore(new_parser(job_dir)))
             finally:
-                cache.CACHE_KEY = original_key
+                cache.CACHE_VERSION = original_version
 
             cache.save(fresh)
             replacement = job_dir / "job.out.new"
@@ -904,7 +904,7 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
             check("so is a file shorter than the entry's offset",
                   not cache.restore(new_parser(job_dir)))
 
-            cache.entry_path(out).write_bytes(b"not a pickle")
+            cache.entry_path(out).write_text("not a cache entry")
             check("and a corrupt entry is no entry, not an error", not cache.restore(new_parser(job_dir)))
 
             mid = new_parser(job_dir)
@@ -3403,11 +3403,12 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
     from orcamon.tui.app import MonitorApp
 
     with _Tree() as t:
-        # Plant a valid entry under a key the running code does not use, for
-        # every Job with a log: a parser change leaves these behind.
-        real_key = cache.CACHE_KEY
+        # Plant a valid entry of another version, for every Job with a log:
+        # a record change leaves these behind.
+        import json
+        real_version = cache.CACHE_VERSION
         try:
-            cache.CACHE_KEY = "a different parser"
+            cache.CACHE_VERSION = real_version + 1
             planted = []
             for ref in discover(t.root):
                 job = Job.from_ref(ref, t.root)
@@ -3417,7 +3418,7 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
                 check(f"an entry is planted for {job.label}", cache.save(job.parser))
                 planted.append(job.label)
         finally:
-            cache.CACHE_KEY = real_key
+            cache.CACHE_VERSION = real_version
 
         async def drive(t):
             app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -3427,10 +3428,9 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
                 entry = cache.entry_path(running.out_path)
 
                 def rewritten():
-                    import pickle
                     try:
-                        with open(entry, "rb") as f:
-                            return pickle.load(f)[0] == cache.CACHE_KEY
+                        return json.loads(entry.read_text())["version"] \
+                            == cache.CACHE_VERSION
                     except Exception:
                         return False
 
@@ -3438,13 +3438,12 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
                 opened = app.selected_label
                 for label in planted:
                     job = next(one for one in app.jobs if one.label == label)
-                    import pickle
-                    with open(cache.entry_path(job.out_path), "rb") as f:
-                        key, _state = pickle.load(f)
+                    version = json.loads(
+                        cache.entry_path(job.out_path).read_text())["version"]
                     expected = label in (opened, "scan_running")
-                    check(f"{label}'s entry carries the current key only if re-read",
-                          (key == cache.CACHE_KEY) is expected,
-                          f"opened={opened} key={key[:16]}")
+                    check(f"{label}'s entry carries the current version only if re-read",
+                          (version == cache.CACHE_VERSION) is expected,
+                          f"opened={opened} version={version}")
 
         asyncio.run(drive(t))
 
@@ -3860,6 +3859,95 @@ def test_the_helpers_run_against_a_named_executable():
                   "the shim was never run")
 
 
+def test_the_cache_version_and_record_shape_stay_in_step():
+    print("\nthe cache version and the record's declared shape are the stored pair")
+    import dataclasses
+    import hashlib
+    import re
+
+    from orcamon.core import cache, parser as core_parser
+    from orcamon.core.crestlog import CrestState
+    from orcamon.core.xtblog import XtbState
+
+    # Bump both this version and this digest when a record field changes.
+    expected = (1, "1e28e2eff22f5537a408a8d95cbf5298b8797e1cf54b649473286a28d840b2f6")
+    lines = []
+    seen = set()
+
+    def walk(cls):
+        if cls in seen:
+            return
+        seen.add(cls)
+        for item in dataclasses.fields(cls):
+            lines.append(f"{cls.__name__}.{item.name}: {item.type}")
+            for name in re.findall(r"[A-Za-z_]\w*", str(item.type)):
+                target = getattr(core_parser, name, None)
+                if isinstance(target, type) and dataclasses.is_dataclass(target):
+                    walk(target)
+
+    for cls in (core_parser.JobState, XtbState, CrestState):
+        walk(cls)
+    digest = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()
+    check("the cache version and the record's declared shape match the stored pair",
+          (cache.CACHE_VERSION, digest) == expected,
+          f"stored {expected}, found {(cache.CACHE_VERSION, digest)}")
+
+
+def test_an_old_pickle_cache_entry_is_no_entry():
+    print("\nthe base branch's pickle entry is discarded, parsed again and replaced")
+    import json
+    import os
+    import pickle
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import cache
+
+    fixture = Path(__file__).parent / "data" / "old_cache.pickle"
+    saved = os.environ.get("XDG_CACHE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        job_dir = root / "job"
+        job_dir.mkdir(parents=True)
+        out = job_dir / "job.out"
+        out.write_text(SYNTHETIC_OUTPUT)
+        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
+        try:
+            argv = ["--root", str(root), "--liveness", "mtime"]
+            cold, cold_out, cold_err = run_orcamon(
+                [*argv, "--no-cache", "show", "job"])
+            # The base branch's entry, stamped with this log's inode so the
+            # base branch reads it rather than refusing it.
+            key, cached = pickle.loads(fixture.read_bytes())
+            cached.path, cached.stem = job_dir, "job"
+            cached.inode = out.stat().st_ino
+            cached.offset = len(SYNTHETIC_OUTPUT.encode())
+            cached.has_out = True
+            base_entry = cache.entry_path(out).with_suffix(".pickle")
+            base_entry.parent.mkdir(parents=True, exist_ok=True)
+            base_entry.write_bytes(pickle.dumps((key, cached),
+                                                protocol=pickle.HIGHEST_PROTOCOL))
+            check("the base-branch pickle entry is planted", base_entry.exists())
+            code, shown, err = run_orcamon([*argv, "show", "job"])
+            check("show succeeds and says what a cold run says",
+                  code == 0 and shown == cold_out and err == cold_err,
+                  f"{code} {shown!r} {err!r}")
+            entry = cache.entry_path(out)
+            fresh = entry.exists() and entry.suffix == ".json"
+            document = json.loads(entry.read_text()) if fresh else {}
+            check("the pickle is replaced by a versioned JSON entry",
+                  fresh and document.get("version")
+                  == getattr(cache, "CACHE_VERSION", None),
+                  f"{entry} {fresh} {document.get('version')}")
+            check("and the old pickle at the same key is deleted",
+                  not base_entry.exists())
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_CACHE_HOME", None)
+            else:
+                os.environ["XDG_CACHE_HOME"] = saved
+
+
 BLACK_BOX_TESTS = [
     'test_ls_filters_and_groups_by_method',
     'test_ls_says_where_an_irc_is',
@@ -3919,6 +4007,8 @@ TESTS = [
     "test_tail_grep_searches_the_whole_log",
     "test_input_names_one_frozen_atom",
     "test_a_cached_state_equals_a_fresh_parse",
+    "test_the_cache_version_and_record_shape_stay_in_step",
+    "test_an_old_pickle_cache_entry_is_no_entry",
     "test_the_cheap_status_reads_each_programs_tail",
     "test_the_cheap_status_agrees_with_a_full_read",
     "test_the_cheap_status_memoises_by_inode_size_and_mtime",

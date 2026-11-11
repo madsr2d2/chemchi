@@ -438,7 +438,7 @@ def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=Non
     job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
                 now=now, quiet_after=opts.quiet_after)
     # Saved only when this call read something: an unchanged finished job
-    # costs one stat and one small unpickle, and writes nothing.
+    # costs one stat and one small entry read, and writes nothing.
     if use_cache and (not restored or job.state.offset != offset):
         cache.save(job.parser)
     return job

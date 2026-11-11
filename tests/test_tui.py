@@ -65,7 +65,7 @@ import textwrap
 def test_the_tui_saves_its_cache_early():  # noqa: PLR0915
     print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP (D10)")
     import asyncio
-    import pickle
+    import json
     import time as _time
     from pathlib import Path
 
@@ -135,10 +135,10 @@ def test_the_tui_saves_its_cache_early():  # noqa: PLR0915
                         await pilot.pause(0.05)
                     check("the forced scan reads the appended newline",
                           job.state.offset == size, f"{job.state.offset} != {size}")
-                with open(cache.entry_path(out), "rb") as f:
-                    _key, cached = pickle.load(f)
+                document = json.loads(cache.entry_path(out).read_text())
+                cached = cache._decode(document["record"])
                 check("leaving the TUI writes the cache with the offset it read to",
-                      cached.state.offset == size, f"{cached.state.offset} != {size}")
+                      cached.offset == size, f"{cached.offset} != {size}")
 
             asyncio.run(drive())
 

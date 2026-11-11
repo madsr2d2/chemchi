@@ -3908,7 +3908,7 @@ def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
 def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
     print("\nthe opened Job: released on leaving, resumed from its cache on return")
     import asyncio
-    import pickle
+    import json
 
     from orcamon.core import cache
     from orcamon.tui.app import MonitorApp
@@ -3930,10 +3930,11 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
             check("the release wrote its cache entry first", entry.exists(), f"{entry}")
 
             # A cycle the output cannot produce: 99 only comes from the entry.
-            with open(entry, "rb") as f:
-                _key, cached_parser = pickle.load(f)
-            cached_parser.state.cycle = 99
-            check("the entry is planted with cycle 99", cache.save(cached_parser))
+            document = json.loads(entry.read_text())
+            cached = cache._decode(document["record"])
+            cached.cycle = 99
+            done.parser.state = cached
+            check("the entry is planted with cycle 99", cache.save(done.parser))
 
             app._select_label("opt_done")
             resumed = await _until(

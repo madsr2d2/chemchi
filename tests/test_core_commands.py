@@ -3471,7 +3471,7 @@ def test_propose_product_json_keys():
 def test_a_pass_starting_right_after_another_resumes_a_released_job():
     print("\n#229: a pass that follows at once knows what the last one released")
     import asyncio
-    import pickle
+    import json
 
     from orcamon.core import cache
     from orcamon.tui.app import MonitorApp
@@ -3492,10 +3492,12 @@ def test_a_pass_starting_right_after_another_resumes_a_released_job():
                 # hand-back is hooked, as nothing public can land in this gap.
                 if not reopened and not done.parsed:
                     reopened.append(True)
-                    with open(cache.entry_path(done.out_path), "rb") as f:
-                        _key, cached_parser = pickle.load(f)
-                    cached_parser.state.cycle = 99
-                    cache.save(cached_parser)
+                    document = json.loads(
+                        cache.entry_path(done.out_path).read_text())
+                    cached = cache._decode(document["record"])
+                    cached.cycle = 99
+                    done.parser.state = cached
+                    cache.save(done.parser)
                     app._select_label("opt_done")
                 real_apply(offsets)
 
