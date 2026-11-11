@@ -29,10 +29,15 @@ needs no registration, and runs each as its own process in a fixed order. It
 ends with one total `N failure(s)` line and a matching exit status; a file
 that fails does not stop the files after it. `--harness` adds
 `tests/test_harness.py` last; without it the harness suite is left out. Name
-patterns, `--fast` and `--jobs N` pass through to each file. A pattern runs
-only in the files where it matches, and a pattern that matches nothing fails
-the run. A pattern that only the harness holds, given without `--harness`,
-fails and says to pass it.
+patterns, `--fast`, `--jobs N` and `--shuffle SEED` pass through to each file.
+A pattern runs only in the files where it matches, and a pattern that matches
+nothing fails the run. A pattern that only the harness holds, given without
+`--harness`, fails and says to pass it.
+
+`--shuffle SEED` runs each file's selection in that seed's order and prints
+the seed. No test may depend on the order the tests run: the full suite passes
+under any seed, and a test that needs a tree another test builds declares that
+tree as a shared fixture.
 
 Each test file runs its tests over worker processes by default: the smaller of
 8 and the machine's CPU count, each worker with its own cache, state, config

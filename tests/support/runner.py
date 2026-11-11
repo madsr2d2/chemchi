@@ -315,33 +315,58 @@ def _jobs_from(text):
     return jobs if jobs > 0 else None
 
 
+_VALUED_RUN_OPTIONS = ("--jobs", "--shuffle")
+
+
+def _take_value(word, words):
+    """(option, value) when `word` is a valued run option, in either `--x V`
+    or `--x=V` form; (None, None) otherwise. `words` is the argument
+    iterator, so a bare `--x` takes the word after it."""
+    if word in _VALUED_RUN_OPTIONS:
+        return word, next(words, "")
+    for option in _VALUED_RUN_OPTIONS:
+        if word.startswith(option + "="):
+            return option, word.split("=", 1)[1]
+    return None, None
+
+
 def _parse_run_arguments(argv):
-    """(process count, name patterns, fast, error) from a script's arguments.
-    `--jobs` wins over the environment variable. `--fast` picks the fast tier
-    and is not a name, so `--fast NAME` runs the tier plus what `NAME`
-    selects. A script a test starts as a whole run stays one process by
+    """(process count, name patterns, fast, shuffle seed, error) from a
+    script's arguments. `--jobs` wins over the environment variable. `--fast`
+    picks the fast tier and is not a name, so `--fast NAME` runs the tier plus
+    what `NAME` selects. `--shuffle SEED` runs the selection in an order that
+    seed makes. A script a test starts as a whole run stays one process by
     default, so a nested run cannot multiply workers."""
     jobs_text = os.environ.get(_JOBS_VARIABLE) or None
     source = _JOBS_VARIABLE
     patterns = []
     fast = False
+    seed_text = None
     words = iter(argv)
     for word in words:
-        if word == "--jobs":
-            jobs_text, source = next(words, ""), "--jobs"
-        elif word.startswith("--jobs="):
-            jobs_text, source = word.split("=", 1)[1], "--jobs"
-        elif word == "--fast":
+        option, value = _take_value(word, words)
+        if word == "--fast":
             fast = True
+        elif option == "--jobs":
+            jobs_text, source = value, "--jobs"
+        elif option == "--shuffle":
+            seed_text = value
         else:
             patterns.append(word)
+    seed = None
+    if seed_text is not None:
+        try:
+            seed = int(seed_text)
+        except ValueError:
+            return (1, patterns, fast, None,
+                    f"--shuffle needs a whole number, not {seed_text!r}")
     if jobs_text is None:
         nested = os.environ.get(NESTED_SUITE) == "1"
-        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, fast, None
+        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, fast, seed, None
     jobs = _jobs_from(jobs_text)
     if jobs is None:
-        return 1, patterns, fast, f"{source} needs a whole number above zero, not {jobs_text!r}"
-    return jobs, patterns, fast, None
+        return 1, patterns, fast, seed, f"{source} needs a whole number above zero, not {jobs_text!r}"
+    return jobs, patterns, fast, seed, None
 
 
 def _no_fast_tier(namespace):
@@ -351,7 +376,8 @@ def _no_fast_tier(namespace):
 
 
 def run_script(tests, argv, namespace, failures, slow=None):
-    """A test script's whole command line: `[--jobs N] [--fast] [NAME ...]`.
+    """A test script's whole command line: `[--jobs N] [--fast]
+    [--shuffle SEED] [NAME ...]`.
     Selects as `run_tests` does, and runs the selection over worker processes,
     one at a time as workers free up. One process, or one selected test, is
     exactly `run_tests`. `slow` is the script's slow list, or None where a
@@ -362,7 +388,7 @@ def run_script(tests, argv, namespace, failures, slow=None):
     channel = os.environ.pop(_WORKER_CHANNEL, None)
     if channel is not None:
         return _serve_tests(int(channel), namespace, failures)
-    jobs, patterns, fast, error = _parse_run_arguments(argv)
+    jobs, patterns, fast, seed, error = _parse_run_arguments(argv)
     if error:
         print(error)
         return _finish_run([], [error])
@@ -372,6 +398,11 @@ def run_script(tests, argv, namespace, failures, slow=None):
         return _finish_run([], [reason])
     full = not patterns and not fast and slow is not None
     runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
+    if seed is not None:
+        import random
+
+        random.Random(seed).shuffle(runnable)
+        print(f"shuffled by seed {seed}")
     if jobs == 1 or len(runnable) <= 1:
         return _run_these(runnable, namespace, failures, slow, full)
     script = os.path.abspath(namespace["__file__"])

@@ -1,7 +1,7 @@
 """Run every test file, each as its own process, and end with one total line.
 
     HERDR_ENV=0 .venv/bin/python tests/run_all.py [--harness] [--fast]
-        [--jobs N] [NAME ...]
+        [--jobs N] [--shuffle SEED] [NAME ...]
 
 Files are discovered by name from this directory, so a new `test_*.py` needs
 no registration. They run one after another in sorted order, with
@@ -9,8 +9,10 @@ no registration. They run one after another in sorted order, with
 in the files where it matches; a pattern that matches nothing fails the run,
 and a pattern that would only match in `test_harness.py` says to pass
 `--harness`. A file that fails does not stop the files after it, so a failed
-TUI check cannot hide the harness's result. The last line is the total
-`N failure(s)`, and the exit status is non-zero exactly when it is not zero.
+TUI check cannot hide the harness's result. `--shuffle SEED` passes through,
+so each file runs its selection in that seed's order and prints the seed.
+The last line is the total `N failure(s)`, and the exit status is non-zero
+exactly when it is not zero.
 """
 import ast
 import json
@@ -89,6 +91,7 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
     include_harness = False
     fast = False
     jobs = None
+    shuffle = None
     patterns = []
     words = iter(argv)
     for word in words:
@@ -100,6 +103,10 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
             jobs = next(words, "")
         elif word.startswith("--jobs="):
             jobs = word.split("=", 1)[1]
+        elif word == "--shuffle":
+            shuffle = next(words, "")
+        elif word.startswith("--shuffle="):
+            shuffle = word.split("=", 1)[1]
         elif word in ("-h", "--help"):
             print(__doc__.strip())
             return 0
@@ -144,6 +151,8 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
                 command.append("--fast")
             if jobs is not None:
                 command += ["--jobs", jobs]
+            if shuffle is not None:
+                command += ["--shuffle", shuffle]
             print(f"\n=== {path.name}", flush=True)
             env = child_environment()
             own_times = os.path.join(scratch, path.stem + ".json")

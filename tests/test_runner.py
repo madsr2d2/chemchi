@@ -800,6 +800,45 @@ def test_the_environment_setup_replaces_a_callers_directories():
     finally:
         shutil.rmtree(sentinel, ignore_errors=True)
 
+def test_shuffle_runs_the_same_tests_in_a_seeds_order():
+    print("\nthe runner's --shuffle SEED: the same tests, that seed's order, "
+          "and the seed printed")
+    if os.environ.get(NESTED_SUITE) == "1":
+        return
+    names = [f"test_order_{n}" for n in range(6)]
+    body = "".join(
+        f"def {name}():\n"
+        f"    print('ran {name}')\n"
+        f"    check('{name} ran', True)\n"
+        for name in names)
+
+    def order(folder, seed):
+        path = _standin_suite(folder, body, names, slow=())
+        code, out = _run_standin(path, "--jobs", "1", "--shuffle", str(seed))
+        ran = [line.split()[-1] for line in out.splitlines()
+               if line.startswith("ran test_order_")]
+        return code, out, ran
+
+    with tempfile.TemporaryDirectory() as folder:
+        code_one, out_one, first = order(folder, 1)
+        code_two, out_two, second = order(folder, 2)
+        code_again, _out_again, again = order(folder, 1)
+        check("both seeds run the selection green",
+              code_one == 0 and code_two == 0 and code_again == 0,
+              f"{code_one} {code_two} {code_again}")
+        check("each run prints its seed",
+              "shuffled by seed 1" in out_one
+              and "shuffled by seed 2" in out_two,
+              f"{out_one[-300:]!r} {out_two[-300:]!r}")
+        check("two seeds give two different orders", first != second,
+              f"{first} {second}")
+        check("the same seed gives the same order", first == again,
+              f"{first} {again}")
+        check("every selected test runs once under each seed",
+              sorted(first) == sorted(names) and sorted(second) == sorted(names),
+              f"{first} {second}")
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -828,6 +867,7 @@ TESTS = [
     "test_the_suites_share_only_the_runner_scaffolding",
     "test_a_child_from_a_copied_checkout_imports_the_copys_src",
     "test_the_environment_setup_replaces_a_callers_directories",
+    "test_shuffle_runs_the_same_tests_in_a_seeds_order",
 ]
 
 
