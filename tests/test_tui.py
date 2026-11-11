@@ -138,7 +138,7 @@ def test_the_tui_saves_its_cache_early():  # noqa: PLR0915
                 with open(cache.entry_path(out), "rb") as f:
                     _key, cached = pickle.load(f)
                 check("leaving the TUI writes the cache with the offset it read to",
-                      cached.offset == size, f"{cached.offset} != {size}")
+                      cached.state.offset == size, f"{cached.state.offset} != {size}")
 
             asyncio.run(drive())
 
@@ -174,7 +174,7 @@ def test_the_tui_starts_from_the_cache():
     from pathlib import Path
 
     from orcamon.core import cache
-    from orcamon.core.parser import new_state, update_job
+    from orcamon.core.parser import new_parser, update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory(prefix="orcamon_tui_restore_") as tmp:
@@ -188,11 +188,12 @@ def test_the_tui_starts_from_the_cache():
             # output cannot produce: a job that shows it was restored, one that
             # shows the output's own two cycles was parsed again from zero --
             # on a real tree, minutes of a busy scan thread at every start.
-            state = new_state(water)
-            update_job(state)
+            parser = new_parser(water)
+            update_job(parser)
+            state = parser.state
             check("the parsed fixture has its own two cycles", state.cycle == 2, f"{state.cycle}")
             state.cycle = 99
-            check("and its entry is written", cache.save(state))
+            check("and its entry is written", cache.save(parser))
 
             async def drive():
                 from orcamon.tui.app import MonitorApp

@@ -22,7 +22,7 @@ from pathlib import Path
 from .commandjob import job_file
 from .discovery import program_files
 from .liveness import Liveness, resolved
-from .parser import JobState, new_state
+from .parser import JobState, new_parser
 from .status import QUIET_AFTER_S, Status, compute_status, no_log_status
 
 # How much of a log's end the cheap status reads. On the reference tree the
@@ -128,7 +128,7 @@ class CheapStatus:
         try:
             st = path.stat()
         except OSError:
-            state = new_state(job_dir, stem, program, log_name, job_stem)
+            state = new_parser(job_dir, stem, program, log_name, job_stem).state
             state.has_out = False
             state.mtime = None
             return state
@@ -152,11 +152,12 @@ class CheapStatus:
             data = b"" if end == -1 else data[:end + 1]
         except OSError:
             data = b""
-        state = new_state(job_dir, stem, program, log_name, job_stem)
+        parser = new_parser(job_dir, stem, program, log_name, job_stem)
+        state = parser.state
         state.has_out = True
         state.inode = st.st_ino
         state.mtime = st.st_mtime
         if data:
-            state.feed_text(data.decode("utf-8", errors="replace"))
+            parser.feed_text(data.decode("utf-8", errors="replace"))
         self._tails[str(path)] = (stamp, state)
         return state

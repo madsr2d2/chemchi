@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import cresttoml, logtext
 from .orca_input import JobInput
-from .parser import JobState
+from .parser import JobState, Parser, Program
 
 _COMMAND_HEADER_RE = re.compile(r"^\s*Command line input:\s*$")
 _COMMAND_RE = re.compile(r"^\s*\$\s+(.+?)\s*$")
@@ -90,7 +90,7 @@ class CrestState(JobState):
     announced, the final conformer count and whether it was interrupted --
     sit beside the `JobState` fields every program shares."""
 
-    program: str = "crest"
+    program: Program = Program.CREST
     command_line: str | None = None
     log_charge: int | None = None
     stage: str | None = None
@@ -104,8 +104,6 @@ class CrestState(JobState):
     # last `structure  ΔE(kcal/mol)  Etot(Eh)` table it printed.
     screen_file: str | None = None
     screen_count: int | None = None
-    _table: list = field(default_factory=list)
-    _in_table: bool = False
     # The TOML CREST copied into its log (D11): a run says what it is even
     # when its job file is gone.
     toml_text: str | None = None
@@ -113,6 +111,16 @@ class CrestState(JobState):
     # measured at (D9).
     entropy_total: float | None = None
     entropy_temperature: float | None = None
+
+
+@dataclass
+class CrestParser(Parser):
+    """One CREST run's parser: the record it fills and the block flags
+    CREST's own lines need."""
+
+    state: CrestState
+    _table: list[float] = field(default_factory=list)
+    _in_table: bool = False
     _expect_command: bool = False
     # 0 outside the echoed TOML, 1 after its header rule (the next rule opens
     # the block) and 2 inside it.
@@ -121,7 +129,7 @@ class CrestState(JobState):
     def feed_text(self, text: str) -> None:
         """Every complete line of `text`, in order.
 
-        A CREST log is small, so there is no fast path: `JobState.feed_text`'s
+        A CREST log is small, so there is no fast path: `Parser.feed_text`'s
         marker prefilters know ORCA's literals, not CREST's, and would skip
         nearly every line this parser needs."""
         for line in text.split("\n")[:-1]:
@@ -142,13 +150,13 @@ class CrestState(JobState):
             if _ECHO_RULE_RE.match(line):
                 self._echo = 0
             elif line.startswith("* "):
-                self.toml_text += line[2:] + "\n"
+                self.state.toml_text += line[2:] + "\n"
             elif line == "*":
-                self.toml_text += "\n"
+                self.state.toml_text += "\n"
             return
         if _ECHO_HEADER_RE.match(line):
             self._echo = 1
-            self.toml_text = ""
+            self.state.toml_text = ""
             return
 
         # A screen's result table (D5): its header starts one, its rows hold
@@ -172,7 +180,7 @@ class CrestState(JobState):
             self._expect_command = False
             m = _COMMAND_RE.match(line)
             if m:
-                self.command_line = m.group(1)
+                self.state.command_line = m.group(1)
                 return
 
         # The CREST table's rows, in its order.
@@ -181,92 +189,92 @@ class CrestState(JobState):
 
         m = _CHARGE_RE.match(line)
         if m:
-            self.log_charge = int(m.group(1))
+            self.state.log_charge = int(m.group(1))
 
         m = _MAX_CYCLES_RE.match(line)
         if m:
-            self.max_cycles = int(m.group(1))
+            self.state.max_cycles = int(m.group(1))
 
         m = _CYCLE_BOX_RE.match(line)
         if m:
-            self.cycle = int(m.group(1))
+            self.state.cycle = int(m.group(1))
 
         m = _CYCLE_ENERGY_RE.match(line)
-        if m and self.cycle > 0:
+        if m and self.state.cycle > 0:
             # CYCLE 0 is the starting point and repeats cycle 1's energy, so
             # only a numbered cycle's energy is a point (D8, § Facts).
             energy = float(m.group(1))
             self.current_point().energy = energy
-            self.final_energy = energy
-            self.final_energy_label = None
+            self.state.final_energy = energy
+            self.state.final_energy_label = None
 
         if _OPT_CONVERGED_RE.search(line):
-            self.opt_converged = True
+            self.state.opt_converged = True
 
         if _OPT_MAXITER_RE.search(line):
-            self.opt_maxiter_reached = True
+            self.state.opt_maxiter_reached = True
 
         m = _OPT_GEOMETRY_RE.match(line)
         if m:
-            self.result_geometry_file = m.group(1)
+            self.state.result_geometry_file = m.group(1)
 
         m = _ENTROPY_TEMPERATURE_RE.match(line)
         if m:
-            self.entropy_temperature = float(m.group(1))
+            self.state.entropy_temperature = float(m.group(1))
 
         m = _ENTROPY_TOTAL_RE.match(line)
         if m:
-            self.entropy_total = float(m.group(1))
+            self.state.entropy_total = float(m.group(1))
 
         m = _MTD_TOTAL_RE.search(line)
         if m:
-            self.mtd_total = int(m.group(1))
+            self.state.mtd_total = int(m.group(1))
 
         m = _ITERATION_RE.match(line)
         if m:
-            self.iteration = int(m.group(1))
-            self.stage = f"MTD iteration {self.iteration}"
-            self.mtd_done = 0
+            self.state.iteration = int(m.group(1))
+            self.state.stage = f"MTD iteration {self.state.iteration}"
+            self.state.mtd_done = 0
 
         if _MTD_DONE_RE.match(line):
-            self.mtd_done += 1
+            self.state.mtd_done += 1
 
         stripped = line.strip()
         for marker, stage in _STAGES:
             if marker in stripped:
-                self.stage = stage
+                self.state.stage = stage
 
         m = _LOWEST_ENERGY_RE.match(line)
         if m:
             # Several stages print an `E lowest`; the last one -- the final
             # ensemble's -- is the run's result.
-            self.final_energy = float(m.group(1))
-            self.final_energy_label = "lowest conformer"
+            self.state.final_energy = float(m.group(1))
+            self.state.final_energy_label = "lowest conformer"
 
         m = _CONFORMERS_RE.search(line)
         if m:
-            self.conformer_count = int(m.group(1))
+            self.state.conformer_count = int(m.group(1))
 
         m = _SCREEN_RENAME_RE.match(line)
         if m:
             # The last table before the rename is the screen's result (D5).
-            self.screen_file = m.group(1)
-            self.screen_count = len(self._table)
+            self.state.screen_file = m.group(1)
+            self.state.screen_count = len(self._table)
             if self._table:
-                self.final_energy = self._table[0]
-                self.final_energy_label = "lowest structure"
+                self.state.final_energy = self._table[0]
+                self.state.final_energy_label = "lowest structure"
 
         m = _RUNTIME_RE.search(line)
         if m:
             d, h, mi, s = m.groups()
-            self.wall_time_s = int(d) * 86400 + int(h) * 3600 + int(mi) * 60 + float(s)
+            self.state.wall_time_s = int(d) * 86400 + int(h) * 3600 + int(mi) * 60 + float(s)
 
         if _SUCCESS_RE.match(line):
-            self.normal_completion = True
+            self.state.normal_completion = True
             # An `ancopt` run announced its own geometry above; only a run
             # that named none falls back to the fixed-name ensemble (D6, D8).
-            if self.result_geometry_file is None:
-                self.result_geometry_file = "crest_best.xyz"
+            if self.state.result_geometry_file is None:
+                self.state.result_geometry_file = "crest_best.xyz"
 
         # The interrupt is tested before the failure on the same line: a
         # SIGSEGV prints its crash line first and the SIGTERM it caused
@@ -274,11 +282,12 @@ class CrestState(JobState):
         # makes the `CREST terminated abnormally.` that follows a STOP, not a
         # crash.
         if _INTERRUPT_RE.search(line):
-            self.interrupted = True
+            self.state.interrupted = True
 
-        if not self.interrupted and _FAILURE_RE.search(line):
-            self.crashed_marker = True
-            self.crash_lines.append(line.strip())
+        if not self.state.interrupted and _FAILURE_RE.search(line):
+            self.state.crashed_marker = True
+            self.state.crash_lines.append(line.strip())
+
 
 
 def crest_progress(state: CrestState) -> str | None:

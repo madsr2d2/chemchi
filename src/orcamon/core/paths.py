@@ -24,6 +24,7 @@ from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
+from .parser import Program
 
 
 @dataclass(eq=False)
@@ -259,11 +260,11 @@ def reaction_path(job) -> PathView | None:
     so a pane that decides to redraw by identity cannot redraw the same path
     twice and a rebuild cannot answer differently."""
     state = job.state
-    if state.program == "crest":
+    if state.program == Program.CREST:
         # A CREST run's result is its conformer ensemble, and only its own
         # termination line makes that ensemble a result (D6, D10).
         return _ensemble_path(job)
-    if state.program == "xtb":
+    if state.program == Program.XTB:
         view = _xtb_dock_path(job)
         if view is not None:
             return view
@@ -322,7 +323,7 @@ def _crest_search_is_live(job) -> bool:
     received a signal (`interrupted`), crashed, or terminated normally is
     not live whatever its process says."""
     state = job.state
-    if state.program != "crest" or state.normal_completion \
+    if state.program != Program.CREST or state.normal_completion \
             or state.crashed_marker or state.interrupted:
         return False
     if job.status not in _LIVE_STATUSES:
@@ -721,7 +722,7 @@ def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
     ensemble and its progress fraction, read from the parsed state alone --
     `ls` calls it for every job, so it may not touch a file. None when the
     job has no path rows."""
-    if state.program == "crest":
+    if state.program == Program.CREST:
         # A CREST run's result is its ensemble: the conformer count once the
         # run has one, otherwise the stage it is in (D9, D10). A finished
         # screen counts its structures instead (D5). An entropy run's S(total)

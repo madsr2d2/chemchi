@@ -17,6 +17,7 @@ from ...core.report import JobReport, build_report, render_plain
 from ...core.resolve import resolve
 from ...core.status import PROGRAM_NAMES, Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT
+from ...core.parser import Program
 from ._shared import (
     BAD, Command, Common, Result, UsageError, _probe, _progress, job_argument, output, read_common,
 )
@@ -134,7 +135,7 @@ def _restore_sigterm(previous) -> None:
 def _save_all(jobs, use_cache) -> None:
     if use_cache:
         for job in jobs:
-            cache.save(job.state)
+            cache.save(job.parser)
 
 
 def _wait_done(until: str, jobs, reports, hits, use_cache) -> Result:
@@ -237,14 +238,14 @@ def handler(args) -> Result:  # noqa: C901
     # program's job it is a usage error, before the first sleep.
     if cond is not None and cond.crest:
         for job in jobs:
-            if job.state.program != "crest":
+            if job.state.program != Program.CREST:
                 raise UsageError(
                     f"--until {flags.until} needs a CREST run: {job.label} is a "
                     f"{PROGRAM_NAMES[job.state.program]} job")
     use_cache = not flags.opts.no_cache
     if use_cache:
         for job in jobs:
-            cache.restore(job.state)
+            cache.restore(job.parser)
     first: dict[int, JobReport] = {}
     deadline = time.monotonic() + max(0.0, flags.timeout)
     mirror = flags.opts.mirror

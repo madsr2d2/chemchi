@@ -41,6 +41,8 @@ from support.fixtures import (
     multilayer_job,
     report_job,
     state_fields,
+    feed_line,
+    feed_text,
 )
 import os
 import sys
@@ -244,9 +246,9 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     check("a failed Freq job says only that it failed",
           _codes(failed, opt_freq, gone) == ["failed"], f"{_codes(failed, opt_freq, gone)}")
 
-    from orcamon.core.parser import new_state
+    from orcamon.core.parser import new_parser
     for program in ("xtb", "crest"):
-        other = new_state(Path("/nonexistent"), "x", program=program)
+        other = new_parser(Path("/nonexistent"), "x", program=program).state
         other.has_out, other.normal_completion = True, True
         check(f"a finished {program} run never carries an ORCA flag",
               _codes(other, opt_freq, gone) == [], f"{_codes(other, opt_freq, gone)}")
@@ -725,7 +727,7 @@ def test_a_crest_run_says_its_progress_once():
 
     P = Path("/nonexistent")
     state = CrestState(path=P, stem="crest")
-    state.feed_text(CREST_KILLED_LOG)
+    feed_text(state, CREST_KILLED_LOG)
     job = Job(P, "crest", Path("/"), label="x", program="crest", log="crest.out")
     job.state = state
     job.input = crest_input(state)
@@ -2213,7 +2215,7 @@ def test_the_log_is_named_by_the_state():
     print("\na job's log is named by its program and its log_name")
     import tempfile
 
-    from orcamon.core.parser import new_state, update_job
+    from orcamon.core.parser import new_parser, update_job
 
     with tempfile.TemporaryDirectory() as tmp:
         P = Path(tmp)
@@ -2224,12 +2226,13 @@ def test_the_log_is_named_by_the_state():
         check("another program's log is the file its banner was found in",
               run.log_path() == P / "run.log")
 
-        no_log = JobState(path=P, stem="x", program="xtb")
+        no_log_parser = new_parser(P, "x", "xtb")
+        no_log = no_log_parser.state
         check("a program whose log was not found has no log path",
               no_log.log_path() is None)
 
         (P / "x.out").write_text("not a log\n")
-        update_job(no_log)
+        update_job(no_log_parser)
         check("update_job reads no file for a state with no log",
               no_log.has_out is False and no_log.offset == 0,
               f"{no_log.has_out} {no_log.offset}")
@@ -2244,12 +2247,12 @@ def test_the_log_is_named_by_the_state():
 
         refused = None
         try:
-            new_state(P, "x", "nwchem")
+            new_parser(P, "x", "nwchem")
         except ValueError as exc:
             refused = str(exc)
-        check("new_state builds an ORCA state and refuses an unknown program",
-              type(new_state(P, "job")) is JobState
-              and new_state(P, "job").program == "orca"
+        check("new_parser builds an ORCA parser and refuses an unknown program",
+              isinstance(new_parser(P, "job").state, JobState)
+              and new_parser(P, "job").state.program == "orca"
               and refused == "unknown program 'nwchem'",
               f"{refused}")
 
@@ -2362,14 +2365,14 @@ def test_an_xtb_log_is_read():
     print("\nan xtb log's own markers fill the same state fields")
     import pickle
 
-    from orcamon.core.parser import new_state
+    from orcamon.core.parser import new_parser
     from orcamon.core.xtblog import XtbState
 
     P = Path("/nonexistent")
 
     def state_of(text):
         state = XtbState(path=P, stem="xtb")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     opt = state_of(XTB_OPT_LOG)
@@ -2409,7 +2412,7 @@ def test_an_xtb_log_is_read():
 
     by_line = XtbState(path=P, stem="xtb")
     for line in XTB_OPT_LOG.split("\n")[:-1]:
-        by_line.feed_line(line)
+        feed_line(by_line, line)
     check("feed_text leaves the state feeding each line would",
           state_fields(by_line) == state_fields(opt),
           f"{[k for k, v in state_fields(by_line).items() if v != state_fields(opt)[k]]}")
@@ -2436,8 +2439,8 @@ def test_an_xtb_log_is_read():
           f"{errored.crashed_marker} {errored.normal_completion} {errored.command_line} "
           f"{list(errored.crash_lines)}")
 
-    built = new_state(P, "xtb", "xtb", "xtb.out")
-    check("new_state builds an XtbState whose log is its log_name",
+    built = new_parser(P, "xtb", "xtb", "xtb.out").state
+    check("new_parser builds an XtbState whose log is its log_name",
           isinstance(built, XtbState) and built.program == "xtb"
           and built.log_path() == P / "xtb.out",
           f"{type(built).__name__} {built.program} {built.log_path()}")
@@ -2454,13 +2457,13 @@ def test_a_crest_log_is_read():
     import pickle
 
     from orcamon.core.crestlog import CrestState, crest_progress
-    from orcamon.core.parser import new_state
+    from orcamon.core.parser import new_parser
 
     P = Path("/nonexistent")
 
     def state_of(text):
         state = CrestState(path=P, stem="crest")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     done = state_of(CREST_DONE_LOG)
@@ -2511,14 +2514,14 @@ def test_a_crest_log_is_read():
 
     by_line = CrestState(path=P, stem="crest")
     for line in CREST_DONE_LOG.split("\n")[:-1]:
-        by_line.feed_line(line)
+        feed_line(by_line, line)
     check("feed_text leaves the state feeding each line would",
           state_fields(by_line) == state_fields(done),
           f"{[k for k, v in state_fields(by_line).items() if v != state_fields(done)[k]]}")
 
-    built = new_state(P, "crest", "crest", "crest.out")
+    built = new_parser(P, "crest", "crest", "crest.out").state
     copied = pickle.loads(pickle.dumps(done))
-    check("new_state builds a CrestState and a pickled one keeps its fields",
+    check("new_parser builds a CrestState and a pickled one keeps its fields",
           isinstance(built, CrestState) and built.program == "crest"
           and built.log_path() == P / "crest.out"
           and isinstance(copied, CrestState)
@@ -2865,7 +2868,7 @@ def test_a_toml_crest_run_is_read():
 
     P = Path("/nonexistent")
     state = CrestState(path=P, stem="crest")
-    state.feed_text(CREST_TOML_OPT_LOG)
+    feed_text(state, CREST_TOML_OPT_LOG)
 
     fields = crest_input(state)
     check("the TOML CREST echoed into its log names the run, with no file on disk",
@@ -2887,7 +2890,7 @@ def test_a_toml_crest_run_is_read():
           f"{state.final_energy} {[p.energy for p in state.points]}")
 
     entropy = CrestState(path=P, stem="crest")
-    entropy.feed_text(
+    feed_text(entropy, 
         " |      FINAL MOLECULAR ENTROPY AT T= 298.15 K      |\n"
         "   Sconf   =          0.000000\n"
         " + δSrrho  =          0.000000\n"
@@ -3013,7 +3016,7 @@ def test_a_screen_keeps_its_asked_charge():
 
     def state_of(text):
         state = CrestState(path=P, stem="crest")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     toml = state_of(
@@ -3065,7 +3068,7 @@ def test_a_screen_counts_its_structures():
 
     def state_of(text):
         state = CrestState(path=P, stem="crest")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     protonate = state_of(
@@ -3140,12 +3143,12 @@ def test_a_command_line_says_what_a_run_is():
 
     def xtb_of(text, path=P):
         state = XtbState(path=path, stem="xtb")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     def crest_of(text, path=P):
         state = CrestState(path=path, stem="crest")
-        state.feed_text(text)
+        feed_text(state, text)
         return state
 
     opt = xtb_input(xtb_of(XTB_OPT_LOG))

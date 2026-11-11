@@ -19,6 +19,7 @@ from ..core.geometry import measure
 from ..core.job import Job
 from ..core.orca_input import qm_atoms
 from ..core.report import describe_point, geometry_shown
+from ..core.parser import Program
 
 # D7: what `+`/`-` step a live value edit by, per selection size.
 NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
@@ -692,7 +693,7 @@ class EditSession:
         job = self.job
         if job is None:
             return Outcome()
-        if job.state.program != "orca":
+        if job.state.program != Program.ORCA:
             return Outcome(refusal=f"G changes an ORCA job's QM region; this is a "
                                    f"{job.state.program} job")
         try:

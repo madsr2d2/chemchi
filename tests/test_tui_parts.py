@@ -3931,9 +3931,9 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
 
             # A cycle the output cannot produce: 99 only comes from the entry.
             with open(entry, "rb") as f:
-                _key, state = pickle.load(f)
-            state.cycle = 99
-            check("the entry is planted with cycle 99", cache.save(state))
+                _key, cached_parser = pickle.load(f)
+            cached_parser.state.cycle = 99
+            check("the entry is planted with cycle 99", cache.save(cached_parser))
 
             app._select_label("opt_done")
             resumed = await _until(

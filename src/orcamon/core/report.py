@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from .geometry import FileGeometry
 from .job import Job
 from .orca_input import describe_spin
-from .parser import JobState
+from .parser import JobState, Program
 from .paths import PathPoint, path_summary
 from .status import PROGRAM_NAMES, TS_RUN_TYPES, Status
 from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
@@ -192,7 +192,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
             regions = [(name, len(atoms)) for name, atoms in (inp.region_groups or [])]
         frozen_atoms = len({a for group in (inp.constraints or []) for a in group}) or None
         coords = ((inp.coords_kind or "") + (f" {inp.coords_file}" if inp.coords_file else "")).strip() or None
-        if state.program == "orca":
+        if state.program == Program.ORCA:
             if inp.maxcore_mb:
                 resources = f"{inp.nprocs or 1} · {inp.maxcore_mb} MB/core"
             elif inp.nprocs:
@@ -262,7 +262,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         _resources=resources,
         _scan_profile=([(point.scan_step, point.energy)
                         for point in scan_profile(state)]
-                       if state.program == "xtb" and state.scan_points else []),
+                       if state.program == Program.XTB and state.scan_points else []),
     )
 
 
@@ -308,14 +308,14 @@ def report_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR09
 
     program = PROGRAM_NAMES[report.program]
     if not report._input_read:
-        if report.program != "orca":
+        if report.program != Program.ORCA:
             what = "no command line in the log" if report._log else "no log found"
             lines.append(("run", [(f"{program} · ", None), (what, "dim")]))
         else:
             lines.append(("run", [(f"no {report.stem}.inp read", "dim")]))
     else:
         run = " ".join(report.run_types) or "SP"
-        segs = [(f"{program} · ", None)] if report.program != "orca" else []
+        segs = [(f"{program} · ", None)] if report.program != Program.ORCA else []
         segs.append((run, "b"))
         if report.method:
             segs.append((f"  {report.method}", None))
@@ -525,14 +525,14 @@ def summary_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0
     lines.append(row("status", segs))
 
     if not report._input_read:
-        if report.program != "orca":
+        if report.program != Program.ORCA:
             what = "no command line in the log" if report._log else "no log found"
             lines.append(row("run", [(f"{PROGRAM_NAMES[report.program]} · ", None), (what, "dim")]))
         else:
             lines.append(row("run", [(f"no {report.stem}.inp read", "dim")]))
     else:
         run = _run_text(report.run_types)
-        if report.program != "orca":
+        if report.program != Program.ORCA:
             run = f"{PROGRAM_NAMES[report.program]} · {run}"
         lines.append(row("run", [(run, None)]))
 
@@ -575,7 +575,7 @@ def summary_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0
             if report._coords:
                 lines.append(row("coords", [(report._coords, None)]))
         if report._resources:
-            label = "procs" if report.program == "orca" else "threads"
+            label = "procs" if report.program == Program.ORCA else "threads"
             lines.append(row(label, [(report._resources, None)]))
 
     if report._path_summary is not None:

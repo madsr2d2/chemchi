@@ -3493,9 +3493,9 @@ def test_a_pass_starting_right_after_another_resumes_a_released_job():
                 if not reopened and not done.parsed:
                     reopened.append(True)
                     with open(cache.entry_path(done.out_path), "rb") as f:
-                        _key, state = pickle.load(f)
-                    state.cycle = 99
-                    cache.save(state)
+                        _key, cached_parser = pickle.load(f)
+                    cached_parser.state.cycle = 99
+                    cache.save(cached_parser)
                     app._select_label("opt_done")
                 real_apply(offsets)
 

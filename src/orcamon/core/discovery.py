@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .commandjob import JOB_FILE_SUFFIXES, read_job_file
+from .parser import Program
 
 # Inputs ORCA writes for itself inside a real job's directory, which are not
 # jobs of their own: the numerical Hessian's displaced-geometry gradients
@@ -210,9 +211,9 @@ def program_files(directory: Path, program: str,
     was called (`XTB_FILES`, `CREST_FILES`, D2). Only files that are there
     are returned: with no log, their names and ages are all the run has to
     stand on (D8)."""
-    if program == "crest":
+    if program == Program.CREST:
         names = CREST_FILES
-    elif program == "xtb":
+    elif program == Program.XTB:
         if namespace is None:
             names = XTB_FILES
         else:
@@ -337,7 +338,7 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
             continue
         # An xtb docking job names its host and guest files as arguments,
         # not one leading coordinate file.
-        coordinates = (tokens[2:4] if program == "xtb" and tokens[1] == "dock"
+        coordinates = (tokens[2:4] if program == Program.XTB and tokens[1] == "dock"
                        else tokens[1:2])
         if not coordinates or any(coord not in names for coord in coordinates):
             continue

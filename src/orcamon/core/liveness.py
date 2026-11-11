@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from .parser import Program
 
 _PROC = Path("/proc")
 
@@ -486,7 +487,7 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
     if entry.programs is not None and program not in entry.programs:
         return Liveness(False, entry.source)
     # A driver named the job it runs: this directory's other jobs are not it.
-    if program == "orca" and stem is not None and entry.stems is not None and stem not in entry.stems:
+    if program == Program.ORCA and stem is not None and entry.stems is not None and stem not in entry.stems:
         return Liveness(False, entry.source)
     return entry
 

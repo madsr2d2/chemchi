@@ -852,7 +852,7 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
     import tempfile
     from pathlib import Path
     from orcamon.core import cache
-    from orcamon.core.parser import new_state, update_job
+    from orcamon.core.parser import new_parser, update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -865,18 +865,19 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
             head, rest = SYNTHETIC_OUTPUT[:cut], SYNTHETIC_OUTPUT[cut:]
             out.write_text(head)
 
-            first = new_state(job_dir)
+            first = new_parser(job_dir)
             update_job(first)
             check("an entry is written for a parsed output", cache.save(first))
 
             with open(out, "a") as f:
                 f.write(rest)
-            resumed = new_state(job_dir)
-            check("and read back", cache.restore(resumed) and resumed.offset == len(head.encode()))
+            resumed = new_parser(job_dir)
+            check("and read back", cache.restore(resumed)
+                  and resumed.state.offset == len(head.encode()))
             update_job(resumed)
-            fresh = new_state(job_dir)
+            fresh = new_parser(job_dir)
             update_job(fresh)
-            a, b = state_fields(resumed), state_fields(fresh)
+            a, b = state_fields(resumed.state), state_fields(fresh.state)
             differ = [k for k in a if k not in ("mtime",) and a[k] != b[k]]
             check("restored, then updated with the appended bytes, it equals a fresh parse",
                   not differ, f"{differ}")
@@ -885,7 +886,7 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
             try:
                 cache.CACHE_KEY = "a different parser"
                 check("an entry written by another parser is refused",
-                      not cache.restore(new_state(job_dir)))
+                      not cache.restore(new_parser(job_dir)))
             finally:
                 cache.CACHE_KEY = original_key
 
@@ -894,21 +895,21 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
             replacement.write_text(SYNTHETIC_OUTPUT + "\n" * 10)
             os.replace(replacement, out)
             check("a replaced file (a new inode) is refused",
-                  not cache.restore(new_state(job_dir)))
+                  not cache.restore(new_parser(job_dir)))
 
-            long = new_state(job_dir)
+            long = new_parser(job_dir)
             update_job(long)
             cache.save(long)
             out.write_text("short\n")  # truncated in place: same inode
             check("so is a file shorter than the entry's offset",
-                  not cache.restore(new_state(job_dir)))
+                  not cache.restore(new_parser(job_dir)))
 
             cache.entry_path(out).write_bytes(b"not a pickle")
-            check("and a corrupt entry is no entry, not an error", not cache.restore(new_state(job_dir)))
+            check("and a corrupt entry is no entry, not an error", not cache.restore(new_parser(job_dir)))
 
-            mid = new_state(job_dir)
+            mid = new_parser(job_dir)
             mid.feed_text("CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n")
-            mid.has_out, mid.offset = True, 10
+            mid.state.has_out, mid.state.offset = True, 10
             check("a state caught inside a block is not saved", not cache.save(mid))
         finally:
             if saved is None:
@@ -3412,8 +3413,8 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
                 job = Job.from_ref(ref, t.root)
                 if not _has_a_log(job):
                     continue
-                update_job(job.state)
-                check(f"an entry is planted for {job.label}", cache.save(job.state))
+                update_job(job.parser)
+                check(f"an entry is planted for {job.label}", cache.save(job.parser))
                 planted.append(job.label)
         finally:
             cache.CACHE_KEY = real_key

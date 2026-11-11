@@ -24,6 +24,7 @@ from ...core.liveness import LivenessProbe, lookup, make_probe
 from ...core.report import describe_point
 from ...core.resolve import ResolveError, resolve
 from ...core.status import PROGRAM_NAMES, Status, may_still_run
+from ...core.parser import Program
 from ..constants import (
     DEFAULT_MAX_LINES, EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP, SCHEMA,
 )
@@ -318,7 +319,7 @@ def _external_xtb(opts: Common, job: Job) -> dict | None:
     from ...core.orca_input import uses_external_xtb
 
     inp = job.input
-    if job.state.program != "orca" or inp is None or not uses_external_xtb(inp):
+    if job.state.program != Program.ORCA or inp is None or not uses_external_xtb(inp):
         return None
     process = os.environ.get("XTBEXE")
     if process:
@@ -432,14 +433,14 @@ def attach_remote(args) -> int | None:
 def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
     job = Job.from_ref(ref, opts.root)
     use_cache = not opts.no_cache
-    restored = use_cache and cache.restore(job.state)
+    restored = use_cache and cache.restore(job.parser)
     offset = job.state.offset
     job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
                 now=now, quiet_after=opts.quiet_after)
     # Saved only when this call read something: an unchanged finished job
     # costs one stat and one small unpickle, and writes nothing.
     if use_cache and (not restored or job.state.offset != offset):
-        cache.save(job.state)
+        cache.save(job.parser)
     return job
 
 
@@ -486,7 +487,7 @@ def _orca_only(job: Job, command: str) -> None:
     error markers on another program's run (D11): there is no `<stem>.inp`
     to check or run, and no ORCA error line to scan. The message names the
     run's program and, for `input` and `errors`, where to look instead."""
-    if job.state.program == "orca":
+    if job.state.program == Program.ORCA:
         return
     message = (f"{command} works on ORCA jobs; {job.label} is a "
                f"{PROGRAM_NAMES[job.state.program]} job")

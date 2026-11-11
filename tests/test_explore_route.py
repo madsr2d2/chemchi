@@ -3006,7 +3006,7 @@ def test_a_job_knows_its_program_and_log():
     from orcamon.core import cache
     from orcamon.core.discovery import JobRef
     from orcamon.core.job import Job
-    from orcamon.core.parser import JobState
+    from orcamon.core.parser import new_parser
 
     with tempfile.TemporaryDirectory() as tmp:
         P = Path(tmp)
@@ -3017,7 +3017,7 @@ def test_a_job_knows_its_program_and_log():
               and job.out_path == P / "job.out",
               f"{job.state.program} {job.file} {job.out_path}")
 
-        logless = JobState(path=P, stem="x", program="xtb")
+        logless = new_parser(P, "x", "xtb")
         check("a state with no log is neither saved to nor restored from the cache",
               cache.save(logless) is False and cache.restore(logless) is False)
 

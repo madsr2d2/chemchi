@@ -28,10 +28,13 @@ from support.fixtures import (
     _tone,
     feed_state,
     geometry_fixture,
+    parser_for,
     job_cycle,
     report_job,
     state_fields,
     tone_ramp,
+    feed_line,
+    feed_text,
 )
 import math
 import os
@@ -115,11 +118,11 @@ def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,  # n
     if atoms:
         feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
         for el, x, y, z in atoms:
-            state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
-        state.feed_line("")
+            feed_line(state, f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
+        feed_line(state, "")
     if freqs:
         feed_state(state, _modes_block(list(freqs), vectors))
-        state.feed_line("")
+        feed_line(state, "")
     if qm is not None:
         state.qm_atom_indices = set(qm)
     job = Job(where, stem, Path("/"), label=stem)
@@ -184,7 +187,7 @@ FINAL SINGLE POINT ENERGY (QM/QM2)     -873.756647314441
     check("the plotted point carries the same", state.points[-1].energy == -873.756647314441)
 
     plain = JobState(path=Path("/nonexistent"))
-    plain.feed_line("FINAL SINGLE POINT ENERGY      -75.959340")
+    feed_line(plain, "FINAL SINGLE POINT ENERGY      -75.959340")
     check("an ordinary job's unlabelled energy is still read",
           plain.final_energy == -75.959340 and plain.final_energy_label is None)
 
@@ -250,7 +253,7 @@ There will be   2 constrained geometry optimizations.
         for c in range(1, cycles + 1):
             job_cycle(state, c)
             _geometry(state, 3, x=10 * step + c)
-            state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + step + c / 10:.6f}")
+            feed_line(state, f"FINAL SINGLE POINT ENERGY     -{100 + step + c / 10:.6f}")
 
     keys = [p.key for p in state.points]
     check("three distinct geometries, not two", keys == [(1, 1), (1, 2), (2, 1)], f"{keys}")
@@ -296,7 +299,7 @@ There will be   2 constrained geometry optimizations.
                       [p.scan_step for p in scan_profile(state)] == [1, 2]
                       and state.scan_points[2].key == (2, 2),
                       f"{[(p.scan_step, p.key) for p in scan_profile(state)]}")
-            state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + step + cycle / 10:.6f}")
+            feed_line(state, f"FINAL SINGLE POINT ENERGY     -{100 + step + cycle / 10:.6f}")
             counts.append(len(scan_profile(state)))
     check("the number of profile points never falls -- the chart never steps "
           "back while a cycle is being printed", counts == sorted(counts),
@@ -311,9 +314,9 @@ def test_a_missing_geometry_is_labelled_not_borrowed_silently():
     state = JobState(path=Path("/nonexistent"))
     job_cycle(state, 1)
     _geometry(state, 3)
-    state.feed_line("FINAL SINGLE POINT ENERGY     -100.0")
+    feed_line(state, "FINAL SINGLE POINT ENERGY     -100.0")
     job_cycle(state, 2)
-    state.feed_line("FINAL SINGLE POINT ENERGY     -100.1")
+    feed_line(state, "FINAL SINGLE POINT ENERGY     -100.1")
     first, second = state.points
     atoms, shown = geometry_shown(_Job(state), second)
     check("the point exists, with its energy", second.energy == -100.1 and not second.atoms)
@@ -346,28 +349,28 @@ Scaling factor for frequencies =  1.000000000  (already applied!)
 def test_a_numerical_hessian_reports_its_progress():
     print("\na numerical Hessian reports how many displaced gradients it has started")
     state = JobState(path=Path("/nonexistent"))
-    state.feed_line("                           ORCA NUMERICAL FREQUENCIES")
+    feed_line(state, "                           ORCA NUMERICAL FREQUENCIES")
     check("the banner starts it at 0 with no total yet",
           state.hessian_done == 0 and state.hessian_total is None,
           f"{state.hessian_done} {state.hessian_total}")
-    state.feed_line("\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
+    feed_line(state, "\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
     check("the first displacement sets the total from its own (of N)",
           state.hessian_done == 1 and state.hessian_total == 5,
           f"{state.hessian_done} {state.hessian_total}")
-    state.feed_line("\t<< Calculating gradient on displaced geometry   1 (of 5) >>")
+    feed_line(state, "\t<< Calculating gradient on displaced geometry   1 (of 5) >>")
     check("a second distinct one advances the count", state.hessian_done == 2,
           f"{state.hessian_done}")
-    state.feed_line("\t<< Calculating gradient on displaced geometry   2 (of 5) >>")
+    feed_line(state, "\t<< Calculating gradient on displaced geometry   2 (of 5) >>")
     check("and a third", state.hessian_done == 3, f"{state.hessian_done}")
-    state.feed_line("\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
+    feed_line(state, "\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
     check("a repeated displacement is counted once", state.hessian_done == 3,
           f"{state.hessian_done}")
-    state.feed_line("VIBRATIONAL FREQUENCIES")
+    feed_line(state, "VIBRATIONAL FREQUENCIES")
     check("the result block clears the progress",
           state.hessian_done is None and state.hessian_total is None,
           f"{state.hessian_done} {state.hessian_total}")
-    state.feed_line("                           ORCA NUMERICAL FREQUENCIES")
-    state.feed_line("\t<< Calculating gradient on displaced geometry   7 (of 9) >>")
+    feed_line(state, "                           ORCA NUMERICAL FREQUENCIES")
+    feed_line(state, "\t<< Calculating gradient on displaced geometry   7 (of 9) >>")
     check("a second Hessian starts over with its own total",
           state.hessian_done == 1 and state.hessian_total == 9,
           f"{state.hessian_done} {state.hessian_total}")
@@ -482,7 +485,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
 
     reference = JobState(path=Path("/nonexistent"))
     for line in SYNTHETIC_OUTPUT.split("\n")[:-1]:
-        reference.feed_line(line)
+        feed_line(reference, line)
     expected = state_fields(reference)
     check("the reference parse read what it should",
           reference.basis == "def2-SVP" and reference.qm_atom_indices == {0, 1, 2}
@@ -493,7 +496,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
           f"{reference.imaginary_freqs} {len(reference.scf_iterations)}")
 
     whole = JobState(path=Path("/nonexistent"))
-    whole.feed_text(SYNTHETIC_OUTPUT)
+    feed_text(whole, SYNTHETIC_OUTPUT)
     differ = [k for k, v in state_fields(whole).items() if v != expected[k]]
     check("one feed_text of the whole output", not differ, f"{differ}")
 
@@ -502,7 +505,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
         out.write_text(SYNTHETIC_OUTPUT)
         for chunk in (1, 7, 64, 1 << 20):
             state = JobState(path=Path("/nonexistent"))
-            read_appended(state, out, chunk_bytes=chunk)
+            read_appended(parser_for(state), out, chunk_bytes=chunk)
             got = state_fields(state)
             differ = [k for k, v in got.items() if k != "offset" and v != expected[k]]
             check(f"read in {chunk}-byte chunks", not differ and state.offset == out.stat().st_size,
@@ -513,18 +516,18 @@ def test_mayer_bond_orders_are_read():
     print("\nORCA's Mayer bond orders and link-atom count are read")
     line_state = JobState(path=Path("/nonexistent"))
     for line in MAYER_OUT.split("\n")[:-1]:
-        line_state.feed_line(line)
+        feed_line(line_state, line)
     text_state = JobState(path=Path("/nonexistent"))
-    text_state.feed_text(MAYER_OUT)
+    feed_text(text_state, MAYER_OUT)
     for path, state in (("feed_line", line_state), ("feed_text", text_state)):
         check(f"{path} keeps the two pairs ORCA printed",
               state.points[-1].bond_orders == {(0, 1): 0.9963, (0, 2): 0.9961},
               f"{state.points[-1].bond_orders}")
         check(f"{path} closes the block at its blank line",
-              state._in_mayer_block is False)
+              parser_for(state)._in_mayer_block is False)
 
     rows = JobState(path=Path("/nonexistent"))
-    rows.feed_text(
+    feed_text(rows, 
         "  Mayer bond orders larger than 0.100000\n"
         "B(  0-O ,  1-H ) :   0.9963 B(  2-C ,  8-C ) :   0.8311 \n"
         "B(  5-C , 13-O ) :   0.2359 \n"
@@ -535,7 +538,7 @@ def test_mayer_bond_orders_are_read():
           f"{rows.points[-1].bond_orders}")
 
     link = JobState(path=Path("/nonexistent"))
-    link.feed_line("Number of link atoms                   ... 2")
+    feed_line(link, "Number of link atoms                   ... 2")
     check("the link-atom count is read", link.link_atoms == 2, f"{link.link_atoms}")
 
 
@@ -669,7 +672,7 @@ def test_xtb_bond_orders_follow_the_namespace():
 def test_normal_modes_are_parsed():
     print("\nan imaginary mode's printed displacement vector is read from NORMAL MODES")
     state = JobState(path=Path("/nonexistent"))
-    state.feed_text("""\
+    feed_text(state, """\
 VIBRATIONAL FREQUENCIES
 -----------------------
 
@@ -712,7 +715,7 @@ Thus, these vectors are normalized but *not* orthogonal
 def test_normal_modes_keep_only_imaginary():
     print("\nonly the imaginary modes' columns of a NORMAL MODES block are kept")
     state = JobState(path=Path("/nonexistent"))
-    state.feed_text("""\
+    feed_text(state, """\
 VIBRATIONAL FREQUENCIES
 -----------------------
 
@@ -748,7 +751,7 @@ Thus, these vectors are normalized but *not* orthogonal
 def test_normal_modes_take_the_last_block():
     print("\na later Hessian's NORMAL MODES block replaces the earlier one's")
     state = JobState(path=Path("/nonexistent"))
-    state.feed_text("""\
+    feed_text(state, """\
 VIBRATIONAL FREQUENCIES
 -----------------------
 
@@ -813,7 +816,7 @@ def test_every_mode_of_a_final_block_is_kept():
     print("\nevery non-zero mode of a final Hessian is kept, packed")
     state = JobState(path=Path("/nonexistent"))
     feed_state(state, _modes_block(MODE_FREQS, MODE_VECTORS))
-    state.feed_line("")  # `feed_state` strips the fixture's trailing blank line
+    feed_line(state, "")  # `feed_state` strips the fixture's trailing blank line
     check("every non-zero mode of the final block, by ORCA's index",
           state.normal_modes is not None
           and [m.index for m in state.normal_modes] == [3, 4, 5, 6, 7, 8],
@@ -830,7 +833,7 @@ def test_every_mode_of_a_final_block_is_kept():
     interim = JobState(path=Path("/nonexistent"))
     feed_state(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
     feed_state(interim, _modes_block(MODE_FREQS, MODE_VECTORS))
-    interim.feed_line("")
+    feed_line(interim, "")
     check("an intermediate Hessian's block keeps only the imaginary modes",
           interim.freqs_final is False and interim.normal_modes is None
           and interim.modes is not None and [m.index for m in interim.modes] == [3])
@@ -840,12 +843,12 @@ def test_every_mode_of_a_final_block_is_kept():
     replaced = JobState(path=Path("/nonexistent"))
     feed_state(replaced, _modes_block(MODE_FREQS, MODE_VECTORS))
     feed_state(replaced, _modes_block(MODE_FREQS, second))
-    replaced.feed_line("")
+    feed_line(replaced, "")
     check("a later final block replaces the earlier one's modes",
           replaced.normal_modes is not None and replaced.normal_modes[1].vector[4] == 0.7)
 
     whole = JobState(path=Path("/nonexistent"))
-    whole.feed_text(_modes_block(MODE_FREQS, MODE_VECTORS))
+    feed_text(whole, _modes_block(MODE_FREQS, MODE_VECTORS))
     check("feed_text keeps the same modes as feeding the lines",
           whole.normal_modes is not None and state.normal_modes is not None
           and [m.index for m in whole.normal_modes] == [m.index for m in state.normal_modes]
@@ -856,7 +859,7 @@ def test_every_mode_of_a_final_block_is_kept():
     row4 = next(i for i, ln in enumerate(lines) if i > after and ln[:6].strip() == "4")
     partial = JobState(path=Path("/nonexistent"))
     feed_state(partial, "\n".join(lines[: row4 + 1]))
-    partial.feed_line("")
+    feed_line(partial, "")
     check("a block cut off mid-print stores no modes",
           partial.normal_modes is None)
 
@@ -870,7 +873,7 @@ def test_modes_are_found_and_described():
 
     state = JobState(path=Path("/nonexistent"))
     feed_state(state, _modes_block(MODE_FREQS, MODE_VECTORS))
-    state.feed_line("")  # `feed_state` strips the fixture's trailing blank line
+    feed_line(state, "")  # `feed_state` strips the fixture's trailing blank line
 
     check("real_modes lists the final Hessian's real modes lowest frequency first",
           [m.index for m in vibrations.real_modes(state)] == [5, 4, 7, 6, 8],
@@ -901,7 +904,7 @@ def test_modes_are_found_and_described():
     interim = JobState(path=Path("/nonexistent"))
     feed_state(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
     feed_state(interim, _modes_block(MODE_FREQS, MODE_VECTORS))
-    interim.feed_line("")
+    feed_line(interim, "")
     check("an intermediate Hessian offers no real mode",
           vibrations.real_modes(interim) == []
           and vibrations.find_mode(interim, 5) is None)
@@ -2304,7 +2307,7 @@ def test_an_xtb_and_a_crest_report():
         return build_report(job, now=now)
 
     opt_state = XtbState(path=P, stem="xtb")
-    opt_state.feed_text(XTB_OPT_LOG)
+    feed_text(opt_state, XTB_OPT_LOG)
     opt = report_of("xtb", "xtb", opt_state, xtb_input(opt_state), log="xtb.out")
     check("an xtb report is an xtb run, with its cycles and its one imaginary mode",
           opt.program == "xtb"
@@ -2341,7 +2344,7 @@ def test_an_xtb_and_a_crest_report():
           render_plain(opt))
 
     done_state = CrestState(path=P, stem="crest")
-    done_state.feed_text(CREST_DONE_LOG)
+    feed_text(done_state, CREST_DONE_LOG)
     done = report_of("crest", "crest", done_state, crest_input(done_state), log="crest.out")
     check("a finished CREST report carries the conformer count and the lowest energy",
           done.program == "crest" and done.conformers == 3
@@ -2366,7 +2369,7 @@ def test_an_xtb_and_a_crest_report():
           summary_plain(done))
 
     killed_state = CrestState(path=P, stem="crest")
-    killed_state.feed_text(CREST_KILLED_LOG)
+    feed_text(killed_state, CREST_KILLED_LOG)
     killed = report_of("crest", "crest", killed_state, crest_input(killed_state),
                        log="crest.out", liveness=Liveness(True, "process"))
     check("a running CREST report shows the stage it is in",

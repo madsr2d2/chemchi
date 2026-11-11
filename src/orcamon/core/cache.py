@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from . import parser
-from .parser import JobState
+from .parser import Parser
 
 # Every source file whose dataclasses and parsing can reach the pickled
 # state, in hash order; a program's parser is added here by its task.
@@ -57,9 +57,10 @@ def entry_path(out_path: Path) -> Path:
     return cache_dir() / (hashlib.sha1(str(out_path.resolve()).encode()).hexdigest() + ".pickle")
 
 
-def restore(state: JobState) -> bool:
-    """Replace `state`'s contents with the cached entry for its log, when
-    one exists and is still valid. Returns whether it did."""
+def restore(parser: Parser) -> bool:
+    """Replace `parser`'s record and parse state with the cached entry for its
+    log, when one exists and is still valid. Returns whether it did."""
+    state = parser.state
     out = state.log_path()
     if out is None:
         return False
@@ -67,27 +68,28 @@ def restore(state: JobState) -> bool:
         st = out.stat()
         with open(entry_path(out), "rb") as f:
             key, cached = pickle.load(f)
-        if key != CACHE_KEY or type(cached) is not type(state):
+        if key != CACHE_KEY or type(cached) is not type(parser):
             return False
-        if cached.inode != st.st_ino or st.st_size < cached.offset:
+        if cached.state.inode != st.st_ino or st.st_size < cached.state.offset:
             return False
     except Exception:  # any bad entry is simply no entry
         return False
     # Keep the caller's identity (path as it resolved THIS time), take the
     # rest from the entry.
-    cached.path, cached.stem = state.path, state.stem
-    cached.job_stem = state.job_stem
-    state.__dict__.update(cached.__dict__)
+    cached.state.path, cached.state.stem = state.path, state.stem
+    cached.state.job_stem = state.job_stem
+    parser.__dict__.update(cached.__dict__)
     return True
 
 
-def save(state: JobState) -> bool:
-    """Write `state` for its log. Skipped when there is nothing to save,
+def save(parser: Parser) -> bool:
+    """Write `parser` for its log. Skipped when there is nothing to save,
     and when the parser is inside a block: the partial block would be
     restored as if it were complete-so-far state, which it is not -- the next
     call reparses from the last good entry or from zero instead."""
+    state = parser.state
     out = state.log_path()
-    if out is None or not state.has_out or state.offset == 0 or state._in_block():
+    if out is None or not state.has_out or state.offset == 0 or parser._in_block():
         return False
     target = entry_path(out)
     try:
@@ -95,7 +97,7 @@ def save(state: JobState) -> bool:
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".tmp-")
         try:
             with os.fdopen(fd, "wb") as f:
-                pickle.dump((CACHE_KEY, state), f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump((CACHE_KEY, parser), f, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, target)
         except BaseException:
             os.unlink(tmp)

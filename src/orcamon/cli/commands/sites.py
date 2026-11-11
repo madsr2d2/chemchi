@@ -28,6 +28,7 @@ from ...core.geometry import bonds
 from ...core.resolve import ResolveError
 from ...core.report import describe_point
 from ..constants import EXIT_OK
+from ...core.parser import Program
 from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point, _root_environment,
     geometry_address, job_argument, output, read_address, read_common,
@@ -107,7 +108,7 @@ def _provenance_lines(job) -> list[str]:
     """The leading `#` lines of the text `job` keeps its provenance in: a
     draft's copy of its ancestors' lines, or a CREST job's `job.toml`, whose
     first line names the job it was derived from."""
-    path = job.inp_path if job.state.program == "orca" else job.file
+    path = job.inp_path if job.state.program == Program.ORCA else job.file
     if path is None:
         return []
     try:

@@ -9,7 +9,7 @@ from pathlib import Path
 from . import bondset, crestsearch, liveness, runner
 from . import graph as cgr
 from .geometry import read_xyz_frames
-from .parser import new_state, update_job
+from .parser import new_parser, update_job
 from .units import EH_TO_KJ_PER_MOL
 
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
@@ -430,8 +430,9 @@ def _crest_facts(tree, name: str, strict: bool = False):
     `strict` and `(None, None)` otherwise, as a missing one is."""
     folder = Path(tree) / "crest" / name
     try:
-        state = new_state(folder, "job", "crest", "job.out")
-        update_job(state)
+        parser = new_parser(folder, "job", "crest", "job.out")
+        update_job(parser)
+        state = parser.state
     except OSError as exc:
         if strict:
             raise StatusRecordError(

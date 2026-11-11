@@ -6,6 +6,7 @@ from __future__ import annotations
 from ...core.report import render_steps_plain, steps_rows
 from ...core.status import PROGRAM_NAMES
 from ._shared import Command, Result, _job_exit, job_argument, output
+from ...core.parser import Program
 
 NAME = "conv"
 HELP = "the geometry convergence table, one row per cycle"
@@ -23,7 +24,7 @@ def handler(args, job) -> Result:
 
     rows = steps_rows(job.state, max(1, last))
     doc = {"job": job.label, "cycles": rows}
-    if not rows and job.state.program != "orca":
+    if not rows and job.state.program != Program.ORCA:
         lines = [f"{PROGRAM_NAMES[job.state.program]} prints no ORCA convergence "
                  f"criteria: orcamon energies {job.label} gives the energy of every cycle"]
     else:

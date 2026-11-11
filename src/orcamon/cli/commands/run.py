@@ -18,6 +18,7 @@ from ...core import cache, commandjob, envfile, inputcheck, runner, steer
 from ...core.resolve import ResolveError
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, XTB_DOCK_BUILD
+from ...core.parser import Program
 from ._shared import (
     Command, Common, Result, UsageError, _load, job_argument, no_focus, output, read_common,
 )
@@ -122,13 +123,13 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
     program = job.state.program
     stem = job.state.stem
     tokens = None
-    if program != "orca":
+    if program != Program.ORCA:
         # The job file is the command `run` starts; without one there is
         # nothing to run (D1, D6).
         tokens = commandjob.read_job_file(
             commandjob.job_file(job.state.path, job.state.file_stem, program), program)
         if tokens is None:
-            if program == "crest":
+            if program == Program.CREST:
                 raise UsageError(f"{job.label} has no {stem}.toml job file: "
                                  f"write one with orcamon derive --crest RUNTYPE")
             raise UsageError(f"{job.label} has no {stem}.xtb job file: orcamon writes "
@@ -141,14 +142,14 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
         if login is not None:
             raise UsageError(login)
     try:
-        if program == "orca":
+        if program == Program.ORCA:
             binary = runner.find_orca(args.orca, env=env, env_file=env_source)
         else:
             binary = runner.find_program(program, getattr(args, program),
                                          env=env, env_file=env_source)
     except runner.RunError as exc:
         raise UsageError(str(exc)) from None
-    if program == "orca":
+    if program == Program.ORCA:
         running = ((job.liveness is not None and (job.liveness.alive is True
                                                   or job.liveness.queued))
                    or runner.driver_pids(job.state.path, stem))
@@ -161,7 +162,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
     if running:
         raise UsageError(f"{job.label} is already running: orcamon stop it first, "
                          "if the person asks")
-    if program == "orca":
+    if program == Program.ORCA:
         if job.input is None:
             raise UsageError(f"no readable input: {job.inp_path}")
         result = inputcheck.check_input(job)
@@ -172,7 +173,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
     if result.errors:
         n = len(result.errors)
         return _Start(program=program, stem=stem, tokens=tokens, label=job.label,
-                      path=job.state.path, file=(job.inp_path if program == "orca" else job.file), binary=binary,
+                      path=job.state.path, file=(job.inp_path if program == Program.ORCA else job.file), binary=binary,
                       env_source=env_source, env_keys=env_keys, env=env, out=None, free=None,
                       previous=None, warnings=[], dry_run=bool(args.dry_run),
                       settle=args.settle, no_focus=args.no_focus, loader=loader,
@@ -180,7 +181,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
                       refusal=f"the input has {n} error{'s' if n != 1 else ''}: "
                               f"fix them before running (orcamon check {job.label})")
     warnings = [f for f in result.warnings if f.code != "output_exists"]
-    if program == "orca":
+    if program == Program.ORCA:
         nprocs = job.input.nprocs or 1
         if nprocs > 1 and shutil.which("mpirun") is None:
             raise UsageError(f"nprocs {nprocs} needs mpirun on PATH: "
@@ -188,7 +189,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
 
     # ORCA's output is its log path; an xtb or CREST run always writes
     # `<stem>.out`, whether or not discovery has found a log for it yet (D1).
-    out = job.out_path if program == "orca" else job.state.path / f"{stem}.out"
+    out = job.out_path if program == Program.ORCA else job.state.path / f"{stem}.out"
     free = previous = None
     if out.exists():
         free = _first_free_output(out, stem)
@@ -197,7 +198,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
                              f"{stem}.out.{free} and runs again")
         previous = str(out.with_name(f"{stem}.out.{free}"))
     return _Start(program=program, stem=stem, tokens=tokens, label=job.label,
-                  path=job.state.path, file=(job.inp_path if program == "orca" else job.file), binary=binary,
+                  path=job.state.path, file=(job.inp_path if program == Program.ORCA else job.file), binary=binary,
                   env_source=env_source, env_keys=env_keys, env=env, out=out, free=free,
                   previous=previous, warnings=warnings, dry_run=bool(args.dry_run),
                   settle=args.settle, no_focus=args.no_focus, loader=loader)
@@ -217,7 +218,7 @@ def _work(req: _Start) -> _Outcome:  # noqa: C901
         pass
     if req.previous is not None:
         os.replace(req.out, req.previous)
-    if req.program == "orca":
+    if req.program == Program.ORCA:
         pid, code, tail = runner.start_orca(req.binary, req.path, req.stem,
                                             req.settle, env=req.env)
     else:
@@ -252,10 +253,10 @@ def _work(req: _Start) -> _Outcome:  # noqa: C901
 
 def _result(req: _Start, outcome: _Outcome) -> Result:
     """Step three: build the document and the text lines from plain values."""
-    name = "ORCA" if req.program == "orca" else req.program
+    name = "ORCA" if req.program == Program.ORCA else req.program
     doc = {
         "job": req.label, "dry_run": bool(req.dry_run),
-        "orca": str(req.binary) if req.program == "orca" else None,
+        "orca": str(req.binary) if req.program == Program.ORCA else None,
         "program": req.program, "binary": str(req.binary),
         "output": str(req.out) if req.out is not None else None,
         "previous_output": req.previous,
@@ -274,7 +275,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
             lines.append(f"env file: none (looked for {req.env_source})")
         if req.previous is not None:
             lines.append(f"would move {req.stem}.out to {req.stem}.out.{req.free}")
-        if req.program == "orca":
+        if req.program == Program.ORCA:
             lines.append(f"would start: {req.binary} {req.stem}.inp in {req.path}")
         else:
             lines.append(f"would start: {req.binary} {shlex.join(req.tokens[1:])} "
@@ -288,7 +289,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
     if outcome.exited is not None:
         message = (f"{name} exited with status {outcome.exited} within "
                    f"{req.settle:g} s; the output's last lines are above")
-        if (req.program == "xtb" and outcome.exited < 0
+        if (req.program == Program.XTB and outcome.exited < 0
                 and req.tokens[1:2] == ["dock"]):
             # No version is parsed: a docking killed by a signal is the build
             # without the fix, and the message names the requirement.
@@ -296,7 +297,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
                        f"{-outcome.exited}: it needs {XTB_DOCK_BUILD}")
         return Result(doc=doc, lines=lines, capped=False, code=EXIT_JOB_BAD,
                       error=message)
-    if req.program == "orca":
+    if req.program == Program.ORCA:
         lines.append(f"started {req.label}: pid {outcome.pid}, {req.binary} "
                      f"{req.stem}.inp, output {req.out}")
     else:

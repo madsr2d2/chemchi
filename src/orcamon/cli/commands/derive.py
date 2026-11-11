@@ -18,6 +18,7 @@ from ...core.geometry import measure, read_xyz, read_xyz_frames
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
+from ...core.parser import Program
 from ._shared import (
     Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader,
     _load,
@@ -298,7 +299,7 @@ def _docker_complex_qm(job, point) -> tuple | None:
     for that structure, with the host's multiplicity, and `assumed` says the
     multiplicity was assumed."""
     state = job.state
-    if state.program != "orca" or job.input is None:
+    if state.program != Program.ORCA or job.input is None:
         return None
     guest = paths.docker_guest_of(job, point)
     if guest is None:
@@ -341,7 +342,7 @@ def _end_is_relaxed(member) -> bool:
     conformers CREST optimised. Anything else -- a single point, a scan step,
     an optimisation that hit MaxIter, a killed run -- is what ORCA's own
     pre-optimisation of the ends is for."""
-    if member.state.program == "crest":
+    if member.state.program == Program.CREST:
         return member.state.normal_completion
     return member.state.opt_converged
 
@@ -663,7 +664,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
         raise UsageError("--irc-steps and --irc-step-size work with --irc")
     if args.note is not None and args.replace:
         raise UsageError("--note goes with --draft: a replaced seed keeps its own Note")
-    if job.state.program != "orca":
+    if job.state.program != Program.ORCA:
         # A CREST or xtb job has no ORCA input to copy: all it can give is its
         # geometry and its charge and multiplicity, so the written input's `!`
         # line comes from --keywords, or from an ORCA template via --like.
@@ -697,7 +698,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
         _same_system(template, job, point.atoms,
                      None if docker is None else docker[:2])
     source_text = None
-    if template is job and job.state.program != "orca":
+    if template is job and job.state.program != Program.ORCA:
         charge = job.input.charge if job.input is not None else None
         mult = job.input.mult if job.input is not None else None
         if charge is None or mult is None:

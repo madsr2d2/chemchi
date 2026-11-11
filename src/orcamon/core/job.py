@@ -16,7 +16,7 @@ from .discovery import JobRef, relative_label
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
 from .liveness import Liveness, resolved
 from .orca_input import JobInput, input_qm_atoms, read_input
-from .parser import JobState, new_state, update_job
+from .parser import JobState, Parser, new_parser, update_job, Program
 from .paths import frames
 from .status import (
     PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
@@ -48,7 +48,7 @@ class Job:
     def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,  # noqa: PLR0913
                  program: str = "orca", log: str | None = None,
                  job_stem: str | None = None):
-        self.state: JobState = new_state(job_dir, stem, program, log, job_stem)
+        self.parser: Parser = new_parser(job_dir, stem, program, log, job_stem)
         self.label = label if label is not None else relative_label(root, job_dir)
         self.status: Status = Status.NOT_RUN
         self.flags: list[Flag] = []
@@ -90,6 +90,16 @@ class Job:
         return cls(ref.path, ref.stem, root, label=ref.label,
                    program=ref.program, log=ref.log, job_stem=ref.job_stem)
 
+    @property
+    def state(self) -> JobState:
+        """The parsed record this job's parser fills."""
+        return self.parser.state
+
+    @state.setter
+    def state(self, record: JobState) -> None:
+        """Replace the record, as a caller that read one elsewhere does."""
+        self.parser.state = record
+
     def charge_and_mult(self) -> tuple:
         """The job's whole-system total charge and multiplicity: a multilayer
         input's `total` layer, the input's own otherwise, and `(None, None)`
@@ -109,7 +119,7 @@ class Job:
         if log == self.state.log_name:
             return
         self.state.log_name = log
-        self.state.reset_for_restart()
+        self.parser.reset_for_restart()
         self.state.offset = 0
         self.state.inode = None
         self.state.has_out = False
@@ -131,7 +141,7 @@ class Job:
 
         The job file is found by the stem it is named by, not the run's stem
         discovery may have renamed."""
-        if self.state.program == "orca":
+        if self.state.program == Program.ORCA:
             return self.inp_path
         if self.out_path is None:
             path = job_file(self.state.path, self.state.file_stem, self.state.program)
@@ -144,7 +154,7 @@ class Job:
         """The file the job list names for this job (D9): its log once there
         is one, else its input or job file, else the file a log-less run is
         drawn from, else `-`."""
-        if self.state.program == "orca":
+        if self.state.program == Program.ORCA:
             if self.state.has_out:
                 path = self.state.log_path()
                 if path is not None:
@@ -175,9 +185,9 @@ class Job:
         UTF-8 with replacement, so a binary file never raises. A file that
         exists but cannot be read gives its reason in `error`, never an
         exception."""
-        if self.state.program == "orca":
+        if self.state.program == Program.ORCA:
             path = self.inp_path
-        elif self.state.program == "xtb":
+        elif self.state.program == Program.XTB:
             path = job_file(self.state.path, self.state.file_stem, "xtb")
         else:
             path = job_file(self.state.path, self.state.file_stem, "crest")
@@ -218,17 +228,17 @@ class Job:
             liveness = resolved(liveness, self.state.path, self.state.stem,
                                 self.state.program)
             self._read_input()
-            update_job(self.state)
+            update_job(self.parser)
             # An xtb optimisation's per-cycle geometries live in its
             # `xtbopt.log`, a CREST `ancopt`'s in its `crestopt.log`; neither
             # is in the log itself (D10, RV9).
-            if self.state.program == "xtb" and self.state.log_name is not None:
+            if self.state.program == Program.XTB and self.state.log_name is not None:
                 namespace = self.state.namespace
                 name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
                 self._attach_xtb_frames(name)
                 if self.state.scan:
                     attach_scan(self.state)
-            elif self.state.program == "crest" and self.state.points:
+            elif self.state.program == Program.CREST and self.state.points:
                 self._attach_xtb_frames("crestopt.log")
             # An xtb or CREST run with no command line in its log has never
             # run: its identity is the job file that would start it (D1, D7).
@@ -240,16 +250,16 @@ class Job:
                                  self.state.program),
                         self.state.program)
                     if tokens is not None:
-                        command_state = new_state(self.state.path, self.state.stem,
-                                                  self.state.program,
-                                                  job_stem=self.state.job_stem)
+                        command_state = new_parser(self.state.path, self.state.stem,
+                                                   self.state.program,
+                                                   job_stem=self.state.job_stem).state
                         command_state.command_line = shlex.join(tokens)
-                if self.state.program == "xtb":
+                if self.state.program == Program.XTB:
                     self.input = xtb_input(command_state)
                 else:
                     self.input = crest_input(command_state)
             self.liveness = liveness
-            no_log = self.state.program != "orca" and self.state.log_name is None
+            no_log = self.state.program != Program.ORCA and self.state.log_name is None
             if no_log:
                 self.status = no_log_status(liveness, self._newest_program_age(now), quiet_after)
                 # The marker counts only when no live or queued process is
@@ -304,9 +314,9 @@ class Job:
         replaced, not emptied, so nothing derived from the old contents can
         outlive it."""
         has_out = self.state.has_out
-        self.state = new_state(self.state.path, self.state.stem,
-                               self.state.program, self.state.log_name,
-                               self.state.job_stem)
+        self.parser = new_parser(self.state.path, self.state.stem,
+                                 self.state.program, self.state.log_name,
+                                 self.state.job_stem)
         # Whether a log is there is the row's fact (its Shown file), not
         # part of the full state: keeping it keeps the row as it was.
         self.state.has_out = has_out
@@ -383,10 +393,10 @@ class Job:
             # A run with no log never announced a file; the fixed names it
             # writes are all that is there to draw (D8).
             namespace = self._namespace()
-            if self.state.program == "xtb":
+            if self.state.program == Program.XTB:
                 name = f"{namespace}.xtbopt.xyz" if namespace else "xtbopt.xyz"
                 candidates.append((name, name))
-            elif self.state.program == "crest":
+            elif self.state.program == Program.CREST:
                 candidates.append(("crest_best.xyz", "crest_best.xyz"))
                 candidates.append(("crest_input_copy.xyz", "crest_input_copy.xyz"))
         for name, source in candidates:
@@ -526,7 +536,7 @@ class Job:
     def _read_input(self) -> None:
         """Re-read the input whenever it changes -- it is edited between
         re-runs far more often than the output is replaced."""
-        if self.state.program != "orca":
+        if self.state.program != Program.ORCA:
             # Another program has no `.inp`; its identity comes from the
             # command line its log carries (D7).
             return

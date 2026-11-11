@@ -13,6 +13,7 @@ from ...core import draft
 from ...core.paths import PathPoint
 from ...core.report import describe_point
 from ..constants import XTB_DOCK_BUILD
+from ...core.parser import Program
 from ._shared import (
     Address, Command, Result, UsageError, _draft_exit, _draft_loader, _load, _point_doc,
     _requested_point, draft_target, no_focus, output, read_common,
@@ -124,7 +125,7 @@ def _lowest(flags: _Flags, job, label: str):
             return _requested_point(job, Address(point=flags.host_point))
         except UsageError as exc:
             raise UsageError(f"--host-point {flags.host_point}: {exc}") from None
-    if job.state.program == "crest":
+    if job.state.program == Program.CREST:
         try:
             return _requested_point(job, Address(point=1))
         except UsageError as exc:

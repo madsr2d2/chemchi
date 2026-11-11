@@ -50,7 +50,7 @@ from ..core.geometry import (
 )
 from ..core.job import InputText, Job
 from ..core.liveness import lookup, make_probe, resolved
-from ..core.parser import HISTORY_LEN
+from ..core.parser import HISTORY_LEN, Program
 from ..core import bondorders
 from ..core.report import (
     STATUS_STYLE, Line, build_report, describe_point,
@@ -2408,7 +2408,7 @@ def _job_on_disk(job: Job) -> bool:
     try:
         if not job.state.path.is_dir():
             return False
-        if job.state.program == "orca":
+        if job.state.program == Program.ORCA:
             return job.inp_path.is_file()
         return True
     except OSError:
@@ -2433,7 +2433,7 @@ def _newest_file_time(job: Job) -> float | None:
     when one exists; the log is the file the Job's state names. A missing file
     is skipped, so a Job with no log still counts its fresh input (story 4)."""
     paths = []
-    if job.state.program == "orca":
+    if job.state.program == Program.ORCA:
         paths.append(job.inp_path)
     else:
         paths.append(job_file(job.state.path, job.state.file_stem, job.state.program))
@@ -4183,7 +4183,7 @@ class MonitorApp(App):
                     # Resume the read from the Job's cache entry where one is
                     # valid. The snapshot names only Jobs a pass has tried, so
                     # a restore is attempted once per Job.
-                    restored = cache.restore(job.state)
+                    restored = cache.restore(job.parser)
                     offsets[job.label] = job.state.offset if restored else -1
                 job_started = time.monotonic()
                 job.refresh(liveness, now=now, quiet_after=self.quiet_after)
@@ -4275,7 +4275,7 @@ class MonitorApp(App):
         full read resumes from it. Scan thread."""
         with job.lock:
             if self.use_cache:
-                cache.save(job.state)
+                cache.save(job.parser)
             job.release()
         offsets[job.label] = None
 
@@ -4524,7 +4524,7 @@ class MonitorApp(App):
             if not job.lock.acquire(timeout=-1 if lock_timeout is None else lock_timeout):
                 continue
             try:
-                if cache.save(job.state):
+                if cache.save(job.parser):
                     offsets[job.label] = job.state.offset
             finally:
                 job.lock.release()

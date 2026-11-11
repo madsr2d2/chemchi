@@ -13,6 +13,7 @@ from ...core.orca_input import qm_atoms
 from ...core.report import describe_point
 from ...core.status import PROGRAM_NAMES
 from ..constants import EXIT_OK
+from ...core.parser import Program
 from ._shared import (
     Address, Command, Result, UsageError, _point_doc, _requested_point, geometry_address,
     job_argument, output, read_address,
@@ -108,7 +109,7 @@ def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> fro
                 check_in_range(saved.atoms, n)
                 sel = sel | frozenset(saved.atoms)
             elif step == "input":
-                if job.state.program != "orca":
+                if job.state.program != Program.ORCA:
                     raise UsageError(
                         f"--input reads an ORCA input's QMAtoms; {job.label} is a "
                         f"{PROGRAM_NAMES[job.state.program]} job")

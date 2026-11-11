@@ -16,6 +16,7 @@ from pathlib import Path
 from . import cresttoml
 from .geometry import ATOMIC_NUMBERS, read_xyz
 from .inputcheck import Finding, InputCheck
+from .parser import Program
 
 # Each program's job-file suffix, and the program the file commands (D1, D6):
 # a CREST run is its TOML input when it has one, and its one-line `.crest`
@@ -43,7 +44,7 @@ JOB_FILE_PROBE_BYTES = 64 * 1024
 def job_file(directory: Path, stem: str, program: str) -> Path:
     """The job file that defines a run: `<stem>.<program>` (D1), or a CREST
     run's own TOML input `<stem>.toml` when that file reads as one (D6)."""
-    if program == "crest":
+    if program == Program.CREST:
         toml = directory / f"{stem}.toml"
         if toml.is_file() and cresttoml.read(toml) is not None:
             return toml
@@ -60,7 +61,7 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     comment are not exactly one, when that line does not shlex-split, or when
     it is not `<program> <non-flag token> ...`."""
     if path.suffix == ".toml":
-        if program == "crest" and cresttoml.read(path) is not None:
+        if program == Program.CREST and cresttoml.read(path) is not None:
             # The TOML is CREST's own input file; a `# orcamon crest flags:`
             # comment carries the bounded-search flag it is run with (D13).
             # A malformed line is `check`'s error, so `run` refuses it.
@@ -178,7 +179,7 @@ def check_command_job(job) -> InputCheck:
     by `cresttoml.check_crest_job` (D6, D12). A CREST job also warns about an
     earlier run's state in its directory (`previous_run_state`)."""
     result = _check_job_file(job)
-    if job.state.program == "crest":
+    if job.state.program == Program.CREST:
         state = previous_run_state(job)
         if state is not None:
             result.warnings.append(state)
@@ -186,7 +187,7 @@ def check_command_job(job) -> InputCheck:
 
 
 def _check_job_file(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
-    if job.state.program == "crest" \
+    if job.state.program == Program.CREST \
             and job_file(job.state.path, job.state.file_stem,
                          job.state.program).suffix == ".toml":
         return cresttoml.check_crest_job(job)
@@ -203,7 +204,7 @@ def _check_job_file(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
 
     # xtb's `dock` subcommand names its host and guest files as arguments
     # rather than a leading coordinate file.
-    coordinates = ([tokens[2], tokens[3]] if program == "xtb"
+    coordinates = ([tokens[2], tokens[3]] if program == Program.XTB
                    and tokens[1] == "dock" and len(tokens) >= 4
                    else [tokens[1]])
     atoms = None

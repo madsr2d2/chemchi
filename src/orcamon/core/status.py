@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from . import runner  # runner imports only liveness, so this is cycle-free
 from .liveness import Liveness
 from .orca_input import JobInput
-from .parser import JobState
+from .parser import JobState, Program
 from .units import format_age
 
 if TYPE_CHECKING:
@@ -237,7 +237,7 @@ def attention(  # noqa: C901, PLR0912
     # optimizer's negative-eigenvalue count, which reads like a TS result and
     # is not one -- hence this flag's wording. `hessian_incomplete` says the
     # same thing more specifically, so it wins where it fires.
-    if (status is Status.FINISHED and state.program == "orca"
+    if (status is Status.FINISHED and state.program == Program.ORCA
             and runs & FREQ_RUN_TYPES and not state.freqs_final
             and not state.numerical_incomplete):
         flags.append(Flag(

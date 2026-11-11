@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from .parser import Program
 
 # D10: below this a distance-rule bond is weak, at least this an omitted
 # distance-rule bond is partial.
@@ -136,7 +137,7 @@ def for_point(job, point) -> BondOrders | None:
         orders = {pair: value for pair, value in orders.items()
                   if pair[0] < n and pair[1] < n}
         return BondOrders("Mayer", orders, covered)
-    if (job.state.program == "xtb" and point is job.file_geometry
+    if (job.state.program == Program.XTB and point is job.file_geometry
             and job.state.result_geometry_file == point.source):
         namespace = getattr(job.state, "namespace", None)
         orders = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),

@@ -6,6 +6,7 @@ from __future__ import annotations
 from ...core import commandjob, runner
 from ..constants import EXIT_OK
 from ._shared import Command, Result, UsageError, job_argument, output
+from ...core.parser import Program
 
 NAME = "stop"
 HELP = "stop a job's ORCA run on this machine: its whole process tree"
@@ -34,7 +35,7 @@ def handler(args, job) -> Result:
     if job.liveness is not None and job.liveness.source == "slurm" and job.liveness.sched_id:
         raise UsageError(f"{job.label} runs under SLURM as job {job.liveness.sched_id}: "
                          f"stop it with scancel {job.liveness.sched_id}")
-    if program == "orca":
+    if program == Program.ORCA:
         roots = runner.driver_pids(job.state.path, stem)
         if not roots:
             raise UsageError(f"{job.label} is not running: no ORCA in {job.state.path} "

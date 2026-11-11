@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ...core import commandjob, cresttoml
 from ._shared import Command, Result, UsageError, _job_exit, _orca_only, job_argument, output
+from ...core.parser import Program
 
 NAME = "input"
 HELP = "what the input asks for: run types, method, charge and multiplicity"
@@ -78,7 +79,7 @@ def _crest_input(job, doc: dict, source: str, name: str | None = None) -> Result
 
 
 def handler(args, job) -> Result:  # noqa: C901, PLR0912
-    if job.state.program == "crest":
+    if job.state.program == Program.CREST:
         doc = (cresttoml.parse(job.state.toml_text)
                if job.state.toml_text is not None else None)
         if doc is not None:

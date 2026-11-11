@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from . import liveness
+from .parser import Program
 
 # The real ORCA ships ~90 `orca_*` modules beside the driver. Ten is the bar
 # that admits a minimal installation while refusing another program called
@@ -207,7 +208,7 @@ def pidfile_path(job_dir: Path, stem: str, program: str = "orca") -> Path:
     """D6: where `run` records the process it started. ORCA keeps
     `<stem>.orca.pid` (D8); xtb and CREST get `<stem>.<program>.pid`, so one
     directory can hold a job of each without them overwriting each other."""
-    suffix = PIDFILE_SUFFIX if program == "orca" else f".{program}.pid"
+    suffix = PIDFILE_SUFFIX if program == Program.ORCA else f".{program}.pid"
     return Path(job_dir) / f"{stem}{suffix}"
 
 

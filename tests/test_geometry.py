@@ -33,6 +33,8 @@ from support.fixtures import (
     neb_tree,
     report_job,
     tone_ramp,
+    feed_text,
+    in_block,
 )
 import math
 from orcamon.core.parser import IrcRow
@@ -2817,7 +2819,7 @@ def test_the_phase_is_read_from_the_last_banner():
           f"{phase('FINAL SINGLE POINT ENERGY      -1.0')}")
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    state.feed_text("SCF SETTINGS\nNumber of Triples that are to be computed   ...      1487\n")
+    feed_text(state, "SCF SETTINGS\nNumber of Triples that are to be computed   ...      1487\n")
     check("the same phase is read past the feed_text prefilter",
           state.phase == "DLPNO triples", f"{state.phase!r}")
 
@@ -2842,7 +2844,7 @@ def test_irc_rows_are_parsed():
           state.irc_maxiter == ["forward"])
 
     fast = JobState(path=Path("/nonexistent"), stem="job")
-    fast.feed_text(IRC_OUT.strip("\n") + "\n")
+    feed_text(fast, IRC_OUT.strip("\n") + "\n")
     check("the whole-chunk path reads the same rows",
           fast.irc_rows == state.irc_rows and fast.irc_maxiter == state.irc_maxiter
           and fast.irc_files == state.irc_files)
@@ -2853,7 +2855,7 @@ def test_irc_rows_are_parsed():
     partial = JobState(path=Path("/nonexistent"), stem="job")
     feed_state(partial, "\n".join(lines[:cut]))
     check("a direction still being written holds only what has been read",
-          len(partial.irc_rows["backward"]) == 1 and partial._in_block())
+          len(partial.irc_rows["backward"]) == 1 and in_block(partial))
 
 
 def test_the_irc_path_is_built():

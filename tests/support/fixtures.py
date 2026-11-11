@@ -436,13 +436,44 @@ MOVE_ATOMS = [
 ]
 
 
+_FEED_PARSERS: dict = {}
+
+
+def parser_for(state):
+    """The Parser feeding `state`, created on first use and kept beside the
+    record so a block opened by one call is still open to the next."""
+    parser = _FEED_PARSERS.get(id(state))
+    if parser is None or parser.state is not state:
+        if isinstance(state, XtbState):
+            parser = XtbParser(state=state)
+        elif isinstance(state, CrestState):
+            parser = CrestParser(state=state)
+        else:
+            parser = _Parser(state=state)
+        _FEED_PARSERS[id(state)] = parser
+    return parser
+
+
+def feed_line(state, line):
+    parser_for(state).feed_line(line)
+
+
+def feed_text(state, text):
+    parser_for(state).feed_text(text)
+
+
+def in_block(state):
+    return parser_for(state)._in_block()
+
+
 def feed_state(state, text):
+    parser = parser_for(state)
     for line in text.strip("\n").split("\n"):
-        state.feed_line(line)
+        parser.feed_line(line)
 
 
 def job_cycle(state, n):
-    state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {n:>2}            *")
+    parser_for(state).feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {n:>2}            *")
 
 
 def report_job(state, inp_text, liveness, now=None):
@@ -1663,15 +1694,17 @@ class ReadHelperArm:
 
 
 # Helpers shared by more than one split test file.
-from orcamon.core.parser import JobState
+from orcamon.core.parser import JobState, Parser as _Parser
+from orcamon.core.xtblog import XtbParser, XtbState
+from orcamon.core.crestlog import CrestParser, CrestState
 from pathlib import Path
 from orcamon.core.status import QUIET_AFTER_S
 
 def _geometry(state, n_atoms, x=0.0):
     feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
     for i in range(n_atoms):
-        state.feed_line(f"  H      {x + i:.6f}    0.000000    0.000000")
-    state.feed_line("")
+        feed_line(state, f"  H      {x + i:.6f}    0.000000    0.000000")
+    feed_line(state, "")
 
 
 def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,  # noqa: PLR0913
@@ -1690,9 +1723,9 @@ def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,  # noqa:
         job_cycle(state, n)
         feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
         for el, x, y, z in (SELECT_ATOMS if atoms is None else atoms):
-            state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
-        state.feed_line("")
-        state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + n:.6f}")
+            feed_line(state, f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
+        feed_line(state, "")
+        feed_line(state, f"FINAL SINGLE POINT ENERGY     -{100 + n:.6f}")
     if qm is not None:
         state.qm_atom_indices = set(qm)
     job = Job(where, stem, Path("/"), label=stem)

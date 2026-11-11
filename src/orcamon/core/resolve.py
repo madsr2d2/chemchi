@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .commandjob import JOB_FILE_SUFFIXES
 from .discovery import JobRef, discover, label_for, probe_log, refs_in, stems_in
+from .parser import Program
 
 MAX_CANDIDATES = 20
 
@@ -87,7 +88,7 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
         if len(refs) == 1:
             return refs[0]
         candidates = [
-            f"{path / (ref.stem + '.inp')}" if ref.program == "orca"
+            f"{path / (ref.stem + '.inp')}" if ref.program == Program.ORCA
             else str(path / ref.log) if ref.log is not None
             else str(path)
             for ref in refs
