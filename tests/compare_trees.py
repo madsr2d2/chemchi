@@ -300,8 +300,13 @@ NORMALISATIONS: list[tuple[str, str]] = [
      r'since_unix_s|started_unix_s)":\s*)[-+0-9.eE]+', r"\1<AGE>"),
     # An ISO timestamp, where a command prints one.
     (r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?\b", "<TIME>"),
-    # A live TUI's pid, in text ("TUI pid 123") and in JSON (`"pid":123`).
+    # An age in text, as `units.format_age` prints it ("<1 min", "7 min",
+    # "2.5 h", "3.0 d"), so two runs either side of a rounding boundary match.
+    (r"\b(?:<1 min|\d+ min|\d+\.\d h|\d+\.\d d)\b", "<AGE>"),
+    # A process id in text ("TUI pid 123", "pid 123") and in JSON
+    # (`"pid":123`).
     (r'\bTUI pid \d+\b', "TUI pid <PID>"),
+    (r'\bpid \d+\b', "pid <PID>"),
     (r'("pid":\s*)\d+', r"\1<PID>"),
 ]
 
@@ -578,9 +583,7 @@ def _block(case: Case, difference: Difference) -> str:
     lines = ["=" * 72, f"case: {case.label}",
              f"command: {case.display()}",
              f"stream: {difference.stream}"]
-    if difference.stream == "exit":
-        lines += [f"OLD exit: {difference.old}", f"NEW exit: {difference.new}"]
-    elif difference.binary:
+    if difference.binary:
         lines += [f"OLD {difference.old}", f"NEW {difference.new}"]
     else:
         lines += list(difflib.unified_diff(
@@ -628,6 +631,14 @@ def _list_cases(cases: list[Case]) -> str:
         if case.writer:
             kind += "+files"
         lines.append(f"{kind:12} {case.display()}")
+    seen = set()
+    for case in cases:
+        if case.command in seen or not case.command:
+            continue
+        seen.add(case.command)
+        note = MATRIX[case.command].note
+        if note:
+            lines.append(f"note         {case.command}: {note}")
     return "\n".join(lines)
 
 

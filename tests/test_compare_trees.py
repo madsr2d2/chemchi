@@ -73,7 +73,7 @@ def _copy_checkout(base, name, edits=()):
     return target
 
 
-def _summary(output):
+def _compare_summary(output):
     lines = [line for line in output.strip().splitlines() if line.strip()]
     match = re.fullmatch(r"(\d+) invocation\(s\), (\d+) difference\(s\)", lines[-1] if lines else "")
     return (int(match.group(1)), int(match.group(2))) if match else (None, None)
@@ -94,6 +94,21 @@ def _poisoned_path(directory):
         script.write_text(f"#!/bin/sh\necho {program} >> {marker}\nexit 1\n")
         script.chmod(0o755)
     return marker
+
+
+def _live_helper_token(token=None):
+    """Whether any live process's command line holds the helper token."""
+    wanted = (token or compare_trees.TUI_HELPER_TOKEN).encode()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ")
+        except OSError:
+            continue
+        if wanted in command:
+            return True
+    return False
 
 
 def _cases_for(names):
@@ -136,13 +151,14 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
         env = dict(os.environ)
         env["PATH"] = f"{Path(tmp) / 'bin'}{os.pathsep}{env.get('PATH', '')}"
         code, out, err = _tool(None, str(CHECKOUT), env=env)
-        invocations, differences = _summary(out)
+        invocations, differences = _compare_summary(out)
         listed_code, listed, _ = _listed()
+        listed_cases = [line for line in listed if not line.startswith("note")]
         check("the run exits 0", code == 0, err[-800:])
         check("no invocation differs", differences == 0, out[-2000:])
         check("the summary counts the whole matrix",
-              invocations == len(listed) and invocations >= 4 * len(COMMAND_NAMES),
-              f"{invocations} invocations, {len(listed)} listed, "
+              invocations == len(listed_cases) and invocations >= 4 * len(COMMAND_NAMES),
+              f"{invocations} invocations, {len(listed_cases)} listed, "
               f"{len(COMMAND_NAMES)} commands")
         check("no real orca, xtb, crest or ssh ran", not marker.exists(),
               marker.read_text() if marker.exists() else "")
@@ -185,8 +201,8 @@ def test_compare_trees_a_planted_difference_is_reported():
         check("the changed JSON value is shown under conv",
               "case: conv" in out and "PLANTED JSON" in out, out[:2000])
         check("the changed usage exit code is shown under geom",
-              "case: geom:usage-no-job" in out and "OLD exit: 2" in out
-              and "NEW exit: 1" in out, out[:4000])
+              "case: geom:usage-no-job" in out and "stream: exit" in out
+              and "\n-2\n" in out and "\n+1\n" in out, out[:4000])
         check("the changed --help line is shown under files",
               "case: files:help" in out and "PLANTED HELP" in out, out[:4000])
         check("the changed flag default is in the parser comparison",
@@ -239,7 +255,7 @@ def test_compare_trees_only_and_list():
 
     cases = _cases_for(["show"])
     code, out, err = _tool(None, str(CHECKOUT), "--only", "show")
-    invocations, differences = _summary(out)
+    invocations, differences = _compare_summary(out)
     check("--only show runs only show's cases",
           code == 0 and invocations == len(cases) and differences == 0,
           f"{invocations} of {len(cases)}; {err[-500:]}")
@@ -262,6 +278,99 @@ def test_compare_trees_only_and_list():
     check("an unknown --only name exits 2", code == 2, err[-500:])
 
 
+def test_compare_trees_a_changed_write_is_reported_as_a_file_difference():
+    print("\na writer's changed file content is one file difference")
+    with tempfile.TemporaryDirectory() as tmp:
+        old = _copy_src(tmp, "old")
+        new = _copy_src(tmp, "new", [(
+            "src/orcamon/core/draft.py",
+            'content = (f"# orcamon draft: {note}\\n" + written_text[:start]',
+            'content = (f"# orcamon draft: {note} PLANTED WRITE\\n" + written_text[:start]')])
+        code, out, err = _tool(None, str(old), str(new), "--only", "derive")
+        check("the run exits 1", code == 1, err[-500:])
+        check("the difference names the written file",
+              "stream: file derived/job.inp" in out, out[:3000])
+        check("the file diff shows the planted line", "PLANTED WRITE" in out,
+              out[:3000])
+
+
+def test_compare_trees_a_changed_remote_refusal_is_reported():
+    print("\na remote-refused command's changed refusal is a difference")
+    with tempfile.TemporaryDirectory() as tmp:
+        old = _copy_src(tmp, "old")
+        new = _copy_src(tmp, "new", [(
+            "src/orcamon/cli/commands/_shared.py",
+            "works only on a local root for now",
+            "PLANTED REMOTE refusal")])
+        code, out, err = _tool(None, str(old), str(new), "--only", "check")
+        check("the run exits 1", code == 1, err[-500:])
+        check("the remote case is the one reported",
+              "case: check:remote" in out, out[:3000])
+        check("the planted refusal is shown", "PLANTED REMOTE" in out, out[:3000])
+
+
+def test_compare_trees_the_stand_in_tui_is_compared():
+    print("\nview against the stand-in live TUI, and no helper outlives the run")
+    token = f"{compare_trees.TUI_HELPER_TOKEN} {os.getpid()}"
+    check("no helper with this run's token runs before the test",
+          not _live_helper_token(token))
+    with tempfile.TemporaryDirectory() as tmp:
+        old = _copy_src(tmp, "old")
+        new = _copy_src(tmp, "new", [(
+            "src/orcamon/cli/commands/view.py",
+            'lines = [f"TUI pid {doc[\'pid\']} on {doc[\'host\']}, watching {where}, "',
+            'lines = [f"PLANTED TUI TUI pid {doc[\'pid\']} on {doc[\'host\']}, '
+            'watching {where}, "')])
+        code, out, err = _tool(None, str(old), str(new), "--only", "view",
+                               env={"ORCAMON_COMPARE_TUI_TOKEN": token})
+        check("the run exits 1", code == 1, err[-500:])
+        check("the stand-in case is reported",
+              "case: view" in out and "PLANTED TUI" in out, out[:3000])
+        check("no stand-in helper outlives the run", not _live_helper_token(token))
+
+
+def test_compare_trees_list_shows_remote_tui_and_writer_cases():
+    print("\nthe matrix lists a remote case per command, view's TUI case and "
+          "a file comparison per writer")
+    code, lines, err = _listed()
+    check("--list exits 0", code == 0, err)
+    remote = [line for line in lines if line.startswith("remote")]
+    missing_remote = []
+    missing_files = []
+    for name in sorted(COMMAND_NAMES):
+        pattern = re.compile(r"^remote(?:\+files)?\s+--root 'fakehost:<ROOT>' " + re.escape(name) + r"\b")
+        if not any(pattern.match(line) for line in lines):
+            missing_remote.append(name)
+        if compare_trees.MATRIX[name].writer:
+            writer = re.compile(r"^\S*\+files\s+--root '<ROOT>' " + re.escape(name) + r"\b")
+            if not any(writer.match(line) for line in lines):
+                missing_files.append(name)
+    check("every command has a remote case", not missing_remote, missing_remote)
+    check("every writer has a file-compared case", not missing_files, missing_files)
+    check("view has a stand-in TUI case",
+          any(line.startswith("tui") and " view" in line for line in lines), lines[:5])
+    check("the remote set is not vacuous", len(remote) >= len(COMMAND_NAMES))
+
+
+def test_compare_trees_a_timed_out_case_is_a_difference():
+    print("\na case over the invocation timeout is reported, not waited on")
+    with tempfile.TemporaryDirectory() as tmp:
+        old = _copy_src(tmp, "old")
+        new = _copy_src(tmp, "new", [(
+            "src/orcamon/cli/commands/show.py",
+            "    report = build_report(job)",
+            "    import time\n    time.sleep(5)\n    report = build_report(job)")])
+        checkout = _copy_checkout(tmp, "tool", [(
+            "tests/compare_trees.py",
+            "INVOCATION_TIMEOUT_S = 120.0",
+            "INVOCATION_TIMEOUT_S = 0.5")])
+        code, out, err = _tool(checkout, str(old), str(new), "--only", "show")
+        check("the run exits 1", code == 1, (out + err)[-600:])
+        check("the timed-out case is a difference", "stream: timeout" in out,
+              out[:3000])
+        check("the case names show", "case: show" in out, out[:3000])
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -270,6 +379,11 @@ TESTS = [
     "test_compare_trees_a_planted_difference_is_reported",
     "test_compare_trees_a_git_ref_resolves",
     "test_compare_trees_only_and_list",
+    "test_compare_trees_a_changed_write_is_reported_as_a_file_difference",
+    "test_compare_trees_a_changed_remote_refusal_is_reported",
+    "test_compare_trees_the_stand_in_tui_is_compared",
+    "test_compare_trees_list_shows_remote_tui_and_writer_cases",
+    "test_compare_trees_a_timed_out_case_is_a_difference",
 ]
 
 
