@@ -19,10 +19,9 @@ from . import cgr, listing
 
 from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, Children, Draft, Plan, View,
-    bond_limit, bond_pairs, covalent_sum, crest_line, execute,
-    gate, geom_lines, opt_geom, pal_keyword, pal_value, physical_cores,
-    reset_children, set_elements, source_of,
-    stop_children, ts_geom,
+    bond_limit, bond_pairs, crest_line, execute,
+    gate, pal_keyword, pal_value, physical_cores,
+    reset_children, stop_children,
 )
 from .oldchain import ArmError, Drafts, parse_xyz, run_env, run_key  # noqa: F401 -- procedure.<name>
 

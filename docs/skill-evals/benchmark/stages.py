@@ -10,10 +10,11 @@ entry's reference graphs. The most advanced stage the tree can name wins.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
-from orcamon.core import chain
+from orcamon.core import bondset, chain
 from orcamon.core import graph as cgr
 # A run's stages, least advanced first: the furthest any of its encounter
 # complexes reached. A chain that ended on a failed job ranks below a build
@@ -28,9 +29,12 @@ OUT_OF_SCOPE = "out of scope"
 LIMIT = "limit"
 
 # A refusal that says the EC already holds the set's product, and one that
-# says it has reacted elsewhere: the chain writes both into the set document.
+# says it has reacted elsewhere: the chain wrote both into the set document.
 PRODUCT_REACHED = "already holds the set's product"
 REACTED = "the complex has reacted"
+
+# A chain that ended on a failed job: the job and the reason the table names.
+JOB_FAILED_FILE = "job.failed"
 
 
 def rank(stage: str) -> int:
@@ -38,6 +42,60 @@ def rank(stage: str) -> int:
     return STAGES.index(stage) if stage in STAGES else -1
 
 _NAMED_BOND = re.compile(r"([A-Z][a-z]?)\d+\u2013([A-Z][a-z]?)\d+")
+
+
+def _recorded(tree, ec: str, name: str) -> dict | None:
+    try:
+        document = json.loads((Path(tree) / ec / name).read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(document, dict) or not document.get("job"):
+        return None
+    return {"job": str(document["job"]), "reason": str(document.get("reason") or "")}
+
+
+def read_failure(tree, ec: str) -> dict | None:
+    """The failed job an EC's chain ended on: `{"job", "reason"}`, or None."""
+    return _recorded(tree, ec, JOB_FAILED_FILE)
+
+
+def set_elements(document) -> dict:
+    """Each EC atom's element, taken from the partner atom its change names:
+    an EC is numbered host first, so the partners' own atom order is not the
+    EC's."""
+    if document is None:
+        return {}
+    partner_elements = {partner["label"]: partner["elements"]
+                        for partner in document["partners"]}
+    found = {}
+    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+        for atom, index in zip(change["atoms"], pair):
+            found[index] = partner_elements[atom[0]][atom[1]]
+    return found
+
+
+def source_of(ec: str, document, finished, measure) -> str:
+    """The path's start S: the Aligned EC, or its constrained job when a
+    forming pair drifted past its covalent sum + `DRIFT_LIMIT`."""
+    aligned = f"{ec}/aligned"
+    constrained = f"{ec}/aligned-constrained"
+    if document is None:
+        return aligned
+    if not finished(aligned):
+        return constrained if finished(constrained) else aligned
+    elements = set_elements(document)
+    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
+        if change["kind"] != "formed":
+            continue
+        if change["atoms"][0][0] == change["atoms"][1][0]:
+            continue
+        distance = measure(aligned, pair[0], pair[1])
+        if distance is None:
+            continue
+        if distance > bondset.covalent_sum(elements[pair[0]], elements[pair[1]]) \
+                + bondset.DRIFT_LIMIT:
+            return constrained
+    return aligned
 
 
 def reacted_changes(ec: str, refusal: str) -> list:
@@ -72,7 +130,7 @@ def _final_energy(reader, job: str):
 
 def _source(reader, ec: str, document):
     """The EC's start S, by the chain's own drift rule."""
-    return chain.source_of(ec, document, reader.exists, reader.measure)
+    return source_of(ec, document, reader.exists, reader.measure)
 
 
 def _no_barrier(reader, ec: str, document):
@@ -323,7 +381,7 @@ def _recorded_failure(reader, ec: str) -> dict | None:
     """The scorer's reading of a failed job: the EC's record, while its job is
     still there and did not finish. The benchmark's arm records the failures
     it accepts in `run.json` and `job.failed` (#322)."""
-    found = chain.read_failure(reader.tree, ec)
+    found = read_failure(reader.tree, ec)
     if found is not None and reader.exists(found["job"]) \
             and _job_status(reader, found["job"]) != "finished":
         return found
@@ -347,7 +405,7 @@ def _chain_state(reader, ec: str) -> tuple:
     record may add a reason, never change what the job says (#323)."""
     view = chain.View(reader)
     ends = [(job, chain.job_end(view, job)) for job in _chain_jobs(reader, ec)]
-    record = chain.read_failure(reader.tree, ec)
+    record = read_failure(reader.tree, ec)
     finished = {job for job, end in ends if end.kind == "finished"}
     unfinished = fallback = None
     for job, end in reversed(ends):

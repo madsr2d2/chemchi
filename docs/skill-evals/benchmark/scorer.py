@@ -33,7 +33,8 @@ from . import cgr
 # so `orcamon explore` and the arm read one tree the same way. The encounter
 # complex's stage classification is the replaced chain's, which the package no
 # longer reads: it lives in `benchmark.stages`, beside the scorer that asks it.
-from orcamon.core.chain import Reader
+from orcamon.core import bondset
+from orcamon.core.chain import Reader as ChainReader
 
 from .stages import (  # noqa: F401 -- re-exported as scorer.<name>
     JOB_FAILED, LIMIT, OUT_OF_SCOPE, STAGES, ec_stage, rank,
@@ -41,6 +42,117 @@ from .stages import (  # noqa: F401 -- re-exported as scorer.<name>
 
 _EC_DIR = re.compile(r"^ec-(\d+)$")
 _CANDIDATE_DIR = re.compile(r"^c(\d+)$")
+
+
+class Reader(ChainReader):
+    """A benchmark tree's reader: the removed chain's own reads.
+
+    The package's `Reader` no longer offers them: only a tree the replaced
+    chain made has `ec-G/set.json`, a partner draft, or the set's changes
+    under a gate. The scorer reads a benchmark tree's chain jobs at its root
+    with this reader, and a kept Reaction folder's with `ReactionReader`.
+    """
+
+    def set_document(self, ec: str):
+        """The EC's resolved set, or None when it has none (not written yet,
+        refused, or a schema this orcamon does not read). Read directly: its
+        `resolved.changes` are the gate's atoms."""
+        try:
+            document = json.loads((self.tree / ec / "set.json").read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(document, dict) or document.get("schema") != bondset.SCHEMA:
+            return None
+        return document if document.get("resolved") else None
+
+    def set_refusal(self, ec: str):
+        """The refusal `propose --resolve` printed for this EC, or the one a
+        partner set wrote before any EC."""
+        paths = []
+        if ec:
+            paths.append(self.tree / ec / "set.refused")
+        paths.append(self.tree / "set.refused")
+        paths += sorted(self.tree.glob("c*/set.refused"))
+        for path in paths:
+            try:
+                text = path.read_text().strip()
+            except OSError:
+                continue
+            if text:
+                return text
+        return None
+
+    def match(self, one: str, two: str, setpath: str):
+        """`changes --against` on two jobs: True for a match, False for
+        another reaction, None when the tree cannot answer."""
+        if not self.exists(one) or not self.exists(two):
+            return None
+        done = self.command("changes", one, two, "--against", setpath)
+        text = done.stdout or ""
+        if "match: the planned reaction" in text:
+            return True
+        if "mismatch: another reaction" in text:
+            return False
+        return None
+
+    def moved(self, one: str, two: str):
+        """Whether `changes` lists a bond formed or broken between two jobs:
+        True, False, or None when the tree cannot answer."""
+        document = self.json("changes", one, two, "--json")
+        return None if document is None else bool(
+            document.get("formed") or document.get("broken"))
+
+    def partner_drafts(self) -> list:
+        folder = self.tree / "partners"
+        if not folder.is_dir():
+            return []
+        return [f"partners/{child.name}" for child in sorted(folder.iterdir())
+                if child.is_dir() and (child / "job.inp").is_file()]
+
+    def charge_and_mult(self, job: str):
+        """A job's charge and multiplicity: the input's own, or its total
+        layer's for a multilayer input."""
+        document = self.json("input", job, "--json")
+        if document is None:
+            return None, None
+        data = document.get("input") or {}
+        if data.get("multilayer"):
+            total = (data.get("layers") or {}).get("total")
+            if total:
+                return total.get("charge"), total.get("mult")
+        return data.get("charge"), data.get("mult")
+
+    def bonds(self, job: str):
+        document = self.json("connectivity", job, "--list", "--json")
+        if document is None or not isinstance(document.get("current"), list):
+            return None
+        return [tuple(sorted(bond["atoms"])) for bond in document["current"]]
+
+    def elements(self, job: str):
+        document = self.json("geom", job, "--json")
+        if document is None or not isinstance(document.get("atoms"), list):
+            return None
+        return [atom[0] for atom in document["atoms"]]
+
+    def scan_rows(self, job: str):
+        document = self.json("energies", job, "--json")
+        if document is None or not isinstance(document.get("rows"), list):
+            return None
+        return document["rows"]
+
+    def measure(self, job: str, one: int, other: int):
+        """A distance in a job's geometry: the drift rule's one reading."""
+        document = self.json("measure", job, str(one), str(other), "--json")
+        return None if document is None else document.get("value")
+
+    def ecs(self) -> list:
+        """The encounter complexes at a benchmark tree's root: `ec-G`."""
+        found = []
+        for child in self.tree.iterdir():
+            match = _EC_DIR.match(child.name)
+            if match and child.is_dir():
+                found.append((int(match.group(1)), child.name))
+        return [name for _number, name in sorted(found)]
 
 
 class ReactionReader(Reader):
@@ -60,21 +172,6 @@ class ReactionReader(Reader):
                     found.append((int(rank.group(1)), int(match.group(1)),
                                   f"{candidate.name}/{child.name}"))
         return [name for _rank, _number, name in sorted(found)]
-
-    def set_refusal(self, ec: str):
-        paths = []
-        if ec:
-            paths.append(self.tree / ec / "set.refused")
-        paths.append(self.tree / "set.refused")
-        paths += sorted(self.tree.glob("c*/set.refused"))
-        for path in paths:
-            try:
-                text = path.read_text().strip()
-            except OSError:
-                continue
-            if text:
-                return text
-        return None
 
 
 def route_records(tree, document: dict) -> list:
@@ -109,9 +206,8 @@ def screened_unstable(tree) -> bool:
 
 
 # The stage names and the classification of one encounter complex are the
-# package's (`orcamon.core.explore`): `STAGES`, `rank`, `OUT_OF_SCOPE`,
-# `LIMIT`, `JOB_FAILED` and `ec_stage` are imported above, so `explore.md`
-# and this scorer name a Candidate's outcome the same way (#313).
+# replaced chain's, and live beside this scorer (`benchmark.stages`): the
+# package no longer reads a tree that chain made.
 
 
 def _result(entry: dict, stage: str, **extra) -> dict:

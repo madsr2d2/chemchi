@@ -3283,74 +3283,6 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
 
 
 
-def test_the_benchmark_arm_reads_the_ecs_own_elements():
-    print("\n#283: the arm reads each set atom's element from the EC that resolved it, "
-          "not from the partners' atom order")
-    import sys
-    import types
-    from pathlib import Path
-
-    repo = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(repo / "docs" / "skill-evals"))
-    from benchmark import arm
-
-    # Cordero's radii, as `connectivity`'s bond rule tabulates them: every
-    # expected value here is computed from these, never from the arm's own.
-    radius = {"C": 0.76, "O": 0.66, "H": 0.31}
-    drift = radius["C"] + radius["O"] + 2.0
-    bonded = 1.2 * (radius["C"] + radius["O"])
-
-    # Water's O adding to formaldehyde's C: the set's only change is A0-B0.
-    # Docking makes the smaller partner the host, so a B-host EC numbers B's
-    # atoms first (O0 H1) and A's after it (C2 O3 H4 H5).
-    document = {"schema": 1,
-                "partners": [{"label": "A", "elements": ["C", "O", "H", "H"]},
-                             {"label": "B", "elements": ["O", "H"]}],
-                "changes": [{"atoms": [["A", 0], ["B", 0]], "classes": [0, 0],
-                             "kind": "formed"}],
-                "reacting_pair": 0}
-
-    def fake(resolved, distance):
-        copy = dict(document, resolved={"job": "ec-1/opt", "changes": [resolved]})
-
-        class View:
-            def finished(self, job):
-                return True
-
-            def measure(self, job, one, other, point=None):
-                return distance
-
-        plan = types.SimpleNamespace(view=View())
-        plan.set_document = lambda ec: copy
-        plan.set_elements = lambda ec: arm.Plan.set_elements(plan, ec)
-        return plan
-
-    for what, resolved in (("A first", [0, 4]), ("B first", [2, 0])):
-        for distance in (3.2, 3.6):
-            expected = ("ec-1/aligned" if distance < drift
-                        else "ec-1/aligned-constrained")
-            plan = fake(resolved, distance)
-            check(f"{what}: a forming pair at {distance} A against the radii's "
-                  f"{drift:.2f} A drift limit starts from "
-                  f"{expected.split('/')[-1]}",
-                  arm.Plan.source(plan, "ec-1") == expected,
-                  f"{arm.Plan.source(plan, 'ec-1')}")
-
-    elements = fake([2, 0], 3.2).set_elements("ec-1")
-    limit = arm.bond_limit(elements[2], elements[0])
-    check("the B-host EC's C-O pair is bonded at 1.45 A and not at 3.0 A, by the "
-          "radii's own limit",
-          1.45 < limit < 3.0 and abs(limit - bonded) < 1e-9,
-          f"limit {limit:.3f} (expected {bonded:.3f}) on "
-          f"{elements[2]}-{elements[0]}")
-
-
-
-
-
-
-
-
 def test_the_benchmark_arm_lines_run_past_argument_checking():
     print("\n#262: every line --dry prints for R4 and R75 runs past argparse")
     import json
@@ -5173,7 +5105,6 @@ TESTS = [
     "test_the_benchmark_cgr_tells_a_ring_from_two_rings",
     "test_the_benchmark_cleans_up_after_sigterm",
     "test_the_benchmark_agent_arm_stops_what_the_agent_started",
-    "test_the_benchmark_arm_reads_the_ecs_own_elements",
     "test_propose_product_writes_one_set_and_the_benchmark_line_runs",
     "test_the_benchmark_solution_record_has_its_own_folder",
 ]

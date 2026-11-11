@@ -1,16 +1,16 @@
-"""An exploration's chain tiers: the docking, the push and the TS search.
+"""An exploration's tiers: the screen, the plan and the TS scans.
 
-`orcamon explore REACTION_FOLDER --push` and `--ts` run this module. It takes
-the Candidates document `propose --enumerate` wrote and drives the chain in
-`core.chain` over the jobs of one Reaction folder: one unbiased docking under
-`dock/`, the Start pool, and each Candidate's chains under
-`c<rank>/ec-<G>/`. The jobs are the state, so a call resumes what a cut one
-left, and a tier runs only what it was asked for.
+`orcamon explore` runs this module over one Reaction folder. It reads the
+Candidates document `propose --enumerate` wrote, plans each Candidate's
+scans from the docked Start pool under `dock/`, and records what the scans,
+the OptTS stages and the IRCs find under `scans/`. The jobs are the state, so
+a call resumes what a cut one left, and a tier runs only what it was asked
+for. ADR 0024 records why the xtb bond scans replaced the earlier chain.
 
 Standard library only: the binaries an ORCA job needs are resolved by the
 caller, and every step runs through the person's own `orcamon`. A read is a
 fork from a helper that imported the CLI once (`core.chain.Reader`), and a
-step that changes or waits on a job is a real process (#326).
+step that changes or waits on a job is a real process.
 """
 from __future__ import annotations
 
@@ -287,7 +287,7 @@ def drafts_for(arm, tree, document: dict) -> dict:
 
 
 def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
-             stage: str, dock: str | None = None) -> chain.Plan:
+             dock: str | None = None) -> chain.Plan:
     """One Candidate's plan: its set, its run and the docking it shares. A
     Start pool's plan follows the Candidate's shortlisted pose numbers."""
     view = chain.View(chain.Reader(arm, tree))
@@ -295,7 +295,7 @@ def plan_for(arm, tree, document: dict, candidate: dict, cores: int,
                       drafts_for(arm, tree, document), view, cores,
                       timeout=lambda name: str(STEP_TIMEOUT_S),
                       dock=dock or docking_name(document, candidate),
-                      set_path=f"c{candidate['rank']}/set.json", stage=stage,
+                      set_path=f"c{candidate['rank']}/set.json",
                       jobs=partner_jobs(document))
     plan.set_numbers(shortlist_numbers(plan))
     return plan
@@ -2800,15 +2800,13 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
 
 
 def drive(arm, tree, env, view, lines: list, preexisting: set,
-          plan: chain.Plan | None = None, progress=None,
-          on_start=None, chunked=None, on_chunk=None) -> Failure | None:
+          progress=None, on_start=None, chunked=None, on_chunk=None) -> Failure | None:
     """Run a chain's printed lines, resuming what the tree holds. Returns the
     line whose job ended badly as a `Failure`, or None when every line ran. A
     cut wait and a wait that timed out with its job still running raise
     `Stopped` (the whole command stops); a `run` or `derive` the program
     refused raises `Refused` (that EC ends): neither records a failure
-    (#321, #323). A draft's `%geom` block is added once `derive` has written
-    it (#316). `progress`, when given, is told each job as it starts (#340);
+    (#321, #323). `progress`, when given, is told each job as it starts (#340);
     `on_start`, when given, is told each job this call starts, and never one
     that was already running (#380, gate 49). A job in `chunked` waits in
     chunks: a `wait` that times out while the job lives is run again, with
@@ -2840,8 +2838,6 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             if draft in preexisting and not view.finished(draft):
                 # The interrupted run wrote this draft; the run line after it
                 # starts it again.
-                if plan is not None:
-                    chain.draft_geom(plan, tree, draft)
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
                 and "--rerun" not in line:
@@ -2858,10 +2854,7 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
             if done is not None and done.returncode != 0:
                 return Failure("", _refuse(tree, line, done))
             continue
-        if verb in ("derive", "displace") and plan is not None:
-            draft = chain._draft_of(line)
-        else:
-            draft = ""
+        draft = chain._draft_of(line) if verb in ("derive", "displace") else ""
         done = chain.execute(arm, tree, env, line)
         if verb == "wait" and job in (chunked or ()):
             chunks = 0
@@ -2910,8 +2903,6 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,
                 return ended
             return Failure(job or line, _reason(view, job, text)
                            if job else text or "failed")
-        if verb in ("derive", "displace") and plan is not None:
-            chain.draft_geom(plan, tree, draft)
         if verb == "wait":
             ended = _ended(view, job)
             if ended is not None:
@@ -3040,8 +3031,7 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:
         if not candidates_list:
             return []
         try:
-            plan = plan_for(arm, tree, document, candidates_list[0], 1,
-                            stage="push")
+            plan = plan_for(arm, tree, document, candidates_list[0], 1)
         except Exception:  # noqa: BLE001 -- no pool to read is no reaction
             return []
     if plan.tree is None:
@@ -3435,18 +3425,28 @@ def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
     return fresh
 
 
-# The jobs whose recorded wall times a tier's `Stands at` adds up. A tier's
-# minutes are the jobs' own, never the clock's, so two renders of one folder
-# agree (#337).
-_TIER_PATTERNS = {
-    "screen": (),
-    "push": ("c*/ec-*/opt/job.inp", "c*/ec-*/align/s*/job.inp",
-             "c*/ec-*/aligned/job.inp", "c*/ec-*/aligned-constrained/job.inp",
-             "c*/ec-*/push/s*/job.inp", "c*/ec-*/target/job.inp"),
-    "ts": ("c*/ec-*/ts/job.inp", "c*/ec-*/ts/*/job.inp",
-           "c*/ec-*/ts/irc/job.inp", "c*/ec-*/push/ts/job.inp",
-           "c*/ec-*/push/ts/*/job.inp"),
-}
+# The chain the xtb-scan route replaced wrote its jobs under `c<rank>/ec-<G>/`,
+# or `ec-<G>/` for a plan that carried no Candidate rank. The scan route writes
+# `scans/` and never these, so a folder holding one was made by the removed
+# route and its jobs say nothing the scan route can resume.
+REMOVED_CHAIN_JOBS = tuple(
+    f"{prefix}ec-*/{stage}/job.inp"
+    for prefix in ("c*/", "")
+    for stage in ("opt", "align/s*", "aligned", "aligned-constrained",
+                  "push/s*", "push/ts", "target", "ts"))
+
+
+def removed_chain_folder(tree) -> str | None:
+    """The first job folder the removed chain left under `tree`, or None.
+
+    `explore --status` refuses such a folder rather than print a plan it does
+    not have: the chain that made it (the Aligned EC, the push, the Target
+    complex and the NEB-TS) is gone, so its jobs are not this route's."""
+    tree = Path(tree)
+    for pattern in REMOVED_CHAIN_JOBS:
+        for path in sorted(tree.glob(pattern)):
+            return _record_name(tree, path.parent)
+    return None
 
 
 def _number(value, sign: str = "") -> str:

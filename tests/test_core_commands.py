@@ -1780,6 +1780,30 @@ def test_the_chain_refuses_a_schema_1_set_by_name():
                   f"exit {code} {(out + err).strip()[:300]}")
 
 
+def test_a_folder_made_by_the_removed_chain_is_refused_by_status():
+    print("\n#438: --status says a folder made by the removed chain is not read")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
+                                        "unpaired": 0}])
+        # The replaced chain's own jobs under a Candidate's encounter complex.
+        for job in ("c1/ec-1/opt", "c1/ec-1/aligned", "c1/ec-1/target",
+                    "c1/ec-1/ts", "c1/ec-1/push/s3"):
+            (folder / job).mkdir(parents=True)
+            (folder / job / "job.inp").write_text("! XTB Opt\n")
+        code, out, err = explore_route(root, folder, "--status")
+        text = out + err
+        check("status exits with the usage-error code", code == 2,
+              f"exit {code}: {text[:300]}")
+        check("it names the removed route", "removed route" in text,
+              text[:300])
+        check("and says the folder is not read", "no longer reads" in text,
+              text[:300])
+
+
 def test_the_bond_change_set_from_a_mapped_reaction():
     print("\n#272: propose --mapped writes the reaction's Bond-change set")
     import json
@@ -4007,6 +4031,7 @@ TESTS = [
     "test_one_partner_refuses_mapped_and_product",
     "test_the_candidates_file_keys_are_stable",
     "test_the_chain_refuses_a_schema_1_set_by_name",
+    "test_a_folder_made_by_the_removed_chain_is_refused_by_status",
     "test_the_changes_json_keys_and_registration",
     "test_the_duplicate_rule_merges_swapped_symmetric_atoms",
     "test_the_shortlist_is_the_closest_forming_distances",

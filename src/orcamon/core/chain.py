@@ -1,19 +1,18 @@
-"""The reaction chain: a Bond-change set's plan, its step machine, and the
-rules that decide each step.
+"""The exploration's shared step machinery: the read seam, one run's plan,
+the TS gate and one printed line run.
 
-This is the workflow `explore.md` describes, and the one `orcamon explore`
-will run: the optimised encounter complex, the set resolved onto it, the
-Aligned EC, the push and the Target complex, NEB-TS and its gate, the
-duplicate rule, the IRC with its endpoints, `changes --against`, and the
-push-peak OptTS fallback. It plans lines and runs them through the person's
-`orcamon`; it starts no ORCA, xtb or CREST of its own.
+`orcamon explore` drives this module: `Reader` reads a tree through the
+person's own `orcamon`, `Plan` holds a run's partners, the conformers to dock
+and the set's own paths, `gate` decides whether a TS is one the route keeps,
+and `execute` runs a line of the plan. It starts no ORCA, xtb or CREST of its
+own.
 
 Standard library only, so the package keeps the command tier installable with
 nothing else. A read goes through a forking helper that has imported the CLI
 once (`core.readhelper`) and a step runs as a real `orcamon` process; the
-`Reader` seam and its reply are the same either way (#326). The benchmark's
-arm imports this module and keeps only what the benchmark itself needs: the
-entry lists, scoring, records, the agent arm and the stand-in binaries.
+`Reader` seam and its reply are the same either way. The benchmark's arm
+imports this module, and keeps the reads the replaced chain needs beside
+itself (`benchmark.oldchain`, `benchmark.stages`).
 """
 from __future__ import annotations
 
@@ -33,14 +32,11 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bondset, crestsearch
+from . import crestsearch
 
 # A loose complex's soft mode: an imaginary frequency at or below this is a
 # mode the set's own atoms do not move.
 SOFT_MODE = 50.0   # cm-1
-
-_EC_DIR = re.compile(r"^ec-(\d+)$")
-
 
 def mode_moves_the_set(rows, pairs) -> bool:
     """Whether a TS mode moves the set: both atoms of one change among the
@@ -297,78 +293,6 @@ class Reader:
     def exists(self, job: str) -> bool:
         return (self.tree / job / "job.inp").is_file()
 
-    # -- the set, which the arm wrote -------------------------------------
-
-    def set_document(self, ec: str):
-        """The EC's resolved set, or None when it has none (not written yet,
-        refused, or a schema this orcamon does not read). Read directly: its
-        `resolved.changes` are the gate's atoms. A schema-1 file is refused
-        like every other reader's, by name, so it is never misread."""
-        try:
-            document = json.loads((self.tree / ec / "set.json").read_text())
-        except (OSError, ValueError):
-            return None
-        if not isinstance(document, dict) or document.get("schema") != bondset.SCHEMA:
-            return None
-        return document if document.get("resolved") else None
-
-    def set_refusal(self, ec: str):
-        """The refusal `propose --resolve` printed for this EC, or the one
-        the partner set's `propose --mapped` printed before any EC."""
-        for path in (self.tree / ec / "set.refused", self.tree / "set.refused"):
-            try:
-                text = path.read_text().strip()
-            except OSError:
-                continue
-            if text:
-                return text
-        return None
-
-    def match(self, one: str, two: str, setpath: str):
-        """`changes --against` on two jobs: True for a match, False for
-        another reaction, None when the tree cannot answer."""
-        if not self.exists(one) or not self.exists(two):
-            return None
-        done = self.command("changes", one, two, "--against", setpath)
-        text = done.stdout or ""
-        if "match: the planned reaction" in text:
-            return True
-        if "mismatch: another reaction" in text:
-            return False
-        return None
-
-
-    def partner_drafts(self) -> list:
-        folder = self.tree / "partners"
-        if not folder.is_dir():
-            return []
-        return [f"partners/{child.name}" for child in sorted(folder.iterdir())
-                if child.is_dir() and (child / "job.inp").is_file()]
-
-    def charge_and_mult(self, job: str):
-        """A job's charge and multiplicity: the input's own, or its total
-        layer's for a multilayer input."""
-        document = self.json("input", job, "--json")
-        if document is None:
-            return None, None
-        data = document.get("input") or {}
-        if data.get("multilayer"):
-            total = (data.get("layers") or {}).get("total")
-            if total:
-                return total.get("charge"), total.get("mult")
-        return data.get("charge"), data.get("mult")
-
-    def bonds(self, job: str):
-        document = self.json("connectivity", job, "--list", "--json")
-        if document is None or not isinstance(document.get("current"), list):
-            return None
-        return [tuple(sorted(bond["atoms"])) for bond in document["current"]]
-
-    def elements(self, job: str):
-        document = self.json("geom", job, "--json")
-        if document is None or not isinstance(document.get("atoms"), list):
-            return None
-        return [atom[0] for atom in document["atoms"]]
 
     def imaginary(self, job: str):
         """The imaginary modes of a job, or None when it has no frequency
@@ -377,36 +301,6 @@ class Reader:
         if document is None or document.get("imaginary") is None:
             return None
         return document["imaginary"]
-
-    def mode_rows(self, job: str, mode: int):
-        """The atoms `freqs --mode` lists for a mode, each with its element
-        and relative displacement, or None when it cannot answer."""
-        document = self.json("freqs", job, "--mode", str(mode), "--json")
-        if document is None:
-            return None
-        atoms = (document.get("mode") or {}).get("atoms")
-        if not isinstance(atoms, list):
-            return None
-        return atoms
-
-    def scan_rows(self, job: str):
-        document = self.json("energies", job, "--json")
-        if document is None or not isinstance(document.get("rows"), list):
-            return None
-        return document["rows"]
-
-    def measure(self, job: str, one: int, other: int):
-        """A distance in a job's geometry: the drift rule's one reading."""
-        document = self.json("measure", job, str(one), str(other), "--json")
-        return None if document is None else document.get("value")
-
-    def ecs(self) -> list:
-        found = []
-        for child in self.tree.iterdir():
-            match = _EC_DIR.match(child.name)
-            if match and child.is_dir():
-                found.append((int(match.group(1)), child.name))
-        return [name for _number, name in sorted(found)]
 
 
 COVALENT_RADII = {
@@ -430,9 +324,6 @@ BOND_TOLERANCE = 1.2
 
 
 H_H_BOND = 1.0
-
-
-MAX_ITER = 400       # the optimised EC's %geom MaxIter, which every later draft keeps
 
 
 DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner (#377)
@@ -460,54 +351,6 @@ def bond_limit(one: str, other: str) -> float:
     if one == "H" and other == "H":
         return H_H_BOND
     return BOND_TOLERANCE * (COVALENT_RADII[one] + COVALENT_RADII[other])
-
-
-def covalent_sum(one: str, other: str) -> float:
-    """The two elements' Cordero covalent radii, summed -- the length the
-    chain's distances are measured from (`bondset.covalent_sum`'s rule)."""
-    return COVALENT_RADII[one] + COVALENT_RADII[other]
-
-
-DRIFT_LIMIT = 2.0     # past sum + 2.0 A a forming pair has drifted apart
-
-
-def set_elements(document) -> dict:
-    """Each EC atom's element, taken from the partner atom its change names:
-    an EC is numbered host first, so the partners' own atom order is not the
-    EC's (#283)."""
-    if document is None:
-        return {}
-    partner_elements = {partner["label"]: partner["elements"]
-                        for partner in document["partners"]}
-    found = {}
-    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
-        for atom, index in zip(change["atoms"], pair):
-            found[index] = partner_elements[atom[0]][atom[1]]
-    return found
-
-
-def source_of(ec: str, document, finished, measure) -> str:
-    """The path's start S: the Aligned EC, or its constrained job when a
-    forming pair drifted past its covalent sum + DRIFT_LIMIT. One
-    implementation, which the arm and the scorer share (#288)."""
-    aligned = f"{ec}/aligned"
-    constrained = f"{ec}/aligned-constrained"
-    if document is None:
-        return aligned
-    if not finished(aligned):
-        return constrained if finished(constrained) else aligned
-    elements = set_elements(document)
-    for change, pair in zip(document["changes"], document["resolved"]["changes"]):
-        if change["kind"] != "formed":
-            continue
-        if change["atoms"][0][0] == change["atoms"][1][0]:
-            continue
-        distance = measure(aligned, pair[0], pair[1])
-        if distance is None:
-            continue
-        if distance > covalent_sum(elements[pair[0]], elements[pair[1]]) + DRIFT_LIMIT:
-            return constrained
-    return aligned
 
 
 def physical_cores() -> int:
@@ -605,35 +448,11 @@ class View:
     def finished(self, job: str) -> bool:
         return self.status(job) == "finished"
 
-    def flagged(self, job: str, code: str) -> bool:
-        """Whether `show` raises the attention flag `code` on a job."""
-        if not self.exists(job):
-            return False
-        document = self.reader.json("show", job, "--json")
-        flags = ((document or {}).get("job") or {}).get("attention") or []
-        return any(flag.get("code") == code for flag in flags)
-
-    def input_text(self, job: str) -> str:
-        try:
-            return (self.tree / job / "job.inp").read_text()
-        except OSError:
-            return ""
-
-    def ec_atoms(self, job: str = "ec"):
-        found = re.search(r"^#\s*EC atoms:\s*(\d+)\s+(\d+)", self.input_text(job),
-                          re.MULTILINE)
-        return (int(found.group(1)), int(found.group(2))) if found else None
 
     def scan(self, job: str) -> list:
         document = self.reader.json("energies", job, "--json")
         return (document or {}).get("rows") or []
 
-    def measure(self, job: str, one: int, other: int, point=None):
-        argv = ["measure", job, str(one), str(other)]
-        if point is not None:
-            argv += ["--point", str(point)]
-        document = self.reader.json(*argv, "--json")
-        return None if document is None else document.get("value")
 
     def final_energy(self, job: str):
         """A job's final single point energy as `show` reads it: for a
@@ -644,26 +463,6 @@ class View:
 
     def imaginary(self, job: str):
         return self.reader.imaginary(job)
-
-    def top_row(self, job: str):
-        """(position, row) of the highest point, edge or not: `energies --json`
-        marks it `max`; a job whose rows carry no mark takes the highest
-        energy. None when the job has no rows."""
-        rows = self.scan(job)
-        for position, row in enumerate(rows):
-            if row.get("max"):
-                return position, row
-        if not rows:
-            return None
-        position = max(range(len(rows)),
-                       key=lambda index: rows[index].get("energy_eh") or 0.0)
-        return position, rows[position]
-
-    def coordinate(self, job: str, step: int):
-        for row in self.scan(job):
-            if row.get("step") == step:
-                return row.get("coordinate")
-        return None
 
 
 @dataclass(frozen=True)
@@ -712,12 +511,13 @@ def job_end(view, job: str) -> JobEnd:
 
 
 class Plan:
-    """One run's plan: the lines each step would run, decided from the set and
-    the tree. A value the tree has not given yet is a named placeholder."""
+    """One run's plan: its partners, the conformers to dock, the docking job
+    and the set's own paths. The lines a tier runs are built from it by the
+    command."""
 
     def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,
                  timeout=None, dock: str = "ec", set_path: str = "set.json",
-                 stage: str = "full", jobs: dict | None = None,
+                 jobs: dict | None = None,
                  conformers: int = DEFAULT_CONFORMERS):
         self.run = run
         self.entry = entry
@@ -732,42 +532,26 @@ class Plan:
         # The one docking job's name, and the partner set `propose --resolve`
         # reads. Every Candidate starts from the same Start pool (#350).
         self.dock = dock
-        self.aside = f"{dock}-topology"
         self.set_path = set_path
-        # How far the chain goes: `full` for the benchmark's dry plan, `push`
-        # to stop after the Target complex's check, and `ts` to start at the
-        # TS tier an earlier push left (#285).
-        self.stage = stage
         # A step's wait limit: its named placeholder in the dry mode, the
         # run's remaining wall-clock seconds in a real run.
         self.timeout = timeout or (lambda name: name)
         self.tree = Path(view.tree) if view is not None else None
-        # The `changes --against` checks this invocation has already read,
-        # and the ones it has already printed, so a check runs and prints
-        # once even though the chain asks again on every pass.
-        self.checks = {}
-        self.announced = set()
         self.conformers = max(1, conformers)
         self.host, self.guest = self._host_guest()
-        # The ECs the chains follow: a Candidate's shortlisted Start pool
-        # poses, set by the tier that reads the pool (`set_numbers`).
+        # The Start pool poses a Candidate's scans start from, set by the
+        # tier that reads the pool (`set_numbers`).
         self.numbers = []
         self.pal = pal_keyword(cores, 1)
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
 
     def set_numbers(self, numbers) -> None:
-        """The EC numbers this plan's chains follow: an exploration sets its
-        Candidate's shortlisted pose numbers here (#350)."""
+        """The pose numbers a Candidate's scans start from, as the tier that
+        reads the Start pool sets them."""
         self.numbers = list(numbers)
         self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
 
-    def ec_label(self, number) -> str:
-        """The encounter complex's folder: a Candidate's `c<rank>/ec-G`, G a
-        Start pool pose number, or `ec-G` for a plan that carries no rank."""
-        rank = self.run.get("rank")
-        prefix = f"c{rank}/" if rank is not None else ""
-        return f"{prefix}ec-{number}"
 
     # -- who docks what ---------------------------------------------------
 
@@ -832,100 +616,6 @@ class Plan:
         """The job the partner is docked from: its CREST job when it is
         flexible, its own draft when it is rigid (`explore.md`)."""
         return self.job(name) if self.drafts[name].rigid else f"crest/{name}"
-
-    def opt_point(self, number) -> str:
-        """The DOCKER point the EC starts from: its pose number in the Start
-        pool, or the `G` placeholder of a plan with no pool yet (#350)."""
-        return str(number)
-
-    def set_document(self, ec: str):
-        """The resolved set an encounter complex's `propose --resolve` wrote,
-        or None when it has not been written (yet, because it refused, or
-        because it holds a schema this orcamon does not read)."""
-        if self.tree is None:
-            return None
-        path = self.tree / ec / "set.json"
-        try:
-            document = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return None
-        if not isinstance(document, dict) or document.get("schema") != bondset.SCHEMA:
-            return None
-        return document if document.get("resolved") else None
-
-    def refusal(self, ec: str):
-        """The message `propose --resolve` printed when it refused this EC,
-        or None: the run writes it beside the set it could not write."""
-        if self.tree is None:
-            return None
-        for path in (self.tree / ec / "set.refused", self.tree / "set.refused"):
-            try:
-                text = path.read_text().strip()
-            except OSError:
-                continue
-            if text:
-                return text
-        return None
-
-    def set_atoms(self, ec: str) -> list:
-        """Every atom the set changes, once, ascending: the fallback TS's
-        TS_Active_Atoms."""
-        document = self.set_document(ec)
-        if document is None:
-            return []
-        return sorted({atom for pair in document["resolved"]["changes"]
-                       for atom in pair})
-
-
-    def set_pairs(self, ec: str) -> list:
-        """Every changed bond's two atoms in the EC's numbering, in the set's
-        order: the gate and the duplicates compare these, never one pair."""
-        document = self.set_document(ec)
-        if document is None:
-            return []
-        return [tuple(pair) for pair in document["resolved"]["changes"]]
-
-    def formed_pairs(self, ec: str) -> list:
-        document = self.set_document(ec)
-        if document is None:
-            return []
-        return [tuple(pair) for change, pair
-                in zip(document["changes"], document["resolved"]["changes"])
-                if change["kind"] == "formed"]
-
-    def set_elements(self, ec: str) -> dict:
-        """Each EC atom's element, taken from the partner atom its change
-        names (#283)."""
-        return set_elements(self.set_document(ec))
-
-    def source(self, ec: str) -> str:
-        """The path's start S, by the rule `source_of` shares with the
-        scorer."""
-        if self.view is None:
-            return source_of(ec, self.set_document(ec), lambda job: False,
-                             lambda job, one, other: None)
-        return source_of(ec, self.set_document(ec), self.view.finished,
-                         self.view.measure)
-
-    def failure(self, ec: str) -> dict | None:
-        """The failed job this EC's chain ended on, or None."""
-        return read_failure(self.tree, ec)
-
-
-    def moved(self, one: str, two: str):
-        """Whether `changes` lists a bond formed or broken between two jobs:
-        True, False, or None when the tree cannot answer. Cached as `check`
-        is."""
-        key = (one, two, None)
-        if key in self.checks:
-            return self.checks[key]
-        if self.view is None:
-            return None
-        document = self.view.reader.json("changes", one, two, "--json")
-        answer = None if document is None else bool(
-            document.get("formed") or document.get("broken"))
-        self.checks[key] = answer
-        return answer
 
 
 def gate(view: View, job: str, pairs) -> bool:
@@ -1039,120 +729,9 @@ def execute(arm, tree, env, line: str):
     return done
 
 
-# A chain that ended on a failed job: the job and the reason the table names.
-JOB_FAILED_FILE = "job.failed"
-def _recorded(tree, ec: str, name: str) -> dict | None:
-    try:
-        document = json.loads((Path(tree) / ec / name).read_text())
-    except (OSError, ValueError, TypeError):
-        return None
-    if not isinstance(document, dict) or not document.get("job"):
-        return None
-    return {"job": str(document["job"]), "reason": str(document.get("reason") or "")}
-
-
-def read_failure(tree, ec: str) -> dict | None:
-    """The failed job an EC's chain ended on: `{"job", "reason"}`, or None."""
-    return _recorded(tree, ec, JOB_FAILED_FILE)
-
-
-def geom_lines(path, lines: list) -> None:
-    """`lines` added to a draft's multi-line `%geom` block, or a new block of
-    them before its geometry line when it has none: a second `%geom` block
-    beside the inherited one is never written, and a line the draft already
-    carries is not repeated."""
-    try:
-        text = Path(path).read_text()
-    except OSError:
-        return
-    present = {line.strip().lower() for line in text.splitlines()}
-    body = "".join(f"  {line}\n" for line in lines
-                   if line.strip().lower() not in present)
-    if not body:
-        return
-    opener = re.search(r"^[ \t]*%geom[ \t]*\n", text, re.MULTILINE | re.IGNORECASE)
-    if opener is not None:
-        Path(path).write_text(text[:opener.end()] + body + text[opener.end():])
-        return
-    marker = re.search(r"^\s*\*\s+xyz", text, re.MULTILINE)
-    if marker is None:
-        return
-    Path(path).write_text(text[:marker.start()] + "%geom\n" + body + "end\n"
-                          + text[marker.start():])
-
-
-def opt_geom(path) -> None:
-    """The `MaxIter` `explore.md` puts on the optimised EC's draft, which
-    every later optimising draft of the chain keeps (#316)."""
-    geom_lines(path, [f"MaxIter {MAX_ITER}"])
-
-
-def ts_geom(path, atoms) -> None:
-    """The `%geom` lines `explore.md` adds to a TS draft: the chain's
-    `MaxIter`, an exact Hessian and every atom the set changes, in one block."""
-    geom_lines(path, [f"MaxIter {MAX_ITER}", "Calc_Hess true",
-                      f"TS_Active_Atoms {{{' '.join(str(atom) for atom in atoms)}}} end"])
-
-
-# Every draft the chain optimises, by its path: the optimised EC, the align
-# steps and the Aligned EC, the push steps and the Target complex, the NEB-TS
-# (whose TS optimisation it governs), the push fallback's OptTS, and the RC and
-# PC endpoints and their retries. The IRC is not one: it keeps --irc-steps.
-OPTIMISING_DRAFT_RE = re.compile(
-    r"/(?:opt|align/s\d+|aligned-constrained|aligned|target|push/s\d+|ts"
-    r"|RC|PC|RC-\d+|PC-\d+)$")
-
-
-def draft_geom(plan: Plan, tree, draft: str) -> None:
-    """Give the draft `draft` the `%geom` block its job calls for, once it has
-    been written. The push fallback's OptTS gets the TS lines; every other
-    optimising draft gets `MaxIter 400` (#316). A TS-tier draft kept from an
-    earlier run is given the tier's PAL too, before it starts (#321)."""
-    if not draft or not OPTIMISING_DRAFT_RE.search(draft):
-        return
-    path = Path(tree) / draft / "job.inp"
-    if draft.endswith("/push/ts"):
-        plan_ec = draft.rsplit("/push/ts", 1)[0]
-        ts_geom(path, plan.set_atoms(plan_ec))
-        draft_pal(path, plan.pal)
-    elif draft.endswith("/ts"):
-        opt_geom(path)
-        draft_pal(path, plan.pal)
-    else:
-        opt_geom(path)
 
 
 PAL_LINE_RE = re.compile(r"\bPAL\d+\b")
-
-
-def draft_pal(path, pal: str) -> None:
-    """Set the PAL keyword on a draft's `!` line, for a TS-tier draft an
-    earlier run wrote with another tier's cores (#321). A draft without a PAL
-    gets one before its solvent; nothing else on the line changes."""
-    if not pal:
-        return
-    try:
-        text = Path(path).read_text()
-    except OSError:
-        return
-    lines = text.splitlines(keepends=True)
-    for number, line in enumerate(lines):
-        if not line.lstrip().startswith("!"):
-            continue
-        if PAL_LINE_RE.search(line):
-            changed = PAL_LINE_RE.sub(pal.strip(), line, count=1)
-        else:
-            ending = "\n" if line.endswith("\n") else ""
-            body = line[:-1] if ending else line
-            solvent = body.find(" ALPB(")
-            if solvent >= 0:
-                changed = body[:solvent] + pal + body[solvent:] + ending
-            else:
-                changed = body.rstrip() + pal + ending
-        if changed != line:
-            lines[number] = changed
-            Path(path).write_text("".join(lines))
-        return
 
 
 def _draft_of(line: str) -> str:

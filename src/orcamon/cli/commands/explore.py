@@ -669,7 +669,7 @@ def _plan_crew(document: dict, view, cores: int,
         explore.drafts_for(view.reader.arm, view.reader.tree, document),
         view, cores, timeout=explore.plan_timeout,
         dock=explore.docking_name(document, candidate), set_path="set.json",
-        stage="push", jobs=explore.partner_jobs(document),
+        jobs=explore.partner_jobs(document),
         conformers=conformers)
 
 
@@ -1651,7 +1651,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                               dock_poses, charged_concerted)
         if crest_lines:
             failure = explore.drive(arm, folder, job_env, view,
-                                    crest_lines, preexisting, plan,
+                                    crest_lines, preexisting,
                                     on_start=started.add,
                                     chunked={f"crest/{name}"
                                              for name in
@@ -1704,7 +1704,7 @@ def _plan_steps(flags: _Flags, document: dict, path: Path) -> tuple:
                 break
             failure = explore.drive(
                 arm, folder, job_env, view, lines, preexisting,
-                plan, on_start=started.add)
+                on_start=started.add)
             if failure is not None:
                 dock_failures.append(failure)
                 notes.append(f"dock: {failure.reason}")
@@ -2045,6 +2045,13 @@ def handler(args) -> Result:
                            "ceiling": _ceiling_kj(document), **extra},
                       lines=lines, code=EXIT_OK, capped=False)
     if flags.status:
+        removed = explore.removed_chain_folder(Path(flags.folder))
+        if removed is not None:
+            raise UsageError(
+                f"explore --status: {removed} was made by the removed route "
+                "(the Aligned EC, push, Target complex and NEB-TS chain), "
+                "which orcamon no longer reads: start a new exploration "
+                "folder with --screen, then --plan and --ts")
         try:
             counts = explore.read_status(Path(flags.folder), document,
                                          strict=True)

@@ -513,24 +513,11 @@ in-scope entry of the pair's is `another reaction` naming that entry as its
 screen found unstable, or open-shell without `--open-shell`, ends the entry as
 `no stable product` before the chain starts.
 
-The chain's own lines are `explore.md`'s, decided from the set: the partner
-drafts, the conformer searches, the one unbiased docking job (docked once more with
-`--no-topology-check`, the emptied one moved aside to `dock-topology`, when it
-fails with the `docker_topology` flag), then per shortlisted Start pool pose
-the optimisation, the resolved set,
-the Aligned EC's constrained and free jobs, the push's six constrained steps,
-the Target complex's free job, the NEB-TS `Freq`, the gate, duplicate check,
-IRC and endpoints (an endpoint left with an imaginary mode displaced once and
-re-optimised from its own Hessian), and -- when the NEB-TS fails, its TS fails the gate or
-its IRC is another reaction -- the push's fallback `OptTS Freq` with its IRC
-and endpoints. `--tree DIR` decides the chain's next step from a Reaction folder's finished
-jobs, so a pre-written tree at any stage shows real values, and the `--dry`
-plan with no tree names each Candidate's shortlisted pose `G`. A value the
-tree has not given yet is a named placeholder
-(`K`, `G`, `ATOMS`, `IRC_RC_POINT`, ...). `--cores` sets the physical
-core count the `PALn` rule divides between the chains. No binary is started:
-the drafts are written with `orcamon new --smiles` and read with
-`orcamon sites --no-fukui`, and nothing else runs.
+The `--dry` plan prints the four lines one run takes: the enumeration, the
+screen, the plan and the TS tier. `--tree DIR` names the folder those lines
+run in, so a pre-written tree at any stage shows real values; with no tree the
+lines name it `TREE`. `--cores` sets the physical core count the plan divides
+between the single-core xtb jobs. No binary is started.
 
 `--given product` runs the given-product line instead, through the same
 command: the arm is given the reference product alone, with the atom-map
