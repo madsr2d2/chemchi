@@ -1907,10 +1907,11 @@ def _run_route(flags: _Flags, document: dict, path: Path, plan: dict) -> tuple:
         arm = _arm(flags, binaries, launcher)
         env = arm.check_env(folder)
         try:
-            result = exroute.run_route(arm, folder, env, document, plan,
-                                       binaries, cores, no_irc=flags.no_irc,
-                                       progress=lambda text:
-                                       print(text, file=sys.stderr))
+            result = exroute.run_route(exroute.RouteInputs(
+                arm=arm, tree=folder, env=env, document=document,
+                plan=plan, binaries=binaries, cores=cores,
+                no_irc=flags.no_irc,
+                progress=lambda text: print(text, file=sys.stderr)))
             notes = result["notes"]
         except KeyboardInterrupt:
             interrupted = True
