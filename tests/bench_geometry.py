@@ -4,7 +4,7 @@
 
 Not a test: timing flakes on a shared machine, so no `TESTS` list runs this;
 it stays a script. It imports the deterministic 133-atom fixture from
-`tests/test_monitor.py` and prints, for text CPK and text vdW at 100x40
+the shared fixtures module and prints, for text CPK and text vdW at 100x40
 cells, the render + encode time in ms and the UTF-8 bytes of one full repaint
 with the pane's background on every cell. Run it on both trees, same command,
 and compare.
@@ -22,7 +22,7 @@ from rich.console import Console  # noqa: E402
 
 from orcamon.core.geometry import View  # noqa: E402
 from orcamon.tui import geometry_text  # noqa: E402
-from test_monitor import geometry_fixture  # noqa: E402
+from support.fixtures import geometry_fixture  # noqa: E402
 
 
 def _hex(rgb):

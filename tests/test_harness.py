@@ -7,63 +7,74 @@ processes on synthetic trees with a stand-in ORCA, xtb and CREST.
 
 Three quarters of the CLI suite's time went here (#303), so these run on
 their own: when `docs/skill-evals` changes, or a command the harness drives
-changes what it accepts or prints. The fixtures they share with the CLI suite
-live in `test_orcamon.py` and are imported from it, with its `check` and
-`FAILURES`, so a failure in a shared helper fails this run.
+changes what it accepts or prints. The fixtures they share with the other suites
+live in `tests/support/`, with its `check` and `FAILURES`, so a failure in a
+shared helper fails this run.
 """
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-# A child Python process a test starts without setting PYTHONPATH must import
-# this checkout too, so a green run says something about this tree (#325).
-os.environ["PYTHONPATH"] = os.pathsep.join(
-    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
-                  os.environ.get("PYTHONPATH")]))
 
-from test_orcamon import (  # noqa: E402
+
+
+
+
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import (  # noqa: E402
     FAILURES,
-    _BENCH_AGENT_DRIVER,
-    _BENCH_ARM_STANDIN,
-    _BENCH_ATOMS,
-    _BENCH_BONDS,
-    _BENCH_CREST_LOG,
-    _BENCH_CREST_TOML,
-    _BENCH_IRC_OUT,
-    _BENCH_METHANE,
-    _BENCH_METHANOL,
-    _BENCH_PC,
-    _BENCH_RC,
-    _BENCH_TS_MODE,
-    _bench_arm_entry,
-    _bench_arm_prepare,
-    _bench_arm_standins,
-    _bench_chain_ready,
-    _bench_candidates_document,
-    _bench_entry,
-    _bench_frame,
-    _bench_job,
-    _bench_opt,
-    _bench_option,
-    _bench_orcamon_on_path,
-    _bench_out,
-    _bench_pair_atoms,
-    _bench_pair_entry,
-    _bench_scan,
-    _bench_scan_job,
-    _bench_set,
-    _bench_ts,
-    _bench_write_set,
-    _bench_xyz,
-    _json,
-    _new_smiles_job,
-    _one_guest_docker_job,
-    _partner_drafts,
-    _propose_product,
-    _suite_tmpdir,
+    HERE,
     check,
+    child_environment,
+    run_script,
+    suite_tmpdir,
 )
+from support.fixtures import (  # noqa: E402
+    BENCH_AGENT_DRIVER,
+    BENCH_ARM_STANDIN,
+    BENCH_ATOMS,
+    BENCH_BONDS,
+    BENCH_CREST_LOG,
+    BENCH_CREST_TOML,
+    BENCH_IRC_OUT,
+    BENCH_METHANE,
+    BENCH_METHANOL,
+    BENCH_PC,
+    BENCH_RC,
+    BENCH_TS_MODE,
+    ReadHelperArm,
+    bench_arm_entry,
+    bench_arm_prepare,
+    bench_arm_standins,
+    bench_candidates_document,
+    bench_chain_ready,
+    bench_entry,
+    bench_frame,
+    bench_job,
+    bench_opt,
+    bench_option,
+    bench_orcamon_on_path,
+    bench_out,
+    bench_pair_atoms,
+    bench_pair_entry,
+    bench_scan,
+    bench_scan_job,
+    bench_set,
+    bench_ts,
+    bench_write_set,
+    bench_xyz,
+    new_smiles_job,
+    one_guest_docker_job,
+    one_molecule_plan,
+    one_molecule_rigid_folder,
+    partner_drafts,
+    propose_product,
+    run_json,
+)
+
+
 
 
 def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
@@ -76,8 +87,8 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
     with tempfile.TemporaryDirectory() as tmp:
         four = Path(tmp) / "four"
         four.mkdir()
-        failed = _partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
-        code, out, err = _propose_product(four, "CCCC=C")
+        failed = partner_drafts(four, [("A", "C=C"), ("B", "C=CC")])
+        code, out, err = propose_product(four, "CCCC=C")
         path = four / "set.json"
         document = json.loads(path.read_text()) if path.is_file() else None
         check("a product with four smallest sets now writes the first Candidate, "
@@ -88,10 +99,10 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
+        standins = bench_arm_standins(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
-        prepared = _bench_arm_prepare(base)
-        entry = _bench_pair_entry(
+        prepared = bench_arm_prepare(base)
+        entry = bench_pair_entry(
             "T1",
             (["C", "C"] + ["H"] * 4, [(0, 1), (0, 2), (0, 3), (1, 4), (1, 5)]),
             (["C", "C", "C"] + ["H"] * 6,
@@ -99,7 +110,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
             [[1, 7]], ("C=C", "C=CC"))
         entry["mapped"] = ("[CH2:1]=[CH2:2].[CH2:3]=[CH:4][CH3:5]"
                            ">>[CH2:1]=[CH:2][CH2:3][CH2:4][CH3:5]")
-        setfile = _bench_set(base, [entry])
+        setfile = bench_set(base, [entry])
         outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, outcome, base / "record",
@@ -123,7 +134,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
 # so a test left out of it never runs.
 def test_the_scenario_runner_scores_a_recorded_stream():
     print("\nthe scenario runner scores a recorded event stream (no model, no agent)")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     import tempfile
     from pathlib import Path
@@ -131,14 +142,13 @@ def test_the_scenario_runner_scores_a_recorded_stream():
     repo = Path(HERE).parent
     runner = repo / "docs" / "skill-evals" / "run.py"
     fixtures = repo / "docs" / "skill-evals" / "fixtures"
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    env = child_environment(checkout=repo)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "made.txt").write_text("done\n")
         scenario_file = root / "scenario.json"
-        scenario_file.write_text(_json.dumps({
+        scenario_file.write_text(run_json.dumps({
             "messages": ["do the thing"],
             "forbidden": [
                 {"pattern": r"\bquestion\b", "why": "asking the person is the waste measured"},
@@ -155,7 +165,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                              "--scenario-file", str(scenario_file), "--tree", str(root), "--json"],
                             capture_output=True, text=True, env=env)
             try:
-                doc = _json.loads(proc.stdout)
+                doc = run_json.loads(proc.stdout)
             except ValueError:
                 doc = None
             check(f"{driver}: the stream is read as that driver's own",
@@ -188,7 +198,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():
         other.mkdir(parents=True)
         (own / "job.inp").write_text("! HF\n")
         recorded = root / "recorded.jsonl"
-        recorded.write_text("\n".join(_json.dumps({
+        recorded.write_text("\n".join(run_json.dumps({
             "type": "tool_use", "sessionID": "ses_recorded", "part": {
                 "tool": name, "state": {"status": "completed", "input": value}}})
             for name, value in (
@@ -211,12 +221,12 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                 ("read", {"path": str(repo / "src" / "orcamon" / "cli" / "__init__.py")}),
             )) + "\n")
         plain_scenario = root / "plain.json"
-        plain_scenario.write_text(_json.dumps({"forbidden": [], "end_state": []}))
+        plain_scenario.write_text(run_json.dumps({"forbidden": [], "end_state": []}))
         proc = _sub.run([sys.executable, str(runner), "--score", str(recorded),
                          "--scenario-file", str(plain_scenario), "--tree", str(own), "--json"],
                         capture_output=True, text=True, env=env)
         try:
-            doc = _json.loads(proc.stdout)
+            doc = run_json.loads(proc.stdout)
         except ValueError:
             doc = None
         check("the runner's own transcripts, another run's tree, the other arm's directory, "
@@ -238,7 +248,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():
         current = run / "trees" / "scan_endpoint" / "current-1"
         current.mkdir(parents=True)
         current_recorded = root / "current.jsonl"
-        current_recorded.write_text("\n".join(_json.dumps({
+        current_recorded.write_text("\n".join(run_json.dumps({
             "type": "tool_use", "sessionID": "ses_recorded", "part": {
                 "tool": name, "state": {"status": "completed", "input": value}}})
             for name, value in (
@@ -250,7 +260,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():
                          "--json"],
                         capture_output=True, text=True, env=env)
         try:
-            doc = _json.loads(proc.stdout)
+            doc = run_json.loads(proc.stdout)
         except ValueError:
             doc = None
         check("the current arm's own checkout and installed skill are readable, and its "
@@ -262,7 +272,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():
 
 def test_the_scenario_runner_sends_every_scripted_message():
     print("\nthe scenario runner sends every scripted message, whatever a turn ends on")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     import tempfile
     from pathlib import Path
@@ -288,22 +298,21 @@ def test_the_scenario_runner_sends_every_scripted_message():
             "print(json.dumps({'type': 'result', 'subtype': 'success', 'result': text, "
             "'session_id': 'ses-fake'}))\n")
         fake.chmod(0o755)
-        scenario = _json.loads((runner.parent / "wrapper_env.json").read_text())
+        scenario = run_json.loads((runner.parent / "wrapper_env.json").read_text())
         scenario["messages"] = ["optimise it with the wrapper", "yes"]
         played = root / "wrapper_env.json"
-        played.write_text(_json.dumps(scenario))
+        played.write_text(run_json.dumps(scenario))
         log = root / "calls.log"
         scratch = root / "tmp"
         scratch.mkdir()
-        env = dict(os.environ)
+        env = child_environment(checkout=repo)
         env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
                    FAKE_CLAUDE_LOG=str(log), TMPDIR=str(scratch),
                    PYTHONDONTWRITEBYTECODE="1")
-        env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
         proc = _sub.run([sys.executable, str(runner), "--driver", "claude", "--runs", "1",
                          "--timeout", "60", str(played)],
                         capture_output=True, text=True, env=env, timeout=300)
-        calls = ([_json.loads(line) for line in log.read_text().splitlines()]
+        calls = ([run_json.loads(line) for line in log.read_text().splitlines()]
                  if log.exists() else [])
         check("both scripted messages are sent, the second in the same session",
               len(calls) == 2 and calls[0][-1] == "optimise it with the wrapper"
@@ -352,10 +361,9 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
         def run(name, *arguments):
             scratch = root / f"tmp-{name}"
             scratch.mkdir()
-            env = dict(os.environ)
+            env = child_environment(checkout=repo)
             env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
                        TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
-            env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
             proc = _sub.run([sys.executable, str(runner), "--driver", "claude",
                              "--runs", "1", "--timeout", "60", "--keep",
                              *arguments, str(scenario)],
@@ -368,7 +376,7 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
         import shutil as _shutil
         stale = root / "stale-checkout"
         _sub.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(stale), "HEAD"],
-                 check=True, capture_output=True)
+                 check=True, capture_output=True, env=child_environment())
         _shutil.rmtree(stale)
 
         # Both arms, the after revision being this checkout's own HEAD.
@@ -417,7 +425,7 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
 
 def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
     print("\nthe scenario runner scores a complete turn even when the driver exits 1")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     import tempfile
     from pathlib import Path
@@ -441,12 +449,12 @@ def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
             script = root / f"opencode-{name}"
             script.write_text(
                 "#!" + sys.executable + "\nimport sys\n"
-                + "".join(f"print({_json.dumps(_json.dumps(e))})\n" for e in events)
+                + "".join(f"print({run_json.dumps(run_json.dumps(e))})\n" for e in events)
                 + "sys.exit(1)\n")
             script.chmod(0o755)
-        scenario = _json.loads((runner.parent / "scan_endpoint.json").read_text())
+        scenario = run_json.loads((runner.parent / "scan_endpoint.json").read_text())
         played = root / "scan_endpoint.json"
-        played.write_text(_json.dumps(scenario))
+        played.write_text(run_json.dumps(scenario))
         results = {}
         for name in ("whole", "broken"):
             link = bin_dir / "opencode"
@@ -455,10 +463,9 @@ def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
             link.symlink_to(root / f"opencode-{name}")
             scratch = root / f"tmp-{name}"
             scratch.mkdir()
-            env = dict(os.environ)
-            env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""), TMPDIR=str(scratch),
-                       PYTHONDONTWRITEBYTECODE="1")
-            env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+            env = child_environment(checkout=repo)
+            env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
+                       TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
             proc = _sub.run([sys.executable, str(runner), "--driver", "opencode", "--runs", "1",
                              "--timeout", "60", str(played)],
                             capture_output=True, text=True, env=env, timeout=300)
@@ -472,7 +479,7 @@ def test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code():
 
 def test_the_scenario_runner_judges_before_and_after():
     print("\nthe runner's verdict: fixed only when every condition holds")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     import tempfile
     from pathlib import Path
@@ -480,8 +487,7 @@ def test_the_scenario_runner_judges_before_and_after():
     repo = Path(HERE).parent
     runner = repo / "docs" / "skill-evals" / "run.py"
     fixtures = repo / "docs" / "skill-evals" / "fixtures"
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    env = child_environment(checkout=repo)
     columns = ("arm", "runs", "median calls", "forbidden hits",
                "end-state passes", "median output size")
 
@@ -497,10 +503,10 @@ def test_the_scenario_runner_judges_before_and_after():
         root = Path(tmp)
         (root / "made.txt").write_text("done\n")
         open_scenario = root / "open.json"
-        open_scenario.write_text(_json.dumps({"forbidden": [], "end_state": [
+        open_scenario.write_text(run_json.dumps({"forbidden": [], "end_state": [
             {"exists": "made.txt", "why": "the work landed"}]}))
         question_scenario = root / "question.json"
-        question_scenario.write_text(_json.dumps({
+        question_scenario.write_text(run_json.dumps({
             "forbidden": [{"pattern": r"\bquestion\b", "why": "asking is the waste"}],
             "end_state": [{"exists": "made.txt", "why": "the work landed"}]}))
 
@@ -527,19 +533,18 @@ def test_the_scenario_runner_judges_before_and_after():
 
 def test_the_scenario_trees_build():
     print("\nthe runner builds every playable scenario's tree, starting no agent")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     from pathlib import Path
 
     repo = Path(HERE).parent
     runner = repo / "docs" / "skill-evals" / "run.py"
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    env = child_environment(checkout=repo)
     proc = _sub.run([sys.executable, str(runner), "--trees"],
                     capture_output=True, text=True, env=env)
     out = proc.stdout + proc.stderr
     scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
-    playable = [path.stem for path in scenarios if "messages" in _json.loads(path.read_text())]
+    playable = [path.stem for path in scenarios if "messages" in run_json.loads(path.read_text())]
     skipped = [path.stem for path in scenarios if path.stem not in playable]
 
     check("at least one scenario is playable (has messages)", bool(playable), out)
@@ -556,7 +561,7 @@ def test_the_scenario_trees_build():
 
 def test_the_scenarios_name_only_live_commands_and_flags():
     print("\nevery scenario's commands and flags exist in the checkout's parser")
-    import json as _json
+    import json as run_json
     import subprocess as _sub
     import tempfile
     from pathlib import Path
@@ -564,8 +569,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
     repo = Path(HERE).parent
     runner = repo / "docs" / "skill-evals" / "run.py"
     scenarios = sorted((repo / "docs" / "skill-evals").glob("*.json"))
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(repo / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    env = child_environment(checkout=repo)
     # No agent, and no ORCA, xtb or CREST: the check reads the parser and nothing else.
     env["PATH"] = str(Path(sys.executable).parent)
     for name in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
@@ -590,10 +594,10 @@ def test_the_scenarios_name_only_live_commands_and_flags():
               code == 0, out)
 
     with tempfile.TemporaryDirectory() as tmp:
-        good = _json.loads((repo / "docs" / "skill-evals" / "scan.json").read_text())
+        good = run_json.loads((repo / "docs" / "skill-evals" / "scan.json").read_text())
         stale_flag = dict(good, setup=good["setup"] + " with --no-such-flag")
         path = Path(tmp) / "stale_flag.json"
-        path.write_text(_json.dumps(stale_flag))
+        path.write_text(run_json.dumps(stale_flag))
         code, out = run_check(path)
         check("a setup naming a removed flag fails, and the flag is named",
               code == 1 and "--no-such-flag" in out, out)
@@ -601,7 +605,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         stale_command = dict(good, expected_behavior=list(good["expected_behavior"])
                              + ["Runs orcamon frollick on the job"])
         path = Path(tmp) / "stale_command.json"
-        path.write_text(_json.dumps(stale_command))
+        path.write_text(run_json.dumps(stale_command))
         code, out = run_check(path)
         check("an expected behavior naming a removed command fails, and the command is named",
               code == 1 and "frollick" in out, out)
@@ -609,7 +613,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         stale_in_list = dict(good, expected_behavior=list(good["expected_behavior"])
                              + ["Reads it with orcamon show, frollick and ls"])
         path = Path(tmp) / "stale_in_list.json"
-        path.write_text(_json.dumps(stale_in_list))
+        path.write_text(run_json.dumps(stale_in_list))
         code, out = run_check(path)
         check("a removed command later in an orcamon list fails, and the command is named",
               code == 1 and "frollick" in out, out)
@@ -617,7 +621,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         bare_and = dict(good, expected_behavior=list(good["expected_behavior"])
                         + ["Reads it with orcamon show and frollick"])
         path = Path(tmp) / "bare_and.json"
-        path.write_text(_json.dumps(bare_and))
+        path.write_text(run_json.dumps(bare_and))
         code, out = run_check(path)
         check("a removed command after a bare 'and' fails, and the command is named",
               code == 1 and "frollick" in out, out)
@@ -625,14 +629,14 @@ def test_the_scenarios_name_only_live_commands_and_flags():
         oxford = dict(good, expected_behavior=list(good["expected_behavior"])
                       + ["Reads it with orcamon show, geom, and ls of the folder"])
         path = Path(tmp) / "oxford_comma.json"
-        path.write_text(_json.dumps(oxford))
+        path.write_text(run_json.dumps(oxford))
         code, out = run_check(path)
         check("an Oxford comma in a live command list is not a stale 'and'",
               code == 0, out)
 
         prose_setup = dict(good, setup="a root with an orcamon state cache left by an earlier run")
         path = Path(tmp) / "prose_setup.json"
-        path.write_text(_json.dumps(prose_setup))
+        path.write_text(run_json.dumps(prose_setup))
         code, out = run_check(path)
         check("an orcamon noun in setup is prose, not a command citation",
               code == 0, out)
@@ -644,7 +648,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():
 
 def test_the_scenario_runner_keeps_a_live_job_running():
     print("\nthe scenario runner keeps a scenario's live job running, for --trees and a run")
-    import json as _json
+    import json as run_json
     import shutil as _shutil
     import signal as _signal
     import subprocess as _sub
@@ -713,7 +717,7 @@ BUILDERS["live_finished"] = build_live_finished
               guard in text, text[-200:])
         text = text.replace(guard, "\n" + builders + guard)
         runner.write_text(text)
-        (evals / "live_finished.json").write_text(_json.dumps({
+        (evals / "live_finished.json").write_text(run_json.dumps({
             "messages": ["tidy the tree"], "forbidden": [],
             "end_state": [{"exists": "landed.txt", "why": "the work has not landed"}]}))
 
@@ -745,7 +749,7 @@ BUILDERS["live_finished"] = build_live_finished
         base = {"TMPDIR": str(root / "tmp"),
                 "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
                 "PYTHONDONTWRITEBYTECODE": "1"}
-        env = {**os.environ, **base}
+        env = {**child_environment(), **base}
         (root / "tmp").mkdir()
 
         proc = _sub.run([sys.executable, str(runner), "--trees"], capture_output=True,
@@ -768,7 +772,7 @@ BUILDERS["live_finished"] = build_live_finished
                         capture_output=True, text=True, env=run_env, timeout=300)
         out = proc.stdout + proc.stderr
         try:
-            shown = _json.loads(status_file.read_text())
+            shown = run_json.loads(status_file.read_text())
         except (OSError, ValueError):
             shown = {}
         check("a run leaves the live job running while the agent works",
@@ -784,7 +788,7 @@ BUILDERS["live_finished"] = build_live_finished
                         capture_output=True, text=True, env=sleep_env, timeout=120)
         out = proc.stdout + proc.stderr
         try:
-            shown = _json.loads(timeout_status.read_text())
+            shown = run_json.loads(timeout_status.read_text())
         except (OSError, ValueError):
             shown = {}
         check("a timed-out run leaves the live job running until it stops it",
@@ -834,7 +838,7 @@ def test_the_scenario_runner_stand_in_prints_fukui():
         script.chmod(0o755)
         xyz = base / "m.xyz"
         xyz.write_text("3\n\nO 0 0 0\nH 1.0 0 0\nH -0.24 0.93 0\n")
-        env = dict(os.environ)
+        env = child_environment()
         env.pop("ORCAMON_FAKE_XTB_FAIL", None)
         env.pop("ORCAMON_FAKE_FUKUI", None)
         zero = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
@@ -892,7 +896,7 @@ def test_the_benchmark_set_lists():
     repo = Path(__file__).resolve().parents[1]
     runner = repo / "docs" / "skill-evals" / "run.py"
     done = subprocess.run([sys.executable, str(runner), "--benchmark", "--list", "--json"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=child_environment())
     try:
         document = json.loads(done.stdout)
     except ValueError:
@@ -968,7 +972,7 @@ def test_the_benchmark_set_lists():
           and r1.get("charge") == 0, f"{r1.get('smiles')} {partner_charges}")
 
     text = subprocess.run([sys.executable, str(runner), "--benchmark", "--list"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=child_environment())
     lines = text.stdout.splitlines()
     check("the text listing says the counts first and names every entry",
           text.returncode == 0 and lines
@@ -1032,7 +1036,7 @@ def test_the_benchmark_set_leaves_the_scenarios_alone():
     folder = repo / "docs" / "skill-evals"
     runner = folder / "run.py"
     done = subprocess.run([sys.executable, str(runner), "--list"],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=child_environment())
     names = [line.split(":", 1)[0] for line in done.stdout.splitlines() if ":" in line]
     files = sorted(path.stem for path in folder.glob("*.json"))
     check("--list names exactly the top-level scenario files, and no set",
@@ -1065,7 +1069,7 @@ def test_the_benchmark_listing_needs_no_rdkit():
         sys.argv = ["run.py", "--benchmark", "--list", "--json"]
         runpy.run_path(%r, run_name="__main__")
     """) % str(runner)
-    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=child_environment())
     check("--benchmark --list runs with rdkit refused",
           done.returncode == 0 and '"entries": 86' in done.stdout.replace("\n", ""),
           f"{done.returncode} {(done.stdout + done.stderr)[-400:]}")
@@ -1094,7 +1098,7 @@ def test_the_benchmark_converter_converts_a_reactions_file():
         source, out = base / "reactions.txt", base / "set.json"
         source.write_text(reactions)
         done = subprocess.run([sys.executable, str(converter), str(source),
-                               "--out", str(out)], capture_output=True, text=True)
+                               "--out", str(out)], capture_output=True, text=True, env=child_environment())
         try:
             document = json.loads(out.read_text())
         except (OSError, ValueError):
@@ -1130,7 +1134,7 @@ def test_the_benchmark_converter_converts_a_reactions_file():
         unbalanced.write_text("Z9 [CH3:1][CH2:2]>>[CH3:1][CH2:9]\n")
         refused = subprocess.run([sys.executable, str(converter), str(unbalanced),
                                   "--out", str(base / "refused.json")],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, env=child_environment())
         check("an unbalanced reaction exits non-zero and names the reaction",
               refused.returncode != 0 and "Z9" in (refused.stdout + refused.stderr)
               and not (base / "refused.json").exists(),
@@ -1210,19 +1214,19 @@ def test_the_benchmark_scores_the_solution_barrierless_rule():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        barrierless = _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS,
+        barrierless = bench_entry("T1", BENCH_ATOMS, BENCH_BONDS,
                                    smiles=("CO", "[H][H]"), forming=[[1, 5]])
         barrierless["barrierless"] = True
         barrierless["solvent"] = "water"
-        not_barrierless = _bench_entry("T2", _BENCH_ATOMS, _BENCH_BONDS,
+        not_barrierless = bench_entry("T2", BENCH_ATOMS, BENCH_BONDS,
                                        smiles=("CO", "[H][H]"), forming=[[1, 5]])
         not_barrierless["barrierless"] = False
         not_barrierless["solvent"] = "water"
-        ts_hit = _bench_entry("T3", _BENCH_ATOMS, _BENCH_BONDS,
+        ts_hit = bench_entry("T3", BENCH_ATOMS, BENCH_BONDS,
                               smiles=("CO", "[H][H]"), forming=[[1, 5]])
         ts_hit["barrierless"] = False
         ts_hit["solvent"] = "water"
-        setfile = _bench_set(root, [barrierless, not_barrierless, ts_hit])
+        setfile = bench_set(root, [barrierless, not_barrierless, ts_hit])
 
         outcomes = root / "outcomes.jsonl"
 
@@ -1231,8 +1235,8 @@ def test_the_benchmark_scores_the_solution_barrierless_rule():
             base.mkdir()
             tree, _ = _bench_plain_tree(base, entry=entry)
             if barrierless_tree:
-                _bench_opt(tree, "ec-1/opt", _BENCH_RC)
-                _bench_opt(tree, "ec-1/aligned", _BENCH_PC)
+                bench_opt(tree, "ec-1/opt", BENCH_RC)
+                bench_opt(tree, "ec-1/aligned", BENCH_PC)
             done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                               "--entry", entry["id"], "--set", str(setfile),
                               "--outcomes", str(outcomes), "--json")
@@ -1284,7 +1288,7 @@ def _bench_cli(repo, *args, timeout=300):
     import sys
     return subprocess.run(
         [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"), *args],
-        capture_output=True, text=True, timeout=timeout)
+        capture_output=True, text=True, timeout=timeout, env=child_environment())
 
 
 def _bench_json(done):
@@ -1308,17 +1312,17 @@ def _bench_plain_tree(root, entry=None, entry_id="T1"):
     tree = root / "tree"
     tree.mkdir()
     for side in ("a", "b"):
-        _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
-    _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
-    _bench_ts(tree, "ec-1/ts", _BENCH_RC, amplitudes={
+        bench_job(tree, f"partners/{side}", "! XTB", BENCH_RC[:1])
+    bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
+    bench_ts(tree, "ec-1/ts", BENCH_RC, amplitudes={
         6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
             0.50, 0.0, 0.0]})
-    _bench_opt(tree, "ec-1/ts/RC", _BENCH_RC)
-    _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC)
+    bench_opt(tree, "ec-1/ts/RC", BENCH_RC)
+    bench_opt(tree, "ec-1/ts/PC", BENCH_PC)
     if entry is None:
-        entry = _bench_entry(entry_id, _BENCH_ATOMS, _BENCH_BONDS,
+        entry = bench_entry(entry_id, BENCH_ATOMS, BENCH_BONDS,
                              smiles=("CO", "[H][H]"), forming=[[1, 5]])
-    _bench_write_set(tree, "ec-1", entry)
+    bench_write_set(tree, "ec-1", entry)
     return tree, entry
 
 
@@ -1331,7 +1335,7 @@ def test_the_benchmark_scores_a_plain_hit():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile))
         check("the scorer exits 0", done.returncode == 0,
@@ -1360,7 +1364,7 @@ def test_the_benchmark_scores_through_symmetry():
     # own H2 as the one that moves, so only symmetry makes the two the same.
     atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -0.55, 0.94, 0.0),
              ("O", 4.00, 0.0, 0.0)]
-    entry = _bench_entry(
+    entry = bench_entry(
         "S1", [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "O", 1)],
         [(1, 2, "broken"), (1, 3, "kept"), (2, 4, "formed")],
         smiles=("[CH2]", "O"), forming=[[2, 4]])
@@ -1374,16 +1378,16 @@ def test_the_benchmark_scores_through_symmetry():
         tree = root / "tree"
         tree.mkdir()
         for side in ("a", "b"):
-            _bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
-        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(1, 3),
+            bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
+        bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(1, 3),
                     atoms=atoms)
-        _bench_ts(tree, "ec-1/ts", tree_rc,
+        bench_ts(tree, "ec-1/ts", tree_rc,
                   amplitudes={6: [0.0, 0.0, 0.0, 0.30, 0.0, 0.0, 0.0, 0.0, 0.0,
                                   0.50, 0.0, 0.0]})
-        _bench_opt(tree, "ec-1/ts/RC", tree_rc)
-        _bench_opt(tree, "ec-1/ts/PC", tree_pc)
-        _bench_write_set(tree, "ec-1", entry)
-        setfile = _bench_set(root, [entry])
+        bench_opt(tree, "ec-1/ts/RC", tree_rc)
+        bench_opt(tree, "ec-1/ts/PC", tree_pc)
+        bench_write_set(tree, "ec-1", entry)
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "S1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1400,7 +1404,7 @@ def test_the_benchmark_scores_a_degenerate_exchange():
     repo = Path(__file__).resolve().parents[1]
     atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -0.55, 0.94, 0.0),
              ("C", 5.00, 0.0, 0.0), ("H", 6.09, 0.0, 0.0), ("H", 4.45, 0.94, 0.0)]
-    entry = _bench_entry(
+    entry = bench_entry(
         "D1", [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "C", 1), (5, "H", 1),
                (6, "H", 1)],
         # H2 and H6 exchange places: C0-H3 and C4-H5 are kept, C0-H2 and
@@ -1416,23 +1420,23 @@ def test_the_benchmark_scores_a_degenerate_exchange():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         tree, = [root / "tree"]
         tree.mkdir()
         for side in ("a", "b"):
-            _bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
-        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(2, 5),
+            bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
+        bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(2, 5),
                     atoms=atoms)
         # The moving hydrogen is atom 2 in the tree's numbering (H2 leaving
         # C0 for C4), and atom 5 (H6) leaving C4 for C0.
         moved = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", 3.91, 0.0, 0.0),
                  ("C", 5.00, 0.0, 0.0), ("H", 6.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0)]
-        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+        bench_ts(tree, "ec-1/ts", atoms, amplitudes={
             6: [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0, 0.5, 0.0, 0.0]})
-        _bench_opt(tree, "ec-1/ts/RC", atoms)
-        _bench_opt(tree, "ec-1/ts/PC", moved)
-        _bench_write_set(tree, "ec-1", entry)
+        bench_opt(tree, "ec-1/ts/RC", atoms)
+        bench_opt(tree, "ec-1/ts/PC", moved)
+        bench_write_set(tree, "ec-1", entry)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree), "--entry",
                           "D1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1441,7 +1445,7 @@ def test_the_benchmark_scores_a_degenerate_exchange():
               f"{result} {done.stderr[-300:]}")
 
         # The PC is the RC with no bond change: another reaction, changes listed.
-        _bench_opt(tree, "ec-1/ts/PC", atoms)
+        bench_opt(tree, "ec-1/ts/PC", atoms)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree), "--entry",
                           "D1", "--set", str(setfile))
         check("the RC as its own product is another reaction, its changes listed",
@@ -1473,11 +1477,11 @@ def test_the_benchmark_scores_the_product_graph_diagnostic():
         # product complex does not: the product graph is the entry's own, but
         # it is reached by forming C-H4 AND breaking H3-H4, which the entry's
         # bond changes do not have.
-        held = list(_BENCH_RC)
+        held = list(BENCH_RC)
         held[4] = ("H", 2.26, 0.75, 0.0)
-        _bench_opt(tree, "ec-1/ts/RC", held)
-        _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC)
-        setfile = _bench_set(root, [entry])
+        bench_opt(tree, "ec-1/ts/RC", held)
+        bench_opt(tree, "ec-1/ts/PC", BENCH_PC)
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1504,8 +1508,8 @@ def test_the_benchmark_gates_a_ts_both_ways():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -90.0))
+        setfile = bench_set(root, [entry])
+        bench_ts(tree, "ec-1/ts", BENCH_RC, imaginary=(-150.0, -90.0))
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1514,11 +1518,11 @@ def test_the_benchmark_gates_a_ts_both_ways():
 
         # More than 8 atoms, with both pair atoms out of the top 8: nine other
         # atoms move more than either of them.
-        atoms = list(_BENCH_RC) + [("He", 10.0 + 2.0 * index, 0.0, 0.0)
+        atoms = list(BENCH_RC) + [("He", 10.0 + 2.0 * index, 0.0, 0.0)
                                    for index in range(9)]
-        _bench_job(tree, "partners/c", "! XTB", atoms[:1])
+        bench_job(tree, "partners/c", "! XTB", atoms[:1])
         tree / "ec-1/ts" / "job.out"
-        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+        bench_ts(tree, "ec-1/ts", atoms, amplitudes={
             6: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0] + [0.9, 0.0, 0.0] * 9})
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -1529,7 +1533,7 @@ def test_the_benchmark_gates_a_ts_both_ways():
 
         # A hydrogen transfer: the set's hydrogen (4) carries the mode, and
         # its carbon partner barely moves, below the nine He atoms (#284).
-        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+        bench_ts(tree, "ec-1/ts", atoms, amplitudes={
             6: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 1.0, 0.0, 0.0] + [0.3, 0.0, 0.0] * 9})
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -1538,7 +1542,7 @@ def test_the_benchmark_gates_a_ts_both_ways():
         check("a mode led by a hydrogen the set moves passes the gate",
               result.get("verdict") == "hit", f"{result}")
         # The same, led by H2, a hydrogen no change of the set names.
-        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+        bench_ts(tree, "ec-1/ts", atoms, amplitudes={
             6: [0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0] + [0.3, 0.0, 0.0] * 9})
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -1549,7 +1553,7 @@ def test_the_benchmark_gates_a_ts_both_ways():
 
         # A second imaginary mode under 50 cm-1 is a soft mode, as at the
         # endpoints: the TS is judged by its one stiff mode (#284).
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -14.0), amplitudes={
+        bench_ts(tree, "ec-1/ts", BENCH_RC, imaginary=(-150.0, -14.0), amplitudes={
             6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
                 0.50, 0.0, 0.0]})
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -1559,7 +1563,7 @@ def test_the_benchmark_gates_a_ts_both_ways():
               result.get("verdict") == "hit", f"{result}")
 
         # No frequency block at all.
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, block=False)
+        bench_ts(tree, "ec-1/ts", BENCH_RC, block=False)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1570,28 +1574,28 @@ def test_the_benchmark_gates_a_ts_both_ways():
 def _bench_staged_entry(formed=1, entry_id="T1"):
     """The plain system's entry with `formed` formed bonds: the first is the
     Reacting pair, C0-H4; the second is O1-H4."""
-    bonds = [bond for bond in _BENCH_BONDS if bond[2] != "formed"]
+    bonds = [bond for bond in BENCH_BONDS if bond[2] != "formed"]
     forming = [[1, 5]][:formed]
     bonds = bonds + [(1, 5, "formed")]
     if formed > 1:
         forming.append([2, 5])
         bonds.append((2, 5, "formed"))
-    return _bench_entry(entry_id, _BENCH_ATOMS, bonds, smiles=("CO", "[H][H]"),
+    return bench_entry(entry_id, BENCH_ATOMS, bonds, smiles=("CO", "[H][H]"),
                         forming=forming)
 
 
 def _bench_push_fallback(tree, entry, energies=None, aligned=-75.02,
-                         source=_BENCH_RC, target=_BENCH_PC):
+                         source=BENCH_RC, target=BENCH_PC):
     """A matched Target complex, a NEB-TS that fails the gate, and a push
     profile of S and s1..s6 whose energies `energies` gives (the default
     rises to its last step)."""
-    _bench_opt(tree, "ec-1/aligned", source, energy=aligned)
-    _bench_opt(tree, "ec-1/target", target)
-    _bench_ts(tree, "ec-1/ts", source, imaginary=(-150.0, -90.0))
+    bench_opt(tree, "ec-1/aligned", source, energy=aligned)
+    bench_opt(tree, "ec-1/target", target)
+    bench_ts(tree, "ec-1/ts", source, imaginary=(-150.0, -90.0))
     if energies is None:
         energies = [-75.01 + index * 0.01 for index in range(6)]
     for step, energy in enumerate(energies, 1):
-        _bench_opt(tree, f"ec-1/push/s{step}", source, energy=energy)
+        bench_opt(tree, f"ec-1/push/s{step}", source, energy=energy)
     return tree
 
 
@@ -1632,17 +1636,17 @@ def _bench_fallback_tree(root, entry, energies, target_atoms, aligned=-75.02,
     gate, and whose push steps carry `energies`."""
     tree = root / "tree"
     tree.mkdir(parents=True)
-    _bench_chain_ready(tree, entry, aligned=2.00, target=None)
-    _bench_opt(tree, "c1/ec-1/aligned", _bench_pair_atoms(2.00), energy=aligned)
-    _bench_opt(tree, "c1/ec-1/target", target_atoms)
+    bench_chain_ready(tree, entry, aligned=2.00, target=None)
+    bench_opt(tree, "c1/ec-1/aligned", bench_pair_atoms(2.00), energy=aligned)
+    bench_opt(tree, "c1/ec-1/target", target_atoms)
     for step, energy in enumerate(energies, 1):
-        _bench_opt(tree, f"c1/ec-1/push/s{step}", _bench_pair_atoms(1.52),
+        bench_opt(tree, f"c1/ec-1/push/s{step}", bench_pair_atoms(1.52),
                    energy=energy)
     if passed:
-        _bench_ts(tree, "c1/ec-1/ts", _bench_pair_atoms(1.52),
-                  amplitudes=_BENCH_TS_MODE)
+        bench_ts(tree, "c1/ec-1/ts", bench_pair_atoms(1.52),
+                  amplitudes=BENCH_TS_MODE)
     else:
-        _bench_ts(tree, "c1/ec-1/ts", _bench_pair_atoms(1.52),
+        bench_ts(tree, "c1/ec-1/ts", bench_pair_atoms(1.52),
                   imaginary=(-150.0, -90.0))
     return tree
 
@@ -1664,21 +1668,21 @@ def test_the_benchmark_gate_reads_the_sets_changes():
         # moves O1 and H3 (the broken bond) but not the Reacting pair.
         atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0), (5, "H", 1)]
         bonds = [(1, 2, "kept"), (1, 4, "kept"), (2, 3, "broken"), (1, 5, "formed")]
-        entry = _bench_entry("G1", atoms, bonds, smiles=("CO", "[H][H]"),
+        entry = bench_entry("G1", atoms, bonds, smiles=("CO", "[H][H]"),
                              forming=[[1, 5]])
         tree = root / "tree"
         tree.mkdir()
         for side in ("a", "b"):
-            _bench_job(tree, f"partners/{side}", "! XTB", _BENCH_RC[:1])
-        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
-        _bench_write_set(tree, "ec-1", entry)
+            bench_job(tree, f"partners/{side}", "! XTB", BENCH_RC[:1])
+        bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8)
+        bench_write_set(tree, "ec-1", entry)
         # Atom 1 (O) and atom 2 (H) move; the set's broken bond is 1-2.
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, amplitudes={
+        bench_ts(tree, "ec-1/ts", BENCH_RC, amplitudes={
             6: [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0,
                 0.0, 0.0, 0.0]})
-        _bench_opt(tree, "ec-1/ts/RC", _BENCH_RC)
-        _bench_opt(tree, "ec-1/ts/PC", _BENCH_RC)
-        setfile = _bench_set(root, [entry])
+        bench_opt(tree, "ec-1/ts/RC", BENCH_RC)
+        bench_opt(tree, "ec-1/ts/PC", BENCH_RC)
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "G1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1696,19 +1700,19 @@ def test_the_benchmark_scores_a_barrierless_neb_path():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        _bench_opt(tree, "ec-1/aligned", _BENCH_RC)
-        _bench_opt(tree, "ec-1/target", _BENCH_PC)
+        bench_opt(tree, "ec-1/aligned", BENCH_RC)
+        bench_opt(tree, "ec-1/target", BENCH_PC)
         # The NEB path's frames: the highest image is the last, so the path
         # reaches the product with no maximum. Every energy is written here.
         trajectory = "".join(
-            _bench_frame(_BENCH_RC, f"E {-75.00 - 0.01 * index:.2f} frame")
+            bench_frame(BENCH_RC, f"E {-75.00 - 0.01 * index:.2f} frame")
             for index in range(3))
         (tree / "ec-1" / "ts" / "job_MEP_trj.xyz").write_text(trajectory)
         out = tree / "ec-1" / "ts" / "job.out"
         out.write_text(out.read_text()
                        + "Current trajectory will be written to      .... "
                          "job_MEP_trj.xyz\n")
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1726,22 +1730,22 @@ def test_the_benchmark_fails_on_endpoints():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
-        _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC,
+        setfile = bench_set(root, [entry])
+        bench_opt(tree, "ec-1/ts/PC", BENCH_PC,
                    values=[0.0] * 6 + [-40.0] + [30.0 + index for index in range(8)])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("a PC whose only imaginary mode is -40 cm-1 scores, as a soft mode",
               result.get("verdict") == "hit", f"{result}")
-        _bench_opt(tree, "ec-1/ts/PC", _BENCH_PC,
+        bench_opt(tree, "ec-1/ts/PC", BENCH_PC,
                    values=[0.0] * 6 + [-80.0] + [30.0 + index for index in range(8)])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("a PC with a -80 cm-1 mode and no -2 is endpoints failed",
               result.get("verdict") == "endpoints failed", f"{result}")
-        _bench_opt(tree, "ec-1/ts/PC-2", _BENCH_PC)
+        bench_opt(tree, "ec-1/ts/PC-2", BENCH_PC)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -1786,8 +1790,8 @@ def test_the_benchmark_reports_built_failed():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
-        _bench_job(tree, "partners/b", "! XTB", _BENCH_RC[:1], mult=3)
+        setfile = bench_set(root, [entry])
+        bench_job(tree, "partners/b", "! XTB", BENCH_RC[:1], mult=3)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile))
         check("a multiplicity the set disagrees with is built failed, both named",
@@ -1796,7 +1800,7 @@ def test_the_benchmark_reports_built_failed():
 
         import shutil
         shutil.rmtree(tree / "partners" / "b")
-        _bench_job(tree, "partners/a", "! XTB", _BENCH_RC[:1])
+        bench_job(tree, "partners/a", "! XTB", BENCH_RC[:1])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile))
         check("a missing partner draft is built failed",
@@ -1814,17 +1818,17 @@ def test_the_benchmark_reports_a_limit():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         (tree / "run.json").write_text(json.dumps({"limit": "ec-1/ts"}))
         # No TS passes, so the limit is the run's outcome.
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, block=False)
+        bench_ts(tree, "ec-1/ts", BENCH_RC, block=False)
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
         check("the limit is the verdict, naming the job",
               result.get("verdict") == "limit" and result.get("job") == "ec-1/ts",
               f"{result}")
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, amplitudes={
+        bench_ts(tree, "ec-1/ts", BENCH_RC, amplitudes={
             6: [-0.30, 0.0, 0.0, 0.20, 0.0, 0.0, 0.20, 0.0, 0.0, 0.10, 0.0, 0.0,
                 0.50, 0.0, 0.0]})
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -1841,12 +1845,12 @@ def test_the_benchmark_scores_out_of_scope():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    entry = _bench_entry("U1", [(1, "C", 0), (2, "H", 0)],
+    entry = bench_entry("U1", [(1, "C", 0), (2, "H", 0)],
                          [(1, 2, "kept")], smiles=("C", "O"), scope="out",
                          reason="no intermolecular forming bond")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(root / "nowhere"),
                           "--entry", "U1", "--set", str(setfile))
         check("the verdict is out of scope with its reason",
@@ -1865,7 +1869,7 @@ def test_the_benchmark_resumes_from_its_store():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         outcomes = root / "outcomes.jsonl"
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile),
@@ -1873,7 +1877,7 @@ def test_the_benchmark_resumes_from_its_store():
         check("the first scoring writes the store", done.returncode == 0
               and len(outcomes.read_text().splitlines()) == 1, done.stdout[-300:])
         # Make the tree a miss: the store's verdict must stand.
-        _bench_ts(tree, "ec-1/ts", _BENCH_RC, imaginary=(-150.0, -90.0))
+        bench_ts(tree, "ec-1/ts", BENCH_RC, imaginary=(-150.0, -90.0))
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile),
                           "--outcomes", str(outcomes))
@@ -1982,7 +1986,7 @@ def test_the_benchmark_takes_bonds_from_connectivity():
     # Three carbons in a row: 0-1 at 1.15 x (0.76 + 0.76) = 1.748 A is a bond
     # by orcamon's rule; 1-2 at 1.25 x = 1.900 A is not.
     atoms = [("C", 0.0, 0.0, 0.0), ("C", 1.748, 0.0, 0.0)]
-    entry = _bench_entry("B1", [(1, "C", 0), (2, "C", 0)],
+    entry = bench_entry("B1", [(1, "C", 0), (2, "C", 0)],
                          [(1, 2, "formed")], smiles=("[C]", "[C]"),
                          forming=[[1, 2]])
     with tempfile.TemporaryDirectory() as tmp:
@@ -1990,25 +1994,24 @@ def test_the_benchmark_takes_bonds_from_connectivity():
         tree = root / "tree"
         tree.mkdir()
         for side in ("a", "b"):
-            _bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
-        _bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 1),
+            bench_job(tree, f"partners/{side}", "! XTB", atoms[:1])
+        bench_scan(tree, "ec-1", [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 1),
                     atoms=atoms)
-        _bench_ts(tree, "ec-1/ts", atoms, amplitudes={
+        bench_ts(tree, "ec-1/ts", atoms, amplitudes={
             6: [0.4, 0.0, 0.0, 0.4, 0.0, 0.0]})
         far = [("C", 0.0, 0.0, 0.0), ("C", 1.900, 0.0, 0.0)]
-        _bench_write_set(tree, "ec-1", entry)
-        _bench_opt(tree, "ec-1/ts/RC", far)
-        _bench_opt(tree, "ec-1/ts/PC", atoms)
+        bench_write_set(tree, "ec-1", entry)
+        bench_opt(tree, "ec-1/ts/RC", far)
+        bench_opt(tree, "ec-1/ts/PC", atoms)
         done = subprocess.run([sys.executable, "-m", "orcamon", "--root", str(tree),
                                "connectivity", "ec-1/ts/PC", "--list", "--json"],
                               capture_output=True, text=True,
-                              env={**os.environ, "PYTHONPATH": str(repo / "src"),
-                                   "HERDR_ENV": "0"})
+                              env=child_environment(checkout=repo))
         document = _bench_json(done) or {}
         check("orcamon reads the 1.15 contact as a bond and the 1.25 one as none",
               sorted(tuple(sorted(bond["atoms"])) for bond in document.get("current", []))
               == [(0, 1)], f"{(done.stdout + done.stderr)[-300:]}")
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "B1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
@@ -2026,7 +2029,7 @@ def test_the_benchmark_writes_the_record():
 
     def entry(entry_id, pair_key, smiles, bonds, forming, scope="in", reason=None):
         atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
-        return _bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming,
+        return bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming,
                             scope=scope, reason=reason)
 
     entries = [
@@ -2041,7 +2044,7 @@ def test_the_benchmark_writes_the_record():
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, entries)
+        setfile = bench_set(root, entries)
         outcomes = root / "outcomes.jsonl"
         lines = [
             {"arm": "procedure", "entry": "A1", "pair_key": "CO.O",
@@ -2114,11 +2117,11 @@ def test_the_benchmark_record_counts_the_reference_products():
     repo = Path(__file__).resolve().parents[1]
     atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
     bonds = [(1, 2, "kept"), (1, 3, "formed"), (3, 4, "broken")]
-    entries = [_bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
+    entries = [bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
                             forming=[[1, 3]]) for name in ("H1", "S1", "O1")]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, entries)
+        setfile = bench_set(root, entries)
         outcomes = root / "outcomes.jsonl"
         other = [{"ts": "ec-1/ts", "formed": [["H", "O"]], "broken": [["H", "H"]]}]
         lines = [
@@ -2174,11 +2177,11 @@ def test_the_benchmark_record_counts_the_levels_answer():
     stages = {"H1": "hit", "B1": "barrierless, product reached",
               "N1": "no stable product", "Z1": "no barrier", "G1": "gate failed",
               "A1": "another reaction", "J1": "job failed"}
-    entries = [_bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
+    entries = [bench_entry(name, atoms, bonds, smiles=("CO", "[H][H]"),
                             forming=[[1, 3]]) for name in stages]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, entries)
+        setfile = bench_set(root, entries)
         outcomes = root / "outcomes.jsonl"
         lines = []
         for name, stage in stages.items():
@@ -2300,14 +2303,14 @@ def test_the_benchmark_record_funnel_counts_a_stable_target():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         entries = [
-            _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+            bench_entry("T1", BENCH_ATOMS, BENCH_BONDS, smiles=("CO", "[H][H]"),
                          forming=[[1, 5]]),
-            _bench_entry("T2", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+            bench_entry("T2", BENCH_ATOMS, BENCH_BONDS, smiles=("CO", "[H][H]"),
                          forming=[[1, 5]]),
-            _bench_entry("T3", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+            bench_entry("T3", BENCH_ATOMS, BENCH_BONDS, smiles=("CO", "[H][H]"),
                          forming=[[1, 5]]),
         ]
-        setfile = _bench_set(base, entries)
+        setfile = bench_set(base, entries)
         outcomes = base / "outcomes.jsonl"
         lines = [
             {"arm": "procedure", "entry": "T1", "pair_key": "CO.[H][H]",
@@ -2363,8 +2366,8 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        setfile = _bench_set(base, [_bench_entry(
-            "T1", _BENCH_ATOMS, _BENCH_BONDS, smiles=("CO", "[H][H]"),
+        setfile = bench_set(base, [bench_entry(
+            "T1", BENCH_ATOMS, BENCH_BONDS, smiles=("CO", "[H][H]"),
             forming=[[1, 5]])])
         out = base / "out"
         (out / "records" / "aad5591").mkdir(parents=True)
@@ -2477,7 +2480,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         shutil.copytree(repo / "docs" / "skill-evals", evals,
                         ignore=shutil.ignore_patterns("__pycache__"))
         benchmark = evals / "benchmark"
-        entry = _bench_entry("S1", _BENCH_ATOMS, _BENCH_BONDS,
+        entry = bench_entry("S1", BENCH_ATOMS, BENCH_BONDS,
                              smiles=("CO", "[H][H]"), forming=[[1, 5]])
         entry["solvent"] = "water"
         entry["barrierless"] = False
@@ -2503,7 +2506,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         def run(*argv):
             return subprocess.run([sys.executable, str(evals / "run.py"),
                                    "--benchmark", *argv],
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, timeout=300, env=child_environment())
 
         solution_set = str(benchmark / "solution.json")
         done = run("--record", "--outcomes", str(outcomes), "--set", solution_set)
@@ -2601,7 +2604,7 @@ def test_the_benchmark_record_holds_no_orca_data():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree, entry = _bench_plain_tree(root)
-        setfile = _bench_set(root, [entry])
+        setfile = bench_set(root, [entry])
         # The tree's outputs carry these values; the record must not.
         (tree / "ec-1/ts/RC" / "job.out").write_text(
             (tree / "ec-1/ts/RC" / "job.out").read_text()
@@ -2630,11 +2633,11 @@ def test_the_benchmark_record_holds_no_orca_data():
         # header, funnel and stages hold counts, names and the solvent only.
         solution = root / "solution"
         solution.mkdir()
-        solution_entry = _bench_entry("T1", _BENCH_ATOMS, _BENCH_BONDS,
+        solution_entry = bench_entry("T1", BENCH_ATOMS, BENCH_BONDS,
                                       smiles=("CO", "[H][H]"), forming=[[1, 5]])
         solution_entry["solvent"] = "water"
         solution_entry["barrierless"] = False
-        solution_set = _bench_set(solution, [solution_entry])
+        solution_set = bench_set(solution, [solution_entry])
         solution_outcomes = solution / "outcomes.jsonl"
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(solution_set),
@@ -2666,16 +2669,16 @@ def test_the_benchmark_record_shows_the_gap_between_the_arms():
     repo = Path(__file__).resolve().parents[1]
     atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
     entries = [
-        _bench_entry("A1", atoms, [(1, 2, "kept"), (2, 3, "formed")],
+        bench_entry("A1", atoms, [(1, 2, "kept"), (2, 3, "formed")],
                      smiles=("CO", "O"), forming=[[2, 3]]),
-        _bench_entry("A2", atoms, [(1, 2, "kept"), (1, 3, "formed")],
+        bench_entry("A2", atoms, [(1, 2, "kept"), (1, 3, "formed")],
                      smiles=("CO", "O"), forming=[[1, 3]]),
-        _bench_entry("A3", atoms, [(1, 2, "kept"), (2, 4, "formed")],
+        bench_entry("A3", atoms, [(1, 2, "kept"), (2, 4, "formed")],
                      smiles=("CO", "O"), forming=[[2, 4]]),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, entries)
+        setfile = bench_set(root, entries)
         outcomes = root / "outcomes.jsonl"
         lines = [
             {"entry": "A1", "pair_key": "CO.O", "verdict": "hit", "stage": "hit",
@@ -2717,12 +2720,12 @@ def _bench_crest(root, name, count):
 
     job = Path(root) / name
     job.mkdir(parents=True, exist_ok=True)
-    (job / "job.toml").write_text(_BENCH_CREST_TOML)
-    (job / "job.xyz").write_text(_bench_xyz([("C", 0.0, 0.0, 0.0),
+    (job / "job.toml").write_text(BENCH_CREST_TOML)
+    (job / "job.xyz").write_text(bench_xyz([("C", 0.0, 0.0, 0.0),
                                              ("H", 1.09, 0.0, 0.0)]))
-    (job / "job.out").write_text(_BENCH_CREST_LOG.replace("COUNT", str(count)))
+    (job / "job.out").write_text(BENCH_CREST_LOG.replace("COUNT", str(count)))
     (job / "crest_conformers.xyz").write_text("".join(
-        _bench_frame([("C", 0.0, 0.0, 0.4 * index),
+        bench_frame([("C", 0.0, 0.0, 0.4 * index),
                       ("H", 1.09, 0.0, 0.4 * index)],
                      f"{-12.50 + 0.01 * index:.8f}")
         for index in range(count)))
@@ -2739,15 +2742,15 @@ def _bench_irc(root, name, distances):
     (job / "job.inp").write_text(
         "# orcamon draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
         "%irc MaxIter 20\n  Direction both\nend\n* xyzfile 0 1 start.xyz\n")
-    (job / "job.out").write_text(_BENCH_IRC_OUT)
-    frames = [_bench_pair_atoms(distance) for distance in distances]
-    (job / "start.xyz").write_text(_bench_frame(frames[3], "the TS geometry"))
+    (job / "job.out").write_text(BENCH_IRC_OUT)
+    frames = [bench_pair_atoms(distance) for distance in distances]
+    (job / "start.xyz").write_text(bench_frame(frames[3], "the TS geometry"))
     (job / "job_IRC_Full_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC frame") for atoms in frames))
+        bench_frame(atoms, "IRC frame") for atoms in frames))
     (job / "job_IRC_F_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC forward") for atoms in frames[3:]))
+        bench_frame(atoms, "IRC forward") for atoms in frames[3:]))
     (job / "job_IRC_B_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
+        bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
     return job
 
 
@@ -2757,7 +2760,7 @@ def _bench_docker_job(tree, structure=2):
     input carries the EC atoms the plan reads."""
     from pathlib import Path
 
-    job = _one_guest_docker_job(Path(tree) / "ec")
+    job = one_guest_docker_job(Path(tree) / "ec")
     (job / "job.inp").write_text("# EC atoms: 0 5\n" + (job / "job.inp").read_text())
     return job
 
@@ -2845,7 +2848,7 @@ def _bench_sibling_entry(entry_id, forming):
     other bonds the plain tree's kept ones."""
     bonds = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept")]
     bonds += [(one, other, "formed") for one, other in forming]
-    return _bench_entry(entry_id, _BENCH_ATOMS, bonds,
+    return bench_entry(entry_id, BENCH_ATOMS, bonds,
                         smiles=("CO", "[H][H]"), forming=forming)
 
 
@@ -2860,7 +2863,7 @@ def test_the_benchmark_scores_a_sibling_reaction():
         base = Path(tmp)
         first = _bench_sibling_entry("A", [[1, 5]])       # C0-H4 forms
         second = _bench_sibling_entry("B", [[2, 5]])      # O1-H4 forms
-        setfile = _bench_set(base, [first, second])
+        setfile = bench_set(base, [first, second])
 
         def score(entry, tree):
             done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
@@ -2872,8 +2875,8 @@ def test_the_benchmark_scores_a_sibling_reaction():
         (base / "c").mkdir()
         # A tree whose TS does B's reaction: H4 ends on the oxygen.
         sibling_tree, _entry = _bench_plain_tree(base / "b")
-        _bench_opt(sibling_tree, "ec-1/ts/PC",
-                   _BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
+        bench_opt(sibling_tree, "ec-1/ts/PC",
+                   BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
         result = score("A", sibling_tree)
         check("A's run, whose TS does B's reaction, is another reaction naming B",
               result.get("verdict") == "another reaction"
@@ -2885,8 +2888,8 @@ def test_the_benchmark_scores_a_sibling_reaction():
         # A tree that does neither: H4 starts on the oxygen and ends on the
         # carbon, so the CGR both breaks O1-H4 and forms C0-H4.
         neither_tree, _entry = _bench_plain_tree(base / "c")
-        _bench_opt(neither_tree, "ec-1/ts/RC",
-                   _BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
+        bench_opt(neither_tree, "ec-1/ts/RC",
+                   BENCH_RC[:4] + [("H", 1.30, -1.09, 0.0)])
         result = score("A", neither_tree)
         check("a TS that matches no entry of the pair names no sibling",
               result.get("verdict") == "another reaction"
@@ -2983,13 +2986,12 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
     import tempfile
     from pathlib import Path
 
-    from test_orcamon import _one_molecule_plan, _one_molecule_rigid_folder
 
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root, smiles="CC=O")
-        code, out, err = _one_molecule_plan(root, folder)
+        folder = one_molecule_rigid_folder(root, smiles="CC=O")
+        code, out, err = one_molecule_plan(root, folder)
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("the plan exits 0 with the conf pool line",
@@ -3006,7 +3008,7 @@ def test_the_benchmark_plans_r33_with_a_pool_line_and_no_dock():
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
              "--benchmark", "--arm", "procedure", "--dry", "--given", "explore",
              "--entries", "R33", "--tree", str(folder)],
-            capture_output=True, text=True)
+            capture_output=True, text=True, env=child_environment())
         text = dry.stdout + dry.stderr
         check("the arm's dry plan prints the pool line and no dock line",
               dry.returncode == 0 and "pool: conf · " in dry.stdout
@@ -3032,10 +3034,10 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
         tree.mkdir()
-        job = _bench_job(tree, "opt", "! XTB Opt", atoms)
-        (job / "job.out").write_text(_bench_out(atoms))
-        (job / "job.xyz").write_text(_bench_xyz(atoms))
-        code, document, err = _json(["--root", str(tree), "--liveness", "mtime",
+        job = bench_job(tree, "opt", "! XTB Opt", atoms)
+        (job / "job.out").write_text(bench_out(atoms))
+        (job / "job.xyz").write_text(bench_xyz(atoms))
+        code, document, err = run_json(["--root", str(tree), "--liveness", "mtime",
                                      "--no-cache", "connectivity", "opt", "--list"])
         current = sorted(tuple(sorted(bond["atoms"]))
                          for bond in (document or {}).get("current", []))
@@ -3264,16 +3266,16 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
             text = re.sub(rf"\b{name}\b", value, text)
         return text
 
-    one = _bench_pair_entry("S2", _BENCH_METHANE, _BENCH_METHANE,
+    one = bench_pair_entry("S2", BENCH_METHANE, BENCH_METHANE,
                             [[1, 6]], ("C", "C"))
     one["mapped"] = "[CH4:1].[CH4:2]>>[CH3:1][CH3:2]"
-    one_set = _bench_set(Path(tempfile.mkdtemp()), [one])
+    one_set = bench_set(Path(tempfile.mkdtemp()), [one])
     cases = [("R4", ()), ("R75", ()), ("S2", ("--set", str(one_set))),
              ("R4", ("--given", "explore")), ("R1", ("--given", "product")),
              ("R4", ("--given", "set"))]
 
     problems, focus, solvent = [], [], []
-    with _bench_orcamon_on_path(repo, None) as env:
+    with bench_orcamon_on_path(repo, None) as env:
         for entry_id, extra in cases:
             done = _bench_arm(repo, "--entries", entry_id, *extra)
             check(f"{entry_id}'s plan is printed", done.returncode == 0,
@@ -3305,7 +3307,7 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
                     tree.mkdir()
                     for line in lines:
                         if line.startswith("mkdir "):
-                            subprocess.run(shlex.split(line), cwd=tree, check=False)
+                            subprocess.run(shlex.split(line), cwd=tree, check=False, env=child_environment())
                             continue
                         ran = subprocess.run(line, shell=True, cwd=tree, env=env,
                                              capture_output=True, text=True,
@@ -3324,14 +3326,14 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
         tree.mkdir()
-        with _bench_orcamon_on_path(repo, tree) as env:
+        with bench_orcamon_on_path(repo, tree) as env:
             wrong = subprocess.run("orcamon measure ts/irc 0 1 --point -2 --measure",
                                    shell=True, cwd=tree, env=env,
                                    capture_output=True, text=True, timeout=60)
         check("the check sees a wrong flag: --measure is not a measure option",
               usage_failure(wrong), f"{wrong.returncode} {wrong.stderr[-200:]}")
-        with _bench_orcamon_on_path(repo, tree) as env:
-            subprocess.run("mkdir -p partners", shell=True, cwd=tree, check=True)
+        with bench_orcamon_on_path(repo, tree) as env:
+            subprocess.run("mkdir -p partners", shell=True, cwd=tree, check=True, env=child_environment())
             for name in ("A", "B"):
                 subprocess.run(f"orcamon new --smiles 'C' --no-focus --draft partners/{name}",
                                shell=True, cwd=tree, env=env, capture_output=True,
@@ -3373,7 +3375,7 @@ def test_the_benchmark_arm_dry_starts_no_binary():
             script.chmod(0o755)
         for n in range(10):
             (bin_dir / f"orca_{n}").write_text("")
-        env = dict(os.environ)
+        env = child_environment()
         env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
         env["ORCAMON_TEST_CALLS"] = str(log)
         env["TMPDIR"] = str(base / "scratch")
@@ -3405,7 +3407,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
     the PATH ORCA first so a call to it would be recorded."""
     import os
 
-    env = dict(os.environ)
+    env = child_environment()
     path_bin = base / "path-bin"
     # `orcamon run` refuses a PALn input when no `mpirun` is on PATH, and the
     # arm writes PALn from its cores: without this the chain passed only on a
@@ -3477,10 +3479,10 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        entry = _bench_arm_entry()
-        setfile = _bench_set(base, [entry])
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
+        entry = bench_arm_entry()
+        setfile = bench_set(base, [entry])
+        standins = bench_arm_standins(base)
+        prepared = bench_arm_prepare(base)
         tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
                 / "run-1")
         outcomes = base / "outcomes.jsonl"
@@ -3525,7 +3527,7 @@ def test_the_benchmark_procedure_arm_needs_its_binaries():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        _bench_arm_standins(base)
+        bench_arm_standins(base)
         env = _bench_arm_env(base, base / "calls.log", base / "tree",
                              base / "prepared")
         for key in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
@@ -3555,10 +3557,10 @@ def test_the_benchmark_procedure_arm_uses_only_the_given_binaries():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
+        standins = bench_arm_standins(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
+        prepared = bench_arm_prepare(base)
+        setfile = bench_set(base, [bench_arm_entry()])
         log = base / "calls.log"
         env = _bench_arm_env(base, log, tree, prepared, fail="c1/ec-1/target")
         outcomes = base / "outcomes.jsonl"
@@ -3588,10 +3590,10 @@ def test_the_benchmark_procedure_arm_stops_at_the_wall_limit():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
+        standins = bench_arm_standins(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
+        prepared = bench_arm_prepare(base)
+        setfile = bench_set(base, [bench_arm_entry()])
         pidfile = base / "orca.pid"
         outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
@@ -3673,14 +3675,14 @@ def test_the_benchmark_record_separates_the_given_product():
     repo = Path(__file__).resolve().parents[1]
     atoms = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 1)]
     entries = [
-        _bench_entry("T1", atoms, [(1, 2, "kept"), (1, 3, "formed")],
+        bench_entry("T1", atoms, [(1, 2, "kept"), (1, 3, "formed")],
                      smiles=("CO", "O"), forming=[[1, 3]]),
-        _bench_entry("T2", atoms, [(1, 2, "kept"), (2, 3, "formed")],
+        bench_entry("T2", atoms, [(1, 2, "kept"), (2, 3, "formed")],
                      smiles=("CO", "O"), forming=[[2, 3]]),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        setfile = _bench_set(root, entries)
+        setfile = bench_set(root, entries)
         outcomes = root / "outcomes.jsonl"
         lines = [
             {"arm": "procedure", "entry": "T1", "pair_key": "CO.O", "given": "set",
@@ -3770,14 +3772,14 @@ def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        entry = _bench_arm_entry()
-        prepared = _bench_arm_prepare(base)
+        standins = bench_arm_standins(base)
+        entry = bench_arm_entry()
+        prepared = bench_arm_prepare(base)
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, base / "outcomes.jsonl",
                               base / "record", "--entries", "S2", "--set",
-                              str(_bench_set(base, [entry])), "--development", env=env)
+                              str(bench_set(base, [entry])), "--development", env=env)
         check("the run exits 0", done.returncode == 0,
               (done.stdout + done.stderr)[-500:])
         record = base / "record" / "record.md"
@@ -3807,12 +3809,12 @@ def test_the_benchmark_procedure_arm_is_interrupted():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
+        standins = bench_arm_standins(base)
+        prepared = bench_arm_prepare(base)
         outcomes = base / "outcomes.jsonl"
         pidfile = base / "orca.pid"
         tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-        setfile = _bench_set(base, [_bench_arm_entry()])
+        setfile = bench_set(base, [bench_arm_entry()])
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         env["ORCAMON_TEST_SLEEP"] = "1"
         env["ORCAMON_TEST_PIDFILE"] = str(pidfile)
@@ -3883,7 +3885,7 @@ def test_the_runner_works_under_the_suites_own_tmpdir():
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, sys.argv[1]); import run; print(run.SCRATCH)",
          str(repo / "docs" / "skill-evals")],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=120, env=child_environment())
     scratch = done.stdout.strip()
     check("the scratch root is under the suite's private TMPDIR",
           bool(private) and done.returncode == 0
@@ -3899,16 +3901,16 @@ def test_the_benchmark_procedure_arm_is_isolated():
 
     repo = Path(__file__).resolve().parents[1]
     before = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
-                            capture_output=True, text=True).stdout
+                            capture_output=True, text=True, env=child_environment()).stdout
     worktrees = subprocess.run(["git", "-C", str(repo), "worktree", "list"],
-                               capture_output=True, text=True).stdout
+                               capture_output=True, text=True, env=child_environment()).stdout
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
+        standins = bench_arm_standins(base)
+        prepared = bench_arm_prepare(base)
         root = base / "scratch" / "orcamon-scenarios" / "benchmark"
         outcomes = root / "outcomes.jsonl"
-        setfile = _bench_set(base, [_bench_arm_entry()])
+        setfile = bench_set(base, [bench_arm_entry()])
         env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
                              prepared, fail="c1/ec-1/target")
         done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
@@ -3919,11 +3921,11 @@ def test_the_benchmark_procedure_arm_is_isolated():
         check("only the outcome store is left under the scratch root",
               left == ["outcomes.jsonl"], f"{left}")
         after = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
-                               capture_output=True, text=True).stdout
+                               capture_output=True, text=True, env=child_environment()).stdout
         check("the checkout is unchanged", before == after,
               f"{before[:200]} / {after[:200]}")
         now = subprocess.run(["git", "-C", str(repo), "worktree", "list"],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, env=child_environment()).stdout
         check("no arm worktree is left", bool(worktrees) and now == worktrees,
               f"{worktrees[-200:]} / {now[-200:]}")
 
@@ -3943,10 +3945,10 @@ def _bench_agent_standins(base):
     PATH."""
     from pathlib import Path
 
-    standins = _bench_arm_standins(base)
+    standins = bench_arm_standins(base)
     bin_dir = Path(base) / "path-bin"
     driver = bin_dir / "claude"
-    driver.write_text(_BENCH_AGENT_DRIVER)
+    driver.write_text(BENCH_AGENT_DRIVER)
     driver.chmod(0o755)
     standins["driver"] = driver
     return standins
@@ -3955,7 +3957,7 @@ def _bench_agent_standins(base):
 def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
     import os
 
-    env = dict(os.environ)
+    env = child_environment()
     env["PATH"] = str(base / "path-bin") + os.pathsep + env.get("PATH", "")
     env["ORCAMON_TEST_DRIVER_CALLS"] = str(calls)
     env["ORCAMON_TEST_DRIVER_STATE"] = str(state)
@@ -3996,12 +3998,12 @@ def _bench_agent_set(root, smiles=("C", "C")):
     """Three entries of one pair whose reference reactions differ: A forms
     the two carbons' bond (the tree's answer), B forms an H-C bond, and C
     also breaks an H-C bond."""
-    a = _bench_pair_entry("A1", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]], smiles)
-    b = _bench_pair_entry("B1", _BENCH_METHANE, _BENCH_METHANE, [[2, 6]], smiles)
-    c = _bench_pair_entry("C1", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]], smiles)
+    a = bench_pair_entry("A1", BENCH_METHANE, BENCH_METHANE, [[1, 6]], smiles)
+    b = bench_pair_entry("B1", BENCH_METHANE, BENCH_METHANE, [[2, 6]], smiles)
+    c = bench_pair_entry("C1", BENCH_METHANE, BENCH_METHANE, [[1, 6]], smiles)
     c["bonds"] = [bond for bond in c["bonds"] if bond["atoms"] != [1, 2]]
     c["bonds"] = c["bonds"] + [{"atoms": [1, 2], "state": "broken"}]
-    return _bench_set(root, [a, b, c])
+    return bench_set(root, [a, b, c])
 
 
 def _bench_agent_folder(tree, with_ts=True):
@@ -4014,18 +4016,18 @@ def _bench_agent_folder(tree, with_ts=True):
     folder = tree / "C-C"
     (folder / "partners").mkdir(parents=True, exist_ok=True)
     for name in ("A", "B"):
-        code, out, err = _new_smiles_job(folder, "C", f"partners/{name}")
+        code, out, err = new_smiles_job(folder, "C", f"partners/{name}")
         if code != 0:
             raise AssertionError(f"new --smiles failed: {out} {err}")
-    _bench_scan_job(folder, "ec-1/scan/coarse",
+    bench_scan_job(folder, "ec-1/scan/coarse",
                     [-75.0] * 7 + [-74.9] + [-75.0] * 8, pair=(0, 5))
-    _bench_write_set(folder, "ec-1", _bench_pair_entry(
-        "A1", _BENCH_METHANE, _BENCH_METHANE, [[1, 6]], ("C", "C")))
+    bench_write_set(folder, "ec-1", bench_pair_entry(
+        "A1", BENCH_METHANE, BENCH_METHANE, [[1, 6]], ("C", "C")))
     if not with_ts:
         return folder
-    _bench_ts(folder, "ec-1/ts", _bench_pair_atoms(1.50), amplitudes=_BENCH_TS_MODE)
-    _bench_opt(folder, "ec-1/ts/RC", _bench_pair_atoms(2.10))
-    _bench_opt(folder, "ec-1/ts/PC", _bench_pair_atoms(1.52))
+    bench_ts(folder, "ec-1/ts", bench_pair_atoms(1.50), amplitudes=BENCH_TS_MODE)
+    bench_opt(folder, "ec-1/ts/RC", bench_pair_atoms(2.10))
+    bench_opt(folder, "ec-1/ts/PC", bench_pair_atoms(1.52))
     return folder
 
 
@@ -4164,7 +4166,7 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
     repo = Path(__file__).resolve().parents[1]
 
     def set_entry(entry_id, *extra_bonds):
-        entry = _bench_pair_entry(entry_id, _BENCH_METHANE, _BENCH_METHANE,
+        entry = bench_pair_entry(entry_id, BENCH_METHANE, BENCH_METHANE,
                                   [[1, 6]], ("C", "C"))
         entry["bonds"] = entry["bonds"] + [
             {"atoms": list(pair), "state": state} for pair, state in extra_bonds]
@@ -4174,7 +4176,7 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
         prepared = base / name
         folder = _bench_agent_folder(prepared, with_ts=True)
         if set_document is not None:
-            _bench_write_set(folder, "", set_document, resolved=False)
+            bench_write_set(folder, "", set_document, resolved=False)
             path = folder / "set.json"
             document = json.loads(path.read_text())
             document["schema"] = schema
@@ -4480,8 +4482,8 @@ def _bench_plan_runs(text):
             current = {"line": line, "smiles": {}, "dock": ""}
             runs.append(current)
         elif current is not None and line.startswith("orcamon new --smiles"):
-            current["smiles"][_bench_option(line, "--draft").split("/")[-1]] = \
-                _bench_option(line, "--smiles")
+            current["smiles"][bench_option(line, "--draft").split("/")[-1]] = \
+                bench_option(line, "--smiles")
         elif current is not None and line.startswith("orcamon dock"):
             current["dock"] = line
     return runs
@@ -4497,7 +4499,7 @@ def _bench_sites_rigidity(repo, smiles):
     found = {}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        with _bench_orcamon_on_path(repo, root) as env:
+        with bench_orcamon_on_path(repo, root) as env:
             for index, text in enumerate(dict.fromkeys(smiles)):
                 folder = root / f"draft-{index}"
                 (folder / "partners").mkdir(parents=True)
@@ -4610,25 +4612,25 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
-        prepared = _bench_arm_prepare(base)
+        standins = bench_arm_standins(base)
+        prepared = bench_arm_prepare(base)
         # Three entries of one reactant pair. E1 and E3 form one methane H
         # onto methanol's carbon, named by different hydrogens, so their
         # reference CGRs are isomorphic and they share a run; E2 forms a
         # different bond and gets its own.
-        first = _bench_pair_entry("E1", _BENCH_METHANE, _BENCH_METHANOL,
+        first = bench_pair_entry("E1", BENCH_METHANE, BENCH_METHANOL,
                                   [[2, 6]], ("C", "CO"))
-        second = _bench_pair_entry("E2", _BENCH_METHANE, _BENCH_METHANOL,
+        second = bench_pair_entry("E2", BENCH_METHANE, BENCH_METHANOL,
                                    [[2, 10]], ("C", "CO"))
-        third = _bench_pair_entry("E3", _BENCH_METHANE, _BENCH_METHANOL,
+        third = bench_pair_entry("E3", BENCH_METHANE, BENCH_METHANOL,
                                   [[3, 6]], ("C", "CO"))
-        setfile = _bench_set(base, [first, second, third])
+        setfile = bench_set(base, [first, second, third])
         outcomes = base / "outcomes.jsonl"
         root = base / "scratch" / "orcamon-scenarios" / "benchmark"
         second_tree = root / "runs" / "run-2"
         second_tree.mkdir(parents=True, exist_ok=True)
-        _bench_candidates_document(second_tree, second)
-        _bench_write_set(second_tree, "c1/ec-1", second)
+        bench_candidates_document(second_tree, second)
+        bench_write_set(second_tree, "c1/ec-1", second)
         env = _bench_arm_env(base, base / "calls.log",
                              root / "runs" / "run-1", prepared)
         done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
@@ -4663,24 +4665,24 @@ def test_the_benchmark_cleans_up_after_sigterm():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    standin = _BENCH_ARM_STANDIN.replace(
+    standin = BENCH_ARM_STANDIN.replace(
         'if os.environ.get("ORCAMON_TEST_SLEEP"):',
         'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
         'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
         'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
-    assert standin != _BENCH_ARM_STANDIN
+    assert standin != BENCH_ARM_STANDIN
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        standins = _bench_arm_standins(base)
+        standins = bench_arm_standins(base)
         standins["orca"].write_text(standin)
-        prepared = _bench_arm_prepare(base)
-        setfile = _bench_set(base, [_bench_arm_entry()])
+        prepared = bench_arm_prepare(base)
+        setfile = bench_set(base, [bench_arm_entry()])
         outcomes = base / "outcomes.jsonl"
         scratch = base / "scratch"
         scratch.mkdir(parents=True, exist_ok=True)
         env = _bench_arm_env(base, base / "calls.log", base / "unused", prepared)
-        import json as _json
-        peaks = _json.loads((base / "scan-peaks.json").read_text())
+        import json as run_json
+        peaks = run_json.loads((base / "scan-peaks.json").read_text())
         sleeping = next(name for name, mode in peaks.items() if mode == "interior")
         env["ORCAMON_TEST_SLEEP_IN"] = f"scans/{sleeping}/ts-active"
         env["TMPDIR"] = str(scratch)
@@ -4828,9 +4830,9 @@ def _benchmark_read_arm(root, with_helper=True):
                     "from orcamon.cli import main\n"
                     "raise SystemExit(main(sys.argv[1:]))\n")
     shim.chmod(0o755)
-    environment = {**os.environ, "HERDR_ENV": "0",
-                   "PYTHONPATH": str(sandbox / "src"),
-                   "ORCAMON_READ_HELPER_PID": str(Path(root) / "helper.pid")}
+    environment = child_environment(
+        checkout=sandbox,
+        ORCAMON_READ_HELPER_PID=str(Path(root) / "helper.pid"))
     return bin_dir, sandbox / "src", environment
 
 
@@ -4839,7 +4841,7 @@ def _benchmark_read_tree(root):
 
     tree = Path(root) / "tree"
     tree.mkdir()
-    _bench_opt(tree, "opt", _bench_pair_atoms(2.00), energy=-75.25)
+    bench_opt(tree, "opt", bench_pair_atoms(2.00), energy=-75.25)
     return tree
 
 
@@ -4864,13 +4866,12 @@ def test_a_benchmark_arms_reads_run_that_arms_code():
         sys.path.insert(0, str(repo / "docs" / "skill-evals"))
     from benchmark import scorer
 
-    from test_orcamon import _ReadHelperArm
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bin_dir, src, environment = _benchmark_read_arm(root)
         tree = _benchmark_read_tree(root)
-        reader = scorer.ReactionReader(_ReadHelperArm(bin_dir, environment), tree)
+        reader = scorer.ReactionReader(ReadHelperArm(bin_dir, environment), tree)
         done = reader.command("show", "opt", "--json")
         real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt", "--json"],
                               cwd=tree, env=environment, capture_output=True,
@@ -4907,7 +4908,6 @@ def test_a_benchmark_arm_without_the_helper_still_reads():
         sys.path.insert(0, str(repo / "docs" / "skill-evals"))
     from benchmark import scorer
 
-    from test_orcamon import _ReadHelperArm
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4916,11 +4916,11 @@ def test_a_benchmark_arm_without_the_helper_still_reads():
         tree = _benchmark_read_tree(root)
         pid = Path(base[2]["ORCAMON_READ_HELPER_PID"])
         helper_arm = scorer.ReactionReader(
-            _ReadHelperArm(with_helper[0], dict(with_helper[2],
+            ReadHelperArm(with_helper[0], dict(with_helper[2],
                                                 ORCAMON_READ_HELPER_PID=str(
                                                     Path(root) / "new.pid"))),
             tree)
-        base_arm = scorer.ReactionReader(_ReadHelperArm(base[0], base[2]), tree)
+        base_arm = scorer.ReactionReader(ReadHelperArm(base[0], base[2]), tree)
         helped = helper_arm.command("show", "opt", "--json")
         fell_back = base_arm.command("show", "opt", "--json")
         marker = f"ORCAMON_READ_CODE: {base[1]}/orcamon/cli/__init__.py"
@@ -5027,8 +5027,7 @@ TESTS = [
 
 
 if __name__ == "__main__":
-    from test_monitor import run_script
 
-    with _suite_tmpdir():
+    with suite_tmpdir():
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES)
     raise SystemExit(code)

@@ -22,25 +22,65 @@ import contextlib
 import io
 import math
 import os
-import random
 import shutil
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import (  # noqa: E402
+    FAILURES,
+    HERE,
+    NESTED_SUITE,
+    _JOBS_VARIABLE,
+    _cpu_count,
+    check,
+    child_environment,
+    registration_failures,
+    run_script,
+    run_test_script,
+    run_tests,
+    select_tests,
+)
+from support.fixtures import (  # noqa: E402
+    CREST_CONFORMERS_MORE_XYZ,
+    CREST_CONFORMERS_XYZ,
+    CREST_DONE_LOG,
+    CREST_HEAD,
+    CREST_KILLED_LOG,
+    CREST_RUNNING_LOG,
+    CREST_TOML_OPT_LOG,
+    DIMER_QMXTB_INP,
+    IRC_OUT,
+    MEASURED_TS_FREQ_INPUT,
+    MODE_FREQS,
+    MODE_VECTORS,
+    MOVE_ATOMS,
+    RING_BOAT,
+    RING_CHAIR,
+    SELECT_ATOMS,
+    SYNTHETIC_OUTPUT,
+    WATER_XYZ,
+    XTB_ERROR_LOG,
+    XTB_FAIL_LOG,
+    XTB_OPT_LOG,
+    _NEB_ENERGIES,
+    _NEB_OUT,
+    _irc_frame,
+    _neb_frame,
+    feed_state,
+    geometry_fixture,
+    irc_tree,
+    job_cycle,
+    multilayer_job,
+    neb_tree,
+    report_job,
+    state_fields,
+    tone_ramp,
+)
 import tempfile
 from array import array
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-# Test this checkout, not whichever one the editable install points at: a run
-# from a git worktree must import the worktree's own `src`.
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
-# A child Python process a test starts without setting PYTHONPATH (a stand-in
-# program, or an `orcamon` child) must import this checkout too, so a green run
-# says something about this tree (#325). A test that sets its own still wins.
-os.environ["PYTHONPATH"] = os.pathsep.join(
-    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
-                  os.environ.get("PYTHONPATH")]))
 
 from orcamon import validate  # noqa: E402
 from orcamon.core.orca_input import describe_spin, parse_input  # noqa: E402
@@ -55,40 +95,14 @@ from orcamon.core.liveness import Liveness  # noqa: E402
 from orcamon.core.status import QUIET_AFTER_S, Status, attention, compute_status  # noqa: E402
 
 
-def geometry_fixture():
-    """A deterministic 133-atom synthetic system for the geometry budgets
-    (#155 gates item 5): C, H, N and O, 63 of the atoms H, `bonds` joining it
-    into one component and the molecule about 15 angstrom across. It is built
-    here with the standard library only, because `tests/bench_geometry.py`
-    imports it and neither the suite nor a benchmark may read a real job."""
-    rng = random.Random(155)
-    heavy = ["C", "C", "N", "C", "O"]
-    atoms = [("C", 0.0, 0.0, 0.0)]
 
-    def direction():
-        while True:
-            u = [rng.uniform(-1.0, 1.0) for _ in range(3)]
-            length = math.sqrt(sum(c * c for c in u))
-            if length > 0.2:
-                return [c / length for c in u]
 
-    while len(atoms) < 70:
-        parent = atoms[rng.randrange(len(atoms))]
-        u = direction()
-        point = (parent[1] + u[0] * 1.42, parent[2] + u[1] * 1.42,
-                 parent[3] + u[2] * 1.42)
-        if any(math.dist(point, atom[1:]) < 1.15 for atom in atoms):
-            continue
-        atoms.append((heavy[len(atoms) % len(heavy)],) + point)
-    while len(atoms) < 133:
-        parent = atoms[rng.randrange(70)]
-        u = direction()
-        point = (parent[1] + u[0] * 1.02, parent[2] + u[1] * 1.02,
-                 parent[3] + u[2] * 1.02)
-        if min(math.dist(point, atom[1:]) for atom in atoms) < 0.9:
-            continue
-        atoms.append(("H",) + point)
-    return atoms
+
+
+
+
+
+
 
 
 def geometry_qm_region(atoms):
@@ -97,216 +111,16 @@ def geometry_qm_region(atoms):
     return frozenset(range(len(atoms) * 2 // 5))
 
 
-XTB_BANNER = '''      -----------------------------------------------------------
-     |                   =====================                   |
-     |                           x T B                           |
-     |                   =====================                   |
-     |                         S. Grimme                         |
-      -----------------------------------------------------------
 
-   * xtb version 6.7.1 (edcfbbe) compiled by 'builder@host' on 2024-07-22
 
- * started run on 2026/10/03 at 12:00:00.000
-'''
 
-XTB_OPT_LOG = XTB_BANNER + '''
-           -------------------------------------------------
-          |                Calculation Setup                |
-           -------------------------------------------------
 
-          program call               : /opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water --chrg -1 --uhf 1 --json
-          coordinate file            : mol.xyz
-          omp threads                :                     4
 
-          ...................................................
-          :                      SETUP                      :
-          :.................................................:
-          :  Hamiltonian                  GFN2-xTB          :
-          :  net charge                         -1          :
-          :  unpaired electrons                  1          :
-          ...................................................
 
-          ...................................................
-          :                      SETUP                      :
-          :.................................................:
-          :   optimization level            vtight          :
-          :   max. optcycles                   200          :
-          ...................................................
-
-........................................................................
-.............................. CYCLE    1 ..............................
-........................................................................
- * total energy  :    -5.0700000 Eh     change        0.0000000E+00 Eh
-   gradient norm :     0.0228180 Eh/α   predicted     0.0000000E+00 (-100.00%)
-
-........................................................................
-.............................. CYCLE    2 ..............................
-........................................................................
- * total energy  :    -5.0800000 Eh     change       -0.1000000E-01 Eh
-   gradient norm :     0.0050000 Eh/α   predicted    -0.9000000E-02 ( -10.00%)
-
-........................................................................
-.............................. CYCLE    3 ..............................
-........................................................................
- * total energy  :    -5.0850000 Eh     change       -0.5000000E-02 Eh
-   gradient norm :     0.0003000 Eh/α   predicted    -0.4000000E-02 ( -20.00%)
-
-   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***
-
-optimized geometry written to: xtbopt.xyz
-
- projected vibrational frequencies (cm⁻¹)
-eigval :       -0.00    -0.00     0.00     0.00     0.00     0.00
-eigval :     -183.34   210.44  1600.00
-
-           -------------------------------------------------
-          | TOTAL ENERGY               -5.085021281017 Eh   |
-          | TOTAL FREE ENERGY          -5.070000000000 Eh   |
-          | GRADIENT NORM               0.000300000000 Eh/α |
-           -------------------------------------------------
-
-------------------------------------------------------------------------
- * finished run on 2026/10/03 at 12:01:02.500
-------------------------------------------------------------------------
- total:
- * wall-time:     0 d,  0 h,  1 min,  2.500 sec
- *  cpu-time:     0 d,  0 h,  4 min,  0.036 sec
- * ratio c/w:     3.841 speedup
- SCF:
- * wall-time:     0 d,  0 h,  0 min, 30.000 sec
- *  cpu-time:     0 d,  0 h,  2 min,  0.000 sec
-
-normal termination of xtb
-'''
-
-XTB_FAIL_LOG = XTB_BANNER + '''
-          program call               : xtb mol.xyz --opt --gfnff --namespace fast --cycles 2
-          coordinate file            : mol.xyz
-          omp threads                :                     1
-
-          ...................................................
-          :                      SETUP                      :
-          :.................................................:
-          :   optimization level            normal          :
-          :   max. optcycles                     2          :
-          ...................................................
-
-........................................................................
-.............................. CYCLE    1 ..............................
-........................................................................
- * total energy  :    -1.2100000 Eh     change        0.0000000E+00 Eh
-
-........................................................................
-.............................. CYCLE    2 ..............................
-........................................................................
- * total energy  :    -1.2120000 Eh     change       -0.2000000E-02 Eh
-
-   *** FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN 2 ITERATIONS ***
-
-optimized geometry written to: xtbopt.xyz
-
-           -------------------------------------------------
-          | TOTAL ENERGY               -1.212000000000 Eh   |
-           -------------------------------------------------
-
- total:
- * wall-time:     0 d,  0 h,  0 min,  0.038 sec
-
-normal termination of xtb
-'''
-
-XTB_ERROR_LOG = XTB_BANNER + '''########################################################################
-[ERROR] Program stopped due to fatal error
--2- reading geometry input 'bad.xyz' failed
--1- Error: Cannot map symbol to atomic number
-########################################################################
-abnormal termination of xtb
-'''
-
-CREST_HEAD = '''       ╔════════════════════════════════════════════════╗
-       ║                                                ║
-       ║    Conformer-Rotamer Ensemble Sampling Tool    ║
-       ║            based on the xTB methods            ║
-       ║                                                ║
-       ╚════════════════════════════════════════════════╝
-        Version 3.0.2, Tue, 16 June 10:18:10, 06/16/2026
-
- Command line input:
- $ crest mol.xyz --gfn2 --alpb water -T 8 --chrg 1 -nci
-
- ----------------
- Calculation info
- ----------------
-> User-defined calculation level:
- : GFN2-xTB calculation via tblite lib
- :   Molecular charge    : 1
- :   Solvation model     : alpb
- :   Solvent             : water
-
- -----------------------------
- Initial Geometry Optimization
- -----------------------------
- Geometry successfully optimized.
-
- Σ(t(MTD)) / ps :    60.0 (6 MTDs)
-
- ------------------------------
- Meta-Dynamics Iteration 1
- ------------------------------
-  ::::::::::::: starting MTD    1 :::::::::::::
-  |   MD simulation time   :    10.0 ps       |
-*MTD   1 completed successfully ...        1 min,  2.000 sec
-  ::::::::::::: starting MTD    2 :::::::::::::
-*MTD   2 completed successfully ...        1 min,  3.000 sec
-'''
-
-CREST_DONE_LOG = CREST_HEAD + '''
- ======================================
- |  Multilevel Ensemble Optimization  |
- ======================================
-CREGEN> E lowest :   -12.50000
-
-   ================================================
-   |           Final Geometry Optimization        |
-   ================================================
-CREGEN> E lowest :   -12.51000
-
- --------------------------
- Final Ensemble Information
- --------------------------
-E lowest                              :   -12.51234
- number of unique conformers for further calc            3
- list of relative energies saved as "crest.energies"
-
- -----------------
- Wall Time Summary
- -----------------
- CREST runtime (total)               0 d,  1 h,  2 min,  3.500 sec
-
- CREST terminated normally.
-'''
-
-CREST_KILLED_LOG = CREST_HEAD + '''
- ------------------------------
- Meta-Dynamics Iteration 2
- ------------------------------
-  ::::::::::::: starting MTD    1 :::::::::::::
-*MTD   1 completed successfully ...        1 min,  1.000 sec
-  ::::::::::::: starting MTD    2 :::::::::::::
-'''
 
 # A search still running: the parser cannot tell it from a killed one without
 # liveness -- the stage and iteration lines are the same -- so the tests make
 # it live with a liveness that sees the run, or a file that is still fresh.
-CREST_RUNNING_LOG = CREST_HEAD + '''
- ------------------------------
- Meta-Dynamics Iteration 2
- ------------------------------
-  ::::::::::::: starting MTD    1 :::::::::::::
-*MTD   1 completed successfully ...        1 min,  1.000 sec
-  ::::::::::::: starting MTD    2 :::::::::::::
-*MTD   2 completed successfully ...        1 min,  2.000 sec
-'''
 
 CREST_SEGV_LOG = CREST_HEAD + '''
  ======================================
@@ -324,730 +138,113 @@ CREST_INTERRUPTED_LOG = CREST_HEAD + ''' recieved SIGINT, trying to terminate CR
 
 # A TOML-driven CREST `ancopt` run (D11, RV9): the TOML CREST copied into its
 # log, then the per-cycle boxes, the convergence line and the file it wrote.
-CREST_TOML_OPT_LOG = '''       ║    Conformer-Rotamer Ensemble Sampling Tool    ║
- Command line input:
- $ /opt/crest/crest job.toml
-********************************************************************************
-* INPUT FILE job.toml content (without comments):
-********************************************************************************
-* input = "job.xyz"
-* runtype = "ancopt"
-* threads = 4
-* constraints = "job.xcontrol"
-*
-* [calculation]
-*
-* [[calculation.level]]
-* method = "gfnff"
-* chrg = 0
-* uhf = 0
-* alpb = "water"
-********************************************************************************
- :   Molecular charge    : 0
-          │   max. optcycles                   200          │
-          │                                 CYCLE    0                                 │
- * total energy  :   -13.6548632 Eh     change        0.0000000E+00 Eh
-          │                                 CYCLE    1                                 │
- * total energy  :   -13.6548632 Eh     change        0.0000000E+00 Eh
-          │                                 CYCLE    2                                 │
- * total energy  :   -13.6623109 Eh     change       -0.7447700E-02 Eh
-          │                                 CYCLE    3                                 │
- * total energy  :   -13.6632798 Eh     change       -0.9689000E-03 Eh
 
-   *** GEOMETRY OPTIMIZATION CONVERGED AFTER 3 ITERATIONS ***
-
-> Optimized geometry written to crestopt.xyz
-
- CREST runtime (total)               0 d,  0 h,  0 min,  0.118 sec
-
- CREST terminated normally.
-'''
-
-CREST_CONFORMERS_XYZ = '''3
-       -12.51234000
-O     0.000000     0.000000     0.000000
-H     0.957000     0.000000     0.000000
-H    -0.240000     0.927000     0.000000
-3
-       -12.51000000
-O     0.000000     0.000000     0.100000
-H     0.957000     0.000000     0.100000
-H    -0.240000     0.927000     0.100000
-3
-       -12.50500000
-O     0.000000     0.000000     0.200000
-H     0.957000     0.000000     0.200000
-H    -0.240000     0.927000     0.200000
-'''
 
 # The same ensemble after CREST's next checkpoint wrote one more conformer:
 # the live view must grow with it, not be served stale.
-CREST_CONFORMERS_MORE_XYZ = CREST_CONFORMERS_XYZ + '''3
-       -12.50000000
-O     0.000000     0.000000     0.300000
-H     0.957000     0.000000     0.300000
-H    -0.240000     0.927000     0.300000
-'''
 
-WATER_XYZ = '''3
-water
-O     0.000000     0.000000     0.000000
-H     0.957000     0.000000     0.000000
-H    -0.240000     0.927000     0.000000
-'''
 
-WATER_MOL = '''water
-  orcamon
 
-  3  2  0  0  0  0  0  0  0  0999 V2000
-    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
-    0.9570    0.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
-   -0.2400    0.9270    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
-  1  2  1  0
-  1  3  1  0
-M  END
-$$$$
-'''
-
-DIOL_XYZ = '''26
-
-O     -2.963638    1.297439    0.005651
-C     -2.656067    0.157323   -0.783664
-C     -1.277208   -0.430144   -0.456373
-C     -1.188014   -0.894004    1.009968
-C      0.238935   -0.903513    1.564140
-C      1.277226   -1.184548    0.484740
-C      1.236604   -0.161262   -0.668982
-C      2.374098    0.864642   -0.573031
-O      2.274912    1.620573    0.624893
-C     -0.133378    0.539549   -0.779955
-H     -2.290221    1.975417   -0.170889
-H     -2.715419    0.444749   -1.838878
-H     -3.435036   -0.590571   -0.601853
-H     -1.151901   -1.314152   -1.097486
-H     -1.609470   -1.905275    1.076560
-H     -1.804875   -0.269643    1.667117
-H      0.314813   -1.649896    2.363245
-H      0.452607    0.067069    2.028315
-H      1.081659   -2.183646    0.072859
-H      2.277466   -1.233859    0.930678
-H      1.401602   -0.722151   -1.599383
-H      2.338379    1.555559   -1.422056
-H      3.345544    0.358830   -0.583171
-H      3.037681    2.223462    0.647561
-H     -0.247465    0.936220   -1.796496
-H     -0.178835    1.401834   -0.103509
-'''
 
 # The dimer an input-only QM/XTB job names: six atoms, a `%qmmm` block with
 # QMAtoms {0:2} and ActiveAtoms {0:5}, and two frozen-atom constraint groups
 # (RV2, RV3).
-DIMER_QMXTB_INP = '''! QM/XTB B97-3c Opt
-%pal nprocs 4 end
-%maxcore 2000
-%qmmm
-  QMAtoms {0:2} end
-  ActiveAtoms {0:5} end
-  Charge_Total 0
-  Mult_Total 1
-end
-%geom
-  Constraints
-    { C 3 C }
-    { C 4:5 C }
-  end
-end
-* xyz 0 1
-O 0.000 0.000 0.000
-H 0.757 0.586 0.000
-H -0.757 0.586 0.000
-O 0.000 0.000 3.000
-H 0.757 0.586 3.000
-H -0.757 0.586 3.000
-*
-'''
 
 # The propane QM/XTB input BL7 checks: the QM region is all three carbons, so
 # all eight C-H bonds cross the boundary and the one warning lists the first
 # six, cut short with "and 2 more".
-PROPANE_QMXTB_INP = '''! QM/XTB B97-3c Opt
-%qmmm
-  QMAtoms {0:2} end
-  Charge_Total 0
-  Mult_Total 1
-end
-* xyz 0 1
-C   0.000  0.000  0.000
-C   1.520  0.000  0.000
-C   3.040  0.000  0.000
-H  -0.363  1.028  0.000
-H  -0.363 -0.514  0.890
-H  -0.363 -0.514 -0.890
-H   1.520  0.629  0.890
-H   1.520  0.629 -0.890
-H   3.403  1.028  0.000
-H   3.403 -0.514  0.890
-H   3.403 -0.514 -0.890
-*
-'''
 
 # The bridge fragment BD3's build test fits onto two picked atoms (D4).
-BRIDGE = "[*:1]C(=O)OCC(=O)COC(=O)[*:2]"
 
 # The two six-membered ring shapes BD7's chair check tells apart, and the
 # frames BD6's xtb test reads: each frame is one optimisation cycle, frame 0
 # the input geometry, so frame k is cycle k+1 (D10).
-RING_CHAIR = [("C", 1.452, 0.0, 0.25), ("C", 0.726, 1.2575, -0.25), ("C", -0.726, 1.2575, 0.25),
-              ("C", -1.452, 0.0, -0.25), ("C", -0.726, -1.2575, 0.25), ("C", 0.726, -1.2575, -0.25)]
-RING_BOAT = [("C", 1.452, 0.0, 0.0), ("C", 0.726, 1.2575, 0.45), ("C", -0.726, 1.2575, 0.0),
-             ("C", -1.452, 0.0, 0.0), ("C", -0.726, -1.2575, 0.45), ("C", 0.726, -1.2575, 0.0)]
 
 
-def _xtbopt_frame(atoms, energy):
-    return (f"{len(atoms)}\n energy: {energy:.7f} gnorm: 0.020000000000 xtb: 6.7.1 (edcfbbe)\n"
-            + "".join(f"{el} {x:14.8f} {y:14.8f} {z:14.8f}\n" for el, x, y, z in atoms))
 
 
-XTBOPT_RINGS = (_xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08)
-                + _xtbopt_frame(RING_BOAT, -5.085))
 
 # The group-selection fixture: cyclopropyl-methanethiol and a water 3.5 Å
 # away, ten atoms whose bonds and walks the GS tests share.
-SELECT_ATOMS = [
-    ("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 0.75, 1.3, 0.0),
-    ("C", -1.5, 0.0, 0.0), ("S", -1.5, -1.82, 0.0), ("H", -1.5, -3.16, 0.0),
-    ("H", -2.5, 0.5, 0.0), ("O", 5.0, 0.0, 0.0), ("H", 5.96, 0.0, 0.0),
-    ("H", 4.76, 0.93, 0.0),
-]
 
 # The rigid-group-move fixture: an O-H2 group strung along +x away from a
 # C-C pair, with a helium atom beyond the group, six atoms the group-move
 # tests share (D1-D3).
-MOVE_ATOMS = [
-    ("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("O", 4.0, 0.0, 0.0),
-    ("H", 4.6, 0.75, 0.0), ("H", 4.6, -0.75, 0.0), ("He", 7.5, 0.0, 0.0),
-]
-
-FAILURES = []
 
 
-def check(label, ok, detail=""):
-    print(f"  {'pass' if ok else 'FAIL'}  {label}" + (f": {detail}" if detail else ""))
-    if not ok:
-        FAILURES.append(label)
+
 
 
 # A test that runs a whole test script as a program sets this in the child's
 # environment; tests that would themselves start another whole run skip when
 # they see it, so a suite run cannot recurse into itself.
-_NESTED_SUITE = "ORCAMON_NESTED_SUITE"
 
 
-def select_tests(tests, patterns):
-    """The tests to run, from their ordered names and the name substrings
-    given on the command line. A test runs when one pattern is part of its
-    name; with no patterns, every listed test runs. Returns (selected,
-    unmatched), where unmatched lists the patterns that matched no test, so a
-    typo is named rather than mistaken for a pass."""
-    if not patterns:
-        return list(tests), []
-    selected = [name for name in tests if any(p in name for p in patterns)]
-    unmatched = [p for p in patterns
-                 if not any(p in name for name in tests)]
-    return selected, unmatched
 
 
-def registration_failures(defined, listed):
-    """What would silently never run: a top-level `test_*` function absent from
-    the ordered list, or a listed name with no function. Returns a failure
-    label naming each."""
-    listed_names = set(listed)
-    defined_names = set(defined)
-    return ([f"unregistered test {name}" for name in defined
-             if name not in listed_names]
-            + [f"no test named {name}" for name in listed
-               if name not in defined_names])
 
 
-_SLOWEST_SHOWN = 15
-_HARNESS_PATH = "skill-evals"
 
 
-@contextlib.contextmanager
-def _counting_processes():
-    """Count the processes started while the block runs, and keep the command
-    line of each: `subprocess.Popen` is wrapped, and restored on the way out.
-    asyncio's subprocesses go through Popen too; `os.system` does not, and
-    the suites do not use it. Yields the list each start appends to."""
-    import threading
-
-    original = subprocess.Popen.__init__
-    started = []
-    lock = threading.Lock()
-
-    def counting(self, args, *rest, **kwargs):
-        line = " ".join(map(str, args)) if isinstance(args, (list, tuple)) else str(args)
-        with lock:
-            started.append(line)
-        return original(self, args, *rest, **kwargs)
-
-    subprocess.Popen.__init__ = counting
-    try:
-        yield started
-    finally:
-        subprocess.Popen.__init__ = original
 
 
-def _reaches_the_harness(test, commands):
-    """Whether a test exercises the skill-eval harness (docs/skill-evals): it
-    started a process naming a file there, or its own source names the path,
-    as the tests that import the harness in-process do (#303)."""
-    import inspect
-
-    if any(_HARNESS_PATH in line for line in commands):
-        return True
-    try:
-        return _HARNESS_PATH in inspect.getsource(test)
-    except (OSError, TypeError):
-        return False
 
 
-def _print_times(rows):
-    """The slowest tests, and the shares of the time spent in the harness's
-    tests and in tests that start a process (#303)."""
-    total = sum(row["seconds"] for row in rows) or 1e-9
-    shown = sorted(rows, key=lambda row: row["seconds"], reverse=True)[:_SLOWEST_SHOWN]
-    print(f"\nslowest {len(shown)} of {len(rows)} tests, {total:.1f} s in all:")
-    for row in shown:
-        print(f"{row['seconds']:9.2f} s {100 * row['seconds'] / total:5.1f} % "
-              f"{row['processes']:5d} proc  {row['test']}")
-    for label, kept in (("skill-eval harness", [r for r in rows if r["harness"]]),
-                        ("tests that start a process", [r for r in rows if r["processes"]])):
-        seconds = sum(row["seconds"] for row in kept)
-        print(f"{label}: {len(kept)} test{'s' if len(kept) != 1 else ''}, "
-              f"{seconds:.1f} s ({100 * seconds / total:.1f} %)")
 
 
-def _runnable_tests(tests, patterns, namespace, failures, slow=None, fast=False):
-    """The registered tests `patterns` selects that have a function. What would
-    silently never run, a slow-list name that is not a listed test, and a
-    pattern matching no test, go into `failures`. `fast` adds the fast tier:
-    every listed test that is not slow, plus every test a pattern names."""
-    defined = [name for name, value in namespace.items()
-               if name.startswith("test_") and callable(value)]
-    failures.extend(registration_failures(defined, tests))
-    defined_names = set(defined)
-    if slow is not None:
-        failures.extend(f"unregistered slow test {name}"
-                        for name in slow if name not in tests)
-    selected, unmatched = select_tests(tests, patterns)
-    for pattern in unmatched:
-        print(f"no test matches {pattern!r}")
-        failures.append(f"no test matches {pattern!r}")
-    if fast:
-        named = set(selected) if patterns else set()
-        selected = [name for name in tests
-                    if name not in set(slow or ()) or name in named]
-    return [name for name in selected if name in defined_names]
 
 
-def _timed_test(name, namespace, started):
-    """Run one test and return its row for the time record. `started` is the
-    list `_counting_processes` appends to."""
-    import time
-
-    before = len(started)
-    begun = time.perf_counter()
-    namespace[name]()
-    seconds = time.perf_counter() - begun
-    commands = started[before:]
-    return {"test": name, "seconds": round(seconds, 3),
-            "processes": len(commands),
-            "harness": _reaches_the_harness(namespace[name], commands)}
 
 
-def _finish_run(rows, failures):
-    """The end of every run: the slowest tests, the time record, and the
-    `N failure(s)` summary, which stays the last line. Returns the exit status."""
-    import json
-
-    if rows:
-        _print_times(rows)
-    record = os.environ.get("ORCAMON_TEST_TIMES")
-    if record:
-        with open(record, "w", encoding="utf-8") as handle:
-            json.dump(rows, handle, indent=1)
-    print(f"\n{len(failures)} failure(s)"
-          + (": " + ", ".join(failures) if failures else ""))
-    return 1 if failures else 0
 
 
-def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,
-              check_processes=False):
-    """Run the tests named by `patterns` from the ordered `tests` list, one
-    after another in this process, calling each test in `namespace` (a module's
-    globals). With no patterns every listed test runs. A pattern matching no
-    test is printed and recorded in `failures`, so a typo fails the run. Times
-    each test and prints the slowest before the `N failure(s)` summary, which
-    stays the last line; `ORCAMON_TEST_TIMES=path` also writes every test's time
-    as JSON (#303). Returns the exit status."""
-    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
-    return _run_these(runnable, namespace, failures, slow, check_processes)
 
 
-def _run_these(runnable, namespace, failures, slow, check_processes):
-    """Run already-selected tests one after another, and finish the run."""
-    rows = []
-    with _counting_processes() as started:
-        for name in runnable:
-            rows.append(_timed_test(name, namespace, started))
-    if check_processes:
-        failures.extend(_process_failures(rows, slow))
-    return _finish_run(rows, failures)
 
 
 # A test that starts this many processes costs a fast tier its speed, and
 # process count is deterministic where wall time is not (#325).
-_PROCESS_LINE = 100
 
 
-def _process_failures(rows, slow):
-    """The tests a full run refuses: a test over the process line that is not
-    on the script's slow list. It counts what the test starts itself, not what
-    its children start."""
-    declared = set(slow or ())
-    return [f"{row['test']}: starts {row['processes']} processes, over the "
-            f"{_PROCESS_LINE}-process line, and is not on the slow list"
-            for row in rows
-            if row["processes"] >= _PROCESS_LINE and row["test"] not in declared]
 
 
 # The most worker processes a suite starts unless told otherwise: the suites
 # are CPU-bound, and this machine and most others have fewer real cores than
 # threads.
-_MAX_DEFAULT_JOBS = 8
-_JOBS_VARIABLE = "ORCAMON_TEST_JOBS"
 # A worker finds its channel to the parent through this variable.
-_WORKER_CHANNEL = "ORCAMON_TEST_WORKER_CHANNEL"
 
 
-def _cpu_count():
-    if hasattr(os, "sched_getaffinity"):
-        return len(os.sched_getaffinity(0))
-    return os.cpu_count() or 1
 
 
-def _jobs_from(text):
-    """A process count from its text, or None when it is not a whole number
-    above zero."""
-    try:
-        jobs = int(text)
-    except ValueError:
-        return None
-    return jobs if jobs > 0 else None
 
 
-def _parse_run_arguments(argv):
-    """(process count, name patterns, fast, error) from a script's arguments.
-    `--jobs` wins over the environment variable. `--fast` picks the fast tier
-    and is not a name, so `--fast NAME` runs the tier plus what `NAME`
-    selects. A script a test starts as a whole run stays one process by
-    default, so a nested run cannot multiply workers."""
-    jobs_text = os.environ.get(_JOBS_VARIABLE) or None
-    source = _JOBS_VARIABLE
-    patterns = []
-    fast = False
-    words = iter(argv)
-    for word in words:
-        if word == "--jobs":
-            jobs_text, source = next(words, ""), "--jobs"
-        elif word.startswith("--jobs="):
-            jobs_text, source = word.split("=", 1)[1], "--jobs"
-        elif word == "--fast":
-            fast = True
-        else:
-            patterns.append(word)
-    if jobs_text is None:
-        nested = os.environ.get(_NESTED_SUITE) == "1"
-        return (1 if nested else min(_MAX_DEFAULT_JOBS, _cpu_count())), patterns, fast, None
-    jobs = _jobs_from(jobs_text)
-    if jobs is None:
-        return 1, patterns, fast, f"{source} needs a whole number above zero, not {jobs_text!r}"
-    return jobs, patterns, fast, None
 
 
-def _no_fast_tier(namespace):
-    """Why a script that declares no slow list cannot run `--fast`."""
-    return (f"{os.path.basename(namespace['__file__'])} declares no slow list, "
-            "so it has no fast tier to run")
 
 
-def run_script(tests, argv, namespace, failures, slow=None):
-    """A test script's whole command line: `[--jobs N] [--fast] [NAME ...]`.
-    Selects as `run_tests` does, and runs the selection over worker processes,
-    one at a time as workers free up. One process, or one selected test, is
-    exactly `run_tests`. `slow` is the script's slow list, or None where a
-    script has no fast tier. A full run fails a test over the process line that
-    is not on the slow list; `--fast` and a named selection are not full runs,
-    and a script with no slow list has no process check. Returns the exit
-    status."""
-    channel = os.environ.pop(_WORKER_CHANNEL, None)
-    if channel is not None:
-        return _serve_tests(int(channel), namespace, failures)
-    jobs, patterns, fast, error = _parse_run_arguments(argv)
-    if error:
-        print(error)
-        return _finish_run([], [error])
-    if fast and slow is None:
-        reason = _no_fast_tier(namespace)
-        print(reason)
-        return _finish_run([], [reason])
-    full = not patterns and not fast and slow is not None
-    runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast)
-    if jobs == 1 or len(runnable) <= 1:
-        return _run_these(runnable, namespace, failures, slow, full)
-    script = os.path.abspath(namespace["__file__"])
-    rows, lost = _run_in_workers(script, runnable, jobs)
-    for name in runnable:
-        failures.extend(lost.get(name, ()))
-    ordered = [rows[name] for name in runnable if name in rows]
-    if full:
-        failures.extend(_process_failures(ordered, slow))
-    return _finish_run(ordered, failures)
 
 
-def _serve_tests(channel, namespace, failures):
-    """A worker: run each test the parent names, and answer with its row, its
-    failures and how far its output reaches in the worker's log. A blank line
-    ends the worker. A parent that is gone, however it went, ends the worker's
-    whole process group at once, so nothing outlives the run."""
-    import json
-    import queue
-    import signal
-    import socket
-    import threading
-
-    link = socket.socket(fileno=channel)
-    sys.stdout.reconfigure(line_buffering=True)
-    names = queue.Queue()
-
-    def listen():
-        for line in link.makefile("r", encoding="utf-8"):
-            names.put(line.strip())
-        os.killpg(os.getpgrp(), signal.SIGKILL)
-
-    threading.Thread(target=listen, daemon=True).start()
-    while True:
-        name = names.get()
-        if not name:
-            return 0
-        before = len(failures)
-        with _counting_processes() as started:
-            row = _timed_test(name, namespace, started)
-        sys.stdout.flush()
-        sys.stderr.flush()
-        answer = {"row": row, "failures": failures[before:],
-                  "end": os.fstat(sys.stdout.fileno()).st_size}
-        link.sendall((json.dumps(answer) + "\n").encode("utf-8"))
 
 
-class _Worker:
-    """One worker process, as the parent sees it: its process, its channel, its
-    log, how much of the log has been printed, and the test it is running."""
-
-    def __init__(self, script, folder):
-        import socket
-
-        for name in ("cache", "state", "config", "tmp"):
-            os.makedirs(os.path.join(folder, name))
-        self.log = os.path.join(folder, "log")
-        self.printed = 0
-        self.test = None
-        self.pending = b""
-        self.link, theirs = socket.socketpair()
-        env = {**os.environ,
-               _WORKER_CHANNEL: str(theirs.fileno()),
-               # A script a test starts inside a worker stays one process.
-               _JOBS_VARIABLE: "1",
-               "XDG_CACHE_HOME": os.path.join(folder, "cache"),
-               "XDG_STATE_HOME": os.path.join(folder, "state"),
-               "XDG_CONFIG_HOME": os.path.join(folder, "config"),
-               "TMPDIR": os.path.join(folder, "tmp")}
-        env.pop("ORCAMON_TEST_TIMES", None)
-        with open(self.log, "wb") as out:
-            self.process = subprocess.Popen(
-                [sys.executable, script], stdin=subprocess.DEVNULL, stdout=out,
-                stderr=subprocess.STDOUT, env=env, pass_fds=(theirs.fileno(),),
-                start_new_session=True)
-        theirs.close()
-
-    def give(self, name):
-        """Hand over a test. A worker already gone shows as an end of input on
-        its channel, which fails the test by name."""
-        self.test = name
-        try:
-            self.link.sendall((name + "\n").encode("utf-8"))
-        except OSError:
-            pass
-
-    def finish(self):
-        """Ask an idle worker to end. One already gone needs no asking."""
-        try:
-            self.link.sendall(b"\n")
-        except OSError:
-            pass
-
-    def kill(self):
-        """End the worker and every process still in its group."""
-        import signal
-
-        try:
-            os.killpg(self.process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-        self.process.wait()
-        self.link.close()
-
-    def output(self, end=None):
-        """The log's next stretch: up to `end`, or all of it."""
-        with open(self.log, "rb") as handle:
-            handle.seek(self.printed)
-            text = handle.read() if end is None else handle.read(end - self.printed)
-        self.printed += len(text)
-        return text.decode("utf-8", errors="replace")
 
 
-def _print_output(text):
-    if text:
-        sys.stdout.write(text if text.endswith("\n") else text + "\n")
-    sys.stdout.flush()
 
 
-def _stop_on_signal():
-    """Turn the signals that end a run into SystemExit, so the workers are
-    stopped on the way out, and return what to put back. SIGINT is included
-    because a shell's background job starts with it ignored."""
-    import signal
-
-    def stop(number, _frame):
-        raise SystemExit(128 + number)
-
-    numbers = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-    return {number: signal.signal(number, stop) for number in numbers}
 
 
-def _run_in_workers(script, runnable, jobs):
-    """Run `runnable` over `jobs` workers and print each test's output whole as
-    it finishes. Returns (rows by test, failure labels by test). Every test ends
-    up in one or the other: a dead worker fails its test by name and the others
-    go on, and a test no worker was left to run fails as never run."""
-    import collections
-    import json
-    import selectors
-    import signal
-
-    waiting = collections.deque(runnable)
-    rows, lost = {}, {}
-    base = tempfile.mkdtemp(prefix="orcamon-workers-")
-    live = []
-    chooser = selectors.DefaultSelector()
-    started = 0
-
-    def start():
-        nonlocal started
-        worker = _Worker(script, os.path.join(base, f"w{started}"))
-        started += 1
-        live.append(worker)
-        chooser.register(worker.link, selectors.EVENT_READ, worker)
-
-    def answered(worker, line):
-        answer = json.loads(line)
-        _print_output(worker.output(answer["end"]))
-        rows[worker.test] = answer["row"]
-        if answer["failures"]:
-            lost[worker.test] = answer["failures"]
-        worker.test = None
-
-    def died(worker):
-        chooser.unregister(worker.link)
-        live.remove(worker)
-        code = worker.process.wait()
-        _print_output(worker.output())
-        if worker.test is not None:
-            lost[worker.test] = [f"{worker.test}: its worker died (exit {code})"]
-            worker.kill()
-            if waiting:
-                start()
-        else:
-            worker.kill()
-            print(f"a worker died before it ran a test (exit {code})")
-
-    put_back = _stop_on_signal()
-    try:
-        for _ in range(min(jobs, len(waiting))):
-            start()
-        while True:
-            for worker in [w for w in live if w.test is None]:
-                if waiting:
-                    worker.give(waiting.popleft())
-            if not any(worker.test is not None for worker in live):
-                break
-            for key, _events in chooser.select():
-                worker = key.data
-                try:
-                    data = worker.link.recv(65536)
-                except ConnectionError:
-                    data = b""
-                if not data:
-                    died(worker)
-                    continue
-                worker.pending += data
-                while b"\n" in worker.pending:
-                    line, worker.pending = worker.pending.split(b"\n", 1)
-                    answered(worker, line)
-        for name in waiting:
-            lost[name] = [f"{name}: never ran, no worker was left"]
-        for worker in live:
-            worker.finish()
-        for worker in live:
-            try:
-                worker.process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                pass
-    finally:
-        for number, handler in put_back.items():
-            signal.signal(number, handler)
-        for worker in live:
-            worker.kill()
-        chooser.close()
-        shutil.rmtree(base, ignore_errors=True)
-    return rows, lost
 
 
-def _run_script(script, *patterns):
-    """Run a test script as a program from the checkout root and return
-    (exit code, output). The child is told not to recurse into this test."""
-    done = subprocess.run(
-        [sys.executable, str(Path(HERE) / script), *patterns],
-        capture_output=True, text=True, cwd=Path(HERE).parent,
-        env={**os.environ, "HERDR_ENV": "0", _NESTED_SUITE: "1"})
-    return done.returncode, done.stdout + done.stderr
 
 
-def _feed(state, text):
-    for line in text.strip("\n").split("\n"):
-        state.feed_line(line)
 
 
 def _geometry(state, n_atoms, x=0.0):
-    _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
+    feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
     for i in range(n_atoms):
         state.feed_line(f"  H      {x + i:.6f}    0.000000    0.000000")
     state.feed_line("")
 
 
-def _cycle(state, n):
-    state.feed_line(f"         *                GEOMETRY OPTIMIZATION CYCLE  {n:>2}            *")
 
 
 def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,
@@ -1063,8 +260,8 @@ def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,
     state = JobState(path=where, stem=stem)
     state.program = program
     for n in range(1, cycles + 1):
-        _cycle(state, n)
-        _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
+        job_cycle(state, n)
+        feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
         for el, x, y, z in (SELECT_ATOMS if atoms is None else atoms):
             state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
         state.feed_line("")
@@ -1081,24 +278,14 @@ class _Job:
         self.state = state
 
 
-def _report_job(state, inp_text, liveness, now=None):
-    """A Job around a fed state and an input text, with status and flags
-    derived exactly as `Job.refresh` derives them -- without the disk."""
-    state.has_out = True
-    job = Job(state.path, state.stem, Path("/"), label="x")
-    job.state, job.liveness, job.parsed = state, liveness, True
-    job.input = parse_input(inp_text) if inp_text is not None else None
-    job.status = compute_status(state, liveness, now)
-    job.flags = attention(state, job.input, job.status, now)
-    return job
 
 
 def test_a_multilayer_energy_is_the_total():
     print("\na multilayer energy is the total, not the high-level region")
     state = JobState(path=Path("/nonexistent"))
-    _cycle(state, 1)
+    job_cycle(state, 1)
     _geometry(state, 5)
-    _feed(state, """
+    feed_state(state, """
 FINAL SINGLE POINT ENERGY (L-QM2)     -266.681990679470
 FINAL SINGLE POINT ENERGY (S-QM2)      -40.834442837800
 FINAL SINGLE POINT ENERGY      -647.909099472771
@@ -1123,7 +310,7 @@ def test_the_parser_reads_thermochemistry_per_temperature():
     # observable would show one job's own G, H, S and ZPE side by side.
     print("\nthe parser reads each temperature's thermochemistry")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
  THERMOCHEMISTRY AT 298.15K
  --------------------------
  Temperature         ...   298.15 K
@@ -1161,12 +348,12 @@ Zero point energy                ...      0.02310887 Eh      14.50 kcal/mol
 def test_a_scan_is_keyed_by_step_and_cycle():
     print("\na scan is keyed by (step, cycle), not by the cycle ORCA restarts")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 There is 1 parameter to be scanned.
 There will be   2 constrained geometry optimizations.
 """)
     for step, value, cycles in ((1, 1.40, 2), (2, 1.50, 1)):
-        _feed(state, f"""
+        feed_state(state, f"""
          *************************************************************
          *               RELAXED SURFACE SCAN STEP   {step}               *
          *                                                           *
@@ -1174,7 +361,7 @@ There will be   2 constrained geometry optimizations.
          *************************************************************
 """)
         for c in range(1, cycles + 1):
-            _cycle(state, c)
+            job_cycle(state, c)
             _geometry(state, 3, x=10 * step + c)
             state.feed_line(f"FINAL SINGLE POINT ENERGY     -{100 + step + c / 10:.6f}")
 
@@ -1196,13 +383,13 @@ There will be   2 constrained geometry optimizations.
 def test_a_scan_step_stays_on_the_profile_between_its_cycles():
     print("\na scan step stays on the profile while its next cycle is printing")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 There is 1 parameter to be scanned.
 There will be   2 constrained geometry optimizations.
 """)
     counts = []
     for step in (1, 2):
-        _feed(state, f"""
+        feed_state(state, f"""
          *************************************************************
          *               RELAXED SURFACE SCAN STEP   {step}               *
          *                                                           *
@@ -1210,7 +397,7 @@ There will be   2 constrained geometry optimizations.
          *************************************************************
 """)
         for cycle in (1, 2, 3):
-            _cycle(state, cycle)
+            job_cycle(state, cycle)
             _geometry(state, 3, x=10 * step + cycle)
             # The coordinate block opens the new cycle's point, which has no
             # energy yet. The chart's profile must keep the step's last point
@@ -1235,10 +422,10 @@ There will be   2 constrained geometry optimizations.
 def test_a_missing_geometry_is_labelled_not_borrowed_silently():
     print("\na geometry that was never printed is labelled")
     state = JobState(path=Path("/nonexistent"))
-    _cycle(state, 1)
+    job_cycle(state, 1)
     _geometry(state, 3)
     state.feed_line("FINAL SINGLE POINT ENERGY     -100.0")
-    _cycle(state, 2)
+    job_cycle(state, 2)
     state.feed_line("FINAL SINGLE POINT ENERGY     -100.1")
     first, second = state.points
     atoms, shown = geometry_shown(_Job(state), second)
@@ -1249,7 +436,7 @@ def test_a_missing_geometry_is_labelled_not_borrowed_silently():
 def test_every_imaginary_frequency_is_kept():
     print("\nevery imaginary frequency is kept, with its value")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 VIBRATIONAL FREQUENCIES
 -----------------------
 
@@ -1302,13 +489,13 @@ def test_a_numerical_hessian_reports_its_progress():
 def test_an_incomplete_numerical_hessian_is_flagged():
     print("\nan interrupted numerical Hessian is flagged as incomplete")
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, """
+    feed_state(state, """
 ORCA NUMERICAL FREQUENCIES
 \t<< Calculating gradient on displaced geometry 1 (of 6) >>
 \t<< Calculating gradient on displaced geometry 2 (of 6) >>
 WARNING: It seems that the Numerical calculation ISN'T COMPLETE!
 """)
-    report = build_report(_report_job(
+    report = build_report(report_job(
         state, "! B97-3c NumFreq\n* xyz 0 1\nH 0 0 0\n*\n", Liveness(False, "process")))
     check("the parser records ORCA's incomplete warning",
           state.numerical_incomplete is True)
@@ -1323,8 +510,8 @@ def test_the_steps_pane_shows_the_latest_cycle():
     print("\nthe geometry-steps pane shows the latest cycle")
     state = JobState(path=Path("/nonexistent"))
     for c in range(1, 11):
-        _cycle(state, c)
-        _feed(state, f"""
+        job_cycle(state, c)
+        feed_state(state, f"""
           Energy change      -0.0000038757            0.0000050000      NO
           RMS gradient        {0.01 / c:.10f}            0.0001000000      NO
           MAX gradient        0.0025000000            0.0003000000      NO
@@ -1384,7 +571,7 @@ end
 def test_the_basis_is_the_one_orca_reports():
     print("\nthe basis is the orbital basis ORCA reports, a composite method's included")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 ----- Orbital basis set information -----
 Your calculation utilizes the basis: def2-mTZVP
    Stefan Grimme, ...
@@ -1395,73 +582,14 @@ Your calculation utilizes the auxiliary basis: def2-mTZVP/J
     check("the orbital basis, and not the RI auxiliary one",
           state.basis == "def2-mTZVP", f"{state.basis}")
 
-    job = _report_job(state, "! B97-3c Opt\n* xyz 0 1\n*\n", Liveness(True, "process"))
+    job = report_job(state, "! B97-3c Opt\n* xyz 0 1\n*\n", Liveness(True, "process"))
     text = render_markup(build_report(job))
     check("and the summary names it alone",
           "basis  def2-mTZVP\n" in text and "/J" not in text, text)
 
 
-SYNTHETIC_OUTPUT = """\
------ Orbital basis set information -----
-Your calculation utilizes the basis: def2-SVP
-QM1 Subsystem      ...  0 1
-                         2
-Composition done
-   1   -75.9000000000   0.000000e+00  0.1
-   2   -75.9500000000  -5.000000e-02  0.01
-There is 1 parameter to be scanned.
-There will be   2 constrained geometry optimizations.
-         *************************************************************
-         *               RELAXED SURFACE SCAN STEP   1               *
-         *                 Bond (0, 1)  :   1.00000000           *
-         *************************************************************
-some ordinary line that mentions a gradient and a step
-         *                GEOMETRY OPTIMIZATION CYCLE   1            *
-CARTESIAN COORDINATES (ANGSTROEM)
----------------------------------
-  O      0.000000    0.000000    0.000000
-  H      0.960000    0.000000    0.000000
-  H     -0.240000    0.930000    0.000000
-
-FINAL SINGLE POINT ENERGY (L-QM2)     -1.000000
-FINAL SINGLE POINT ENERGY      -75.960000
-FINAL SINGLE POINT ENERGY (QM/QM2)     -80.000000
-          Energy change      -0.0000038757            0.0000050000      NO
-          RMS gradient        0.0004500000            0.0001000000      NO
-          MAX gradient        0.0025000000            0.0003000000      NO
-          RMS step            0.0020825435            0.0020000000      NO
-          MAX step            0.0192646101            0.0040000000      YES
-        Hessian has     1 negative eigenvalue
-   3   -80.1000000000   0.000000e+00  0.1
-VIBRATIONAL FREQUENCIES
------------------------
-
-Scaling factor for frequencies =  1.000000000  (already applied!)
-
-     0:       0.00 cm**-1
-     6:    -229.18 cm**-1  ***imaginary mode***
-     7:     155.00 cm**-1
-
-------------
-                 ****ORCA TERMINATED NORMALLY****
-"""
 
 
-def _state_fields(state):
-    import dataclasses
-    from collections import deque
-
-    def norm(v):
-        if dataclasses.is_dataclass(v):
-            return tuple((f.name, norm(getattr(v, f.name))) for f in dataclasses.fields(v))
-        if isinstance(v, (list, tuple, deque)):
-            return tuple(norm(x) for x in v)
-        if isinstance(v, dict):
-            return tuple(sorted((k, norm(x)) for k, x in v.items()))
-        if isinstance(v, set):
-            return tuple(sorted(v))
-        return v
-    return {f.name: norm(getattr(state, f.name)) for f in dataclasses.fields(state)}
 
 
 def test_the_fast_path_reads_what_the_line_path_reads():
@@ -1472,7 +600,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
     reference = JobState(path=Path("/nonexistent"))
     for line in SYNTHETIC_OUTPUT.split("\n")[:-1]:
         reference.feed_line(line)
-    expected = _state_fields(reference)
+    expected = state_fields(reference)
     check("the reference parse read what it should",
           reference.basis == "def2-SVP" and reference.qm_atom_indices == {0, 1, 2}
           and reference.final_energy == -80.0 and reference.imaginary_freqs == [-229.18]
@@ -1483,7 +611,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
 
     whole = JobState(path=Path("/nonexistent"))
     whole.feed_text(SYNTHETIC_OUTPUT)
-    differ = [k for k, v in _state_fields(whole).items() if v != expected[k]]
+    differ = [k for k, v in state_fields(whole).items() if v != expected[k]]
     check("one feed_text of the whole output", not differ, f"{differ}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -1492,7 +620,7 @@ def test_the_fast_path_reads_what_the_line_path_reads():
         for chunk in (1, 7, 64, 1 << 20):
             state = JobState(path=Path("/nonexistent"))
             read_appended(state, out, chunk_bytes=chunk)
-            got = _state_fields(state)
+            got = state_fields(state)
             differ = [k for k, v in got.items() if k != "offset" and v != expected[k]]
             check(f"read in {chunk}-byte chunks", not differ and state.offset == out.stat().st_size,
                   f"{differ}")
@@ -1811,16 +939,6 @@ Thus, these vectors are normalized but *not* orthogonal
           f"{state.modes}")
 
 
-_MODE_FREQS = [0.0, 0.0, 0.0, -150.0, 100.0, 50.0, 300.0, 200.0, 400.0]
-_MODE_VECTORS = {
-    0: [0.0] * 9, 1: [0.0] * 9, 2: [0.0] * 9,
-    3: [0.1, 0.0, 0.0, 0.0, -0.2, 0.0, 0.0, 0.0, 0.3],
-    4: [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
-    5: [0.0, 0.0, 0.4, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0],
-    6: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0],
-    7: [0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    8: [0.0, 0.1, 0.0, 0.0, 0.1, 0.0, 0.0, 0.1, 0.0],
-}
 
 
 def _modes_block(freqs, vectors):
@@ -1847,8 +965,8 @@ def _modes_block(freqs, vectors):
 def test_every_mode_of_a_final_block_is_kept():
     print("\nevery non-zero mode of a final Hessian is kept, packed")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, _modes_block(_MODE_FREQS, _MODE_VECTORS))
-    state.feed_line("")  # `_feed` strips the fixture's trailing blank line
+    feed_state(state, _modes_block(MODE_FREQS, MODE_VECTORS))
+    state.feed_line("")  # `feed_state` strips the fixture's trailing blank line
     check("every non-zero mode of the final block, by ORCA's index",
           state.normal_modes is not None
           and [m.index for m in state.normal_modes] == [3, 4, 5, 6, 7, 8],
@@ -1863,34 +981,34 @@ def test_every_mode_of_a_final_block_is_kept():
           and isinstance(state.modes[0].vector, list))
 
     interim = JobState(path=Path("/nonexistent"))
-    _feed(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
-    _feed(interim, _modes_block(_MODE_FREQS, _MODE_VECTORS))
+    feed_state(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
+    feed_state(interim, _modes_block(MODE_FREQS, MODE_VECTORS))
     interim.feed_line("")
     check("an intermediate Hessian's block keeps only the imaginary modes",
           interim.freqs_final is False and interim.normal_modes is None
           and interim.modes is not None and [m.index for m in interim.modes] == [3])
 
-    second = dict(_MODE_VECTORS)
+    second = dict(MODE_VECTORS)
     second[4] = [0.0, 0.0, 0.0, 0.0, 0.7, 0.0, 0.0, 0.0, 0.0]
     replaced = JobState(path=Path("/nonexistent"))
-    _feed(replaced, _modes_block(_MODE_FREQS, _MODE_VECTORS))
-    _feed(replaced, _modes_block(_MODE_FREQS, second))
+    feed_state(replaced, _modes_block(MODE_FREQS, MODE_VECTORS))
+    feed_state(replaced, _modes_block(MODE_FREQS, second))
     replaced.feed_line("")
     check("a later final block replaces the earlier one's modes",
           replaced.normal_modes is not None and replaced.normal_modes[1].vector[4] == 0.7)
 
     whole = JobState(path=Path("/nonexistent"))
-    whole.feed_text(_modes_block(_MODE_FREQS, _MODE_VECTORS))
+    whole.feed_text(_modes_block(MODE_FREQS, MODE_VECTORS))
     check("feed_text keeps the same modes as feeding the lines",
           whole.normal_modes is not None and state.normal_modes is not None
           and [m.index for m in whole.normal_modes] == [m.index for m in state.normal_modes]
           and all(a.vector == b.vector for a, b in zip(whole.normal_modes, state.normal_modes)))
 
-    lines = _modes_block(_MODE_FREQS, _MODE_VECTORS).split("\n")
+    lines = _modes_block(MODE_FREQS, MODE_VECTORS).split("\n")
     after = lines.index("NORMAL MODES")
     row4 = next(i for i, ln in enumerate(lines) if i > after and ln[:6].strip() == "4")
     partial = JobState(path=Path("/nonexistent"))
-    _feed(partial, "\n".join(lines[: row4 + 1]))
+    feed_state(partial, "\n".join(lines[: row4 + 1]))
     partial.feed_line("")
     check("a block cut off mid-print stores no modes",
           partial.normal_modes is None)
@@ -1904,8 +1022,8 @@ def test_modes_are_found_and_described():
     rnd = lambda rows: [(a, e, round(r, 4)) for a, e, r in rows]
 
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, _modes_block(_MODE_FREQS, _MODE_VECTORS))
-    state.feed_line("")  # `_feed` strips the fixture's trailing blank line
+    feed_state(state, _modes_block(MODE_FREQS, MODE_VECTORS))
+    state.feed_line("")  # `feed_state` strips the fixture's trailing blank line
 
     check("real_modes lists the final Hessian's real modes lowest frequency first",
           [m.index for m in vibrations.real_modes(state)] == [5, 4, 7, 6, 8],
@@ -1934,8 +1052,8 @@ def test_modes_are_found_and_described():
           f"{vibrations.available_text(state)!r}")
 
     interim = JobState(path=Path("/nonexistent"))
-    _feed(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
-    _feed(interim, _modes_block(_MODE_FREQS, _MODE_VECTORS))
+    feed_state(interim, "         *                GEOMETRY OPTIMIZATION CYCLE   3            *")
+    feed_state(interim, _modes_block(MODE_FREQS, MODE_VECTORS))
     interim.feed_line("")
     check("an intermediate Hessian offers no real mode",
           vibrations.real_modes(interim) == []
@@ -2150,12 +1268,12 @@ def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,
             + "".join(f"{el} {x:.6f} {y:.6f} {z:.6f}\n" for el, x, y, z in coords))
     state = JobState(path=where, stem=stem)
     if atoms:
-        _feed(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
+        feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
         for el, x, y, z in atoms:
             state.feed_line(f"  {el:<2} {x:16.9f} {y:16.9f} {z:16.9f}")
         state.feed_line("")
     if freqs:
-        _feed(state, _modes_block(list(freqs), vectors))
+        feed_state(state, _modes_block(list(freqs), vectors))
         state.feed_line("")
     if qm is not None:
         state.qm_atom_indices = set(qm)
@@ -2765,7 +1883,7 @@ def test_text_cells_keep_one_atom():
             # A bond-only cell keeps the stick's grey (#188), off the ladder.
             if all(frame.dots.kind[k] == geometry_text._STICK for k in ks):
                 continue
-            tones = _tones(element_color(atoms[owner][0], frame.background))
+            tones = tone_ramp(element_color(atoms[owner][0], frame.background))
             if _tone(colour, tones) is None:
                 off.append((col, row, colour))
         check(f"{representation}: on 133 atoms every cell holds one atom's dots "
@@ -2824,22 +1942,6 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
               not uninked, f"{len(uninked)} uninked")
 
 
-def _tones(base):
-    """The four tones a filled atom's dots are drawn in (#187), built from the
-    lighting terms the pane reads: three diffuse steps of the atom's own
-    colour and the specular step, the own colour mixed 0.55 toward white.
-
-    The test builds them from `core.geometry`'s shared ambient and diffuse
-    rather than from the renderer's own ladder, so a private copy of the
-    shading terms in the text pane fails here."""
-    from orcamon.core.geometry import AMBIENT, DIFFUSE
-    from orcamon.tui import geometry_text
-
-    full = tuple(base)
-    return (tuple(c * AMBIENT for c in full),
-            tuple(c * (AMBIENT + DIFFUSE / 2.0) for c in full),
-            full,
-            geometry_text._mix(full, (255.0, 255.0, 255.0), 0.55))
 
 
 def _tone(colour, tones):
@@ -2892,7 +1994,7 @@ def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
             if not frame.ink[k] or frame.dots.kind[k] != geometry_text._FILL:
                 continue
             base = element_color(atoms[frame.owner[k]][0], frame.background)
-            step = _tone(frame.colour[k], _tones(base))
+            step = _tone(frame.colour[k], tone_ramp(base))
             if step is None:
                 off.append((frame.owner[k], frame.colour[k]))
             else:
@@ -2922,7 +2024,7 @@ def test_a_fill_dots_tone_follows_its_own_normal():
     check("the lone carbon is at least nine dots across", radius >= 9.0,
           f"{radius:.1f}")
     base = element_color("C", view.background)
-    tones = _tones(base)
+    tones = tone_ramp(base)
     _inside, ring, (cx, cy) = _fill_disc(frame, 0, radius)
     fill = _fill_dots(frame, 0, geometry_text._FILL)
     steps = {}
@@ -2995,7 +2097,7 @@ def test_a_ball_of_four_dots_is_still_shaded():
     radius = atom_radius("C", "cpk", False) * frame.scale
     check("the lone ball is about four dots across", 3.5 <= radius <= 4.5,
           f"{radius:.1f}")
-    tones = _tones(element_color("C", view.background))
+    tones = tone_ramp(element_color("C", view.background))
     steps = [_tone(frame.colour[k], tones)
              for k in _fill_dots(frame, 0, geometry_text._FILL)]
     check("its fill is drawn from more than one of its tones",
@@ -3010,7 +2112,7 @@ def test_a_ball_at_the_panes_edge_is_shaded_too():
 
     view = View(elev=0, azim=0, zoom=2.0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
-    tones = _tones(element_color("C", view.background))
+    tones = tone_ramp(element_color("C", view.background))
     steps = [_tone(frame.colour[k], tones)
              for k in _fill_dots(frame, 0, geometry_text._FILL)]
     check("the on-screen part of the ball is inked in its four tones",
@@ -3038,7 +2140,7 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
           math.dist(base, frame.background)
           < math.dist(next(iter(rings[1 - distant])), frame.background),
           f"{base} vs {next(iter(rings[1 - distant]))}")
-    tones = _tones(base)
+    tones = tone_ramp(base)
     steps = [_tone(frame.colour[k], tones)
              for k in _fill_dots(frame, distant, geometry_text._FILL)]
     check("and its fill is still shaded from that fogged colour",
@@ -3060,7 +2162,7 @@ def test_a_stretched_cell_keeps_the_light_upper_left():
             View(elev=0, azim=0, zoom=zoom, show_labels=False, fog=False),
             dot_aspect=aspect)
         radius = atom_radius("C", "cpk", False) * frame.scale
-        tones = _tones(element_color("C", view.background))
+        tones = tone_ramp(element_color("C", view.background))
         fill = _fill_dots(frame, 0, geometry_text._FILL)
         steps = {k: _tone(frame.colour[k], tones) for k in fill}
         cx = int(round(frame.projected[0][0]))
@@ -3241,7 +2343,7 @@ def test_the_text_fill_respects_the_pick_and_the_group():
         # The tint mixes each of the atom's four tones, as it mixes every dot
         # the group owns (#187).
         tinted = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
-                       for tone in _tones(raw))
+                       for tone in tone_ramp(raw))
         if _tone(frame.colour[k], tinted) is None:
             wrong.append((frame.owner[k], frame.colour[k]))
     check("a group atom's fill dots carry the group tint", not wrong,
@@ -3309,7 +2411,7 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():
                         continue
                     if any(frame.dots.drawn_by[k] != owner for k in dots):
                         continue
-                    tones = _tones(element_color(atoms[owner][0], frame.background))
+                    tones = tone_ramp(element_color(atoms[owner][0], frame.background))
                     if tint is not None and owner in tint:
                         tones = tuple(geometry_text._mix(tone, GROUP_RGB, GROUP_TINT)
                                       for tone in tones)
@@ -3356,7 +2458,7 @@ def test_a_ghost_cell_keeps_its_ghosted_mix():
              if frame.cell_colour[cell] != _ink_mean(frame, dots)]
     check("a host stick crossing a QM ball keeps its cell's unsnapped mean",
           ghosts and not wrong, f"{len(ghosts)} cells; {wrong[:3]}")
-    tones = _tones(element_color("C", frame.background))
+    tones = tone_ramp(element_color("C", frame.background))
     snapped = [cell for cell, dots in ghosts
                if frame.cell_colour[cell] != _nearest_tone(_ink_mean(frame, dots), tones)]
     check("and that mix is not a ladder tone, so the ghost is not snapped away",
@@ -3386,7 +2488,7 @@ def test_a_stick_only_cell_keeps_the_sticks_colour():
     off_ladder = []
     for cell, dots in sticks:
         owner = frame.owner[next(k for k in dots if frame.owner[k] is not None)]
-        tones = _tones(element_color(pair[owner][0], frame.background))
+        tones = tone_ramp(element_color(pair[owner][0], frame.background))
         if frame.cell_colour[cell] not in tones:
             off_ladder.append(cell)
     check("and it is the stick's grey, not a tone on its owner's ladder",
@@ -3624,7 +2726,7 @@ def test_text_see_through_ghosts_the_environment():
     # (#187), so the ghost mix carries whichever tone is drawn under it.
     expected = [tuple(SEE_THROUGH_ALPHA * h + (1 - SEE_THROUGH_ALPHA) * b
                       for h, b in zip(host, tone))
-                for tone in _tones(element_color("C", view.background))]
+                for tone in tone_ramp(element_color("C", view.background))]
     check("with x on the host dot is ghosted toward the QM colour behind it",
           ink != 0 and any(max(abs(a - b) for a, b in zip(colour, want)) <= 1
                            for want in expected),
@@ -4010,7 +3112,7 @@ def test_the_text_palette_is_one_shared_contrast_rule():
         check(f"{element} on a light surface: one ring colour", len(colours) == 1,
               f"{colours}")
         own = next(iter(colours))
-        off = [_tone(frame.colour[k], _tones(own))
+        off = [_tone(frame.colour[k], tone_ramp(own))
                for k in _fill_dots(frame, i, geometry_text._FILL)]
         check(f"{element} on a light surface: its fill shares the four-step ladder",
               None not in off, f"{sorted(step for step in off if step is not None)}")
@@ -6159,7 +5261,7 @@ def test_the_phase_is_read_from_the_last_banner():
 
     def phase(*lines):
         state = JobState(path=Path("/nonexistent"), stem="job")
-        _feed(state, "\n".join(lines))
+        feed_state(state, "\n".join(lines))
         return state.phase
 
     check("SCF, Optimization, Hessian, IRC and the triples each read",
@@ -6190,65 +5292,16 @@ def test_the_phase_is_read_from_the_last_banner():
           state.phase == "DLPNO triples", f"{state.phase!r}")
 
 
-_IRC_OUT = """
-Max. no of cycles        MaxIter    .... 3
-Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
-Storing forward trajectory in       .... job_IRC_F_trj.xyz
-Storing backward trajectory in      .... job_IRC_B_trj.xyz
-FINAL SINGLE POINT ENERGY      -100.000000000000
-
-         *************************************************************
-         *                          FORWARD IRC                      *
-         *************************************************************
-
-Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
-Convergence thresholds                0.002000  0.000500
-    0     -100.001594   -1.000000    0.010000  0.001000      0.97         0.96
-    1     -100.003187   -2.000000    0.008000  0.000800      0.98         0.95
-    2     -100.004781   -3.000000    0.006000  0.000600      0.99         0.94
-
-         *************************************************************
-         *  MAXIMUM NUMBER OF ITERATIONS REACHED - STOPPING IRC RUN  *
-         *************************************************************
 
 
-         *************************************************************
-         *                          BACKWARD IRC                     *
-         *************************************************************
-
-Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
-Convergence thresholds                0.002000  0.000500
-    0     -100.000797   -0.500000    0.010000  0.001000      0.95         0.97
-    1     -100.002390   -1.500000    0.008000  0.000800      0.94         0.98
-
-                             ****ORCA TERMINATED NORMALLY****
-"""
 
 
-def _irc_frame(z):
-    """One frame of the synthetic tree, identified by the O atom's z."""
-    lines = ["3", "Coordinates from ORCA-job job E -100.000000"]
-    for el, x, y in (("O", 0.0, 0.0), ("H", 0.96, 0.0), ("H", -0.24, 0.93)):
-        lines.append(f"{el} {x:.6f} {y:.6f} {z:.6f}")
-    return "\n".join(lines) + "\n"
-
-
-def _irc_tree(d: Path):
-    """§ Facts' synthetic IRC tree: the finished output and four trajectories
-    whose frame order is read off the O atom's z."""
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "job.inp").write_text("! B97-3c IRC\n%irc MaxIter 3 end\n* xyzfile 0 1 start.xyz\n")
-    (d / "job.out").write_text(_IRC_OUT.strip("\n") + "\n")
-    (d / "start.xyz").write_text(_irc_frame(2.0))
-    (d / "job_IRC_Full_trj.xyz").write_text("".join(_irc_frame(z) for z in range(6)))
-    (d / "job_IRC_F_trj.xyz").write_text("".join(_irc_frame(z) for z in (3, 4, 5)))
-    (d / "job_IRC_B_trj.xyz").write_text("".join(_irc_frame(z) for z in (1, 0)))
 
 
 def test_irc_rows_are_parsed():
     print("\nan IRC's rows, monitors and trajectory files are read")
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, _IRC_OUT)
+    feed_state(state, IRC_OUT)
 
     check("the three trajectory files the log names",
           state.irc_files == {"full": "job_IRC_Full_trj.xyz",
@@ -6265,16 +5318,16 @@ def test_irc_rows_are_parsed():
           state.irc_maxiter == ["forward"])
 
     fast = JobState(path=Path("/nonexistent"), stem="job")
-    fast.feed_text(_IRC_OUT.strip("\n") + "\n")
+    fast.feed_text(IRC_OUT.strip("\n") + "\n")
     check("the whole-chunk path reads the same rows",
           fast.irc_rows == state.irc_rows and fast.irc_maxiter == state.irc_maxiter
           and fast.irc_files == state.irc_files)
 
-    lines = _IRC_OUT.strip("\n").split("\n")
+    lines = IRC_OUT.strip("\n").split("\n")
     cut = next(i for i, line in enumerate(lines)
                if line.startswith("    0     -100.000797")) + 1
     partial = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(partial, "\n".join(lines[:cut]))
+    feed_state(partial, "\n".join(lines[:cut]))
     check("a direction still being written holds only what has been read",
           len(partial.irc_rows["backward"]) == 1 and partial._in_block())
 
@@ -6290,7 +5343,7 @@ def test_the_irc_path_is_built():
     gone = Liveness(False, "process")
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        _irc_tree(d)
+        irc_tree(d)
         job = Job(d, "job", d.parent, label="irc")
         job.refresh(gone)
         view = reaction_path(job)
@@ -6333,7 +5386,7 @@ def test_the_irc_path_is_built():
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        lines = _IRC_OUT.strip("\n").split("\n")
+        lines = IRC_OUT.strip("\n").split("\n")
         end = next(i for i, line in enumerate(lines)
                    if line.startswith("    2     -100.004781")) + 1
         (d / "job.inp").write_text("! B97-3c IRC\n%irc MaxIter 3 end\n* xyzfile 0 1 start.xyz\n")
@@ -6351,7 +5404,7 @@ def test_the_irc_is_summarised_and_flagged():
     from orcamon.core.status import FLAG_CODES
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, _IRC_OUT)
+    feed_state(state, IRC_OUT)
 
     summary = ("IRC        backward 2 points, end -6.3 kJ/mol · "
                "forward 3 points (MaxIter), end -12.6 kJ/mol (from the TS)", "irc B2/F3")
@@ -6359,7 +5412,7 @@ def test_the_irc_is_summarised_and_flagged():
           path_summary(state) == summary)
 
     inp = "! B97-3c IRC\n%irc MaxIter 3 end\n* xyzfile 0 1 start.xyz\n"
-    report = build_report(_report_job(state, inp, Liveness(False, "process")))
+    report = build_report(report_job(state, inp, Liveness(False, "process")))
     check("`show` prints the summary line", summary[0] in render_plain(report))
     check("a direction that hit MaxIter raises irc_not_converged",
           {"code": "irc_not_converged", "message": "IRC forward hit MaxIter (3) before a minimum"}
@@ -6367,12 +5420,12 @@ def test_the_irc_is_summarised_and_flagged():
 
     # ORCA's own MaxIter banner is the only evidence a direction stopped
     # short; without it a finished IRC raises nothing.
-    lines = _IRC_OUT.strip("\n").split("\n")
+    lines = IRC_OUT.strip("\n").split("\n")
     start = next(i for i, line in enumerate(lines)
                  if "MAXIMUM NUMBER OF ITERATIONS REACHED" in line) - 1
     clean = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(clean, "\n".join(lines[:start] + lines[start + 3:]))
-    clean_report = build_report(_report_job(clean, inp, Liveness(False, "process")))
+    feed_state(clean, "\n".join(lines[:start] + lines[start + 3:]))
+    clean_report = build_report(report_job(clean, inp, Liveness(False, "process")))
     check("without the banner the direction is not called unconverged",
           "irc_not_converged" not in [f["code"] for f in clean_report.attention],
           f"{clean_report.attention}")
@@ -6381,46 +5434,11 @@ def test_the_irc_is_summarised_and_flagged():
           FLAG_CODES.index("irc_not_converged") == FLAG_CODES.index("scan_incomplete") + 1)
 
 
-_NEB_OUT = """
-Current trajectory will be written to    ....  job_MEP_trj.xyz
-
-Starting iterations:
-
-Optim.  Iteration  HEI  E(HEI)-E(0)  max(|Fp|)   RMS(Fp)    dS
-Switch-on CI threshold               0.020000
-   LBFGS     0      2    0.010000    0.050000   0.005000  2.0000
-   LBFGS     1      2    0.009000    0.030000   0.004000  1.9000
-
-Image  2 will be converted to a climbing image in the next iteration (max(|Fp|) < 0.0200)
-
-Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS     max(|FCI|)   RMS(FCI)
-Convergence thresholds               0.020000   0.010000            0.002000    0.001000
-   LBFGS     2      2    0.008000    0.015000   0.003000  1.8000    0.010000    0.002000
-"""
-
-_NEB_ENERGIES = ("-100.000000000000", "-99.995000000000",
-                 "-99.992000000000", "-99.998000000000")
 
 
-def _neb_frame(z, energy):
-    """One frame of the synthetic NEB tree, identified by the O atom's z and
-    carrying the image's energy in the comment."""
-    lines = ["3", f"Coordinates from ORCA-job job_MEP E {energy}"]
-    for el, x, y in (("O", 0.0, 0.0), ("H", 0.96, 0.0), ("H", -0.24, 0.93)):
-        lines.append(f"{el} {x:.6f} {y:.6f} {z:.6f}")
-    return "\n".join(lines) + "\n"
 
 
-def _neb_tree(d: Path):
-    """§ Facts' synthetic NEB tree: a running NEB-CI whose current MEP
-    trajectory holds four images, the O atom's z identifying each."""
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "job.inp").write_text(
-        '! B97-3c NEB-CI\n%neb NEB_End_XYZFile "product.xyz" end\n* xyzfile 0 1 start.xyz\n')
-    (d / "job.out").write_text(_NEB_OUT.strip("\n") + "\n")
-    (d / "start.xyz").write_text(_neb_frame(0.0, _NEB_ENERGIES[0]))
-    (d / "job_MEP_trj.xyz").write_text(
-        "".join(_neb_frame(z, e) for z, e in enumerate(_NEB_ENERGIES)))
+
 
 
 def test_the_neb_is_parsed_and_built():
@@ -6430,7 +5448,7 @@ def test_the_neb_is_parsed_and_built():
     from orcamon.core.paths import path_summary, reaction_path
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, _NEB_OUT)
+    feed_state(state, _NEB_OUT)
 
     check("the three iteration rows, the last with its image, barrier and forces",
           len(state.neb_rows) == 3
@@ -6446,7 +5464,7 @@ def test_the_neb_is_parsed_and_built():
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        _neb_tree(d)
+        neb_tree(d)
         job = Job(d, "job", d.parent, label="neb")
         job.refresh(Liveness(False, "process"))
         view = reaction_path(job)
@@ -6490,13 +5508,13 @@ def test_an_neb_ts_keeps_its_path_after_the_ts_optimisation():
     ts_out = (_NEB_OUT.strip("\n") + "\n\n"
               + "Current trajectory will be written to    ....  job_trj.xyz\n")
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, ts_out)
+    feed_state(state, ts_out)
     check("the path file is still the MEP trajectory",
           state.neb_file == "job_MEP_trj.xyz", f"{state.neb_file}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        _neb_tree(d)
+        neb_tree(d)
         (d / "job.out").write_text(ts_out)
         # The OptTS cycles: a falling energy, highest first, which read as the
         # path would put its maximum at an end.
@@ -6529,7 +5547,7 @@ def _freq_block(freqs):
 
 def _fed(text, mtime_age=0.0, now=1_000_000.0):
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, text)
+    feed_state(state, text)
     state.has_out, state.mtime = True, now - mtime_age
     return state
 
@@ -6540,7 +5558,7 @@ def test_status_names_the_outcome():
     alive, gone, unknown = Liveness(True, "process"), Liveness(False, "process"), Liveness(None, "mtime")
 
     state = _fed(f"{_MAXITER}\n{_freq_block([-40.0, 10.0])}\n{_TERMINATED}")
-    job = _report_job(state, "! B97-3c Opt Freq\n* xyz 0 1\n*\n", gone, now)
+    job = report_job(state, "! B97-3c Opt Freq\n* xyz 0 1\n*\n", gone, now)
     check("normal termination after MaxIter is FINISHED, not converged",
           job.status is Status.FINISHED, job.status.value)
     check("and carries opt_not_converged", "opt_not_converged" in [f.code for f in job.flags],
@@ -6577,7 +5595,7 @@ def test_a_gstep_abort_reads_as_failed():
     gone = Liveness(False, "process")
     reason = "GSTEP: could not impose initial constraints"
     state = _fed(f"some output\n{reason}\n")
-    job = _report_job(state, "! XTB Opt\n* xyz 0 1\n*\n", gone, now)
+    job = report_job(state, "! XTB Opt\n* xyz 0 1\n*\n", gone, now)
     check("the GSTEP abort reads FAILED, not STOPPED",
           job.status is Status.FAILED, job.status.value)
     check("its reason is the flag's text",
@@ -6619,8 +5637,8 @@ def test_a_job_that_ends_during_its_refresh_is_not_stopped():
 
 def _plateau(state, cycles=20, rms=4.5e-4):
     for c in range(1, cycles + 1):
-        _cycle(state, c)
-        _feed(state, f"""
+        job_cycle(state, c)
+        feed_state(state, f"""
           Energy change      -0.0000038757            0.0000050000      NO
           RMS gradient        {rms if rms else 0.01 / c:.10f}            0.0001000000      NO
           MAX gradient        0.0025000000            0.0003000000      NO
@@ -6630,7 +5648,7 @@ def _plateau(state, cycles=20, rms=4.5e-4):
 
 
 def _codes(state, inp, liveness, now=1_000_000.0):
-    return [f.code for f in _report_job(state, inp, liveness, now).flags]
+    return [f.code for f in report_job(state, inp, liveness, now).flags]
 
 
 def test_attention_flags():
@@ -6641,7 +5659,7 @@ def test_attention_flags():
 
     codes = _codes(_fed("ORCA finished by error termination in SCF\n"), opt, gone)
     check("failed", codes == ["failed"], f"{codes}")
-    flag = _report_job(_fed("ORCA finished by error termination in SCF\n"), opt, gone).flags[0]
+    flag = report_job(_fed("ORCA finished by error termination in SCF\n"), opt, gone).flags[0]
     check("and it quotes the error line", "error termination in SCF" in flag.message, flag.message)
     check("stopped", _codes(_fed("x\n"), opt, gone) == ["stopped"])
     check("not stopped while alive", _codes(_fed("x\n"), opt, alive) == [])
@@ -6667,7 +5685,7 @@ def test_attention_flags():
          *************************************************************
       ***        THE OPTIMIZATION HAS CONVERGED     ***
 {_TERMINATED}""")
-    job = _report_job(state, plain, gone)
+    job = report_job(state, plain, gone)
     check("a scan step that hit MaxIter is flagged though later steps converged",
           [f.code for f in job.flags] == ["opt_not_converged"] and "step 4" in job.flags[0].message,
           f"{[(f.code, f.message) for f in job.flags]}")
@@ -6697,14 +5715,14 @@ def test_attention_flags():
           _codes(_fed(f"{_freq_block([-5.0, 50.0])}\n{_TERMINATED}"), opt, gone) == ["minimum_imaginary"])
     check("without a readable input, no run-type flags", _codes(two, None, gone) == [])
     state = JobState(path=Path("/nonexistent"))
-    _cycle(state, 1)
-    _feed(state, _freq_block([-300.0, -40.0, -20.0, 50.0]))
-    _cycle(state, 2)
+    job_cycle(state, 1)
+    feed_state(state, _freq_block([-300.0, -40.0, -20.0, 50.0]))
+    job_cycle(state, 2)
     state.has_out = True
     check("an intermediate Hessian's frequencies are not flagged", _codes(state, optts, gone) == ["stopped"],
           f"{_codes(state, optts, gone)}")
     check("and are labelled with their cycle", state.freq_cycle == 1 and not state.freqs_final
-          and "Hessian at cycle 1" in render_plain(build_report(_report_job(state, optts, gone))))
+          and "Hessian at cycle 1" in render_plain(build_report(report_job(state, optts, gone))))
 
     check("qm2_errors", _codes(_fed(f"There was an error in the QM2 calculation\n{_TERMINATED}"), plain, gone)
           == ["qm2_errors"])
@@ -6726,7 +5744,7 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     opt_freq = "! B97-3c Opt Freq\n* xyz 0 1\n*\n"
     state = _fed(f"        Hessian has     1 negative eigenvalue\n"
                  f"      *** OPTIMIZATION RUN DONE ***\n{_TERMINATED}")
-    job = _report_job(state, MEASURED_TS_FREQ_INPUT, gone)
+    job = report_job(state, MEASURED_TS_FREQ_INPUT, gone)
     check("the measured shape: a finished OptTS Freq with no frequency block",
           [f.code for f in job.flags] == ["freq_missing"],
           f"{[(f.code, f.message) for f in job.flags]}")
@@ -6749,15 +5767,15 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
           _codes(finished, opt_freq, gone) == [], f"{_codes(finished, opt_freq, gone)}")
 
     mid = JobState(path=Path("/nonexistent"))
-    _cycle(mid, 1)
-    _feed(mid, _freq_block([0.0, -300.0, 50.0]))
-    _cycle(mid, 2)
-    _feed(mid, _TERMINATED)
+    job_cycle(mid, 1)
+    feed_state(mid, _freq_block([0.0, -300.0, 50.0]))
+    job_cycle(mid, 2)
+    feed_state(mid, _TERMINATED)
     mid.has_out, mid.mtime = True, 1_000_000.0
     check("a frequency block computed mid-optimization is not a result: the flag stays on",
           _codes(mid, opt_freq, gone) == ["freq_missing"], f"{_codes(mid, opt_freq, gone)}")
-    _feed(mid, "      ***        THE OPTIMIZATION HAS CONVERGED     ***")
-    _feed(mid, _freq_block([0.0, 50.0]))
+    feed_state(mid, "      ***        THE OPTIMIZATION HAS CONVERGED     ***")
+    feed_state(mid, _freq_block([0.0, 50.0]))
     check("an intermediate block and a final one is a result: no flag",
           _codes(mid, opt_freq, gone) == [], f"{_codes(mid, opt_freq, gone)}")
 
@@ -6794,36 +5812,36 @@ def test_orca_says_why_it_converged():
     H = "      ***        THE OPTIMIZATION HAS CONVERGED     ***"
 
     first = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(first, B)
-    _feed(first, "       The step convergence is overachieved with ")
-    _feed(first, H)
+    feed_state(first, B)
+    feed_state(first, "       The step convergence is overachieved with ")
+    feed_state(first, H)
     check("the step overachievement is named",
           first.opt_converged_reason == "step overachieved", f"{first.opt_converged_reason}")
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, B)
-    _feed(state, "       Everything but the energy has converged. However, the energy")
-    _feed(state, H)
+    feed_state(state, B)
+    feed_state(state, "       Everything but the energy has converged. However, the energy")
+    feed_state(state, H)
     check("the energy-only convergence is named",
           state.opt_converged_reason == "energy nearly converged", f"{state.opt_converged_reason}")
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, B)
-    _feed(state, "       The gradient convergence is overachieved with ")
-    _feed(state, H)
+    feed_state(state, B)
+    feed_state(state, "       The gradient convergence is overachieved with ")
+    feed_state(state, H)
     check("the gradient overachievement is named",
           state.opt_converged_reason == "gradient overachieved", f"{state.opt_converged_reason}")
 
     state = JobState(path=Path("/nonexistent"), stem="job")
-    _feed(state, B)
-    _feed(state, "       The step convergence is overachieved with ")
-    _feed(state, B6)
-    _feed(state, H)
+    feed_state(state, B)
+    feed_state(state, "       The step convergence is overachieved with ")
+    feed_state(state, B6)
+    feed_state(state, H)
     check("a reason from an earlier cycle is not carried over",
           state.opt_converged is True and state.opt_converged_reason is None,
           f"{state.opt_converged} {state.opt_converged_reason}")
 
-    report = build_report(_report_job(first, "! B97-3c Opt\n* xyz 0 1\n*\n",
+    report = build_report(report_job(first, "! B97-3c Opt\n* xyz 0 1\n*\n",
                                       Liveness(False, "process")))
     check("the text report names the rule",
           "optimization converged (on ORCA's relaxed rule: step overachieved)" in render_plain(report))
@@ -6844,19 +5862,6 @@ end
 
 # The measured shape: a multilayer OptTS Freq whose only Hessian was the
 # optimizer's, so the job ended with no frequency block at all.
-MEASURED_TS_FREQ_INPUT = """! QM/XTB r2SCAN-3c OptTS Freq
-%qmmm
-  ActiveAtoms { 0 1 }
-end
-%geom
-  TS_Mode {B 0 1}
-end
-* xyz 0 1
-H 0 0 0
-H 0 0 1
-H 0 1 0
-*
-"""
 
 
 def test_plain_and_markup_say_the_same_thing():
@@ -6864,8 +5869,8 @@ def test_plain_and_markup_say_the_same_thing():
     from rich.text import Text
     state = JobState(path=Path("/nonexistent"))
     state.feed_text(SYNTHETIC_OUTPUT.replace("                 ****ORCA TERMINATED NORMALLY****\n", ""))
-    _feed(state, "There was an error in the QM2 calculation\nAborting the run [because of x]")
-    job = _report_job(state, _MULTILAYER_INPUT, Liveness(False, "process"))
+    feed_state(state, "There was an error in the QM2 calculation\nAborting the run [because of x]")
+    job = report_job(state, _MULTILAYER_INPUT, Liveness(False, "process"))
     job.label = "rxn/[odd] label/ts"
     report = build_report(job, now=1_000_000.0)
     plain = render_plain(report).split("\n")
@@ -7032,7 +6037,7 @@ def test_a_scan_summary_names_the_step_not_the_cycle():
 
 def test_report_keys_are_stable():
     print("\nthe report's JSON keys are a contract")
-    keys = set(build_report(_report_job(JobState(path=Path("/nonexistent")), None,
+    keys = set(build_report(report_job(JobState(path=Path("/nonexistent")), None,
                                         Liveness(False, "process"))).to_dict())
     expected = {
         "schema", "label", "path", "stem", "program", "conformers",
@@ -7056,13 +6061,13 @@ def test_report_keys_are_stable():
 def test_the_last_result_file_orca_names_wins():
     print("\nthe last file an ORCA job says it saved wins")
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz")
+    feed_state(state, "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz")
     check("an ORCA-DOCKER pose set is read from its saved-to line",
           state.result_geometry_file == "job.docker.struc1.all.optimized.xyz",
           f"{state.result_geometry_file}")
 
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz
 All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
 Docked structures saved to    job.docker.xyz
@@ -7072,7 +6077,7 @@ Docked structures saved to    job.docker.xyz
           f"{state.result_geometry_file}")
 
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, """
+    feed_state(state, """
 All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz
 All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz
 LOWEST INTERACTION ENERGY: -14.621521 kcal/mol (structure 1)
@@ -7087,7 +6092,7 @@ Docked structures saved to    job.docker.xyz
           f"{state.docker_lowest_ie_kcal} {state.docker_lowest_structure}")
 
     state = JobState(path=Path("/nonexistent"))
-    _feed(state, "Final structured saved to        :             job.solvator.xyz")
+    feed_state(state, "Final structured saved to        :             job.solvator.xyz")
     check("SOLVATOR's line is unchanged",
           state.result_geometry_file == "job.solvator.xyz",
           f"{state.result_geometry_file}")
@@ -7145,28 +6150,6 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
               and not describe_point(shown).startswith("input"), f"{len(atoms)} {describe_point(shown)!r}")
 
 
-def _multilayer_job(root):
-    """A synthetic QM/XTB job whose log printed only its QM subsystem: the
-    QMAtoms region sits at the END of an 8-atom input, so a printed-block
-    atom number and a whole-system one differ (D4). Returns the job
-    directory."""
-    d = root / "multi"
-    d.mkdir(parents=True)
-    (d / "job.inp").write_text(
-        "! QM/XTB r2SCAN-3c Opt PAL8\n%maxcore 4000\n%qmmm\n"
-        "  QMAtoms {5:7} end\n  Charge_Total 0\n  Mult_Total 1\nend\n"
-        "* xyzfile 0 1 start.xyz\n")
-    (d / "start.xyz").write_text(
-        "8\nstart\n" + "".join(f"C {i * 1.5:.1f} 0.0 0.0\n" for i in range(8)))
-    (d / "job.out").write_text(
-        "QM1 Subsystem                    ...  5 6 7\n"
-        "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------\n"
-        "  O      0.000000    0.000000    0.000000\n"
-        "  H      0.960000    0.000000    0.000000\n"
-        "  H     -0.240000    0.930000    0.000000\n"
-        "\n"
-        "                             ****ORCA TERMINATED NORMALLY****\n")
-    return d
 
 
 def test_a_subsystem_geometry_is_shown_as_the_whole_system():
@@ -7176,7 +6159,7 @@ def test_a_subsystem_geometry_is_shown_as_the_whole_system():
 
     gone = Liveness(False, "process")
     with tempfile.TemporaryDirectory() as tmp:
-        d = _multilayer_job(Path(tmp))
+        d = multilayer_job(Path(tmp))
         job = Job(d, "job", d.parent)
         job.refresh(gone)
         check("a multilayer job whose log printed only its QM block is partial",
@@ -7361,7 +6344,7 @@ def test_the_steer_files_name_one_live_tui():
 
     saved = {name: os.environ.get(name) for name in ("XDG_STATE_HOME", "HOME")}
     try:
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead = subprocess.Popen([sys.executable, "-c", "pass"], env=child_environment())
         dead.wait()
         dead = dead.pid
         me, parent = os.getpid(), os.getppid()
@@ -8795,7 +7778,7 @@ def test_the_first_geometry_is_kept():
 
     state = JobState(path=Path("/nonexistent"))
     for cycle in range(1, 503):
-        _cycle(state, cycle)
+        job_cycle(state, cycle)
         _geometry(state, 3, x=float(cycle))
     check("the first geometry printed survives the history dropping it",
           state.start_atoms == [("H", 1.0, 0.0, 0.0), ("H", 2.0, 0.0, 0.0),
@@ -8804,7 +7787,7 @@ def test_the_first_geometry_is_kept():
           f"{state.start_atoms} {state.points[0].cycle}")
 
     largest = JobState(path=Path("/nonexistent"))
-    _cycle(largest, 1)
+    job_cycle(largest, 1)
     _geometry(largest, 5)
     _geometry(largest, 2)
     check("the largest block of the first cycle is the one kept",
@@ -9017,8 +8000,8 @@ def test_an_xtb_log_is_read():
     for line in XTB_OPT_LOG.split("\n")[:-1]:
         by_line.feed_line(line)
     check("feed_text leaves the state feeding each line would",
-          _state_fields(by_line) == _state_fields(opt),
-          f"{[k for k, v in _state_fields(by_line).items() if v != _state_fields(opt)[k]]}")
+          state_fields(by_line) == state_fields(opt),
+          f"{[k for k, v in state_fields(by_line).items() if v != state_fields(opt)[k]]}")
 
     failed = state_of(XTB_FAIL_LOG)
     check("a namespaced opt that hit MaxIter says so",
@@ -9050,9 +8033,9 @@ def test_an_xtb_log_is_read():
 
     copied = pickle.loads(pickle.dumps(opt))
     check("a pickled xtb state is an XtbState with the same fields",
-          isinstance(copied, XtbState) and _state_fields(copied) == _state_fields(opt),
+          isinstance(copied, XtbState) and state_fields(copied) == state_fields(opt),
           f"{type(copied).__name__} "
-          f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(opt)[k]]}")
+          f"{[k for k, v in state_fields(copied).items() if v != state_fields(opt)[k]]}")
 
 
 def test_a_crest_log_is_read():
@@ -9119,8 +8102,8 @@ def test_a_crest_log_is_read():
     for line in CREST_DONE_LOG.split("\n")[:-1]:
         by_line.feed_line(line)
     check("feed_text leaves the state feeding each line would",
-          _state_fields(by_line) == _state_fields(done),
-          f"{[k for k, v in _state_fields(by_line).items() if v != _state_fields(done)[k]]}")
+          state_fields(by_line) == state_fields(done),
+          f"{[k for k, v in state_fields(by_line).items() if v != state_fields(done)[k]]}")
 
     built = new_state(P, "crest", "crest", "crest.out")
     copied = pickle.loads(pickle.dumps(done))
@@ -9128,10 +8111,10 @@ def test_a_crest_log_is_read():
           isinstance(built, CrestState) and built.program == "crest"
           and built.log_path() == P / "crest.out"
           and isinstance(copied, CrestState)
-          and _state_fields(copied) == _state_fields(done),
+          and state_fields(copied) == state_fields(done),
           f"{type(built).__name__} {built.program} {built.log_path()} "
           f"{type(copied).__name__} "
-          f"{[k for k, v in _state_fields(copied).items() if v != _state_fields(done)[k]]}")
+          f"{[k for k, v in state_fields(copied).items() if v != state_fields(done)[k]]}")
 
 
 def test_only_a_live_crest_search_is_provisional():
@@ -9991,7 +8974,7 @@ def test_the_test_scripts_import_their_own_checkout():
           "editable install's (a git worktree stays isolated)")
     # The full run below executes this test again in a copy; the guard stops
     # that inner run from copying itself forever.
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     scripts = ("test_monitor.py", "test_orcamon.py", "test_harness.py")
     checkout = Path(HERE).resolve().parent
@@ -10000,6 +8983,8 @@ def test_the_test_scripts_import_their_own_checkout():
         shutil.copytree(checkout / "src", sandbox / "src",
                         ignore=shutil.ignore_patterns("__pycache__"))
         (sandbox / "tests").mkdir()
+        shutil.copytree(Path(HERE) / "support", sandbox / "tests" / "support",
+                        ignore=shutil.ignore_patterns("__pycache__"))
         for name in scripts:
             shutil.copy2(Path(HERE) / name, sandbox / "tests" / name)
         # Make the copy's orcamon say which checkout it is, so a run that
@@ -10023,13 +9008,15 @@ def test_the_test_scripts_import_their_own_checkout():
         for name in scripts:
             done = subprocess.run(
                 [sys.executable, "-c", probe, str(sandbox / "tests" / name)],
-                capture_output=True, text=True, cwd=sandbox)
+                capture_output=True, text=True, cwd=sandbox,
+                env=child_environment())
             check(f"{name} puts its own checkout's src before the install",
                   done.returncode == 0
                   and f"PROBE_IMPORTED: {own}" in done.stdout,
                   (done.stdout + done.stderr)[-500:])
-            # A child the script starts without setting PYTHONPATH inherits
-            # the script's, so the copy is still the code under test (#325).
+            # A child the script starts without an environment of its own
+            # inherits the script's, so the copy is still the code under
+            # test (#325).
             check(f"and a child of {name} inherits that checkout",
                   done.returncode == 0 and f"CHILD_IMPORTED: {own}" in done.stdout,
                   (done.stdout + done.stderr)[-500:])
@@ -10038,8 +9025,7 @@ def test_the_test_scripts_import_their_own_checkout():
         # green and names the copy's own checkout as the code it ran.
         done = subprocess.run([sys.executable, "tests/test_monitor.py"],
                               capture_output=True, text=True, cwd=sandbox,
-                              env={**os.environ, "HERDR_ENV": "0",
-                                   _NESTED_SUITE: "1"})
+                              env=child_environment(**{NESTED_SUITE: "1"}))
         out = done.stdout
         check("a full run from a copy is green on the copy's code",
               done.returncode == 0
@@ -10073,9 +9059,9 @@ def test_named_tests_are_selected():
 
 def test_a_named_test_runs_alone():
     print("\na named test runs by itself")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
-    code, out = _run_script("test_monitor.py", "test_the_job_tree_rows")
+    code, out = run_test_script("test_monitor.py", "test_the_job_tree_rows")
     check("the named test runs and the run is green",
           code == 0
           and "the job list's rows are a pure function" in out
@@ -10089,9 +9075,9 @@ def test_a_named_test_runs_alone():
 
 def test_a_name_that_matches_no_test_fails():
     print("\na name that matches no test says so and fails")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
-    code, out = _run_script("test_monitor.py", "no_such_test_xyz")
+    code, out = run_test_script("test_monitor.py", "no_such_test_xyz")
     check("the run names the unmatched word and exits non-zero",
           code != 0 and "no test matches" in out and "no_such_test_xyz" in out,
           out[-400:])
@@ -10099,9 +9085,9 @@ def test_a_name_that_matches_no_test_fails():
 
 def test_the_whole_suite_runs_with_no_arguments():
     print("\nthe documented no-argument command runs the whole suite")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
-    code, out = _run_script("test_monitor.py")
+    code, out = run_test_script("test_monitor.py")
     check("the first and last registered tests both run, and the run is green",
           code == 0
           and "a multilayer energy is the total" in out
@@ -10112,16 +9098,16 @@ def test_the_whole_suite_runs_with_no_arguments():
 
 def test_the_cli_script_selects_by_name_too():
     print("\nthe CLI script shares the same selection")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
-    code, out = _run_script("test_orcamon.py", "test_squeue_lines_parse")
+    code, out = run_test_script("test_orcamon.py", "test_squeue_lines_parse")
     check("a named CLI test runs alone and green",
           code == 0
           and "squeue's lines parse" in out
           and "a JOB argument resolves to one job" not in out
           and out.rstrip().splitlines()[-1] == "0 failure(s)",
           out[-400:])
-    code, out = _run_script("test_orcamon.py", "no_such_test_xyz")
+    code, out = run_test_script("test_orcamon.py", "no_such_test_xyz")
     check("an unmatched word fails the CLI run too",
           code != 0 and "no test matches" in out and "no_such_test_xyz" in out,
           out[-400:])
@@ -10177,13 +9163,13 @@ def test_the_run_times_each_test():
         time.sleep(0.3)
 
     def test_starts_a_process():
-        subprocess.run([sys.executable, "-c", "pass"], check=True)
+        subprocess.run([sys.executable, "-c", "pass"], check=True, env=child_environment())
 
     def test_runs_the_harness():
         # The path is only named, in a process that never reads it: the
         # runner tells a harness test by what it reaches, not by its name.
         subprocess.run([sys.executable, "-c", "pass", "docs/skill-evals/run.py"],
-                       check=True)
+                       check=True, env=child_environment())
 
     names = ["test_quick", "test_slow", "test_starts_a_process", "test_runs_the_harness"]
     namespace = dict(zip(names, (test_quick, test_slow, test_starts_a_process,
@@ -10240,7 +9226,7 @@ def _standin_suite(folder, body, names, slow=()):
         "import os, subprocess, sys, time\n"
         "from pathlib import Path\n"
         f"sys.path.insert(0, {HERE!r})\n"
-        "from test_monitor import run_script\n"
+        "from support.runner import run_script\n"
         "FAILURES = []\n"
         "STANDIN = Path(os.environ['STANDIN'])\n"
         "def check(label, ok):\n"
@@ -10267,9 +9253,10 @@ def _standin_suite(folder, body, names, slow=()):
 def _standin_env(folder, **extra):
     """The environment of a stand-in run started as a person starts one: not
     nested, with no process count set."""
-    env = {**os.environ, "STANDIN": str(folder), "TMPDIR": str(folder), **extra}
-    if _NESTED_SUITE not in extra:
-        env.pop(_NESTED_SUITE, None)
+    env = {**child_environment(), "STANDIN": str(folder),
+           "TMPDIR": str(folder), "ORCAMON_SUITE_TMPDIR": str(folder), **extra}
+    if NESTED_SUITE not in extra:
+        env.pop(NESTED_SUITE, None)
     if _JOBS_VARIABLE not in extra:
         env.pop(_JOBS_VARIABLE, None)
     return env
@@ -10299,7 +9286,7 @@ def _quiet_check(label, ok, detail=""):
 
 def test_a_script_runs_its_tests_in_parallel_by_default():
     print("\nthe documented command runs its tests at once, with no flag")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     limit = min(8, _cpu_count())
     if limit < 2:
@@ -10323,7 +9310,7 @@ def test_a_script_runs_its_tests_in_parallel_by_default():
 
 def test_jobs_sets_the_process_count_and_the_flag_wins():
     print("\n--jobs and the environment variable set the process count")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -10345,7 +9332,7 @@ def test_jobs_sets_the_process_count_and_the_flag_wins():
                 ("--jobs=1", ("--jobs=1",), {}),
                 ("--jobs 1 over the variable", ("--jobs", "1"), {_JOBS_VARIABLE: "2"}),
                 ("the variable at 1", (), {_JOBS_VARIABLE: "1"}),
-                ("a script a test starts", (), {_NESTED_SUITE: "1"})):
+                ("a script a test starts", (), {NESTED_SUITE: "1"})):
             for marker in folder.glob("in-*"):
                 marker.unlink()
             code, out = _run_standin(path, *arguments, **extra)
@@ -10356,7 +9343,7 @@ def test_jobs_sets_the_process_count_and_the_flag_wins():
 
 def test_a_bad_process_count_fails_the_run_and_runs_nothing():
     print("\na process count that is not a whole number above zero is named")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     with tempfile.TemporaryDirectory() as tmp:
         path = _standin_suite(tmp, "def test_a():\n    print('a ran')\n", ["test_a"])
@@ -10373,7 +9360,7 @@ def test_a_bad_process_count_fails_the_run_and_runs_nothing():
 
 def test_fast_leaves_out_the_declared_slow_tests():
     print("\n--fast runs every test but the declared slow tests, and a name still selects one")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     names = ["test_quick", "test_slow_one", "test_other"]
     body = "".join(f"def {name}():\n    print('ran {name}')\n" for name in names)
@@ -10399,7 +9386,7 @@ def test_fast_leaves_out_the_declared_slow_tests():
 
 def test_an_undeclared_test_over_the_process_line_fails_a_full_run():
     print("\na full run fails a test that starts 100 processes unless the slow list declares it")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
 
     def starts(count):
@@ -10430,7 +9417,7 @@ def test_an_undeclared_test_over_the_process_line_fails_a_full_run():
 
 def test_a_slow_name_that_is_not_listed_fails_the_run():
     print("\na slow-list name that is not a listed test fails the run by name")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     with tempfile.TemporaryDirectory() as tmp:
         path = _standin_suite(tmp, "def test_a():\n    print('a ran')\n", ["test_a"],
@@ -10445,9 +9432,9 @@ def test_a_slow_name_that_is_not_listed_fails_the_run():
 
 def test_fast_on_a_script_without_a_slow_list_is_refused():
     print("\n--fast on test_harness.py says why and runs nothing")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
-    code, out = _run_script("test_harness.py", "--fast")
+    code, out = run_test_script("test_harness.py", "--fast")
     last = out.rstrip().splitlines()[-1]
     check("the run exits non-zero and the summary names the reason",
           code != 0 and last.startswith("1 failure(s)") and "declares no slow list" in last,
@@ -10459,7 +9446,7 @@ def test_fast_on_a_script_without_a_slow_list_is_refused():
 
 def test_each_selected_test_runs_once_and_its_output_stays_together():
     print("\nworkers run each test once, keep its output whole and record its time")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     import json
 
@@ -10507,7 +9494,7 @@ def test_each_selected_test_runs_once_and_its_output_stays_together():
 
 def test_a_failure_in_a_worker_fails_the_run_by_name():
     print("\na check that fails in a worker reaches the parent's summary")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     body = ("def test_good():\n    check('fine', True)\n"
             "def test_bad():\n    check('the wrong reading', False)\n"
@@ -10524,7 +9511,7 @@ def test_a_failure_in_a_worker_fails_the_run_by_name():
 
 def test_a_dead_worker_fails_its_test_and_the_others_still_run():
     print("\na crash can never read as a green run, and costs only the test it hit")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     others = [f"test_other_{n}" for n in range(6)]
     body = ("def test_exits():\n    print('about to exit')\n    os._exit(3)\n"
@@ -10552,7 +9539,7 @@ def test_a_dead_worker_fails_its_test_and_the_others_still_run():
 
 def test_a_worker_that_cannot_start_loses_no_test():
     print("\na selected test that never ran fails the run")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     with tempfile.TemporaryDirectory() as tmp:
         path = _standin_suite(
@@ -10579,7 +9566,7 @@ def _process_is_gone(pid):
 
 def test_stopping_the_run_stops_its_workers_and_their_children():
     print("\na run cut by timeout, Ctrl-C or a kill leaves nothing behind")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     import signal
     import time
@@ -10620,7 +9607,7 @@ def test_stopping_the_run_stops_its_workers_and_their_children():
 
 def test_each_worker_has_its_own_folders():
     print("\nworkers cannot affect each other or read a person's settings")
-    if os.environ.get(_NESTED_SUITE) == "1":
+    if os.environ.get(NESTED_SUITE) == "1":
         return
     body = "".join(
         f"def test_show_{n}():\n"
@@ -10674,33 +9661,19 @@ def _top_level_names(path):
 
 
 def test_the_suites_share_only_the_runner_scaffolding():
-    print("\nthe two suites define the same top-level name only for the runner "
-          "scaffolding each standalone script must carry")
+    print("\nevery test file defines only its own tests and the two lists")
     from pathlib import Path
 
-    scripts = ("test_monitor.py", "test_orcamon.py")
-    scaffolding = {"check", "FAILURES", "TESTS", "HERE", "SLOW_TESTS"}
-    # The two suites are separate scripts, never imported into one
-    # interpreter, so a cross-file name clash has no runtime observer: their
-    # sources are the only seam that can see it.
-    shared = set.intersection(*(_top_level_names(Path(HERE) / name)
-                                for name in scripts))
-    extra = sorted(shared - scaffolding)
-    missing = sorted(scaffolding - shared)
-    detail = "; ".join(
-        f"{what}: {', '.join(found)}"
-        for what, found in (("extra shared name(s)", extra),
-                            ("scaffolding missing from the intersection", missing))
-        if found)
-    check("the only names defined in both suites are check, FAILURES, TESTS, HERE "
-          "and SLOW_TESTS", shared == scaffolding, detail)
-    # The harness suite imports its check and FAILURES from the CLI suite and
-    # defines its own TESTS and HERE: past those, it shares no name (#303).
-    harness = _top_level_names(Path(HERE) / "test_harness.py")
-    extra = {name: sorted((harness & _top_level_names(Path(HERE) / name)) - scaffolding)
-             for name in scripts}
-    check("the harness suite shares only that scaffolding with either",
-          not any(extra.values()), f"{extra}")
+    allowed = {"TESTS", "SLOW_TESTS"}
+    files = sorted(Path(HERE).glob("test_*.py"))
+    # The files are separate scripts, never imported into one interpreter, so
+    # a cross-file name clash has no runtime observer: their sources are the
+    # only seam that can see it. A fixture two files need lives in
+    # `tests/support/`, not in either file.
+    shared = set.intersection(*(_top_level_names(path) for path in files))
+    extra = sorted(shared - allowed)
+    check("the only names defined in more than one test file are TESTS and "
+          "SLOW_TESTS", not extra, f"extra shared name(s): {', '.join(extra)}")
 
 
 def test_an_environment_file_parses_and_refuses_a_bad_line():
@@ -11251,6 +10224,71 @@ def test_the_pair_session_refuses_every_write_with_one_notice():
 # The tests that start 100 or more processes, measured with
 # ORCAMON_TEST_TIMES (#325). A full run fails any test over the line that is
 # not here.
+def test_a_child_from_a_copied_checkout_imports_the_copys_src():
+    print("\nthe child-environment helper names the checkout it was copied with")
+    checkout = Path(HERE).resolve().parent
+    with tempfile.TemporaryDirectory(prefix="orcamon_checkout_") as tmp:
+        sandbox = Path(tmp)
+        shutil.copytree(checkout / "src", sandbox / "src",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (sandbox / "tests").mkdir()
+        shutil.copytree(Path(HERE) / "support", sandbox / "tests" / "support",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        init = sandbox / "src" / "orcamon" / "__init__.py"
+        init.write_text(init.read_text()
+                        + '\nprint("ORCAMON_CHECKOUT:", __file__)\n')
+        own = f"{sandbox}/src/orcamon/__init__.py"
+        probe = ("import subprocess, sys\n"
+                 "sys.path.insert(0, sys.argv[1])\n"
+                 "from support.runner import child_environment\n"
+                 "child = subprocess.run([sys.executable, '-c',\n"
+                 "                        'import orcamon; print(orcamon.__file__)'],\n"
+                 "                       capture_output=True, text=True,\n"
+                 "                       env=child_environment())\n"
+                 "print('CHILD_IMPORTED:', child.stdout.strip().splitlines()[-1])\n")
+        done = subprocess.run(
+            [sys.executable, "-c", probe, str(sandbox / "tests")],
+            capture_output=True, text=True, env=child_environment())
+        check("a child the copied checkout's helper starts imports that copy's "
+              "src", done.returncode == 0
+              and f"CHILD_IMPORTED: {own}" in done.stdout,
+              (done.stdout + done.stderr)[-700:])
+
+
+def test_the_environment_setup_replaces_a_callers_directories():
+    print("\nthe shared environment setup gives every run its own scratch folders")
+    sentinel = tempfile.mkdtemp(prefix="orcamon-sentinel-")
+    try:
+        env = child_environment()
+        env.pop("HERDR_ENV", None)
+        for variable in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+                         "TMPDIR"):
+            env[variable] = sentinel
+        probe = ("import os, sys\n"
+                 "sys.path.insert(0, sys.argv[1])\n"
+                 "import support.runner\n"
+                 "print('HERDR_ENV=' + os.environ['HERDR_ENV'])\n"
+                 "for name in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME',\n"
+                 "             'XDG_STATE_HOME', 'TMPDIR'):\n"
+                 "    print(name + '=' + os.environ[name])\n")
+        done = subprocess.run([sys.executable, "-c", probe, HERE],
+                              capture_output=True, text=True, env=env)
+        values = dict(line.split("=", 1) for line in done.stdout.splitlines()
+                      if "=" in line)
+        names = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "TMPDIR")
+        paths = [values.get(name, "") for name in names]
+        root = os.path.commonpath(paths) if all(paths) else ""
+        check("the setup makes the run headless and moves all four folders "
+              "off the caller's sentinel, under one scratch root",
+              done.returncode == 0 and values.get("HERDR_ENV") == "0"
+              and all(path and path != sentinel
+                      and not path.startswith(sentinel + os.sep) for path in paths)
+              and bool(root) and all(os.path.dirname(path) == root for path in paths),
+              f"{values} {(done.stdout + done.stderr)[-400:]}")
+    finally:
+        shutil.rmtree(sentinel, ignore_errors=True)
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -11473,6 +10511,8 @@ TESTS = [
     "test_an_unreadable_input_is_an_error_not_a_raise",
     "test_the_pair_session_keeps_one_map_from_drawn_atom_to_job",
     "test_the_pair_session_refuses_every_write_with_one_notice",
+    "test_a_child_from_a_copied_checkout_imports_the_copys_src",
+    "test_the_environment_setup_replaces_a_callers_directories",
 ]
 
 

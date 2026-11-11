@@ -18,64 +18,105 @@ import os
 import signal
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import (  # noqa: E402
+    FAILURES,
+    HERE,
+    check,
+    child_environment,
+    run_script,
+    suite_tmpdir,
+)
+from support.fixtures import (  # noqa: E402
+    BENCH_CREST_LOG,
+    BENCH_IRC_OUT,
+    BENCH_TS_MODE,
+    BRIDGE,
+    CREST_CONFORMERS_MORE_XYZ,
+    CREST_CONFORMERS_XYZ,
+    CREST_DONE_LOG,
+    CREST_HEAD,
+    CREST_KILLED_LOG,
+    CREST_RUNNING_LOG,
+    CREST_TOML_OPT_LOG,
+    DIMER_QMXTB_INP,
+    DIOL_XYZ,
+    DONE,
+    IRC_OUT,
+    MEASURED_TS_FREQ_INPUT,
+    MODE_FREQS,
+    MODE_VECTORS,
+    MOVE_ATOMS,
+    PROPANE_QMXTB_INP,
+    RING_BOAT,
+    RING_CHAIR,
+    ReadHelperArm,
+    SELECT_ATOMS,
+    SYNTHETIC_OUTPUT,
+    WATER_MOL,
+    WATER_XYZ,
+    XTBOPT_RINGS,
+    XTB_BANNER,
+    XTB_ERROR_LOG,
+    XTB_FAIL_LOG,
+    XTB_OPT_LOG,
+    _ROUTE_SCAN_XTB,
+    bench_arm_entry,
+    bench_arm_standins,
+    bench_candidates_document,
+    bench_entry,
+    bench_frame,
+    bench_job,
+    bench_opt,
+    bench_out,
+    bench_pair_at,
+    bench_pair_atoms,
+    bench_scan,
+    bench_ts,
+    bench_write_set,
+    bench_xyz,
+    docker_job,
+    explore_route,
+    feed_state,
+    geometry_fixture,
+    irc_tree,
+    job_cycle,
+    multilayer_job,
+    neb_tree,
+    new_smiles_job,
+    one_guest_docker_job,
+    one_molecule_plan,
+    one_molecule_rigid_folder,
+    partner_drafts,
+    pool_docker_job,
+    propose_product,
+    report_job,
+    route_xtb,
+    run_json,
+    run_orcamon,
+    screen_env,
+    screen_standin,
+    sites_cli,
+    state_fields,
+    tone_ramp,
+    xtb_dock_job,
+    xtbopt_frame,
+)
 import tempfile
 import textwrap
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-# Test this checkout, not whichever one the editable install points at: a run
-# from a git worktree must import the worktree's own `src`.
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
-# A child Python process a test starts without setting PYTHONPATH (a stand-in
-# program, or an `orcamon` child) must import this checkout too, so a green run
-# says something about this tree (#325). A test that sets its own still wins.
-os.environ["PYTHONPATH"] = os.pathsep.join(
-    filter(None, [os.path.join(os.path.dirname(HERE), "src"),
-                  os.environ.get("PYTHONPATH")]))
-# The TUI tests run headless. Inheriting a herdr pane would draw the
-# molecule over the pane this runs in.
-os.environ["HERDR_ENV"] = "0"
-
-# The automatic skill check reads the person's installed copy on every
-# command (#136), so a test run must not depend on one. The check's own tests
-# unset this around their calls.
-os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
-
-# The TUI publishes what it shows under $XDG_STATE_HOME/orcamon, and `view`
-# and `focus` read it there: a run must never see -- or steer -- the
-# person's own TUI.
-_STATE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_state_")
-os.environ["XDG_STATE_HOME"] = _STATE_HOME.name
-
-# The theme picker keeps its choice under $XDG_CONFIG_HOME/orcamon; a run must
-# never read or write the person's own settings either.
-_CONFIG_HOME = tempfile.TemporaryDirectory(prefix="orcamon_config_")
-os.environ["XDG_CONFIG_HOME"] = _CONFIG_HOME.name
-
-# The TUI writes its parse cache at unmount (UP6), so a run must not write
-# into the person's own ~/.cache either.
-_CACHE_HOME = tempfile.TemporaryDirectory(prefix="orcamon_cache_")
-os.environ["XDG_CACHE_HOME"] = _CACHE_HOME.name
-
-# The geometry pane asks the terminal on stderr for its cell size
-# (TIOCGWINSZ). A run in a terminal must not: the frames the tests check would
-# follow the person's font. A test that needs a cell size injects one on the
-# pane.
-try:
-    from orcamon.tui import app as _tui_app
-except ImportError:  # without the TUI's dependencies no pane is started
-    pass
-else:
-    _tui_app.TextGeometry.cell_pixels = staticmethod(lambda: None)
-
-FAILURES = []
 
 
-def check(label, ok, detail=""):
-    # The detail is for reading a FAILURE; on a pass it would bury the list.
-    print(f"  {'pass' if ok else 'FAIL'}  {label}" + (f": {detail}" if detail and not ok else ""))
-    if not ok:
-        FAILURES.append(label)
+
+
+
+
+
+
+
+
+
 
 
 # The modules only the TUI may import. A core or CLI
@@ -121,13 +162,11 @@ _STDLIB_ONLY_PROBE = textwrap.dedent("""
 def _stdlib_probe(commands):
     """Import every core and CLI module, and run `commands`, with the TUI's
     dependencies made unimportable. Returns (exit code, output)."""
-    # The probe imports THIS checkout: without the path, a worktree's probe
-    # would import whatever copy is installed and pass whatever the branch does.
-    src = os.path.join(os.path.dirname(HERE), "src")
-    path = os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))
+    # The helper puts THIS checkout first, so a worktree's probe cannot
+    # import whatever copy is installed and pass whatever the branch does.
     done = subprocess.run(
         [sys.executable, "-c", _STDLIB_ONLY_PROBE % (_FORBIDDEN, commands)],
-        capture_output=True, text=True, cwd=HERE, env={**os.environ, "PYTHONPATH": path},
+        capture_output=True, text=True, cwd=HERE, env=child_environment(),
     )
     return done.returncode, done.stdout + done.stderr
 
@@ -192,13 +231,11 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
 def _terminal_free_probe(modules):
     """Import every module in `modules` with the TUI's dependencies made
     unimportable. Returns (exit code, output)."""
-    # As in `_stdlib_probe`, the probe imports THIS checkout: without the path,
-    # a worktree's probe would import whatever copy is installed.
-    src = os.path.join(os.path.dirname(HERE), "src")
-    path = os.pathsep.join(filter(None, [src, os.environ.get("PYTHONPATH")]))
+    # As in `_stdlib_probe`, the helper puts THIS checkout first, so a
+    # worktree's probe cannot import whatever copy is installed.
     done = subprocess.run(
         [sys.executable, "-c", _TERMINAL_FREE_PROBE % (_FORBIDDEN, modules)],
-        capture_output=True, text=True, cwd=HERE, env={**os.environ, "PYTHONPATH": path},
+        capture_output=True, text=True, cwd=HERE, env=child_environment(),
     )
     return done.returncode, done.stdout + done.stderr
 
@@ -323,7 +360,6 @@ _TABLE = """          Energy change      -0.0000038757            0.0000050000  
           MAX gradient        0.0025000000            0.0003000000      {c}
           RMS step            0.0020825435            0.0020000000      {c}
           MAX step            0.0192646101            0.0040000000      YES"""
-_DONE = "                             ****ORCA TERMINATED NORMALLY****"
 _CONVERGED = "                  ***        THE OPTIMIZATION HAS CONVERGED     ***"
 _MAXITER_TEXT = ("       The optimization did not converge but reached the maximum \n"
                  "       number of optimization cycles.")
@@ -386,7 +422,7 @@ def _scan(steps):
         for c in (1, 2):
             out += [_CYCLE.format(n=c), _coords(value), f"FINAL SINGLE POINT ENERGY     {energy + (2 - c) * 1e-3:.9f}"]
         out.append(_CONVERGED)
-    return "\n".join(out) + "\n" + _DONE + "\n"
+    return "\n".join(out) + "\n" + DONE + "\n"
 
 
 def _water_job(root, name="water"):
@@ -396,7 +432,7 @@ def _water_job(root, name="water"):
     d = root / name
     d.mkdir(parents=True)
     (d / "job.inp").write_text(_OPT_FREQ)
-    (d / "job.out").write_text(_opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+    (d / "job.out").write_text(_opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + DONE + "\n")
     return d
 
 
@@ -421,7 +457,6 @@ def _select_jobs(root):
     `test_monitor.SELECT_ATOMS` with only an input, and `qm`, the same
     geometry whose input also names `QMAtoms {7:9}`. Nothing is ever written
     into either job directory."""
-    from test_monitor import SELECT_ATOMS
 
     geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
     sel = root / "sel"
@@ -445,7 +480,7 @@ def _barrier_jobs(root, ts=-76.10, rc=-76.12, pc=-76.09):
         d.mkdir()
         (d / "job.inp").write_text(_SP_INPUT)
         (d / "job.out").write_text(
-            f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n" + _DONE + "\n")
+            f"FINAL SINGLE POINT ENERGY    {energy:.9f}\n" + DONE + "\n")
 
 
 def _thermo_block(temperature, zpe, enthalpy, entropy_term, free_energy):
@@ -473,7 +508,7 @@ def _freq_job(root, name, energy, thermos, freqs=None):
     out += "".join(_thermo_block(*t) for t in thermos)
     if freqs:
         out += _freqs(list(freqs))
-    (d / "job.out").write_text(out + _DONE + "\n")
+    (d / "job.out").write_text(out + DONE + "\n")
     return d
 
 
@@ -628,7 +663,6 @@ def _fake_program(directory, program):
     """Write `_FAKE_XTB` or `_FAKE_CREST` as `directory/<program>` (mode 755),
     with `test_monitor`'s own banner inside the script; returns its path."""
     from pathlib import Path
-    from test_monitor import CREST_HEAD, XTB_BANNER
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -647,15 +681,14 @@ def _fake_program(directory, program):
 
 def _tree(base):
     """Write the synthetic tree under `base`; returns {name: directory}."""
-    from test_monitor import SYNTHETIC_OUTPUT
 
     jobs = {
         "opt_done": (_OPT_FREQ, _opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n"
-                     + _freqs([0.0, 0.0, 1600.0, 3700.0, 3800.0]) + _DONE + "\n"),
+                     + _freqs([0.0, 0.0, 1600.0, 3700.0, 3800.0]) + DONE + "\n"),
         "opt_maxiter": (_OPT_FREQ, _opt(3, [-76.10, -76.15, -76.18], coords_at={1}, converged=False)
-                        + _MAXITER_TEXT + "\n" + _DONE + "\n"),
+                        + _MAXITER_TEXT + "\n" + DONE + "\n"),
         "ts/final": (_OPTTS_FREQ, _opt(2, [-80.00, -79.99], hessian=1) + _CONVERGED + "\n"
-                     + _freqs([0.0, -512.3, 45.0, 120.5]) + _DONE + "\n"),
+                     + _freqs([0.0, -512.3, 45.0, 120.5]) + DONE + "\n"),
         "scan_done": (_SCAN_INPUT.replace("! B97-3c Opt", "! QM/XTB B97-3c Opt"), SYNTHETIC_OUTPUT),
         "scan_running": (_SCAN_INPUT, SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]),
         "scan_profile": (_SCAN_INPUT, _scan([(1.0, -100.000), (1.5, -99.990), (2.0, -99.995)])),
@@ -673,7 +706,7 @@ def _tree(base):
     spaced = base / "B97-3c_XTB " / "pair"
     spaced.mkdir(parents=True)
     (spaced / "opt.inp").write_text(_OPT_FREQ)
-    (spaced / "opt.out").write_text(_opt(2, [-10.0, -10.5]) + _CONVERGED + "\n" + _DONE + "\n")
+    (spaced / "opt.out").write_text(_opt(2, [-10.0, -10.5]) + _CONVERGED + "\n" + DONE + "\n")
     (spaced / "freq.inp").write_text("! B97-3c Freq\n* xyz 0 1\n*\n")
     # ORCA's own generated inputs are not jobs.
     (dirs["opt_done"] / "job.scfgrad.inp").write_text("! engrad\n")
@@ -714,42 +747,12 @@ class _AliveProbe:
 # is checked against rather than inherit the host's (#197). These values are
 # large enough for every fixture's largest request (PAL8 x 4000 MB = 32,000
 # MB), and still below the sentinel a test uses to make the warning fire.
-_MACHINE_CPUS = 16
-_MACHINE_MEMORY_MB = 32_768
 
 
-@contextlib.contextmanager
-def _declared_machine(cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
-    """Patch `check`'s machine probes to the tests' declared machine (#197)."""
-    from orcamon.core import inputcheck
-
-    real = (inputcheck._machine_cpus, inputcheck._machine_memory_mb)
-    inputcheck._machine_cpus = lambda: cpus
-    inputcheck._machine_memory_mb = lambda: memory_mb
-    try:
-        yield
-    finally:
-        inputcheck._machine_cpus, inputcheck._machine_memory_mb = real
 
 
-def _orcamon(argv, cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
-    """`orcamon ARGV` in-process: (exit code, stdout, stderr)."""
-    import io
-    from orcamon import cli
-    out, err = io.StringIO(), io.StringIO()
-    with _declared_machine(cpus, memory_mb), contextlib.redirect_stdout(out), \
-            contextlib.redirect_stderr(err):
-        code = cli.main(list(argv))
-    return code, out.getvalue(), err.getvalue()
 
 
-def _json(argv, cpus=_MACHINE_CPUS, memory_mb=_MACHINE_MEMORY_MB):
-    import json
-    code, out, err = _orcamon([*argv, "--json"], cpus, memory_mb)
-    try:
-        return code, json.loads(out), err
-    except ValueError:
-        return code, None, out + err
 
 
 class _Tree:
@@ -774,10 +777,10 @@ class _Tree:
         return self
 
     def run(self, *argv):
-        return _orcamon([*self.args, *argv])
+        return run_orcamon([*self.args, *argv])
 
     def json(self, *argv):
-        return _json([*self.args, *argv])
+        return run_json([*self.args, *argv])
 
     def __exit__(self, *exc):
         from orcamon.core import liveness
@@ -973,7 +976,7 @@ def test_barrier_refuses_a_freq_job_without_thermochemistry():
         plain.mkdir()
         (plain / "job.inp").write_text("! B97-3c Freq\n* xyz 0 1\nO 0 0 0\n*\n")
         (plain / "job.out").write_text(
-            "FINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+            "FINAL SINGLE POINT ENERGY    -76.100000000\n" + DONE + "\n")
         _freq_job(t.root, "f_rc", -76.120, [(298.15, 0.020, -76.101, 0.008, -76.109)])
         _freq_job(t.root, "f_pc", -76.090, [(298.15, 0.020, -76.070, 0.010, -76.080)])
         code, out, err = t.run("barrier", "sp_ts", "sp_rc", "sp_pc",
@@ -991,7 +994,7 @@ def test_barrier_refuses_a_job_that_did_not_finish():
         no_energy = t.root / "sp_noenergy"
         no_energy.mkdir()
         (no_energy / "job.inp").write_text(_SP_INPUT)
-        (no_energy / "job.out").write_text(_DONE + "\n")
+        (no_energy / "job.out").write_text(DONE + "\n")
 
         code, out, err = t.run("barrier", "sp_ts", "sp_rc", "broken")
         check("a failed job is refused, saying why",
@@ -1046,17 +1049,17 @@ def test_a_numerical_hessian_job_reports_progress():
         d.mkdir()
         (d / "job.inp").write_text(_NUMFREQ_INPUT)
         (d / "job.out").write_text(_NUMFREQ_OUT)
-        code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "numfreq_running", "--json"])
         check("the job's report carries the count, the total and report schema 7",
               code == 0 and doc.get("schema") == 1 and doc["job"]["schema"] == 7
               and doc["job"]["hessian_done"] == 3 and doc["job"]["hessian_total"] == 5,
               err or str(doc.get("job", {}).get("hessian_done")))
-        code, out, err = _orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                    "show", "numfreq_running"])
         check("show's text names the gradient count",
               code == 0 and "Hessian    3/5 gradients" in out, out + err)
-        code, doc, err = _json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(t.root), "--liveness", "mtime", "--no-cache",
                                 "show", "opt_done", "--json"])
         check("a job whose Hessian printed its result carries no progress",
               code == 0 and doc["job"]["hessian_done"] is None
@@ -1089,7 +1092,7 @@ def test_only_orca_inputs_are_jobs():
               labels == ["blockonly", "indented", "orca"], f"{labels}")
         stems = stems_in(root / "crest")
         check("a CREST constraint file is not a stem", stems == [], f"{stems}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache", "ls"])
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache", "ls"])
         listed = doc["jobs"] if doc else None
         check("ls lists exactly those three jobs",
               listed is not None and [j["label"] for j in listed] == ["blockonly", "indented", "orca"],
@@ -1179,11 +1182,11 @@ def test_ls_prints_labels_an_agent_can_pass_back():
             job_dir.mkdir(parents=True)
             (job_dir / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n")
             argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-            code, out, err = _orcamon([*argv, "ls"])
+            code, out, err = run_orcamon([*argv, "ls"])
             check("the whole 107-character label is printed", label in out,
                   f"{code} {out[:300]} {err[:200]}")
             check("ls shortens nothing", "…" not in out, out[:300])
-            code, out, err = _orcamon([*argv, "show", label])
+            code, out, err = run_orcamon([*argv, "show", label])
             check("show takes the label ls printed", code == 0, f"{code} {out[:200]} {err[:200]}")
     finally:
         if saved is None:
@@ -1198,12 +1201,11 @@ def test_ls_says_where_an_irc_is():
     from pathlib import Path
     # One IRC fixture, not two: the duplicate guard reads functions even when
     # they are private, and its rule is to import the other copy, not clone it.
-    from test_monitor import _irc_tree
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _irc_tree(root / "irc")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", "ls"])
+        irc_tree(root / "irc")
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", "ls"])
         row = next((line for line in out.split("\n") if "irc" in line), "")
         check("the IRC row carries its progress and its flag",
               "irc B2/F3" in row and "irc_not_converged" in row, f"{code} {out} {err}")
@@ -1231,7 +1233,6 @@ def test_a_finished_freq_job_with_no_frequencies_is_flagged():
     print("\na finished OptTS Freq with no frequency block: show and ls name the trap")
     from pathlib import Path
     from orcamon.core.report import REPORT_SCHEMA
-    from test_monitor import MEASURED_TS_FREQ_INPUT
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / "ts_missing"
@@ -1239,17 +1240,17 @@ def test_a_finished_freq_job_with_no_frequencies_is_flagged():
         (d / "job.inp").write_text(MEASURED_TS_FREQ_INPUT)
         (d / "job.out").write_text(
             _opt(2, [-80.00, -79.99], hessian=1) + "\n"
-            "      *** OPTIMIZATION RUN DONE ***\n" + _DONE + "\n")
+            "      *** OPTIMIZATION RUN DONE ***\n" + DONE + "\n")
         argv = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "show", str(d)])
+        code, out, err = run_orcamon([*argv, "show", str(d)])
         check("show exits 0 for a finished job", code == 0, f"{code} {out} {err}")
         flagged = [ln for ln in out.split("\n") if ln.startswith("! ")]
         check("show prints the flag as a ! line naming the trap",
               any("asked for Freq but has no frequencies" in ln
                   and "not a frequency result" in ln for ln in flagged), out)
 
-        code, doc, err = _json([*argv, "show", str(d)])
+        code, doc, err = run_json([*argv, "show", str(d)])
         attention = doc["job"]["attention"] if doc else None
         check("show --json carries freq_missing in attention",
               code == 0 and attention is not None
@@ -1264,10 +1265,10 @@ def test_a_finished_freq_job_with_no_frequencies_is_flagged():
               and "not a frequency result" in message,
               f"{doc and doc['job'].get('schema')} {attention}")
 
-        code, out, err = _orcamon([*argv, "ls", "--attention"])
+        code, out, err = run_orcamon([*argv, "ls", "--attention"])
         check("ls --attention lists the job",
               code == 0 and "ts_missing" in out, f"{code} {out} {err}")
-        code, doc, err = _json([*argv, "ls", "--attention"])
+        code, doc, err = run_json([*argv, "ls", "--attention"])
         jobs = doc["jobs"] if doc else []
         check("ls --json carries the code too",
               code == 0 and len(jobs) == 1 and jobs[0]["label"] == "ts_missing"
@@ -1296,7 +1297,7 @@ def test_geom_never_substitutes_a_geometry():
         (solv / "job.inp").write_text("! XTB ALPB(Water) SOLVATOR\n* xyzfile 0 1 start.xyz\n")
         (solv / "job.solvator.xyz").write_text("2\ncluster\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\n")
         (solv / "job.out").write_text("Final structured saved to        :             job.solvator.xyz\n"
-                                      + _DONE + "\n")
+                                      + DONE + "\n")
         code, out, err = t.run("geom", "solvated")
         lines = out.split("\n")
         check("a job that printed no coordinates gives the file it wrote, and names it",
@@ -1308,44 +1309,12 @@ def test_geom_never_substitutes_a_geometry():
         check("but a cycle that was never printed is still refused", code == 2, out + err)
 
 
-def _docker_job(root):
-    """An ORCA-DOCKER job whose log prints no coordinates: the docked complex
-    exists only in `job.docker.xyz`, the last file its saved-to lines name.
-    Its optimized pose file `job.docker.struc1.all.optimized.xyz` holds three
-    poses in energy order, numbered 2, 3 and 1 in their comments."""
-    root.mkdir(parents=True)
-    (root / "job.inp").write_text(
-        "! XTB ALPB(water)\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
-        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
-    (root / "host.xyz").write_text("4\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
-                                   "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
-    (root / "guest.xyz").write_text("2\nguest\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
-    (root / "job.docker.xyz").write_text(
-        "6\n-10.0100000000\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
-        "O 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
-    (root / "job.docker.struc1.all.optimized.xyz").write_text(
-        "6\n2 Eopt=-10.0100000000 (Eh) Einter=-5.000000 (kcal/mol)\n"
-        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
-        "O 0.0 0.0 5.0\nO 0.0 0.0 6.4\n"
-        "6\n3 Eopt=-10.0050000000 (Eh) Einter=-3.000000 (kcal/mol)\n"
-        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
-        "O 0.0 0.0 7.0\nO 0.0 0.0 8.4\n"
-        "6\n1 Eopt=-10.0000000000 (Eh) Einter=-1.000000 (kcal/mol)\n"
-        "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nC 3.0 0.0 0.0\nC 4.5 0.0 0.0\n"
-        "O 0.0 0.0 9.0\nO 0.0 0.0 10.4\n")
-    (root / "job.out").write_text(
-        "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
-        "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
-        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
-        "Docked structures saved to    job.docker.xyz\n"
-        + _DONE + "\n")
-    return root
 
 
 def test_a_docker_job_shows_the_docked_complex():
     print("\nORCA-DOCKER: the docked pair the log wrote is drawn and counted, not the host alone")
     with _Tree() as t:
-        _docker_job(t.root / "docker")
+        docker_job(t.root / "docker")
         code, out, err = t.run("geom", "docker")
         lines = out.split("\n")
         check("geom gives the docked complex, named by the file the log wrote",
@@ -1361,7 +1330,7 @@ def test_a_docker_job_shows_the_docked_complex():
 def test_a_docker_job_is_a_path_of_poses():
     print("\nORCA-DOCKER: the poses are a path, numbered by energy, labelled by structure")
     with _Tree() as t:
-        _docker_job(t.root / "docker")
+        docker_job(t.root / "docker")
         code, doc, err = t.json("energies", "docker")
         rows = doc["rows"] if doc else []
         check("energies --json lists the poses by energy, dE from the lowest",
@@ -1464,7 +1433,7 @@ def _multi_guest_docker_job(root, *, structures=3, approach="independent",
             f"6\n{_MULTI_GUEST_EOPT[g]:.10f}\n" + _guest_atoms(10 * g)
             for g in sorted(guests, key=lambda g: _MULTI_GUEST_EOPT[g])))
         log.append("Docked structures saved to    job.docker.xyz")
-        log.append(_DONE)
+        log.append(DONE)
     (root / "job.out").write_text("\n".join(log) + "\n")
     return root
 
@@ -1505,25 +1474,10 @@ def _cumulative_docker_job(root):
         "LOWEST INTERACTION ENERGY: -6.000000 kcal/mol (structure 1)",
         "The lowest energy structure was 2, with energy -41.000000.",
         "Docked structures saved to    job.docker.xyz",
-        _DONE, ""]))
+        DONE, ""]))
     return root
 
 
-def _one_guest_docker_job(root):
-    """The one-guest reading, with the lines ORCA 6.1.1 prints for one guest
-    structure too: a count of 1, an independent approach and a lowest
-    structure line. Its poses are `_docker_job`'s."""
-    _docker_job(root)
-    (root / "job.out").write_text(
-        "Number of structures read from file  1\n"
-        "Docking approach                     independent\n"
-        "All preoptimized structures saved to:      job.docker.struc1.all.preoptimized.xyz\n"
-        "All optimized structures saved to  :      job.docker.struc1.all.optimized.xyz\n"
-        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 2)\n"
-        "The lowest energy structure was 1, with energy -10.010000.\n"
-        "Docked structures saved to    job.docker.xyz\n"
-        + _DONE + "\n")
-    return root
 
 
 def test_show_and_ls_name_the_docked_guest_of_a_multi_guest_job():
@@ -1590,7 +1544,7 @@ def test_a_docker_pool_reads_every_pose_by_energy():
 def test_a_one_guest_docker_job_numbers_poses_by_energy():
     print("\nORCA-DOCKER: a one-guest job numbers poses by energy, its label naming ORCA's structure")
     with _Tree() as t:
-        _one_guest_docker_job(t.root / "docker")
+        one_guest_docker_job(t.root / "docker")
 
         code, doc, err = t.json("energies", "docker")
         rows = doc["rows"] if doc else []
@@ -1752,7 +1706,7 @@ def _charged_docker_job(root):
         f"6\n{_CHARGED_EOPT[g]:.10f}\n" + _HOST_ATOMS + _CHARGED_GUESTS[g][2]
         for g in sorted(_CHARGED_GUESTS, key=lambda g: _CHARGED_EOPT[g])))
     log.append("Docked structures saved to    job.docker.xyz")
-    log.append(_DONE)
+    log.append(DONE)
     (root / "job.out").write_text("\n".join(log) + "\n")
     return root
 
@@ -1810,7 +1764,7 @@ def test_derive_from_a_docker_result_drops_the_block_and_writes_its_charge():
 def test_derive_from_a_docker_result_without_a_final_charge_line():
     print("\nderive: a DOCKER output with no Final charge line uses the guest file's comment")
     with _Tree() as t:
-        _docker_job(t.root / "docker")
+        docker_job(t.root / "docker")
         code, out, err = t.run("derive", "docker", "--point", "2", "--keywords",
                                "! r2SCAN-3c Opt", "--no-focus",
                                "--draft", str(t.root / "d_plain"))
@@ -1824,7 +1778,7 @@ def test_derive_from_a_docker_result_without_a_final_charge_line():
               "was assumed" in out and "guest.xyz" not in out, out)
 
         # The same fixture whose guest file's comment line opens with -1 1.
-        _docker_job(t.root / "docker_anion")
+        docker_job(t.root / "docker_anion")
         (t.root / "docker_anion" / "guest.xyz").write_text(
             "2\n-1 1\nO 0.0 0.0 5.0\nO 0.0 0.0 6.4\n")
         code, out, err = t.run("derive", "docker_anion", "--point", "2", "--keywords",
@@ -2100,7 +2054,7 @@ def test_dock_refuses_a_bad_request():
 
     with _Remote() as r:
         tmp = r.root.parent
-        code, out, err = _orcamon(["--root", r.spec, "dock", "--orca-docker",
+        code, out, err = run_orcamon(["--root", r.spec, "dock", "--orca-docker",
                                    "opt_done", "opt_done",
                                    "--host-atom", "0", "--guest-atom", "0",
                                    "--draft", str(tmp / "remote_dock")])
@@ -2188,22 +2142,6 @@ def _xtb_pool_atoms(z):
             ("O", 0.0, 0.0, z), ("O", 0.0, 0.0, z + 1.4)]
 
 
-def _xtb_dock_job(root, guest, frames, side="g"):
-    """One finished `xtb dock` job under `<root>/<side><guest>`: each frame
-    is `(energy_eh, atoms)`."""
-    from pathlib import Path
-
-    job = Path(root) / f"{side}{guest}"
-    job.mkdir(parents=True, exist_ok=True)
-    (job / "job.xtb").write_text(
-        "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 1\n")
-    (job / "job.out").write_text("normal termination of xtb\n")
-    (job / "final_structures.xyz").write_text("".join(
-        f"{len(atoms)}\n{energy:.10f}\n"
-        + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
-                  for element, x, y, z in atoms)
-        for energy, atoms in frames))
-    return job
 
 
 def test_the_xtb_pool_numbers_poses_by_energy():
@@ -2216,9 +2154,9 @@ def test_the_xtb_pool_numbers_poses_by_energy():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
-        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0)),
+        xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0)),
                                 (-40.99, _xtb_pool_atoms(2.0))])
-        _xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
+        xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
                                 (-40.5, _xtb_pool_atoms(4.0))])
         poses = explore.dock_pool(dock)
         check("the four poses are one list by ascending energy",
@@ -2231,9 +2169,9 @@ def test_the_xtb_pool_numbers_poses_by_energy():
               f"{[p.energy_eh for p in poses]}")
         with _Tree() as t:
             # The pool answers --point by its pool number.
-            _xtb_dock_job(t.root / "dock", 1, [(-41.0, _xtb_pool_atoms(1.0)),
+            xtb_dock_job(t.root / "dock", 1, [(-41.0, _xtb_pool_atoms(1.0)),
                                                 (-40.99, _xtb_pool_atoms(2.0))])
-            _xtb_dock_job(t.root / "dock", 2, [(-41.5, _xtb_pool_atoms(3.0)),
+            xtb_dock_job(t.root / "dock", 2, [(-41.5, _xtb_pool_atoms(3.0)),
                                                 (-40.5, _xtb_pool_atoms(4.0))])
             code, doc, err = t.json("geom", str(t.root / "dock"), "--point", "2")
             check("--point 2 is guest 1's first structure",
@@ -2251,7 +2189,7 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
-        job = _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
+        job = xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         (job / "job.out").write_text("abnormal termination of xtb\n")
         check("the failed job's final structures are not a pose",
               explore.dock_pool(dock) == [], f"{explore.dock_pool(dock)}")
@@ -2275,8 +2213,8 @@ def test_a_rerun_leaves_existing_pose_numbers():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
-        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
-        _xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
+        xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
+        xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
         first = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
         second = [(pose.index, pose.label) for pose in explore.dock_pool(dock)]
         check("a second read gives every pose the same number and label",
@@ -2295,15 +2233,15 @@ def test_a_reacted_xtb_pose_is_never_a_start():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         tree = root / "reaction"
-        entry = _bench_arm_entry()
-        _bench_candidates_document(tree, entry)
-        _bench_write_set(tree, "c1", entry)
+        entry = bench_arm_entry()
+        bench_candidates_document(tree, entry)
+        bench_write_set(tree, "c1", entry)
         dock = tree / "dock"
         # Two frames of one reacted pose (the carbons bonded, with no H2) and
         # one unreacted pose, the energies ordering them 1, 2, 3.
-        _xtb_dock_job(dock, 1, [(-41.0, _bench_pair_atoms(1.20)),
-                                (-40.9, _bench_pair_atoms(1.20)),
-                                (-40.8, _bench_pair_at(2.0))])
+        xtb_dock_job(dock, 1, [(-41.0, bench_pair_atoms(1.20)),
+                                (-40.9, bench_pair_atoms(1.20)),
+                                (-40.8, bench_pair_at(2.0))])
         document = json.loads((tree / "candidates.json").read_text())
         setdoc = bondset.read(tree / "c1" / "set.json")
         poses = explore.dock_pool(dock)
@@ -2339,7 +2277,7 @@ def test_a_docking_killed_by_a_signal_names_the_build():
                           "    sys.exit(0)\n"
                           "os.kill(os.getpid(), signal.SIGSEGV)\n")
         binary.chmod(0o755)
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "run", str(job), "--xtb",
                                    str(binary)])
         check("the run exits 1 and names xtb 6.7.0 and PR #1089",
@@ -2352,14 +2290,13 @@ def _dock_host(root):
     root.mkdir(parents=True)
     (root / "job.inp").write_text(
         "! XTB Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
-    (root / "job.out").write_text(_opt(2, [-10.0, -10.1]) + _CONVERGED + "\n" + _DONE + "\n")
+    (root / "job.out").write_text(_opt(2, [-10.0, -10.1]) + _CONVERGED + "\n" + DONE + "\n")
     return root
 
 
 def _dock_guest(root, charge=-1, mult=1):
     """A finished CREST search with three conformers, its charge and
     multiplicity from its own log: the docking test's guest."""
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
 
     root.mkdir(parents=True)
     log = (CREST_DONE_LOG.replace("--chrg 1", f"--chrg {charge}")
@@ -2390,40 +2327,39 @@ def test_a_multilayer_job_uses_the_whole_system():
     print("\na multilayer job whose log printed only a QM block is resolved whole by the CLI")
     import tempfile
     from pathlib import Path
-    from test_monitor import _multilayer_job
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "tree"
-        _multilayer_job(root)
+        multilayer_job(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "geom", "multi"])
+        code, out, err = run_orcamon([*argv, "geom", "multi"])
         lines = out.split("\n")
         check("geom gives the whole system, named by its source",
               code == 0 and lines[0] == "8" and "input geometry, start.xyz" in lines[1],
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "geom", "multi", "--region", "qm"])
+        code, out, err = run_orcamon([*argv, "geom", "multi", "--region", "qm"])
         lines = out.split("\n")
         check("--region qm gives the QM subsystem of the whole system",
               code == 0 and lines[0] == "3", f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "geom", "multi", "--cycle", "0"])
+        code, out, err = run_orcamon([*argv, "geom", "multi", "--cycle", "0"])
         lines = out.split("\n")
         check("an explicit cycle is the whole system too (D2)",
               code == 0 and lines[0] == "8", f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "measure", "multi", "0", "7"])
+        code, out, err = run_orcamon([*argv, "measure", "multi", "0", "7"])
         check("measure numbers atoms in the whole system, and names the geometry",
               code == 0 and "10.500 Å" in out and "input geometry, start.xyz" in out,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "connectivity", "multi"])
+        code, out, err = run_orcamon([*argv, "connectivity", "multi"])
         check("connectivity compares the printed blocks (D9)",
               code == 0 and "no bond formed or broken" in out, f"{code} {(out + err)!r}")
 
         target = Path(tmp) / "x.txt"
-        code, out, err = _orcamon([*argv, "snapshot", "multi", "-o", str(target), "--size",
+        code, out, err = run_orcamon([*argv, "snapshot", "multi", "-o", str(target), "--size",
                                    "60x20"])
         check("snapshot draws the whole system too",
               code == 0 and "8 atoms, input geometry, start.xyz" in out,
@@ -2436,11 +2372,10 @@ def test_the_pane_draws_a_multilayer_job_whole():
     import tempfile
     import time as _time
     from pathlib import Path
-    from test_monitor import _multilayer_job
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "tree"
-        _multilayer_job(root)
+        multilayer_job(root)
 
         async def drive():
             from orcamon.tui.app import MonitorApp
@@ -2656,7 +2591,7 @@ def test_snapshot_prints_a_text_structure():
         (modes_job / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-            + _normal_modes(vectors) + _DONE + "\n")
+            + _normal_modes(vectors) + DONE + "\n")
         mode_view = t.root.parent / "mode.txt"
         code, out, err = t.run("snapshot", "mode_ts", "-o", str(mode_view),
                                "--mode", "0", "--size", "60x20")
@@ -2676,7 +2611,6 @@ def test_snapshot_prints_a_text_structure():
 
         # The renderer is the `tui` extra: with rich unimportable, the handler
         # says what to install instead of failing somewhere inside it.
-        src = os.path.join(os.path.dirname(HERE), "src")
         probe = textwrap.dedent("""
             import sys
             class Refuse:
@@ -2693,9 +2627,7 @@ def test_snapshot_prints_a_text_structure():
                            "--no-cache", "snapshot", "opt_done"])
         done = subprocess.run(
             [sys.executable, "-c", probe], capture_output=True, text=True, cwd=HERE,
-            env={**os.environ,
-                 "PYTHONPATH": os.pathsep.join(
-                     filter(None, [src, os.environ.get("PYTHONPATH")]))})
+            env=child_environment())
         check("without the tui extra it names the install line and exits 2",
               "snapshot needs the tui extra: pip install 'orcamon[tui]'"
               in done.stdout + done.stderr and "EXIT 2" in done.stdout,
@@ -2709,11 +2641,10 @@ def test_snapshot_prints_a_text_structure():
                 [sys.executable, "-m", "orcamon", "--root", str(t.root),
                  "--liveness", "mtime", "snapshot", "opt_done"],
                 stdin=slave, stdout=slave, stderr=subprocess.PIPE,
-                env={**{k: v for k, v in os.environ.items()
-                        if not k.startswith("TEXTUAL_")},
-                     "HERDR_ENV": "0", "TERM": "xterm-256color", "COLUMNS": "120",
-                     "PYTHONPATH": os.pathsep.join(
-                         filter(None, [src, os.environ.get("PYTHONPATH")]))})
+                env={key: value
+                     for key, value in child_environment(
+                         TERM="xterm-256color", COLUMNS="120").items()
+                     if not key.startswith("TEXTUAL_")})
         finally:
             os.close(slave)
         chunks = []
@@ -2742,17 +2673,16 @@ def test_a_path_is_listed_and_drawn():
     from pathlib import Path
     # One IRC fixture, not two: the duplicate guard reads functions even when
     # they are private, and its rule is to import the other copy, not clone it.
-    from test_monitor import _irc_tree
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _irc_tree(root / "irc")
+        irc_tree(root / "irc")
         (root / "plain").mkdir()
         (root / "plain" / "job.inp").write_text(
             "! B97-3c SP\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "energies", "irc"])
+        code, doc, err = run_json([*argv, "energies", "irc"])
         rows = doc["rows"] if doc else []
         first = rows[0] if rows else {}
         check("energies --json lists the path's points with their dE and monitors",
@@ -2763,34 +2693,34 @@ def test_a_path_is_listed_and_drawn():
                   "monitors": {"B(O 0,H 1)": 0.94, "B(O 0,H 2)": 0.98}},
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "energies", "irc"])
+        code, out, err = run_orcamon([*argv, "energies", "irc"])
         check("energies prints the path with ORCA's own dE, and says where dE is from",
               code == 0 and "IRC TS" in out and "dE from the TS" in out, out + err)
 
-        code, out, err = _orcamon([*argv, "geom", "irc", "--point", "1"])
+        code, out, err = run_orcamon([*argv, "geom", "irc", "--point", "1"])
         lines = out.split("\n")
         check("geom --point gives that point's geometry",
               code == 0 and len(lines) > 2 and "IRC forward 0" in lines[1]
               and lines[2].split()[-1] == "3.00000000", f"{code} {out} {err}")
 
-        code, out, err = _orcamon([*argv, "geom", "irc", "--point", "9"])
+        code, out, err = run_orcamon([*argv, "geom", "irc", "--point", "9"])
         check("a point off the path exits 2 with the range it does have",
               code == 2 and "not on the path (points -2 to 3)" in err, err)
 
-        code, out, err = _orcamon([*argv, "geom", "irc", "--point", "0", "--cycle", "1"])
+        code, out, err = run_orcamon([*argv, "geom", "irc", "--point", "0", "--cycle", "1"])
         check("--point refuses to be combined with a cycle or a step",
               code == 2, f"{code} {out} {err}")
 
-        code, out, err = _orcamon([*argv, "geom", "plain", "--point", "0"])
+        code, out, err = run_orcamon([*argv, "geom", "plain", "--point", "0"])
         check("a job with no path refuses --point",
               code == 2 and "--point needs an IRC, an NEB or a finished CREST ensemble" in err, err)
 
         view = root / "p.txt"
-        code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "-2", "-o", str(view)])
+        code, out, err = run_orcamon([*argv, "snapshot", "irc", "--point", "-2", "-o", str(view)])
         check("snapshot --point draws that point and names it",
               code == 0 and view.exists() and "IRC backward 1" in out, f"{code} {out} {err}")
 
-        code, out, err = _orcamon([*argv, "snapshot", "irc", "--point", "0", "--mode", "6",
+        code, out, err = run_orcamon([*argv, "snapshot", "irc", "--point", "0", "--mode", "6",
                                    "-o", str(root / "q.txt")])
         check("snapshot --point refuses --mode", code == 2, f"{code} {out} {err}")
 
@@ -2803,14 +2733,13 @@ def test_an_neb_is_listed_and_drawn():
     from pathlib import Path
     # One NEB fixture, not two: the duplicate guard reads functions even when
     # they are private, and its rule is to import the other copy, not clone it.
-    from test_monitor import _neb_tree
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _neb_tree(root / "neb")
+        neb_tree(root / "neb")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "energies", "neb"])
+        code, doc, err = run_json([*argv, "energies", "neb"])
         rows = doc["rows"] if doc else []
         check("energies --json lists one row per image, in path order, "
               "dE from image 0 and CI on the latest row's image",
@@ -2818,18 +2747,18 @@ def test_an_neb_is_listed_and_drawn():
               and [round(r["dE_kj_mol"], 4) for r in rows] == [0.0, 13.1275, 21.004, 5.251]
               and rows[2]["label"] == "NEB image 2 (CI)", f"{doc} {err}")
 
-        code, out, err = _orcamon([*argv, "geom", "neb", "--point", "2"])
+        code, out, err = run_orcamon([*argv, "geom", "neb", "--point", "2"])
         lines = out.split("\n")
         check("geom --point gives the image's own geometry",
               code == 0 and len(lines) > 2 and lines[2].split()[-1] == "2.00000000",
               f"{code} {out} {err}")
 
-        code, out, err = _orcamon([*argv, "show", "neb"])
+        code, out, err = run_orcamon([*argv, "show", "neb"])
         check("`show` prints where the NEB is and what barrier it has",
               "NEB        iteration 2 · climbing image 2 · E(CI)-E(0) +21.0 kJ/mol" in out,
               f"{code} {out} {err}")
 
-        code, out, err = _orcamon([*argv, "ls"])
+        code, out, err = run_orcamon([*argv, "ls"])
         row = next((line for line in out.split("\n") if "neb" in line), "")
         check("the ls row carries the NEB's progress", "neb 2 CI2" in row, f"{code} {out} {err}")
 
@@ -2856,7 +2785,6 @@ def test_any_mode_is_drawn_and_described():
     print("\nsnapshot --mode draws any mode; freqs --mode names the atoms it moves")
     import tempfile
     from pathlib import Path
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2865,29 +2793,29 @@ def test_any_mode_is_drawn_and_described():
         (job_dir / "job.inp").write_text(_OPT_FREQ)
         (job_dir / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         view = root / "p.txt"
-        code, out, err = _orcamon([*argv, "snapshot", "modes_all", "--mode", "5",
+        code, out, err = run_orcamon([*argv, "snapshot", "modes_all", "--mode", "5",
                                    "-o", str(view), "--size", "60x20"])
         check("a real mode is drawn like an imaginary one, and named",
               code == 0 and view.exists()
               and out.strip().endswith("3 atoms, cycle 2, mode 5 at 90 deg"),
               f"{code} {out} {err}")
-        code, out, err = _orcamon([*argv, "snapshot", "modes_all", "--mode", "0",
+        code, out, err = run_orcamon([*argv, "snapshot", "modes_all", "--mode", "0",
                                    "-o", str(root / "q.txt")])
         check("a zero-frequency mode is refused, with what the job does have",
               code == 2 and "available: [3] imaginary; real: 5 modes, 4-8" in err, err)
 
-        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all", "--mode", "3"])
         lines = out.strip().split("\n")
         check("freqs --mode heads with the mode, then its atoms largest first",
               code == 0 and lines[0] == "mode 3  -150.00 cm-1 (imaginary), drawn on 3 atoms"
               and lines[1] == "  atom  el  relative"
               and lines[2:5] == ["     2  H       1.00", "     1  H       0.67", "     0  O       0.33"],
               f"{code} {out} {err}")
-        code, doc, err = _json([*argv, "freqs", "modes_all", "--mode", "3"])
+        code, doc, err = run_json([*argv, "freqs", "modes_all", "--mode", "3"])
         check("--json gives the same ranking to four decimals",
               doc is not None and doc["mode"] == {
                   "index": 3, "cm1": -150.0,
@@ -2896,17 +2824,17 @@ def test_any_mode_is_drawn_and_described():
                             {"atom": 0, "element": "O", "relative": 0.3333}],
                   "share": None},
               f"{code} {doc} {err}")
-        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "5", "--top", "1"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all", "--mode", "5", "--top", "1"])
         lines = out.strip().split("\n")
         check("--top bounds the ranking",
               code == 0 and lines[2] == "     0  O       1.00" and lines[3].startswith("relative:"),
               f"{code} {out} {err}")
-        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all", "--mode", "0"])
         check("a mode the job does not have is refused naming the ones it does",
               code == 2 and "available: [3] imaginary" in err, err)
-        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--top", "3"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all", "--top", "3"])
         check("--top without --mode is a usage error", code == 2 and "--top needs --mode" in err, err)
-        code, out, err = _orcamon([*argv, "freqs", "modes_all"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all"])
         check("plain freqs is unchanged",
               code == 0 and "9 modes (3 zero, 1 imaginary)" in out and "lowest 5 real:" in out, out)
 
@@ -2915,7 +2843,6 @@ def test_freqs_and_its_mode_agree_on_a_starting_hessian():
     print("\nfreqs and freqs --mode agree on an OptTS that stopped at MaxIter (#297)")
     import tempfile
     from pathlib import Path
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     # An OptTS with Calc_Hess prints its starting Hessian's frequencies in
     # cycle 1, and none after an optimisation that never converged.
@@ -2930,21 +2857,21 @@ def test_freqs_and_its_mode_agree_on_a_starting_hessian():
         first = cycles.index(_CYCLE.format(n=2))
         (job_dir / "job.out").write_text(
             "\n".join(cycles[:first]) + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS)
-            + "\n".join(cycles[first:]) + _MAXITER_TEXT + "\n" + _DONE + "\n")
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS)
+            + "\n".join(cycles[first:]) + _MAXITER_TEXT + "\n" + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "freqs", "ts_maxiter"])
+        code, out, err = run_orcamon([*argv, "freqs", "ts_maxiter"])
         lines = out.strip().split("\n")
         check("freqs names the block as the starting Hessian's, not the result",
               code in (0, 1) and lines[0] == "no frequencies of the result: the block "
               "printed is the starting Hessian's (cycle 1)"
               and "9 modes (3 zero, 1 imaginary)" in lines[1], f"{code} {out} {err}")
-        code, doc, err = _json([*argv, "freqs", "ts_maxiter"])
+        code, doc, err = run_json([*argv, "freqs", "ts_maxiter"])
         check("and its JSON gives the job no frequencies, naming the cycle",
               doc is not None and doc["imaginary"] is None and doc["n_modes"] is None
               and doc["lowest_real"] is None and doc["freq_cycle"] == 1, f"{doc} {err}")
-        code, out, err = _orcamon([*argv, "freqs", "ts_maxiter", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "freqs", "ts_maxiter", "--mode", "3"])
         check("freqs --mode refuses the same block, saying why",
               code == 2 and "the starting Hessian's (cycle 1), not the result" in err,
               f"{code} {out} {err}")
@@ -2954,8 +2881,8 @@ def test_freqs_and_its_mode_agree_on_a_starting_hessian():
         (done / "job.inp").write_text(_OPT_FREQ)
         (done / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
-        code, doc, err = _json([*argv, "freqs", "ts_final"])
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
+        code, doc, err = run_json([*argv, "freqs", "ts_final"])
         check("a final block's JSON names no cycle",
               doc is not None and doc["freq_cycle"] is None and doc["n_modes"] == 9,
               f"{doc} {err}")
@@ -2983,7 +2910,7 @@ def _multilayer_mode_job(root, stem, n_freqs, n_atoms, moving):
         "  H      0.960000    0.000000    0.000000\n"
         "  H     -0.240000    0.930000    0.000000\n"
         "\n"
-        + _freqs(freqs) + _normal_modes(vectors) + _DONE + "\n")
+        + _freqs(freqs) + _normal_modes(vectors) + DONE + "\n")
     return d
 
 
@@ -3009,7 +2936,7 @@ def _multilayer_share_job(root, stem, vector, qm_spec="{5:7}", qm_line="5 6 7",
         "  H      0.960000    0.000000    0.000000\n"
         "  H     -0.240000    0.930000    0.000000\n"
         "\n" + _freqs([-500.0] + [float(i) for i in range(1, n_freqs)])
-        + _normal_modes({0: vector}) + _DONE + "\n")
+        + _normal_modes({0: vector}) + DONE + "\n")
     return d
 
 
@@ -3059,52 +2986,52 @@ def test_freqs_mode_reports_the_host_share():
         _displace_job(root)
 
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = _orcamon([*argv, "freqs", "multi_share", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "freqs", "multi_share", "--mode", "0"])
         line = f"share  QM region {round(qm_expected * 100)} % · host {100 - round(qm_expected * 100)} %"
         check("the text line gives each region's rounded percentage",
               code == 0 and line in out, f"{code} {out} {err}")
 
-        code, doc, err = _json([*argv, "freqs", "multi_share", "--mode", "0"])
+        code, doc, err = run_json([*argv, "freqs", "multi_share", "--mode", "0"])
         share = (doc or {}).get("mode", {}).get("share") or {}
         check("--json gives the fractions, summing to one",
               code == 0 and abs(share.get("qm_region", -1) - qm_expected) < 1e-4
               and abs(share.get("qm_region", 0) + share.get("host", 0) - 1) < 1e-4,
               f"{code} {doc} {err}")
 
-        code, out_top, err = _orcamon([*argv, "freqs", "multi_share", "--mode", "0",
+        code, out_top, err = run_orcamon([*argv, "freqs", "multi_share", "--mode", "0",
                                        "--top", "1"])
-        code2, doc_top, err2 = _json([*argv, "freqs", "multi_share", "--mode", "0", "--top", "1"])
+        code2, doc_top, err2 = run_json([*argv, "freqs", "multi_share", "--mode", "0", "--top", "1"])
         check("--top changes the atoms listed, not the share",
               code == code2 == 0 and line in out_top
               and (doc_top or {}).get("mode", {}).get("share") == doc["mode"]["share"]
               and len(doc_top["mode"]["atoms"]) == 1,
               f"{out_top} {doc_top} {err} {err2}")
 
-        code, out, err = _orcamon([*argv, "freqs", "all_qm", "--mode", "0"])
-        code2, doc, err2 = _json([*argv, "freqs", "all_qm", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "freqs", "all_qm", "--mode", "0"])
+        code2, doc, err2 = run_json([*argv, "freqs", "all_qm", "--mode", "0"])
         check("a QM region that is every atom takes the whole share",
               code == code2 == 0 and "share  QM region 100 % · host 0 %" in out
               and doc["mode"]["share"] == {"qm_region": 1.0, "host": 0.0},
               f"{out} {doc} {err} {err2}")
 
-        code, out, err = _orcamon([*argv, "freqs", "modes_all", "--mode", "3"])
-        code2, doc, err2 = _json([*argv, "freqs", "modes_all", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "freqs", "modes_all", "--mode", "3"])
+        code2, doc, err2 = run_json([*argv, "freqs", "modes_all", "--mode", "3"])
         check("a single-level job has a null share and no share line",
               code == code2 == 0 and "share" not in out
               and doc["mode"]["share"] is None
               and out.strip().endswith("over the largest one's"),
               f"{out} {doc} {err} {err2}")
 
-        code, out, err = _orcamon([*argv, "freqs", "qm_only", "--mode", "0"])
-        code2, doc, err2 = _json([*argv, "freqs", "qm_only", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "freqs", "qm_only", "--mode", "0"])
+        code2, doc, err2 = run_json([*argv, "freqs", "qm_only", "--mode", "0"])
         check("a mode printed on the QM block alone has a null share and says why",
               code == code2 == 0 and doc["mode"]["share"] is None
               and "share  not known: the mode is printed on the QM region only" in out,
               f"{out} {doc} {err} {err2}")
 
         for stem, (spec, _) in noxyz.items():
-            code, out, err = _orcamon([*argv, "freqs", stem, "--mode", "0"])
-            code2, doc, err2 = _json([*argv, "freqs", stem, "--mode", "0"])
+            code, out, err = run_orcamon([*argv, "freqs", stem, "--mode", "0"])
+            code2, doc, err2 = run_json([*argv, "freqs", stem, "--mode", "0"])
             check(f"and so when it is drawn on that block for want of the system's xyz (QMAtoms {spec})",
                   code == code2 == 0 and doc["mode"]["share"] is None
                   and "share  not known: the mode is printed on the QM region only" in out,
@@ -3122,9 +3049,9 @@ def test_an_addressed_cycle_is_never_replaced_by_the_input_geometry():
         (root / "nocoords" / "job.inp").write_text(
             "! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH 0.0 0.96 0.0\n*\n")
         (root / "nocoords" / "job.out").write_text(
-            _opt(2, [-76.10, -76.20], coords_at=set()) + _CONVERGED + "\n" + _DONE + "\n")
+            _opt(2, [-76.10, -76.20], coords_at=set()) + _CONVERGED + "\n" + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = _orcamon([*argv, "geom", "nocoords", "--cycle", "2"])
+        code, out, err = run_orcamon([*argv, "geom", "nocoords", "--cycle", "2"])
         check("geom --cycle on a log that printed no coordinates exits 2",
               code == 2 and "cycle 2: coordinates not printed" in err, f"{code} {out} {err}")
 
@@ -3139,7 +3066,7 @@ def test_displace_names_a_missing_mode_before_a_missing_geometry():
         _multilayer_mode_job(root, "multi", n_freqs=24, n_atoms=8, moving=23)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         for extra in (["--cycle", "9"], ["--point", "1"]):
-            code, out, err = _orcamon([*argv, "displace", "multi", "--mode", "99", *extra])
+            code, out, err = run_orcamon([*argv, "displace", "multi", "--mode", "99", *extra])
             check(f"displace --mode 99 {' '.join(extra)}: no such mode, with the modes the job has",
                   code == 2 and "no mode 99 in this job; available:" in err, f"{code} {out} {err}")
 
@@ -3158,25 +3085,25 @@ def test_a_multilayer_mode_is_resolved_whole_by_every_command():
         _multilayer_mode_job(root, "loose", n_freqs=15, n_atoms=5, moving=14)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "freqs", "multi", "--mode", "23", "--top", "2"])
+        code, out, err = run_orcamon([*argv, "freqs", "multi", "--mode", "23", "--top", "2"])
         check("freqs --mode ranks the whole system's atoms, not the QM block's",
               code == 0 and "drawn on 8 atoms" in out, f"{code} {out} {err}")
 
         view = Path(tmp) / "m.txt"
-        code, out, err = _orcamon([*argv, "snapshot", "multi", "--mode", "23",
+        code, out, err = run_orcamon([*argv, "snapshot", "multi", "--mode", "23",
                                    "-o", str(view), "--size", "60x20"])
         check("snapshot --mode draws the same whole system, and names it",
               code == 0 and ", 8 atoms, input geometry, start.xyz, " in out,
               f"{code} {out} {err}")
 
-        code, doc, err = _json([*argv, "displace", "multi", "--mode", "23"])
+        code, doc, err = run_json([*argv, "displace", "multi", "--mode", "23"])
         check("displace --mode moves that same whole system",
               code == 0 and doc is not None and len(doc["atoms"]) == 8,
               f"{code} {doc} {err}")
 
         for name, extra in (("freqs", []), ("snapshot", ["-o", str(view)]),
                             ("displace", [])):
-            code, out, err = _orcamon([*argv, name, "loose", "--mode", "14", *extra])
+            code, out, err = run_orcamon([*argv, name, "loose", "--mode", "14", *extra])
             check(f"{name} refuses a mode no structure holds with the same message",
                   code == 2 and "no geometry in this job holds mode 14 (5 atoms)" in err
                   and out == "", f"{code} {out!r} {err!r}")
@@ -3184,16 +3111,15 @@ def test_a_multilayer_mode_is_resolved_whole_by_every_command():
 
 def _displace_job(root):
     """The `modes_all` fixture: three atoms, one imaginary and five real
-    modes, from the shared `_MODE_FREQS` / `_MODE_VECTORS`. The latest (cycle
+    modes, from the shared `MODE_FREQS` / `MODE_VECTORS`. The latest (cycle
     2) geometry is O (0.2,0,0), H (1.16,0,0), H (-0.04,0.93,0)."""
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     job_dir = root / "modes_all"
     job_dir.mkdir()
     (job_dir / "job.inp").write_text(_OPT_FREQ)
     (job_dir / "job.out").write_text(
         _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-        + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+        + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
     return job_dir
 
 
@@ -3201,7 +3127,6 @@ def test_displace_writes_a_displaced_geometry():
     print("\ndisplace writes the geometry moved along a normal mode to stdout")
     import tempfile
     from pathlib import Path
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     def read_moved(out):
         return [(p[0], float(p[1]), float(p[2]), float(p[3]))
@@ -3217,7 +3142,7 @@ def test_displace_writes_a_displaced_geometry():
         _displace_job(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3"])
         lines = out.splitlines()
         check("the default amplitude is 0.5 A and direction +, un-weighted (D/sqrt(m))",
               code == 0 and lines[0] == "3" and close(read_moved(out), [
@@ -3230,7 +3155,7 @@ def test_displace_writes_a_displaced_geometry():
                           "direction + · amplitude 0.5 Å",
               f"{lines[1]!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--direction", "-"])
         check("--direction - gives the opposite coordinates to +",
               code == 0 and close(read_moved(out), [
@@ -3239,7 +3164,7 @@ def test_displace_writes_a_displaced_geometry():
                   ("H", -0.04, 0.93, -0.5)]),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--amplitude", "1"])
         check("--amplitude scales the largest-moving atom's travel",
               code == 0 and close(read_moved(out), [
@@ -3248,7 +3173,7 @@ def test_displace_writes_a_displaced_geometry():
                   ("H", -0.04, 0.93, 1.0)]),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--cycle", "1"])
         check("--cycle displaces the geometry that cycle printed",
               code == 0 and close(read_moved(out), [
@@ -3257,7 +3182,7 @@ def test_displace_writes_a_displaced_geometry():
                   ("H", -0.14, 0.93, 0.5)]),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "4"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "4"])
         check("a real mode is displaced by ORCA's own mode number, like an imaginary one",
               code == 0 and close(read_moved(out), [
                   ("O", 0.2, 0.0, 0.0),
@@ -3265,7 +3190,7 @@ def test_displace_writes_a_displaced_geometry():
                   ("H", -0.04, 0.93, 0.0)]),
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3"])
+        code, doc, err = run_json([*argv, "displace", "modes_all", "--mode", "3"])
         atoms_ok = (doc is not None and len(doc.get("atoms", [])) == 3 and all(
             row[0] == e[0] and all(abs(a - b) < 1e-6 for a, b in zip(row[1:], e[1:]))
             for row, e in zip(doc["atoms"], [("O", 0.2418343, 0.0, 0.0),
@@ -3284,43 +3209,43 @@ def test_displace_writes_a_displaced_geometry():
         (failed / "job.inp").write_text(_OPT_FREQ)
         (failed / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS)
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS)
             + "ORCA finished by error termination in SCF\n")
-        code, out, err = _orcamon([*argv, "displace", "modes_failed", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_failed", "--mode", "3"])
         check("a failed job's geometry is still written, and the exit code is 1",
               code == 1 and out.splitlines()[0] == "3", f"{code} {out!r} {err!r}")
 
         _water_job(root)
-        code, out, err = _orcamon([*argv, "displace", "water", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "displace", "water", "--mode", "0"])
         check("a job with no frequency block is refused with the existing wording",
               code == 2 and "no frequency block (no Freq or NumFreq step)" in err, err)
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "0"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "0"])
         check("an unknown mode is refused with the modes the job does have",
               code == 2 and "no mode 0 in this job; available: [3] imaginary; "
                             "real: 5 modes, 4-8" in err, err)
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--amplitude", "0"])
         check("a non-positive amplitude is a usage error",
               code == 2 and "--amplitude must be positive" in err, err)
 
         for bad in ("nan", "inf"):
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--amplitude", bad])
             check(f"a non-finite amplitude ({bad}) is refused rather than writing bad coordinates",
                   code == 2 and "--amplitude must be positive" in err and out == "",
                   f"{code} {out!r} {err!r}")
 
-        zero = dict(_MODE_VECTORS)
+        zero = dict(MODE_VECTORS)
         zero[3] = [0.0] * 9
         no_motion = root / "modes_no_motion"
         no_motion.mkdir()
         (no_motion / "job.inp").write_text(_OPT_FREQ)
         (no_motion / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(zero) + _DONE + "\n")
-        code, out, err = _orcamon([*argv, "displace", "modes_no_motion", "--mode", "3"])
+            + _freqs(MODE_FREQS) + _normal_modes(zero) + DONE + "\n")
+        code, out, err = run_orcamon([*argv, "displace", "modes_no_motion", "--mode", "3"])
         check("a mode a geometry holds but that moves nothing gets its own refusal",
               code == 2 and "mode 3 moves nothing" in err
               and "no geometry in this job holds" not in err and out == "",
@@ -3337,12 +3262,12 @@ def test_displace_writes_a_displaced_geometry():
             + "FINAL SINGLE POINT ENERGY     -80.000000000\n"
             + _TABLE.format(g=1e-2, c="YES") + "\n"
             + _CONVERGED + "\n\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
-        code, out, err = _orcamon([*argv, "displace", "modes_mismatch", "--mode", "3"])
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
+        code, out, err = run_orcamon([*argv, "displace", "modes_mismatch", "--mode", "3"])
         check("a mode no geometry holds is refused with the existing wording",
               code == 2 and "no geometry in this job holds mode 3 (3 atoms)" in err, err)
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_all"])
         check("--mode is required", code == 2, f"{code} {err!r}")
 
 
@@ -3359,7 +3284,7 @@ def test_displace_writes_the_file_with_o():
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         target = root / "react.xyz"
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "-o", str(target)])
         text = target.read_text() if target.exists() else ""
         atoms = read_xyz(target) if target.exists() else None
@@ -3377,7 +3302,7 @@ def test_displace_writes_the_file_with_o():
               and atoms_ok,
               f"{code} {out!r} {err!r} {text!r} {atoms!r}")
 
-        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+        code, doc, err = run_json([*argv, "displace", "modes_all", "--mode", "3",
                                 "--direction", "-", "-o", str(root / "react2.xyz")])
         check("--json records the written file",
               code == 0 and doc is not None
@@ -3385,7 +3310,7 @@ def test_displace_writes_the_file_with_o():
               f"{code} {doc} {err}")
 
         before = target.read_text() if target.exists() else ""
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "-o", str(target)])
         after = target.read_text() if target.exists() else ""
         check("an existing file is refused, nothing is written, and stdout stays empty",
@@ -3393,7 +3318,7 @@ def test_displace_writes_the_file_with_o():
               and after == before and out == "",
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3"])
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3"])
         check("with no output form the geometry still goes to stdout",
               code == 0 and out.splitlines()[0] == "3"
               and "direction + · amplitude 0.5 Å" in out,
@@ -3408,7 +3333,6 @@ def test_displace_drafts_a_checked_job():
 
     from orcamon.core import steer
     from orcamon.core.geometry import read_xyz
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -3420,7 +3344,7 @@ def test_displace_drafts_a_checked_job():
             argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
             product = root / "product"
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--draft", str(product)])
             draft_input = ((product / "job.inp").read_text()
                            if (product / "job.inp").exists() else "")
@@ -3446,7 +3370,7 @@ def test_displace_drafts_a_checked_job():
                   repr(draft_input))
 
             kw = root / "product_kw"
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--keywords", "! B97-3c TightOpt",
                                        "--draft", str(kw)])
             kw_lines = (kw / "job.inp").read_text().splitlines() if kw.exists() else []
@@ -3456,7 +3380,7 @@ def test_displace_drafts_a_checked_job():
                   f"{code} {out!r} {err!r} {kw_lines!r}")
 
             noopt = root / "product_noopt"
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--keywords", "! B97-3c Freq",
                                        "--draft", str(noopt)])
             check("a keyword line with no optimizer is refused before writing",
@@ -3465,20 +3389,20 @@ def test_displace_drafts_a_checked_job():
                   f"{code} {out!r} {err!r}")
 
             before = (product / "job.inp").read_text()
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--draft", str(product)])
             check("an existing draft directory is refused and left untouched",
                   code == 2 and "a draft never goes into an existing directory" in err
                   and (product / "job.inp").read_text() == before,
                   f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "-o", str(root / "x.xyz"), "--draft", str(root / "y")])
             check("-o and --draft are a mutually exclusive pair",
                   code == 2 and not (root / "x.xyz").exists() and not (root / "y").exists(),
                   f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+            code, doc, err = run_json([*argv, "displace", "modes_all", "--mode", "3",
                                     "--no-focus", "--draft", str(root / "product_json")])
             check("--json reports the mode, atoms and the draft block",
                   code == 0 and doc is not None and doc.get("schema") == 1
@@ -3500,9 +3424,9 @@ def test_displace_drafts_a_checked_job():
             (bad / "job.inp").write_text("! B97-3c Opt Freq\n* xyz 0 2\nO 0 0 0\n*\n")
             (bad / "job.out").write_text(
                 _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-                + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+                + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
             bad_product = root / "bad_product"
-            code, out, err = _orcamon([*argv, "displace", "modes_bad", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_bad", "--mode", "3",
                                        "--draft", str(bad_product)])
             check("a draft whose input fails the check is kept and exits 1",
                   code == 1 and (bad_product / "job.inp").is_file()
@@ -3518,13 +3442,13 @@ def test_displace_drafts_a_checked_job():
             })
             focus_path = steer.focus_path(os.getpid())
             focus_path.unlink(missing_ok=True)
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--no-focus", "--draft", str(root / "product_nofocus")])
             check("--no-focus writes no focus request",
                   code == 0 and not focus_path.exists(),
                   f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+            code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                        "--draft", str(root / "product_focus")])
             focus = steer.read_json(focus_path)
             check("a live TUI whose root holds the draft is asked to show it",
@@ -3558,7 +3482,7 @@ def test_displace_seeds_a_draft_from_another_job():
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         product = root / "product"
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--draft", str(product), "--inhess", "seed",
                                    "--no-focus"])
         lines = ((product / "job.inp").read_text().splitlines()
@@ -3576,7 +3500,7 @@ def test_displace_seeds_a_draft_from_another_job():
               and sum(line.startswith("%geom") for line in lines) == 1,
               "\n".join(lines))
 
-        code, doc, err = _json([*argv, "displace", "modes_all", "--mode", "3",
+        code, doc, err = run_json([*argv, "displace", "modes_all", "--mode", "3",
                                 "--draft", str(root / "product_json"),
                                 "--inhess", "seed", "--no-focus"])
         check("--json names the seed Hessian it used",
@@ -3584,7 +3508,7 @@ def test_displace_seeds_a_draft_from_another_job():
               and Path(doc["draft"]["inhess"]).resolve() == (hess_job / "job.hess").resolve(),
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--keywords", "! B97-3c Opt Freq TightOpt",
                                    "--draft", str(root / "kw"), "--inhess", "seed",
                                    "--no-focus"])
@@ -3595,13 +3519,13 @@ def test_displace_seeds_a_draft_from_another_job():
               and any(line.strip() == "inhess Read" for line in kw_lines),
               f"{code} {out!r} {err!r} {kw_lines!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--inhess", "seed"])
         check("--inhess without --draft is refused and writes nothing",
               code == 2 and "--inhess" in err and "--draft" in err, f"{code} {out!r} {err!r}")
 
         no_hess = root / "no_hess"
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--draft", str(no_hess), "--inhess", "modes_all",
                                    "--no-focus"])
         check("a Job without its <stem>.hess is refused, naming it",
@@ -3620,12 +3544,12 @@ def test_measure_names_the_geometry_it_measured():
         _water_job(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "1"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "1"])
         check("a distance prints the atoms, their elements and the cycle",
               code == 0 and out == "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n",
               f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "measure", "water", "1", "0", "2"])
+        code, doc, err = run_json([*argv, "measure", "water", "1", "0", "2"])
         check("--json gives the kind, the value to four decimals and the atoms",
               doc is not None and doc["kind"] == "angle" and doc["value"] == 104.4703
               and doc["unit"] == "degree"
@@ -3634,31 +3558,31 @@ def test_measure_names_the_geometry_it_measured():
               and doc["point"]["cycle"] == 2 and doc["job"] == "water",
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--cycle", "1"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "1", "--cycle", "1"])
         check("--cycle measures the geometry that cycle printed",
               code == 0 and out == "distance 0-1: 0.960 Å (O-H) · water · cycle 1\n",
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "5"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "5"])
         check("an atom the geometry does not have is refused with its size",
               code == 2 and "atom 5 is out of range: the geometry has 3 atoms (0-2)" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0"])
         check("fewer than two atoms is a usage error",
               code == 2 and "measure takes 2 to 4 atoms, got 1" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--cycle", "9"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "1", "--cycle", "9"])
         check("a cycle the kept history does not hold is refused",
               code == 2 and "cycle 9: not in the kept history" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
         check("several --group measurements print one line each",
               code == 0 and out == (
                   "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
                   "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
               f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
+        code, doc, err = run_json([*argv, "measure", "water", "--group", "0,1", "--group", "1,0,2"])
         check("--json puts several measurements in a measurements list",
               doc is not None and len(doc["measurements"]) == 2
               and doc["measurements"][0]["kind"] == "distance"
@@ -3666,7 +3590,7 @@ def test_measure_names_the_geometry_it_measured():
               and "atoms" not in doc,
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "measure", "water", "--atoms", "0,1",
+        code, out, err = run_orcamon([*argv, "measure", "water", "--atoms", "0,1",
                                    "--atoms", "1 0 2"])
         check("--atoms is --group under another name, comma- or space-separated",
               code == 0 and out == (
@@ -3674,20 +3598,20 @@ def test_measure_names_the_geometry_it_measured():
                   "angle 1-0-2: 104.5° (H-O-H) · water · cycle 2\n"),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--group", "1,0,2"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "1", "--group", "1,0,2"])
         check("atoms as arguments and --group together are refused",
               code == 2 and "not both" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "0", "1", "--atoms", "1,0,2"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "0", "1", "--atoms", "1,0,2"])
         check("atoms as arguments and --atoms together are refused too",
               code == 2 and "not both" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1,2,3,4"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "--group", "0,1,2,3,4"])
         check("a --group of more than four atoms is refused with its size",
               code == 2 and "measure takes 2 to 4 atoms, got 5" in err, err)
 
-        code, out, err = _orcamon([*argv, "measure", "water", "--group", "0,1"])
-        code_j, doc, err_j = _json([*argv, "measure", "water", "--group", "0 1"])
+        code, out, err = run_orcamon([*argv, "measure", "water", "--group", "0,1"])
+        code_j, doc, err_j = run_json([*argv, "measure", "water", "--group", "0 1"])
         check("one --group keeps the old text and JSON shape",
               code == 0 and out == "distance 0-1: 0.960 Å (O-H) · water · cycle 2\n"
               and code_j == 0 and doc is not None and doc["kind"] == "distance"
@@ -3719,13 +3643,13 @@ def test_compare_reports_the_rmsd_and_movers():
         geo_job(root, "b", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 1.0, 0.0), ("H", 0.0, 1.0, 0.0)])
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "compare", "a", "b"])
+        code, out, err = run_orcamon([*argv, "compare", "a", "b"])
         check("compare prints the RMSD, the max displacement and the top movers",
               code == 0 and "RMSD 0.5774 Å" in out and "max 1.0000 Å at atom 1 H" in out
               and "1.0000" in out,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "compare", "a", "b"])
+        code, doc, err = run_json([*argv, "compare", "a", "b"])
         check("--json carries the RMSD, the max and the movers",
               code == 0 and doc is not None and abs(doc["rmsd"] - 0.5774) < 1e-4
               and doc["max"] == 1.0
@@ -3735,7 +3659,7 @@ def test_compare_reports_the_rmsd_and_movers():
               and doc["a"]["label"] == "a" and doc["b"]["label"] == "b",
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "compare", "a", "b", "--top", "1"])
+        code, out, err = run_orcamon([*argv, "compare", "a", "b", "--top", "1"])
         check("--top bounds the movers",
               code == 0 and "atom 0" not in out and "atom 1" in out,
               f"{code} {out!r} {err!r}")
@@ -3760,9 +3684,9 @@ def test_compare_reports_the_rmsd_and_movers():
 
         b_xyz = write_xyz(root / "b.xyz", b_atoms)
 
-        code_jj, job_text, err_jj = _orcamon([*argv, "compare", "a", "b"])
-        code_af, af_text, err_af = _orcamon([*argv, "compare", "a", str(b_xyz)])
-        code_fa, fa_text, err_fa = _orcamon([*argv, "compare", str(b_xyz), "a"])
+        code_jj, job_text, err_jj = run_orcamon([*argv, "compare", "a", "b"])
+        code_af, af_text, err_af = run_orcamon([*argv, "compare", "a", str(b_xyz)])
+        code_fa, fa_text, err_fa = run_orcamon([*argv, "compare", str(b_xyz), "a"])
         check("a structure file as either side reports the job's RMSD and movers",
               code_jj == code_af == code_fa == 0
               and af_text.splitlines()[1:] == job_text.splitlines()[1:]
@@ -3775,8 +3699,8 @@ def test_compare_reports_the_rmsd_and_movers():
               and af_text.count(str(b_xyz)) == 1 and f"{b_xyz} (" not in af_text,
               f"{af_text!r}")
 
-        code_jj, job_doc, err_jj = _json([*argv, "compare", "a", "b"])
-        code_af, af_doc, err_af = _json([*argv, "compare", "a", str(b_xyz)])
+        code_jj, job_doc, err_jj = run_json([*argv, "compare", "a", "b"])
+        code_af, af_doc, err_af = run_json([*argv, "compare", "a", str(b_xyz)])
         check("--json keeps the document's keys and gives a file side a file's point",
               code_jj == code_af == 0 and af_doc is not None
               and set(af_doc) == {"schema", "a", "b", "rmsd", "max", "atoms"}
@@ -3790,7 +3714,7 @@ def test_compare_reports_the_rmsd_and_movers():
               and af_doc["atoms"] == job_doc["atoms"],
               f"{code_jj}/{code_af} {af_doc} {job_doc} {err_jj!r} {err_af!r}")
 
-        code_ff, ff_text, err_ff = _orcamon([*argv, "compare", str(b_xyz), str(b_xyz)])
+        code_ff, ff_text, err_ff = run_orcamon([*argv, "compare", str(b_xyz), str(b_xyz)])
         check("compare FILE FILE works with two .xyz sides",
               code_ff == 0 and "RMSD 0.0000 Å" in ff_text
               and ff_text.splitlines()[0] == f"{b_xyz} vs {b_xyz}",
@@ -3801,8 +3725,8 @@ def test_compare_reports_the_rmsd_and_movers():
         b_sdf = root / "b.sdf"
         b_sdf.write_text(molfile(b_atoms, second=[("O", 0.0, 0.0, 0.0),
                                                   ("H", 1.0, 0.0, 0.0)]))
-        code_mol, mol_doc, err_mol = _json([*argv, "compare", "a", str(b_mol)])
-        code_sdf, sdf_doc, err_sdf = _json([*argv, "compare", "a", str(b_sdf)])
+        code_mol, mol_doc, err_mol = run_json([*argv, "compare", "a", str(b_mol)])
+        code_sdf, sdf_doc, err_sdf = run_json([*argv, "compare", "a", str(b_sdf)])
         check("a V2000 .mol or .sdf side is read, taking the sdf's first record",
               code_mol == code_sdf == 0 and mol_doc is not None and sdf_doc is not None
               and mol_doc["rmsd"] == job_doc["rmsd"] == sdf_doc["rmsd"]
@@ -3811,19 +3735,19 @@ def test_compare_reports_the_rmsd_and_movers():
               and len(sdf_doc["atoms"]) == 3 and sdf_doc["max"] == 1.0,
               f"{code_mol}/{code_sdf} {mol_doc} {sdf_doc} {err_mol!r} {err_sdf!r}")
 
-        code_mm, mm_text, err_mm = _orcamon([*argv, "compare", str(b_mol), str(b_sdf)])
+        code_mm, mm_text, err_mm = run_orcamon([*argv, "compare", str(b_mol), str(b_sdf)])
         check("compare FILE FILE works with two V2000 molfile sides",
               code_mm == 0 and mm_text.splitlines()[0] == f"{b_mol} vs {b_sdf}"
               and mm_text.splitlines()[1:] == ff_text.splitlines()[1:],
               f"{code_mm} {mm_text!r} {err_mm!r} {ff_text!r}")
 
         geo_job(root, "c", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
-        code, out, err = _orcamon([*argv, "compare", "a", "c"])
+        code, out, err = run_orcamon([*argv, "compare", "a", "c"])
         check("a mismatched atom count is refused, with both counts",
               code == 2 and "3 atoms" in err and "2 atoms" in err, f"{code} {out!r} {err!r}")
 
         c_xyz = write_xyz(root / "c.xyz", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)])
-        code, out, err = _orcamon([*argv, "compare", "a", str(c_xyz)])
+        code, out, err = run_orcamon([*argv, "compare", "a", str(c_xyz)])
         check("a mismatched atom count names the file as the mismatched side",
               code == 2 and "3 atoms" in err and "2 atoms" in err
               and str(c_xyz) in err and "a has 3 atoms" in err,
@@ -3833,35 +3757,35 @@ def test_compare_reports_the_rmsd_and_movers():
         for flag in ("--a-cycle", "--a-step", "--a-point",
                      "--b-cycle", "--b-step", "--b-point"):
             sides = [str(b_xyz), "b"] if flag.startswith("--a-") else ["a", str(b_xyz)]
-            code, out, err = _orcamon([*argv, "compare", *sides, flag, "0"])
+            code, out, err = run_orcamon([*argv, "compare", *sides, flag, "0"])
             if not (code == 2 and flag in err and str(b_xyz) in err):
                 wrong.append((flag, code, out, err))
         check("a file side refuses every cycle/step/point selection, naming the flag and the file",
               not wrong, f"{wrong}")
 
-        code, out, err = _orcamon([*argv, "compare", "a", str(b_xyz), "--a-cycle", "9"])
+        code, out, err = run_orcamon([*argv, "compare", "a", str(b_xyz), "--a-cycle", "9"])
         check("a selection on a job side still resolves through the job",
               code == 2 and "cycle 9" in err and "structure file" not in err,
               f"{code} {out!r} {err!r}")
 
         garbage = root / "garbage.xyz"
         garbage.write_text("not an xyz file\n")
-        code, out, err = _orcamon([*argv, "compare", "a", str(garbage)])
+        code, out, err = run_orcamon([*argv, "compare", "a", str(garbage)])
         check("an unreadable structure file keeps today's resolution error",
               code == 2 and err == f"orcamon: {garbage.resolve()} is not a job's input or log\n",
               f"{code} {out!r} {err!r}")
 
         txt = write_xyz(root / "b.txt", b_atoms)
-        code, out, err = _orcamon([*argv, "compare", "a", str(txt)])
+        code, out, err = run_orcamon([*argv, "compare", "a", str(txt)])
         check("only the structure suffixes are read: a readable .txt is not a file side",
               code == 2 and err == f"orcamon: {txt.resolve()} is not a job's input or log\n",
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon(["compare", "--help"])
+        code, out, err = run_orcamon(["compare", "--help"])
         check("compare --help says either side may be a job or a structure file",
               code == 0 and out.count("structure file") == 2, f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "compare", "a", "b", "--a-cycle", "9"])
+        code, out, err = run_orcamon([*argv, "compare", "a", "b", "--a-cycle", "9"])
         check("a side can name a geometry the job does not hold",
               code == 2 and "cycle 9" in err, f"{code} {out!r} {err!r}")
 
@@ -3870,15 +3794,14 @@ def test_geom_atoms_prints_a_subset():
     print("\ngeom --atoms prints only the atoms named, by ORCA's numbers")
     import tempfile
     from pathlib import Path
-    from test_monitor import _multilayer_job
 
     with tempfile.TemporaryDirectory() as tmp:
         _water_job(Path(tmp))
         argv = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
-        _multilayer_job(Path(tmp) / "tree")
+        multilayer_job(Path(tmp) / "tree")
         margv = ["--root", str(Path(tmp) / "tree"), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "geom", "water", "--atoms", "0,2"])
+        code, out, err = run_orcamon([*argv, "geom", "water", "--atoms", "0,2"])
         lines = out.strip().split("\n")
         check("--atoms keeps only the atoms named, still as XYZ",
               code == 0 and len(lines) == 4 and lines[0] == "2"
@@ -3889,32 +3812,32 @@ def test_geom_atoms_prints_a_subset():
               len(lines) > 3 and lines[2].startswith("O ") and lines[3].startswith("H "),
               f"{lines!r}")
 
-        code, doc, err = _json([*argv, "geom", "water", "--atoms", "0:1"])
+        code, doc, err = run_json([*argv, "geom", "water", "--atoms", "0:1"])
         check("--json adds their ORCA indices",
               doc is not None and doc["indices"] == [0, 1] and doc["region"] == "all"
               and len(doc["atoms"]) == 2,
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "geom", "water", "--atoms", "5"])
+        code, doc, err = run_json([*argv, "geom", "water", "--atoms", "5"])
         check("an atom outside the geometry is refused with its size",
               code == 2 and "atom 5 is out of range: the geometry has 3 atoms (0-2)" in err,
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "geom", "water"])
+        code, out, err = run_orcamon([*argv, "geom", "water"])
         lines = out.strip().split("\n")
-        code_j, doc, err_j = _json([*argv, "geom", "water"])
+        code_j, doc, err_j = run_json([*argv, "geom", "water"])
         check("without --atoms the whole geometry and no indices key",
               code == 0 and len(lines) == 5 and lines[0] == "3"
               and code_j == 0 and doc is not None and "indices" not in doc,
               f"{code}/{code_j} {len(lines)} {doc} {err} {err_j}")
 
-        code, doc, err = _json([*margv, "geom", "multi", "--region", "qm", "--atoms", "0,6:7"])
+        code, doc, err = run_json([*margv, "geom", "multi", "--region", "qm", "--atoms", "0,6:7"])
         check("with --region qm, --atoms keeps those of them in the QM region",
               doc is not None and doc["indices"] == [6, 7] and doc["region"] == "qm"
               and len(doc["atoms"]) == 2,
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*margv, "geom", "multi", "--region", "qm", "--atoms", "0"])
+        code, out, err = run_orcamon([*margv, "geom", "multi", "--region", "qm", "--atoms", "0"])
         check("--atoms that names no QM atom is refused",
               code == 2 and "none of the atoms 0 is in the QM region" in err,
               f"{code} {(out + err)!r}")
@@ -3952,7 +3875,7 @@ def test_wait_returns_when_the_job_is_done():
             import time as _time
             _time.sleep(1.0)
             with open(out_file, "a") as f:
-                f.write(_DONE + "\n")
+                f.write(DONE + "\n")
             _AliveProbe.ALIVE = set()
 
         writer = threading.Thread(target=finish)
@@ -4013,7 +3936,6 @@ def test_wait_takes_crest_conditions():
     import tempfile
     import time as _time
     from pathlib import Path
-    from test_monitor import CREST_DONE_LOG, CREST_RUNNING_LOG, WATER_XYZ
 
     # Iteration 2 with 3 MTDs completed: the count restarts each iteration,
     # so `mtd>=3` names the three done since that banner.
@@ -4039,42 +3961,42 @@ def test_wait_takes_crest_conditions():
 
         fast = ["--interval", "0.1", "--timeout", "0.3"]
         for cond in ("iteration>=2", "mtd>=3", "stage=mtd iteration 2"):
-            code, out, err = _orcamon([*argv, "wait", "search", "--until", cond, *fast])
+            code, out, err = run_orcamon([*argv, "wait", "search", "--until", cond, *fast])
             check(f"a running search meets --until {cond!r} on the first poll",
                   code == 0 and "search: met" in out, f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "wait", "search", "--until",
+        code, out, err = run_orcamon([*argv, "wait", "search", "--until",
                                    "stage=mtd iteration 02", *fast])
         check("an iteration number is compared as a number: `02` is iteration 2",
               code == 0 and "search: met" in out, f"{code} {out!r} {err!r}")
-        code, doc, err = _json([*argv, "wait", "search", "--until", "mtd>=3", *fast])
+        code, doc, err = run_json([*argv, "wait", "search", "--until", "mtd>=3", *fast])
         check("and --json puts it in `met` with the condition named",
               code == 0 and doc is not None and doc.get("until") == "mtd>=3"
               and doc.get("met") == ["search"] and len(doc.get("jobs", [])) == 1,
               f"{code} {doc} {err}")
 
         for cond in ("iteration>=3", "mtd>=4"):
-            code, doc, err = _json([*argv, "wait", "search", "--until", cond, *fast])
+            code, doc, err = run_json([*argv, "wait", "search", "--until", cond, *fast])
             check(f"a condition the search has not met runs to the timeout: exit 4, {cond!r}",
                   code == 4 and doc is not None and doc.get("timed_out") is True,
                   f"{code} {doc} {err}")
 
         for cond in ("stage=final-ensemble", "stage=Final Ensemble"):
-            code, out, err = _orcamon([*argv, "wait", "done", "--until", cond, *fast])
+            code, out, err = run_orcamon([*argv, "wait", "done", "--until", cond, *fast])
             check(f"a finished search meets {cond!r}",
                   code == 0 and "done: met" in out, f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "wait", "search", "--until", "stage=nonsense", *fast])
+        code, out, err = run_orcamon([*argv, "wait", "search", "--until", "stage=nonsense", *fast])
         check("an unknown stage lists the stage names",
               code == 2 and "initial optimization" in err and "final ensemble" in err,
               f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "wait", "search", "--until", "bogus", *fast])
+        code, out, err = run_orcamon([*argv, "wait", "search", "--until", "bogus", *fast])
         check("a malformed condition lists the new conditions beside the old ones",
               code == 2 and all(word in err for word in
                                 ("cycle>=N", "step>=N", "mtd>=N", "iteration>=N", "stage=NAME")),
               f"{code} {out!r} {err!r}")
 
         started = _time.monotonic()
-        code, out, err = _orcamon([*argv, "wait", "orca_job", "--until", "mtd>=1",
+        code, out, err = run_orcamon([*argv, "wait", "orca_job", "--until", "mtd>=1",
                                    "--interval", "5", "--timeout", "30"])
         elapsed = _time.monotonic() - started
         check("a CREST condition on an ORCA job is a usage error naming the job, without waiting",
@@ -4087,7 +4009,6 @@ def test_wait_reports_without_blocking():
     import tempfile
     import time as _time
     from pathlib import Path
-    from test_monitor import CREST_RUNNING_LOG, WATER_XYZ
 
     with _Tree() as t:
         started = _time.monotonic()
@@ -4139,7 +4060,7 @@ def test_wait_reports_without_blocking():
         search.mkdir()
         (search / "crest.out").write_text(CREST_RUNNING_LOG)
         (search / "mol.xyz").write_text(WATER_XYZ)
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                    "wait", "search", "--report"])
         check("a running CREST search's report line carries its stage and MTD progress",
               code == 0 and "MTD iteration 2" in out and "MTDs" in out,
@@ -4353,7 +4274,7 @@ def test_the_other_commands_answer_boundedly():
         check("no output is a usage error, not a crash", code == 2 and "no output yet" in err, err)
 
         code, out, err = t.run("tail", "opt_done", "-n", "2")
-        check("tail -n: the last lines", out.split("\n")[:2] == ["------------", _DONE], out)
+        check("tail -n: the last lines", out.split("\n")[:2] == ["------------", DONE], out)
         code, out, err = t.run("tail", "opt_done", "--grep", "FINAL SINGLE")
         check("tail --grep: the matching lines only", code == 0 and len(out.strip().split("\n")) == 3
               and all("FINAL SINGLE" in line for line in out.strip().split("\n")), out)
@@ -4375,7 +4296,7 @@ def test_files_summarises_a_job_directory():
                      "job_D00002.gbw", "job_D00003.gbw", "job_L_QM2.xtb.cosmo",
                      "job_extra.tmp"):
             (d / name).write_text("")
-        code, doc, err = _json(["--root", tmp, "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", tmp, "--liveness", "mtime", "--no-cache",
                                 "files", tmp, "--json"])
         groups = {g["name"]: g for g in doc["groups"]} if doc else {}
         check("the displaced Hessian gradients are one group of three",
@@ -4385,7 +4306,7 @@ def test_files_summarises_a_job_directory():
               f"{doc} {err}")
         check("the directory's eight files are the total",
               doc is not None and doc["total_files"] == 8, f"{doc} {err}")
-        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
                                    "files", tmp])
         check("the text names the families, never a scratch file",
               "displaced" in out and "job_D" not in out and ".cosmo" not in out
@@ -4401,11 +4322,11 @@ def test_tail_grep_searches_the_whole_log():
         (d / "job.inp").write_text("! B97-3c Opt\n")
         (d / "job.out").write_text(
             "A_UNIQUE_SETUP_LINE\n" + "".join(f"filler {i}\n" for i in range(2500)) + "END\n")
-        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
                                    "tail", tmp, "--grep", "A_UNIQUE_SETUP_LINE"])
         check("a match above the old 2000-line window is found",
               code == 0 and out.strip() == "A_UNIQUE_SETUP_LINE", f"{code} {out!r} {err}")
-        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
                                    "tail", tmp, "--grep", "NO_SUCH_LINE_ANYWHERE"])
         check("a pattern with no match prints nothing and exits 0",
               code == 0 and out == "", f"{code} {out!r} {err}")
@@ -4432,7 +4353,7 @@ def test_input_reports_the_setup():
             "  Calc_Hess true\n"
             "end\n"
             "* xyz 0 1\n" + atoms + "*\n")
-        code, doc, err = _json(["--root", str(d), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(d), "--liveness", "mtime", "--no-cache",
                                 "input", str(d), "--json"])
         check("the solvation model and the solvent in its parentheses",
               doc is not None
@@ -4447,7 +4368,7 @@ def test_input_reports_the_setup():
         check("a Calc_Hess seed is named as such",
               doc is not None and doc["input"]["hessian"] == {"kind": "Calc_Hess", "value": True},
               f"{doc} {err}")
-        code, out, err = _orcamon(["--root", str(d), "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", str(d), "--liveness", "mtime", "--no-cache",
                                    "input", str(d)])
         check("the text shows the same facts",
               code == 0 and "ddCOSMO(Water)" in out and "frozen" in out
@@ -4462,7 +4383,7 @@ def test_input_reports_the_setup():
             '  InHessName "job.hess"\n'
             "end\n"
             "* xyz 0 1\n" + atoms + "*\n")
-        code, doc, err = _json(["--root", str(second), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(second), "--liveness", "mtime", "--no-cache",
                                 "input", str(second), "--json"])
         check("an inhess read reports its mode and its InHessName file",
               doc is not None
@@ -4488,7 +4409,7 @@ def test_input_names_one_frozen_atom():
             "H 0 1 0\n"
             "H 1 0 0\n"
             "*\n")
-        code, out, err = _orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", tmp, "--liveness", "mtime", "--no-cache",
                                    "input", tmp])
         check("'frozen     1 atom: 2', never '1 atoms'",
               code == 0 and "frozen     1 atom: 2" in out and "1 atoms" not in out,
@@ -4511,20 +4432,20 @@ def test_notes_prints_the_leading_comments():
         (base / "noinp" / "job.out").write_text("x\n")
         argv = ["--root", root, "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "notes", "n"])
+        code, out, err = run_orcamon([*argv, "notes", "n"])
         check("the comments come back without their #, in order",
               code == 0 and out == "Ring-closure TS search\nQM region: atoms 0:5\n",
               f"{code} {out!r} {err}")
-        code, doc, err = _json([*argv, "notes", "n"])
+        code, doc, err = run_json([*argv, "notes", "n"])
         check("the JSON names the input file and carries the same notes",
               doc is not None and doc["input"] == "job.inp"
               and doc["notes"] == "Ring-closure TS search\nQM region: atoms 0:5",
               f"{doc} {err}")
-        code, doc, err = _json([*argv, "notes", "gap"])
+        code, doc, err = run_json([*argv, "notes", "gap"])
         check("a blank line between comments is kept",
               doc is not None and doc["notes"] == "Ring-closure TS search\n\nseed: scan step 7",
               f"{doc} {err}")
-        code, out, err = _orcamon([*argv, "notes", "bare"])
+        code, out, err = run_orcamon([*argv, "notes", "bare"])
         check("an input with no leading comments says so",
               code == 0 and out == "job.inp: no leading notes\n",
               f"{code} {out!r} {err}")
@@ -4536,21 +4457,21 @@ def test_notes_prints_the_leading_comments():
         (base / "xj").mkdir()
         (base / "xj" / "job.xtb").write_text("# a cheap pre-optimisation\nxtb job.xyz --opt\n")
         (base / "xj" / "job.xyz").write_text("2\n\nO 0 0 0\nH 0.96 0 0\n")
-        code, out, err = _orcamon([*argv, "notes", "cj"])
+        code, out, err = run_orcamon([*argv, "notes", "cj"])
         check("a CREST job.toml's leading comments come back too",
               code == 0 and out == "orcamon crest job: src · conformer 1\n",
               f"{code} {out!r} {err}")
-        code, doc, err = _json([*argv, "notes", "cj"])
+        code, doc, err = run_json([*argv, "notes", "cj"])
         check("and the JSON names job.toml",
               doc is not None and doc["input"] == "job.toml"
               and doc["notes"] == "orcamon crest job: src · conformer 1",
               f"{doc} {err}")
-        code, out, err = _orcamon([*argv, "notes", "xj"])
+        code, out, err = run_orcamon([*argv, "notes", "xj"])
         check("an xtb job's leading comments come back too",
               code == 0 and out == "a cheap pre-optimisation\n",
               f"{code} {out!r} {err}")
 
-        code, out, err = _orcamon([*argv, "notes", "noinp"])
+        code, out, err = run_orcamon([*argv, "notes", "noinp"])
         check("a job with no readable input is refused with exit 2",
               code == 2 and "no readable input" in err,
               f"{code} {out!r} {err}")
@@ -4560,7 +4481,6 @@ def test_a_cached_state_equals_a_fresh_parse():
     print("\nthe state cache: a resumed parse equals a fresh one, and a stale entry is refused")
     import tempfile
     from pathlib import Path
-    from test_monitor import SYNTHETIC_OUTPUT, _state_fields
     from orcamon.core import cache
     from orcamon.core.parser import new_state, update_job
 
@@ -4586,7 +4506,7 @@ def test_a_cached_state_equals_a_fresh_parse():
             update_job(resumed)
             fresh = new_state(job_dir)
             update_job(fresh)
-            a, b = _state_fields(resumed), _state_fields(fresh)
+            a, b = state_fields(resumed), state_fields(fresh)
             differ = [k for k in a if k not in ("mtime",) and a[k] != b[k]]
             check("restored, then updated with the appended bytes, it equals a fresh parse",
                   not differ, f"{differ}")
@@ -4836,22 +4756,21 @@ def test_a_plateau_raises_no_event():
     from orcamon.core.liveness import Liveness
     from orcamon.core.parser import JobState
     from orcamon.core.report import build_report
-    from test_monitor import _cycle, _feed, _report_job
 
     alive = Liveness(True, "test")
 
     def report(cycles):
         state = JobState(path=Path("/nonexistent"), stem="job")
         for n in range(1, cycles + 1):
-            _cycle(state, n)
-            _feed(state, """
+            job_cycle(state, n)
+            feed_state(state, """
           Energy change      -0.0000038757            0.0000050000      NO
           RMS gradient        0.0004500000            0.0001000000      NO
           MAX gradient        0.0025000000            0.0003000000      NO
           RMS step            0.0020825435            0.0020000000      NO
           MAX step            0.0192646101            0.0040000000      NO
 """)
-        return build_report(_report_job(state, "! B97-3c Opt Freq\n* xyz 0 1\n*\n", alive))
+        return build_report(report_job(state, "! B97-3c Opt Freq\n* xyz 0 1\n*\n", alive))
 
     early, plateau = report(10), report(20)
     check("fewer than fifteen cycles and the plateau both read running",
@@ -4908,11 +4827,11 @@ def test_the_tui_starts_one_text_pane():
           all(key != "P" for key, _action, _text in tui_app.MonitorApp.BINDINGS)
           and all(key != "P" for key, _action, _text in tui_app.GEOMETRY_BINDINGS))
 
-    code, out, err = _orcamon(["tui", "--graphics", "text"])
+    code, out, err = run_orcamon(["tui", "--graphics", "text"])
     check("--graphics text is refused by the parser, so a stale script fails once",
           code == 2 and "unrecognized arguments: --graphics" in err,
           f"{code} {err!r}")
-    code, out, err = _orcamon(["tui", "--help"])
+    code, out, err = run_orcamon(["tui", "--help"])
     check("and the help no longer lists --graphics",
           code == 0 and "--graphics" not in out, f"{out!r}")
 
@@ -4964,7 +4883,7 @@ def _atoms_job(root, name, atoms):
               + "".join(f"  {el:<2} {x:12.6f} {y:12.6f} {z:12.6f}\n"
                         for el, x, y, z in atoms))
     (d / "job.out").write_text(coords + "\nFINAL SINGLE POINT ENERGY     -1.000000000\n"
-                               + _DONE + "\n")
+                               + DONE + "\n")
     return d
 
 
@@ -5274,7 +5193,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():
         (mode / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-            + _normal_modes(vectors) + _DONE + "\n")
+            + _normal_modes(vectors) + DONE + "\n")
         blank = root / "blank"
         blank.mkdir()
         (blank / "job.inp").write_text("! r2SCAN-3c\n* xyz 0 1\n*\n")
@@ -5482,7 +5401,6 @@ def test_the_pane_opens_with_every_hydrogen_shown():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        from test_monitor import geometry_fixture
         _atoms_job(root, "h133", geometry_fixture())
         shown, hidden = asyncio.run(text_frame(root))
         check("the pane draws the hydrogens of a 133-atom job, and h drops them",
@@ -5512,7 +5430,7 @@ def _orders_job(root, name="orders", block=True):
             out.append(_MAYER_DOUBLE)
         out += [f"FINAL SINGLE POINT ENERGY     {-1.0 - n / 100:.9f}",
                 _TABLE.format(g=1e-2 / n, c="NO")]
-    (d / "job.out").write_text("\n".join(out) + "\n" + _DONE + "\n")
+    (d / "job.out").write_text("\n".join(out) + "\n" + DONE + "\n")
     return d
 
 
@@ -5534,7 +5452,7 @@ def _orders_mode_job(root, name="orders_mode"):
     (d / "job.out").write_text(
         "\n".join(out) + "\n" + _CONVERGED + "\n"
         + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-        + _normal_modes(vectors) + _DONE + "\n")
+        + _normal_modes(vectors) + DONE + "\n")
     return d
 
 
@@ -5860,7 +5778,7 @@ def test_the_tui_runs_headless():
         (mode_dir / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-            + _normal_modes(vectors) + _DONE + "\n")
+            + _normal_modes(vectors) + DONE + "\n")
         app = MonitorApp(t.root, liveness="test", notify_mode="off",
                          on_event=f'echo "$ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')
         async with app.run_test(size=(180, 50)) as pilot:
@@ -5978,7 +5896,7 @@ def test_the_tui_runs_headless():
             new.mkdir()
             (new / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n*\n")
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
-                f.write(_DONE + "\n")
+                f.write(DONE + "\n")
             _AliveProbe.ALIVE = set()
             await pilot.press("r")
             deadline = _time.monotonic() + 5
@@ -6006,7 +5924,6 @@ def test_the_tui_scrubs_a_path():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import _irc_tree
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -6044,7 +5961,7 @@ def test_the_tui_scrubs_a_path():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _irc_tree(root / "irc")
+        irc_tree(root / "irc")
         asyncio.run(drive(root))
 
 
@@ -6217,7 +6134,7 @@ def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
                                    "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
         (d / "job.out").write_text(
             _opt(4, [-80.0, -80.1, -80.2, -80.3], coords_at={1, 2, 4})
-            + "\n" + _DONE + "\n")
+            + "\n" + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -6264,7 +6181,7 @@ def test_a_full_history_names_its_oldest_geometry_kept():
         d.mkdir(parents=True)
         (d / "job.inp").write_text("! B97-3c Opt\n%maxcore 1000\n* xyz 0 1\n"
                                    "O 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\n*\n")
-        (d / "job.out").write_text(_opt(n, energies) + "\n" + _DONE + "\n")
+        (d / "job.out").write_text(_opt(n, energies) + "\n" + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -6343,7 +6260,7 @@ def test_the_border_carries_a_single_points_geometry_energy():
             "     SCF ITERATIONS\n"
             "    1    -76.10000000    0.0000e+00\n"
             + _coords(0.0)
-            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -6408,7 +6325,7 @@ def _multilayer_cycles(root):
                 f"  H      {n / 10 + 0.96:.6f}    0.000000    0.000000\n"
                 f"  H      {n / 10 - 0.24:.6f}    0.930000    0.000000\n",
                 f"FINAL SINGLE POINT ENERGY     {energy:.9f}"]
-    out.append(_DONE)
+    out.append(DONE)
     (d / "job.out").write_text("\n".join(out) + "\n")
     return d
 
@@ -6466,7 +6383,6 @@ def test_the_border_carries_an_irc_points_geometry_energy():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import _IRC_OUT, _irc_tree
 
     async def drive(root, assert_ts, scrub=True):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -6494,7 +6410,7 @@ def test_the_border_carries_an_irc_points_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "full"
-        _irc_tree(root)
+        irc_tree(root)
         asyncio.run(drive(root, lambda title: check(
             "the TS reads its energy and a signed zero relative to itself",
             title().endswith("· IRC TS · -100.000000 Eh · "
@@ -6502,7 +6418,7 @@ def test_the_border_carries_an_irc_points_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "drawn_none"
-        _irc_tree(root)
+        irc_tree(root)
         (root / "job_IRC_Full_trj.xyz").unlink()
         (root / "start.xyz").unlink()
         asyncio.run(drive(root, lambda title: check(
@@ -6512,9 +6428,9 @@ def test_the_border_carries_an_irc_points_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "no_energy"
-        _irc_tree(root)
+        irc_tree(root)
         (root / "job.out").write_text(
-            _IRC_OUT.replace("FINAL SINGLE POINT ENERGY      -100.000000000000\n", "")
+            IRC_OUT.replace("FINAL SINGLE POINT ENERGY      -100.000000000000\n", "")
             .strip("\n") + "\n")
         asyncio.run(drive(root, lambda title: check(
             "a TS whose energy never printed shows no energy at all",
@@ -6529,9 +6445,6 @@ def test_the_border_carries_a_path_points_geometry_energy():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import (
-        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_RUNNING_LOG, WATER_XYZ, _neb_tree,
-    )
 
     async def drive(root, key, want):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -6549,7 +6462,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _neb_tree(root / "neb")
+        neb_tree(root / "neb")
         asyncio.run(drive(root, "left", "· NEB image 1 · -99.995000 Eh · "
                                         "+13.1 kJ/mol from image 0"))
 
@@ -6564,7 +6477,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"
-        _docker_job(root / "docker")
+        docker_job(root / "docker")
         asyncio.run(drive(root, "right", "· structure 3 · -10.005000 Eh · "
                                          "+13.1 kJ/mol from the lowest"))
 
@@ -6589,7 +6502,6 @@ def test_the_view_document_publishes_the_geometry_energy():
 
     from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
-    from test_monitor import _irc_tree
 
     async def scan(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -6652,7 +6564,7 @@ def test_the_view_document_publishes_the_geometry_energy():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "irc"
-        _irc_tree(root)
+        irc_tree(root)
         asyncio.run(irc(root))
 
 
@@ -6703,7 +6615,7 @@ def test_the_view_document_publishes_null_for_an_unknown_energy():
             "     SCF ITERATIONS\n"
             "    1    -76.10000000    0.0000e+00\n"
             + _coords(0.0)
-            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + _DONE + "\n")
+            + "\nFINAL SINGLE POINT ENERGY    -76.100000000\n" + DONE + "\n")
         asyncio.run(drive(root, lambda geom: check(
             "a single point publishes its energy with no baseline",
             geom.get("energy_eh") == -76.1 and geom.get("dE_kj_mol") is None
@@ -6747,9 +6659,9 @@ def test_view_text_ignores_the_geometry_energy_keys():
                 },
             }
             steer.write_json(steer.view_path(), with_keys)
-            code1, out1, err1 = _orcamon(["view"])
+            code1, out1, err1 = run_orcamon(["view"])
             steer.write_json(steer.view_path(), plain)
-            code2, out2, err2 = _orcamon(["view"])
+            code2, out2, err2 = run_orcamon(["view"])
             check("the text lines are identical with and without the three keys",
                   code1 == 0 and code2 == 0 and out1 == out2,
                   f"{code1} {code2} {out1!r} {out2!r} {err1!r} {err2!r}")
@@ -6768,7 +6680,6 @@ def test_the_tui_cycles_real_modes():
     from pathlib import Path
 
     from orcamon.tui.app import InputPanel, MonitorApp
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -6839,7 +6750,7 @@ def test_the_tui_cycles_real_modes():
         (job_dir / "job.inp").write_text(_OPT_FREQ)
         (job_dir / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -7303,7 +7214,7 @@ def test_the_tui_searches_the_job_list():
                   and app.selected_label == "beta/mol_opt",
                   f"{rows} {app.selected_label!r}")
 
-            code, out, err = _orcamon(
+            code, out, err = run_orcamon(
                 ["--root", str(root), "--liveness", "mtime", "--no-cache",
                  "focus", "gamma/scan", "--timeout", "0"])
             check("an agent's focus still finds and shows its job while a query is active",
@@ -7876,7 +7787,6 @@ def test_the_job_list_names_files():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     from orcamon.tui.app import MonitorApp
 
@@ -7914,7 +7824,7 @@ def test_the_job_list_names_files():
                   f"{table.get_cell('crest1', 'job')!r}")
 
             (root / "orca1" / "job.out").write_text(
-                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + DONE + "\n")
             await pilot.press("r")
             deadline = _time.monotonic() + 5
             while (str(table.get_cell("orca1", "job")).strip() != "job.out"
@@ -8395,7 +8305,6 @@ def test_the_pane_draws_an_input_qm_region():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import DIMER_QMXTB_INP
 
     from orcamon.tui.app import MonitorApp
 
@@ -8430,7 +8339,6 @@ def test_summary_rows_wrap_under_their_value():
 
     from rich.console import Console
 
-    from test_monitor import DIMER_QMXTB_INP
 
     from orcamon.core.job import Job
     from orcamon.core.liveness import Liveness
@@ -8499,7 +8407,6 @@ def test_each_job_opens_in_its_defaults():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     from orcamon.tui.app import MonitorApp
 
@@ -9087,7 +8994,7 @@ def test_the_pair_view_draws_markup_like_labels_as_written():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds=5):
@@ -9865,7 +9772,7 @@ def test_a_fold_keeps_the_last_job_selected():
             # A job in the root itself: row 0 is a job's file row.
             (root / "job.inp").write_text(_OPT_FREQ)
             (root / "job.out").write_text(
-                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+                _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + DONE + "\n")
             _water_job(root, "aa")
             _water_job(root, "b/x")
             _water_job(root, "b/y")
@@ -10534,7 +10441,7 @@ def test_the_tui_deletes_through_a_link_only_the_link():
             root, outside = base / "file", base / "file_out"
             _water_job(root, "link")
             outside.mkdir()
-            (outside / "sentinel.txt").write_text("TARGET\n" + _DONE + "\n")
+            (outside / "sentinel.txt").write_text("TARGET\n" + DONE + "\n")
             (root / "link" / "job.out").unlink()
             (root / "link" / "job.out").symlink_to(outside / "sentinel.txt")
             asyncio.run(drive(root, outside, "file"))
@@ -11022,7 +10929,6 @@ def test_the_tui_counts_the_composites_new_bonds_in_the_title():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     from orcamon.tui.app import MonitorApp
 
@@ -11360,7 +11266,6 @@ def test_the_tui_warns_about_a_new_bond():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     from orcamon.tui.app import MonitorApp
 
@@ -11947,7 +11852,7 @@ def test_the_tui_tells_the_agent_what_it_shows():
                                                             "--cycle", "1"]),
                   f"{document}")
 
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             lines = out.strip().split("\n")
             check("`orcamon view` prints the job, geometry, picked atoms and the geom command",
                   code == 0 and lines and lines[0].startswith(f"TUI pid {os.getpid()} on ")
@@ -11958,13 +11863,13 @@ def test_the_tui_tells_the_agent_what_it_shows():
                                                                "--cycle", "1"]),
                   f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json(["view"])
+            code, doc, err = run_json(["view"])
             check("`orcamon view --json` is a new document with the view and its age",
                   code == 0 and doc is not None and doc.get("schema") == 1
                   and doc.get("job", {}).get("label") == "water" and "age_s" in doc,
                   f"{code} {doc} {err}")
 
-    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc = subprocess.Popen([sys.executable, "-c", "pass"], env=child_environment())
     proc.wait()
     dead = proc.pid
     saved = os.environ.get("XDG_STATE_HOME")
@@ -11978,7 +11883,7 @@ def test_the_tui_tells_the_agent_what_it_shows():
             steer.write_json(steer.view_path(dead), {"pid": dead, "updated_unix_s": 1.0})
             steer.write_json(steer.focus_path(dead), {})
             asyncio.run(drive(root, file))
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             check("a TUI that exits removes its file, and view then exits 2",
                   steer.view_path().exists() is False and code == 2
                   and "no orcamon TUI is running" in err,
@@ -12064,7 +11969,7 @@ def test_the_tui_publishes_its_scan_cost():
         check("the TUI removes its scan file when it exits",
               not steer.scan_path().exists(), f"{steer.scan_path()}")
 
-    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc = subprocess.Popen([sys.executable, "-c", "pass"], env=child_environment())
     proc.wait()
     dead = proc.pid
     saved = os.environ.get("XDG_STATE_HOME")
@@ -12073,7 +11978,7 @@ def test_the_tui_publishes_its_scan_cost():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
-            for name, tail in (("run", ""), ("done", _DONE + "\n")):
+            for name, tail in (("run", ""), ("done", DONE + "\n")):
                 d = root / name
                 d.mkdir()
                 (d / "job.inp").write_text("! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
@@ -12117,7 +12022,7 @@ def test_view_names_the_geometry_its_numbers_belong_to():
             }
 
             def view():
-                code, out, err = _orcamon(["view"])
+                code, out, err = run_orcamon(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -12199,7 +12104,7 @@ def test_view_hands_over_an_edit():
             }
 
             def view():
-                code, out, err = _orcamon(["view"])
+                code, out, err = run_orcamon(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -12226,7 +12131,7 @@ def test_view_hands_over_an_edit():
                   f"{code} {lines} {err!r}")
 
             steer.write_json(steer.view_path(), base)
-            code, doc, err = _json(["view"])
+            code, doc, err = run_json(["view"])
             check("view --json carries the note, the draft and the edit command",
                   code == 0 and doc["selection_note"] == note
                   and doc["draft"] == {"action": action} and doc["as_edit"] == as_edit,
@@ -12261,13 +12166,13 @@ def test_view_prints_an_older_documents_draft_as_before():
                 "draft": {"action": action}, "focus": None,
             }
             steer.write_json(steer.view_path(), base)
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             check("the older draft prints today's one-action line",
                   code == 0
                   and f"draft      {action}, in the TUI, not written"
                   in out.strip().split("\n"),
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json(["view"])
+            code, doc, err = run_json(["view"])
             check("view --json passes the older draft through unchanged",
                   code == 0 and doc["draft"] == {"action": action},
                   f"{code} {doc} {err!r}")
@@ -12286,7 +12191,6 @@ def test_view_shows_a_pending_qm_change():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
@@ -12346,7 +12250,7 @@ def test_view_shows_a_pending_qm_change():
             }
 
             def view():
-                code, out, err = _orcamon(["view"])
+                code, out, err = run_orcamon(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -12594,7 +12498,7 @@ def test_focus_waits_for_the_tui_to_take_it():
         root = Path(tmp) / "tree"
         root.mkdir()
         _water_job(root, "water")
-        cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", *a])
+        cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", *a])
         os.environ["XDG_STATE_HOME"] = tmp
         try:
             code, out, err = cli("focus", "water")
@@ -12685,13 +12589,12 @@ def test_the_tui_takes_the_agents_focus():
 
     from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS, _irc_tree
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             title = lambda: geometry.border_title
 
@@ -12768,13 +12671,13 @@ def test_the_tui_takes_the_agents_focus():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
-            _irc_tree(root / "irc")
+            irc_tree(root / "irc")
             job_dir = root / "modes_all"
             job_dir.mkdir()
             (job_dir / "job.inp").write_text(_OPT_FREQ)
             (job_dir / "job.out").write_text(
                 _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-                + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+                + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -12791,13 +12694,12 @@ def test_b_does_not_leave_the_agents_mode_running():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             title = lambda: geometry.border_title
 
@@ -12855,7 +12757,7 @@ def test_b_does_not_leave_the_agents_mode_running():
             (job_dir / "job.inp").write_text(_OPT_FREQ)
             (job_dir / "job.out").write_text(
                 _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-                + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+                + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
             asyncio.run(drive(root))
         finally:
             if saved is None:
@@ -13111,7 +13013,7 @@ def test_the_tui_shares_its_group_with_an_agent():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             doc = lambda: steer.read_json(steer.view_path()) or {}
 
@@ -13234,7 +13136,6 @@ def test_the_tui_previews_a_group_move():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import MOVE_ATOMS
 
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
@@ -13395,7 +13296,6 @@ def test_g_moves_atoms_between_the_layers():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     from orcamon.tui import geometry_text
     from orcamon.tui.app import MonitorApp, ValuePrompt
@@ -14062,7 +13962,7 @@ def test_the_view_document_lists_every_pending_edit():
 
             doc = published["doc"]
             steer.write_json(steer.view_path(), doc)
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             lines = out.strip().split("\n")
             check("view prints the three edits oldest first, with the draft note's "
                   "` · ` separator",
@@ -14073,7 +13973,7 @@ def test_the_view_document_lists_every_pending_edit():
 
             one = {**doc, "draft": {"action": actions[0], "actions": [actions[0]]}}
             steer.write_json(steer.view_path(), one)
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             check("one edit prints exactly as it did before",
                   code == 0
                   and f"draft      {actions[0]}, in the TUI, not written"
@@ -14165,7 +14065,7 @@ def test_escape_stops_an_animation():
         (mode_dir / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
             + _freqs([-100.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0])
-            + _normal_modes(vectors) + _DONE + "\n")
+            + _normal_modes(vectors) + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -14219,12 +14119,9 @@ class _StandInTerminal:
             self._set_size(cols, rows)
             # The child reads this checkout, its own terminal's size, and no
             # driver or switch a person's environment happens to set.
-            env = {k: v for k, v in os.environ.items()
+            env = {k: v for k, v in child_environment(
+                       TERM="xterm-256color").items()
                    if not k.startswith("TEXTUAL_") and k not in ("COLUMNS", "LINES")}
-            env.update(HERDR_ENV="0", TERM="xterm-256color",
-                       PYTHONPATH=os.pathsep.join(
-                           [os.path.join(os.path.dirname(HERE), "src"),
-                            *filter(None, [os.environ.get("PYTHONPATH")])]))
             self._tui = subprocess.Popen(
                 [sys.executable, "-m", "orcamon", "tui", str(root),
                  "--notify", "off", "--liveness", "mtime", "--no-cache"],
@@ -14472,10 +14369,10 @@ def test_edit_writes_a_checked_geometry():
             "! QM/XTB B97-3c Opt\n%qmmm\n  QMAtoms {0 1} end\n"
             "  Charge_Total 0\n  Mult_Total 1\nend\n* xyz 0 1\n*\n")
         (ml / "job.out").write_text("QM1 Subsystem                    ...  0 1\n"
-                                    + block(G) + "\n" + _DONE + "\n")
+                                    + block(G) + "\n" + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out_text, err = _orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "90",
+        code, out_text, err = run_orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "90",
                                         "-o", str(out / "r.xyz")])
         check("a rotation writes the file and names the motion, the atoms and the contact",
               code == 0 and out_text.splitlines() == [
@@ -14493,14 +14390,14 @@ def test_edit_writes_a_checked_geometry():
               == "f · input geometry · rotate bond 0-1 by +90.0°",
               f"{atoms}")
 
-        code, doc, err = _json([*argv, "edit", "f", "--set-dihedral", "2", "0", "1", "3", "-60",
+        code, doc, err = run_json([*argv, "edit", "f", "--set-dihedral", "2", "0", "1", "3", "-60",
                                 "-o", str(out / "d.xyz")])
         check("--json reports the value reached, the moved atoms and the file written",
               doc is not None and code == 0 and doc["after"] == -60.0 and doc["moved"] == [0, 2]
               and doc["written"] == str(out / "d.xyz") and doc["new_bonds"] == [],
               f"{code} {doc} {err}")
 
-        code, out_text, err = _orcamon([*argv, "edit", "g", "--rotate-bond", "0", "1", "180",
+        code, out_text, err = run_orcamon([*argv, "edit", "g", "--rotate-bond", "0", "1", "180",
                                         "-o", str(out / "x.xyz")])
         check("a new bond is named and refused, and nothing is written",
               code == 2 and "new bond: 2 O-3 O 0.700 Å" in out_text
@@ -14509,29 +14406,29 @@ def test_edit_writes_a_checked_geometry():
               and not (out / "x.xyz").exists(),
               f"{code} {(out_text + err)!r}")
 
-        code, out_text, err = _orcamon([*argv, "edit", "g", "--rotate-bond", "0", "1", "180",
+        code, out_text, err = run_orcamon([*argv, "edit", "g", "--rotate-bond", "0", "1", "180",
                                         "--allow-new-bonds", "-o", str(out / "x.xyz")])
         check("--allow-new-bonds writes it anyway",
               code == 0 and (out / "x.xyz").exists(), f"{code} {(out_text + err)!r}")
 
         before = (out / "r.xyz").read_text()
-        code, out_text, err = _orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "10",
+        code, out_text, err = run_orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "10",
                                         "-o", str(out / "r.xyz")])
         check("an existing file is refused and left untouched",
               code == 2 and "exists: orcamon edit never overwrites a file" in err
               and (out / "r.xyz").read_text() == before,
               f"{code} {(out_text + err)!r}")
 
-        code_a, out_a, err_a = _orcamon([*argv, "edit", "f", "--rotate-bond", "0", "3", "10",
+        code_a, out_a, err_a = run_orcamon([*argv, "edit", "f", "--rotate-bond", "0", "3", "10",
                                          "-o", str(out / "n.xyz")])
-        code_b, out_b, err_b = _orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "abc",
+        code_b, out_b, err_b = run_orcamon([*argv, "edit", "f", "--rotate-bond", "0", "1", "abc",
                                          "-o", str(out / "n.xyz")])
         check("atoms that are not bonded, and a value that is not a number, are refused",
               code_a == 2 and "atoms 0 and 3 are not bonded: 2.24 Å apart" in err_a
               and code_b == 2 and "not a number: 'abc'" in err_b,
               f"{code_a} {err_a!r} {code_b} {err_b!r}")
 
-        code, out_text, err = _orcamon([*argv, "edit", "ml", "--rotate-bond", "0", "1", "90",
+        code, out_text, err = run_orcamon([*argv, "edit", "ml", "--rotate-bond", "0", "1", "90",
                                         "-o", str(out / "m.xyz")])
         check("a multilayer job splits the moved atoms into QM and environment",
               code == 0 and out_text.splitlines()[1]
@@ -14564,7 +14461,7 @@ def test_edit_sets_an_angle():
                 + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms) + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out_text, err = _orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+        code, out_text, err = run_orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                                         "-o", str(out / "a.xyz")])
         check("setting an angle names the value, the moved side and the contact",
               code == 0 and out_text.splitlines() == [
@@ -14580,7 +14477,7 @@ def test_edit_sets_an_angle():
               == ("O", 1.5, 1.118034, 0.0),
               f"{atoms}")
 
-        code, doc, err = _json([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
+        code, doc, err = run_json([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                                 "-o", str(out / "b.xyz")])
         check("--json reports the set angle and the side that stayed",
               doc is not None and code == 0
@@ -14589,7 +14486,7 @@ def test_edit_sets_an_angle():
               and doc["fixed_side"] == 2,
               f"{code} {doc} {err}")
 
-        code, out_text, err = _orcamon([*argv, "edit", "f", "--set-angle", "3", "1", "4", "100",
+        code, out_text, err = run_orcamon([*argv, "edit", "f", "--set-angle", "3", "1", "4", "100",
                                         "-o", str(out / "c.xyz")])
         check("a vertex not bonded to its arm names the bond angle it can set instead",
               code == 2 and "the angle 3-1-4 is not a bond angle: 1 is not bonded to 4 "
@@ -14597,7 +14494,7 @@ def test_edit_sets_an_angle():
               and not (out / "c.xyz").exists(),
               f"{code} {(out_text + err)!r}")
 
-        code, out_text, err = _orcamon([*argv, "edit", "r", "--set-angle", "0", "1", "3", "100",
+        code, out_text, err = run_orcamon([*argv, "edit", "r", "--set-angle", "0", "1", "3", "100",
                                         "-o", str(out / "d.xyz")])
         check("an angle whose fixed arm is in a ring says so",
               code == 0 and out_text.splitlines()[1]
@@ -14614,7 +14511,6 @@ def test_edit_moves_a_group():
     from orcamon.core import steer
     from orcamon.core.geometry import read_xyz
 
-    from test_monitor import MOVE_ATOMS
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -14630,7 +14526,7 @@ def test_edit_moves_a_group():
                 + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in MOVE_ATOMS) + "*\n")
             argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
                 "-o", str(root / "out.xyz")])
             check("a group move names the move, the atoms and the closest new contact",
@@ -14648,7 +14544,7 @@ def test_edit_moves_a_group():
                   and atoms[0] == MOVE_ATOMS[0] and atoms[5] == MOVE_ATOMS[5],
                   f"{atoms}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "-1",
                 "-o", str(root / "out2.xyz")])
             check("a move that makes a new bond is refused and writes nothing",
@@ -14656,7 +14552,7 @@ def test_edit_moves_a_group():
                   and not (root / "out2.xyz").exists(),
                   f"{code} {(out_text + err)!r}")
 
-            code, doc, err = _json([
+            code, doc, err = run_json([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
                 "--until-clear", "2.8", "-o", str(root / "out3.xyz")])
             check("--json reports the group, the reference, the sweep and the atoms passed",
@@ -14668,7 +14564,7 @@ def test_edit_moves_a_group():
                   and doc["before"] is None and doc["after"] is None and doc["fixed_side"] is None,
                   f"{code} {doc} {err}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
                 "--until-clear", "2.8", "-o", str(root / "out4.xyz")])
             check("a sweep names the atoms it passes closer than the limit to",
@@ -14676,7 +14572,7 @@ def test_edit_moves_a_group():
                   and "on the way it passes closer than 2.80 Å to: 5 He" in out_text,
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:3", "--away-from", "0:1", "--by", "1",
                 "-o", str(root / "x.xyz")])
             check("a group bonded to the rest is refused",
@@ -14684,28 +14580,28 @@ def test_edit_moves_a_group():
                   and not (root / "x.xyz").exists(),
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--rotate-bond", "0", "1", "10", "--by", "1",
                 "-o", str(root / "x.xyz")])
             check("--by without --move-group is refused",
                   code == 2 and "--away-from, --by and --until-clear go with --move-group" in err,
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--by", "1",
                 "-o", str(root / "x.xyz")])
             check("--move-group without --away-from is refused",
                   code == 2 and "--move-group needs --away-from" in err,
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
                 "-o", str(root / "x.xyz")])
             check("--move-group with neither --by nor --until-clear is refused",
                   code == 2 and "--move-group needs --by or --until-clear" in err,
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1",
                 "--by", "1", "--until-clear", "2", "-o", str(root / "x.xyz")])
             check("--by with --until-clear is refused: they exclude each other",
@@ -14713,7 +14609,7 @@ def test_edit_moves_a_group():
                   and not (root / "x.xyz").exists(),
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
                 "--move", "0", "-o", str(root / "x.xyz")])
             check("--move does not apply to --move-group",
@@ -14730,7 +14626,7 @@ def test_edit_moves_a_group():
                 "group": [2, 3, 4],
                 "focus": None,
             })
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "mv", "--move-group", "2:4", "--away-from", "0:1", "--by", "1",
                 "--draft", str(root / "mv_out")])
             focus = steer.read_json(steer.focus_path(os.getpid()))
@@ -14777,7 +14673,7 @@ def test_edit_drafts_a_job():
                     + "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in atoms) + "*\n")
             argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                 "--draft", str(root / "f_edit1")])
             check("--draft writes the new job, the edit's lines and the check's",
@@ -14796,13 +14692,13 @@ def test_edit_drafts_a_job():
                                  "(was 116.6°)\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n",
                   repr(draft_input))
 
-            code, out_text, err = _orcamon([*argv, "measure", str(root / "f_edit1"), "0", "1", "3"])
+            code, out_text, err = run_orcamon([*argv, "measure", str(root / "f_edit1"), "0", "1", "3"])
             check("the draft measures as a job of its own",
                   code == 0 and out_text.splitlines()[0].startswith(
                       "angle 0-1-3: 90.0° (C-C-O) · f_edit1"),
                   f"{code} {(out_text + err)!r}")
 
-            code, doc, err = _json([
+            code, doc, err = run_json([
                 *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                 "--draft", str(root / "f_edit2")])
             check("--json reports the draft, its geometry and its check",
@@ -14816,7 +14712,7 @@ def test_edit_drafts_a_job():
                       "focus_queued": False},
                   f"{code} {doc} {err}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                 "--draft", str(root / "f_edit1")])
             check("an existing draft directory is refused and left untouched",
@@ -14825,22 +14721,22 @@ def test_edit_drafts_a_job():
                   and (root / "f_edit1" / "job.inp").read_text() == draft_input,
                   f"{code} {(out_text + err)!r}")
 
-            code_a, _, err_a = _orcamon([
+            code_a, _, err_a = run_orcamon([
                 *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                 "-o", "x.xyz", "--draft", "y"])
-            code_b, _, err_b = _orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90"])
+            code_b, _, err_b = run_orcamon([*argv, "edit", "f", "--set-angle", "0", "1", "3", "90"])
             check("-o and --draft are a required, mutually exclusive pair",
                   code_a == 2 and code_b == 2,
                   f"{code_a} {err_a!r} {code_b} {err_b!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "g", "--rotate-bond", "0", "1", "180",
                 "--draft", str(root / "g_edit1")])
             check("a refused new bond creates no draft directory",
                   code == 2 and not (root / "g_edit1").exists(),
                   f"{code} {(out_text + err)!r}")
 
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "bad", "--set-distance", "0", "1", "2.0",
                 "--draft", str(root / "bad_edit1")])
             check("a draft whose input fails the check is kept and exits 1",
@@ -14863,7 +14759,7 @@ def test_edit_drafts_a_job():
                 "as_xyz": f"orcamon geom {root / 'f' / 'job.inp'}",
                 "focus": None,
             })
-            code, out_text, err = _orcamon([
+            code, out_text, err = run_orcamon([
                 *argv, "edit", "f", "--set-angle", "0", "1", "3", "90",
                 "--draft", str(root / "f_edit3")])
             focus = steer.read_json(steer.focus_path(os.getpid()))
@@ -14885,7 +14781,7 @@ def test_derive_writes_a_child_job():
     print("\nderive: a new checked job from a source geometry, with new keywords")
     with _Tree() as t:
         child = t.root / "opt_done_freq"
-        code, out_text, err = _orcamon([
+        code, out_text, err = run_orcamon([
             *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
             "--no-focus", "--draft", str(child)])
         check("exit 0 writes job.inp and job.xyz",
@@ -14899,7 +14795,7 @@ def test_derive_writes_a_child_job():
               and any(line.startswith("* xyzfile") and "job.xyz" in line for line in lines),
               (child / "job.inp").read_text())
 
-        code, out_text, err = _orcamon([
+        code, out_text, err = run_orcamon([
             *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
             "--no-focus", "--draft", str(child)])
         check("a second run into the same directory exits 2",
@@ -14940,7 +14836,7 @@ def test_a_draft_carries_its_provenance_not_its_sources_note():
                                      "! B97-3c Opt\n* xyz 0 1\n" + G + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
                                    "--no-focus", "--draft", str(root / "d1")])
         written = (root / "d1" / "job.inp").read_text()
         check("the draft starts with its own Provenance line, the source's two in order, "
@@ -14961,14 +14857,14 @@ def test_a_draft_carries_its_provenance_not_its_sources_note():
               == written.splitlines().index("! B97-3c Freq") + 1,
               repr(written))
 
-        code, out, err = _orcamon([*argv, "notes", str(root / "d1")])
+        code, out, err = run_orcamon([*argv, "notes", str(root / "d1")])
         check("notes prints the Provenance lines, and nothing of the source's Note",
               code == 0 and out == ("orcamon draft: src · input geometry\n"
                                     "orcamon draft: parent · cycle 1\n"
                                     "orcamon replace: older still\n"),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "src", "--keywords", "! B97-3c Freq",
                                    "--note", "own purpose", "--no-focus",
                                    "--draft", str(root / "d2")])
         written = (root / "d2" / "job.inp").read_text()
@@ -14980,17 +14876,17 @@ def test_a_draft_carries_its_provenance_not_its_sources_note():
                   "# own purpose",
                   "! B97-3c Freq"],
               f"{code} {(out + err)!r} {written!r}")
-        code, out, err = _orcamon([*argv, "notes", str(root / "d2")])
+        code, out, err = run_orcamon([*argv, "notes", str(root / "d2")])
         check("notes prints the job's own Note with its Provenance lines",
               code == 0 and out.startswith("orcamon draft: src · input geometry\n")
               and "own purpose\n" in out
               and "what the source's job is for" not in out,
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "bare", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "bare", "--keywords", "! B97-3c Freq",
                                    "--note", "parent purpose", "--no-focus",
                                    "--draft", str(root / "p1")])
-        code, out, err = _orcamon([*argv, "derive", str(root / "p1"),
+        code, out, err = run_orcamon([*argv, "derive", str(root / "p1"),
                                    "--keywords", "! B97-3c Opt", "--no-focus",
                                    "--draft", str(root / "p2")])
         lines = (root / "p2" / "job.inp").read_text().splitlines()
@@ -15001,7 +14897,7 @@ def test_a_draft_carries_its_provenance_not_its_sources_note():
               and "parent purpose" not in "\n".join(lines),
               f"{code} {provenance} {lines!r} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "src", "--like", "tpl",
+        code, out, err = run_orcamon([*argv, "derive", "src", "--like", "tpl",
                                    "--note", "own note", "--no-focus",
                                    "--draft", str(root / "d3")])
         check("--like carries neither the template's nor the source's header, only the new note",
@@ -15016,7 +14912,6 @@ def test_draft_writers_take_a_note():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import BRIDGE, DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -15034,14 +14929,14 @@ def test_draft_writers_take_a_note():
             lines = Path(path).read_text().splitlines()
             return lines[:next(k for k, line in enumerate(lines) if line.startswith("! "))]
 
-        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
                                    "--note", "why", "--no-focus", "--draft", str(root / "a")])
         check("derive writes # why after the Provenance line and before the keywords",
               code == 0 and header(root / "a" / "job.inp")
               == ["# orcamon draft: j · input geometry", "# why"],
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
                                    "--note", "why\nand what for", "--no-focus",
                                    "--draft", str(root / "b")])
         check("a two-line TEXT becomes two comment lines",
@@ -15049,7 +14944,7 @@ def test_draft_writers_take_a_note():
               == ["# orcamon draft: j · input geometry", "# why", "# and what for"],
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
+        code, out, err = run_orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
                                    "--mult", "1", "--note", "why", "--no-focus",
                                    "--draft", str(root / "c")])
         check("new writes the Note after its own Provenance line",
@@ -15057,22 +14952,22 @@ def test_draft_writers_take_a_note():
               == [f"# orcamon new: {root / 'mol.xyz'}", "# why"],
               f"{code} {(out + err)!r} {header(root / 'c' / 'job.inp')!r}")
 
-        code, out, err = _orcamon([*argv, "edit", "j", "--set-distance", "0", "1", "1.5",
+        code, out, err = run_orcamon([*argv, "edit", "j", "--set-distance", "0", "1", "1.5",
                                    "--note", "why", "--no-focus", "--draft", str(root / "d")])
         check("edit --draft writes it too",
               code == 0 and header(root / "d" / "job.inp")[-1] == "# why",
               f"{code} {(out + err)!r} {header(root / 'd' / 'job.inp')!r}")
 
-        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "diol"), "--no-focus"])
-        code, out, err = _orcamon([*argv, "build", "diol", "--at", "1", "7",
+        code, out, err = run_orcamon([*argv, "build", "diol", "--at", "1", "7",
                                    "--fragment", BRIDGE, "--note", "why", "--no-focus",
                                    "--draft", str(root / "e")])
         check("build --draft writes it too",
               code == 0 and header(root / "e" / "job.inp")[-1] == "# why",
               f"{code} {(out + err)!r} {header(root / 'e' / 'job.inp')!r}")
 
-        code, out, err = _orcamon([*argv, "displace", "modes_all", "--mode", "3",
+        code, out, err = run_orcamon([*argv, "displace", "modes_all", "--mode", "3",
                                    "--note", "why", "--draft", str(root / "f")])
         check("displace --draft writes it too",
               code == 0 and header(root / "f" / "job.inp")[-1] == "# why",
@@ -15080,7 +14975,7 @@ def test_draft_writers_take_a_note():
 
         counts = {}
         for name in ("derive", "new", "edit", "build", "displace"):
-            help_code, help_out, _ = _orcamon([name, "--help"])
+            help_code, help_out, _ = run_orcamon([name, "--help"])
             counts[name] = help_out.count("--note") if help_code == 0 else -1
         check("all five writers' --help names --note",
               all(count > 0 for count in counts.values()), f"{counts}")
@@ -15108,7 +15003,7 @@ def test_note_refusals():
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         def refuses(label, extra, target):
-            code, out, err = _orcamon([*argv, *extra])
+            code, out, err = run_orcamon([*argv, *extra])
             check(label, code == 2 and not Path(target).exists()
                   and (j / "job.inp").read_text() == BODY,
                   f"{code} {out!r} {err!r}")
@@ -15119,7 +15014,7 @@ def test_note_refusals():
         refuses("edit --note with --replace is refused",
                 ["edit", "j", "--set-distance", "0", "1", "1.5", "--replace", "--yes",
                  "--note", "why", "--no-focus"], root / "j" / "job.inp.bak")
-        code, out, err = _orcamon([*argv, "derive", "j", "--crest", "ancopt", "--method",
+        code, out, err = run_orcamon([*argv, "derive", "j", "--crest", "ancopt", "--method",
                                    "gfn2", "--note", "why", "--no-focus", "--draft",
                                    str(root / "c")])
         check("derive --note with --crest is refused and writes nothing",
@@ -15133,12 +15028,12 @@ def test_note_refusals():
                  "--note", "why"], root / "y.xyz")
         refuses("displace --note with no --draft is refused",
                 ["displace", "j", "--mode", "1", "--note", "why"], root / "j" / "job.inp.bak")
-        code, out, err = _orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "derive", "j", "--keywords", "! B97-3c Freq",
                                    "--note", "   ", "--no-focus", "--draft", str(root / "z")])
         check("a whitespace-only TEXT is refused as an empty --keywords is",
               code == 2 and not (root / "z").exists() and "note is empty" in err,
               f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
+        code, out, err = run_orcamon([*argv, "new", str(root / "mol.xyz"), "--charge", "0",
                                    "--mult", "1", "--note", "", "--no-focus",
                                    "--draft", str(root / "w")])
         check("an empty TEXT is refused by new too",
@@ -15158,10 +15053,10 @@ def test_derive_replaces_the_seed_in_place():
         (d / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n")
         (d / "seed.xyz").write_text("3\nseed\nO 0 0 0\nH 0 0 1\nH 0 1 0\n")
         (d / "job.out").write_text(_opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n"
-                                   + _DONE + "\n")
+                                   + DONE + "\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache", "derive", str(d)]
 
-        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
                                    "--yes", "--no-focus"])
         lines = (d / "job.inp").read_text().splitlines()
         check("--replace --yes rewrites the input with the new keywords",
@@ -15180,14 +15075,14 @@ def test_derive_replaces_the_seed_in_place():
 
         input_before = (d / "job.inp").read_text()
         seed_before = (d / "seed.xyz").read_text()
-        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
+        code, out, err = run_orcamon([*argv, "--replace", "--keywords", "! B97-3c Freq",
                                    "--no-focus"])
         check("without --yes it exits 2 and changes neither the input nor the seed",
               code == 2 and (d / "job.inp").read_text() == input_before
               and (d / "seed.xyz").read_text() == seed_before,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "--replace", "--keywords", "! B97-3c NumFreq",
+        code, out, err = run_orcamon([*argv, "--replace", "--keywords", "! B97-3c NumFreq",
                                    "--yes", "--no-focus"])
         lines = (d / "job.inp").read_text().splitlines()
         check("a second replace keeps the first backup and names the rerun",
@@ -15342,7 +15237,7 @@ def _neb_ts_fixture(root):
         d.mkdir()
         (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\n" + G + "*\n")
         (d / "job.out").write_text(_opt(cycles, [-80.0] * cycles) + _CONVERGED + "\n"
-                                   + _DONE + "\n")
+                                   + DONE + "\n")
     scan = root / "scan"
     scan.mkdir()
     (scan / "job.inp").write_text(
@@ -15369,7 +15264,7 @@ def test_derive_writes_an_neb_ts_job():
         _neb_ts_fixture(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--keywords", "! XTB NEB-TS", "--no-focus",
                                    "--draft", str(root / "neb")])
         draft = root / "neb"
@@ -15390,25 +15285,25 @@ def test_derive_writes_an_neb_ts_job():
               and round(reactant[0][1], 6) == 0.1 and round(product[0][1], 6) == 0.3,
               f"{reactant} {product}")
 
-        code, doc, err = _json([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, doc, err = run_json([*argv, "derive", "reactant", "--neb-ts", "product",
                                 "--keywords", "! XTB NEB-TS", "--no-focus",
                                 "--draft", str(root / "neb_json")])
         check("--json carries the end file and the product job, as --irc carries its own",
               code == 0 and doc is not None
               and doc["draft"]["neb"] == {"end_file": "product.xyz", "job": "product"},
               f"{code} {doc} {err}")
-        code, doc, err = _json([*argv, "ls"])
+        code, doc, err = run_json([*argv, "ls"])
         check("ls lists the draft as a job of the root",
               code == 0 and "neb" in [j["label"] for j in doc["jobs"]],
               f"{code} {doc} {err}")
-        code, out, err = _orcamon([*argv, "geom", str(draft)])
+        code, out, err = run_orcamon([*argv, "geom", str(draft)])
         check("geom prints the reactant's geometry",
               code == 0 and "  0.10000000 " in out, f"{code} {out!r} {err}")
-        code, out, err = _orcamon([*argv, "check", str(draft)])
+        code, out, err = run_orcamon([*argv, "check", str(draft)])
         check("check on the draft exits 0: the end file it names is there and is its system",
               code == 0 and "0 error(s)" in out, f"{code} {out!r} {err}")
 
-        code, out, err = _orcamon([*argv, "derive", "scan", "--step", "3", "--like", "template",
+        code, out, err = run_orcamon([*argv, "derive", "scan", "--step", "3", "--like", "template",
                                    "--neb-ts", "product", "--keywords", "! XTB NEB-TS",
                                    "--no-focus", "--draft", str(root / "like")])
         written = (root / "like" / "job.inp").read_text()
@@ -15449,7 +15344,7 @@ def test_derive_neb_ts_refusals():
             nonlocal made
             made += 1
             target = root / f"r{made}"
-            code, out, err = _orcamon([*argv, *extra, "--draft", str(target)])
+            code, out, err = run_orcamon([*argv, *extra, "--draft", str(target)])
             check(label, code == 2 and not target.exists() and message in err,
                   f"{code} {out!r} {err!r}")
 
@@ -15495,13 +15390,13 @@ def test_derive_neb_ts_refusals():
                      flag, *values, "--no-focus"], "--neb-ts and a --scan-*")
 
         seed = (root / "reactant" / "job.inp").read_text()
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--keywords", "! XTB NEB-TS", "--replace", "--yes",
                                    "--no-focus"])
         check("--replace is refused, naming the reason, and the seed is unchanged",
               code == 2 and "not --replace" in err
               and (root / "reactant" / "job.inp").read_text() == seed, f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--crest", "ancopt", "--method", "gfn2", "--no-focus",
                                    "--draft", str(root / "rcrest")])
         check("--neb-ts with --crest is refused as an ORCA flag",
@@ -15511,7 +15406,7 @@ def test_derive_neb_ts_refusals():
         accepted = ("NEB", "NEB-CI", "NEB-TS", "ZOOM-NEB-TS", "FAST-NEB-TS")
         results = {}
         for keyword in accepted:
-            code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+            code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                        "--keywords", f"! XTB {keyword}", "--no-focus",
                                        "--draft", str(root / f"k-{keyword}")])
             results[keyword] = (code, out, err)
@@ -15523,7 +15418,7 @@ def test_derive_neb_ts_refusals():
               not any("runs no NEB" in (out + err) for _, out, err in results.values()),
               f"{ {k: (v[1] + v[2]) for k, v in results.items()} }")
 
-        code, out, err = _orcamon([*argv, "derive", "template", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "template", "--neb-ts", "product",
                                    "--no-focus", "--draft", str(root / "k-own")])
         check("a source whose own ! line runs a NEB type needs no --keywords",
               code == 0 and "runs no NEB" not in out, f"{code} {out!r} {err!r}")
@@ -15534,7 +15429,6 @@ def test_derive_neb_ts_warns_about_an_unconverged_end():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import CREST_HEAD
 
     G = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
 
@@ -15543,7 +15437,7 @@ def test_derive_neb_ts_warns_about_an_unconverged_end():
         d.mkdir()
         (d / "job.inp").write_text("! XTB Opt\n* xyz 0 1\n" + G + "*\n")
         tail = (_CONVERGED + "\n") if converged else (_MAXITER_TEXT + "\n")
-        (d / "job.out").write_text(_opt(cycles, [-80.0] * cycles) + tail + _DONE + "\n")
+        (d / "job.out").write_text(_opt(cycles, [-80.0] * cycles) + tail + DONE + "\n")
         return d
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -15565,7 +15459,7 @@ def test_derive_neb_ts_warns_about_an_unconverged_end():
         (crest / "crest_opt.xyz").write_text("3\n\n" + G)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "derive", "loose_reactant", "--neb-ts",
+        code, out, err = run_orcamon([*argv, "derive", "loose_reactant", "--neb-ts",
                                    "loose_product", "--keywords", "! XTB NEB-TS",
                                    "--no-focus", "--draft", str(root / "loose")])
         warnings = [line for line in out.splitlines() if line.startswith("warning:")]
@@ -15576,7 +15470,7 @@ def test_derive_neb_ts_warns_about_an_unconverged_end():
               and "the NEB's product loose_product is not a converged optimisation" in warnings[1],
               f"{code} {warnings!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "tight_reactant", "--neb-ts",
+        code, out, err = run_orcamon([*argv, "derive", "tight_reactant", "--neb-ts",
                                    "tight_product", "--keywords", "! XTB NEB-TS",
                                    "--no-focus", "--draft", str(root / "tight")])
         check("two converged optimisations give no such warning",
@@ -15584,7 +15478,7 @@ def test_derive_neb_ts_warns_about_an_unconverged_end():
                                     for line in out.splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "crest", "--neb-ts", "tight_product",
+        code, out, err = run_orcamon([*argv, "derive", "crest", "--neb-ts", "tight_product",
                                    "--keywords", "! XTB NEB-TS", "--no-focus",
                                    "--draft", str(root / "from_crest")])
         check("neither does a finished CREST job's conformer as the reactant",
@@ -15631,35 +15525,35 @@ def test_check_reads_the_neb_end_file():
             "9\nend\n" + "".join("O 0 0 0\n" for _ in range(9)))
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "check", "missing"])
+        code, doc, err = run_json([*argv, "check", "missing"])
         check("a missing end file is an error and check exits 1",
               code == 1 and doc is not None
               and any(f["code"] == "neb_end_file" and "does not exist" in f["message"]
                       for f in doc["errors"]), f"{code} {doc} {err}")
-        code, out, err = _orcamon([*argv, "run", "missing", "--dry-run"])
+        code, out, err = run_orcamon([*argv, "run", "missing", "--dry-run"])
         check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "check", "count"])
+        code, doc, err = run_json([*argv, "check", "count"])
         check("another atom count is an error naming both counts",
               code == 1 and doc is not None
               and any(f["code"] == "neb_end_file"
                       and f["message"] == "product.xyz: the NEB end has 2 atoms and the "
                                           "input's geometry 3" for f in doc["errors"]),
               f"{code} {doc} {err}")
-        code, out, err = _orcamon([*argv, "run", "count", "--dry-run"])
+        code, out, err = run_orcamon([*argv, "run", "count", "--dry-run"])
         check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "check", "elem"])
+        code, doc, err = run_json([*argv, "check", "elem"])
         check("an element out of order is an error naming the first such atom",
               code == 1 and doc is not None
               and any(f["code"] == "neb_end_file"
                       and f["message"] == "product.xyz: atom 1 is O there and H in the "
                                           "input's geometry" for f in doc["errors"]),
               f"{code} {doc} {err}")
-        code, out, err = _orcamon([*argv, "run", "elem", "--dry-run"])
+        code, out, err = run_orcamon([*argv, "run", "elem", "--dry-run"])
         check("and run --dry-run exits 2", code == 2, f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "check", "ok"])
+        code, doc, err = run_json([*argv, "check", "ok"])
         check("the same atoms in the same order give no finding, and the key set is the base's",
               code == 0 and doc is not None
               and set(doc) == {"schema", "job", "atoms", "electrons", "charge", "mult",
@@ -15668,14 +15562,14 @@ def test_check_reads_the_neb_end_file():
               and not any(f["code"] == "neb_end_file" for f in doc["errors"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "lower"])
+        code, doc, err = run_json([*argv, "check", "lower"])
         check("the key is read in any letter case, and a mismatched file is still an error",
               code == 1 and doc is not None
               and any(f["code"] == "neb_end_file" for f in doc["errors"])
               and not any(f["code"] == "neb_end_file" for f in doc["warnings"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "coords"])
+        code, doc, err = run_json([*argv, "check", "coords"])
         check("an input whose own geometry is not read checks the file's existence only",
               code == 0 and doc is not None
               and not any(f["code"] == "neb_end_file" for f in doc["errors"]),
@@ -15696,10 +15590,10 @@ def test_derive_writes_an_neb_ts_image_count_and_guess():
 
         # The reaction workflow's guess: the reactant's own geometry, saved
         # from `orcamon geom`.
-        code, out, err = _orcamon([*argv, "geom", "reactant"])
+        code, out, err = run_orcamon([*argv, "geom", "reactant"])
         guess = root / "guess.xyz"
         guess.write_text(out)
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--neb-images", "8", "--neb-ts-guess", str(guess),
                                    "--keywords", "! XTB NEB-TS Freq", "--no-focus",
                                    "--draft", str(root / "asked")])
@@ -15717,10 +15611,10 @@ def test_derive_writes_an_neb_ts_image_count_and_guess():
         check("tsguess.xyz holds the guess's first record",
               copied is not None and len(copied) == 3
               and round(copied[0][1], 6) == 0.1, f"{copied}")
-        code, out, err = _orcamon([*argv, "check", str(draft)])
+        code, out, err = run_orcamon([*argv, "check", str(draft)])
         check("check accepts the draft", code == 0 and "0 error(s)" in out,
               f"{code} {out!r} {err!r}")
-        code, doc, err = _json([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, doc, err = run_json([*argv, "derive", "reactant", "--neb-ts", "product",
                                 "--neb-images", "8", "--neb-ts-guess", str(guess),
                                 "--keywords", "! XTB NEB-TS Freq", "--no-focus",
                                 "--draft", str(root / "asked_json")])
@@ -15732,7 +15626,7 @@ def test_derive_writes_an_neb_ts_image_count_and_guess():
         # A hand-written guess: an empty comment line and trailing blank lines.
         handwritten = root / "handwritten.xyz"
         handwritten.write_text("3\n\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n\n\n")
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--neb-ts-guess", str(handwritten),
                                    "--keywords", "! XTB NEB-TS", "--no-focus",
                                    "--draft", str(root / "hand")])
@@ -15741,7 +15635,7 @@ def test_derive_writes_an_neb_ts_image_count_and_guess():
               code == 0 and 'TS "tsguess.xyz"' in written and "NImages" not in written
               and (root / "hand" / "tsguess.xyz").is_file(), f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
+        code, out, err = run_orcamon([*argv, "derive", "reactant", "--neb-ts", "product",
                                    "--neb-images", "6", "--keywords", "! XTB NEB-TS",
                                    "--no-focus", "--draft", str(root / "images_only")])
         written = (root / "images_only" / "job.inp").read_text()
@@ -15770,7 +15664,7 @@ def test_derive_neb_ts_refuses_a_bad_guess():
             nonlocal made
             made += 1
             target = root / f"g{made}"
-            code, out, err = _orcamon([*argv, *extra, "--draft", str(target)])
+            code, out, err = run_orcamon([*argv, *extra, "--draft", str(target)])
             check(label, code == 2 and not target.exists() and message in err,
                   f"{code} {out!r} {err!r}")
 
@@ -15849,13 +15743,13 @@ def test_check_reads_the_neb_ts_guess():
             "3\n\nH 0.0 0.0 0.0\nO 1.06 0.0 0.0\nH -0.14 0.93 0.0\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "check", "missing"])
+        code, doc, err = run_json([*argv, "check", "missing"])
         check("a missing TS guess is an error and check exits 1",
               code == 1 and doc is not None
               and any(f["code"] == "neb_ts_guess" and "does not exist" in f["message"]
                       for f in doc["errors"]), f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "count"])
+        code, doc, err = run_json([*argv, "check", "count"])
         check("a TS guess of another atom count is an error naming both counts",
               code == 1 and doc is not None
               and any(f["code"] == "neb_ts_guess"
@@ -15863,7 +15757,7 @@ def test_check_reads_the_neb_ts_guess():
                                           "the input's geometry 2" for f in doc["errors"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "elem"])
+        code, doc, err = run_json([*argv, "check", "elem"])
         check("an element out of order is an error naming the first such atom",
               code == 1 and doc is not None
               and any(f["code"] == "neb_ts_guess"
@@ -15871,7 +15765,7 @@ def test_check_reads_the_neb_ts_guess():
                                           "input's geometry" for f in doc["errors"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "ok"])
+        code, doc, err = run_json([*argv, "check", "ok"])
         check("the same atoms in the same order give no TS-guess finding",
               code == 0 and doc is not None
               and not any(f["code"] == "neb_ts_guess"
@@ -15879,14 +15773,14 @@ def test_check_reads_the_neb_ts_guess():
               f"{code} {doc} {err}")
 
         for name in ("ts_mode", "no_neb"):
-            code, doc, err = _json([*argv, "check", name])
+            code, doc, err = run_json([*argv, "check", name])
             check(f"{name}: no TS-guess finding",
                   code == 0 and doc is not None
                   and not any(f["code"] == "neb_ts_guess"
                               for f in doc["errors"] + doc["warnings"]),
                   f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "inline"])
+        code, doc, err = run_json([*argv, "check", "inline"])
         check("a TS line beside the block's other settings is read too",
               code == 1 and doc is not None
               and any(f["code"] == "neb_ts_guess"
@@ -15923,7 +15817,7 @@ def test_check_flags_a_docker_input():
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
         def findings(name):
-            return _json([*argv, "check", name])
+            return run_json([*argv, "check", name])
 
         def messages(doc, code):
             return [f["message"] for f in doc["errors"] if f["code"] == code]
@@ -16030,7 +15924,7 @@ def test_derive_writes_a_single_point():
             "%neb\n  NImages 8\nend\n"
             "%qmmm\n  QMAtoms {0:2}\n  Charge_Total 0\n  Mult_Total 1\nend\n"
             "* xyzfile 0 1 job.xyz\n")
-        (src / "job.out").write_text(_opt(2, [-76.10, -76.12]) + _CONVERGED + "\n" + _DONE + "\n")
+        (src / "job.out").write_text(_opt(2, [-76.10, -76.12]) + _CONVERGED + "\n" + DONE + "\n")
         draft = t.root / "sp"
         code, doc, err = t.json("derive", "layer_ts", "--single-point",
                                 "--keywords", "! QM/XTB B97-3c", "--no-focus",
@@ -16052,7 +15946,7 @@ def test_derive_writes_a_single_point():
         nodraft = t.root / "no_star"
         nodraft.mkdir()
         (nodraft / "job.inp").write_text("! B97-3c Opt\n")
-        (nodraft / "job.out").write_text(_opt(1, [-76.0]) + _CONVERGED + "\n" + _DONE + "\n")
+        (nodraft / "job.out").write_text(_opt(1, [-76.0]) + _CONVERGED + "\n" + DONE + "\n")
         code, out, err = t.run("derive", "no_star", "--single-point",
                                "--keywords", "! B97-3c", "--no-focus",
                                "--draft", str(t.root / "sp_bad"))
@@ -16087,7 +15981,7 @@ def test_derive_writes_a_scan():
             "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s1")])
         check("--scan-distance writes the %geom Scan block from the geometry's distance",
@@ -16100,7 +15994,7 @@ def test_derive_writes_a_scan():
               "scan       distance [0, 1] = 0.9600 -> 2, 5 steps" in out,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([
+        code, doc, err = run_json([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s2")])
         scan_doc = None if doc is None else {k: v for k, v in doc["scan"].items()
@@ -16112,14 +16006,14 @@ def test_derive_writes_a_scan():
               and abs(doc["scan"]["start"] - 0.96) < 1e-9,
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
             "--scan-from", "1.2", "--no-focus", "--draft", str(root / "s4")])
         check("--scan-from sets the start",
               code == 0 and "    B 0 1 = 1.2, 2, 5" in (root / "s4" / "job.inp").read_text(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "hess", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s5")])
         hess_input = (root / "s5" / "job.inp").read_text()
@@ -16130,7 +16024,7 @@ def test_derive_writes_a_scan():
               and "Calc_Hess" not in hess_input and "Recalc_Hess" not in hess_input,
               f"{code} {out!r} {err!r} {hess_input!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-distance", "0", "9", "2", "5",
             "--no-focus", "--draft", str(root / "s6")])
         check("an atom past the geometry is refused before anything is written",
@@ -16138,14 +16032,14 @@ def test_derive_writes_a_scan():
               and not (root / "s6").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-from", "1.2",
             "--no-focus", "--draft", str(root / "s7")])
         check("--scan-from without a --scan-* is refused",
               code == 2 and "--scan-from works with" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--crest", "ancopt", "--method", "gfn2",
             "--scan-distance", "0", "1", "2", "5", "--no-focus",
             "--draft", str(root / "s8")])
@@ -16153,7 +16047,7 @@ def test_derive_writes_a_scan():
               code == 2 and "--scan-distance" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s9")])
         check("a ! line with no optimizer is refused and nothing is written",
@@ -16161,28 +16055,28 @@ def test_derive_writes_a_scan():
               and not (root / "s9").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
             "--keywords", "! B97-3c Opt", "--no-focus", "--draft", str(root / "s10")])
         check("--keywords with an optimizer lets the frequency job be scanned",
               code == 0 and "removed    Calc_Hess true:" in out,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "1",
             "--no-focus", "--draft", str(root / "s11")])
         check("N of 1 (one point) is refused",
               code == 2 and "a scan needs N of at least 2" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-distance", "0", "x", "2.0", "5",
             "--no-focus", "--draft", str(root / "s12")])
         check("a non-numeric atom is refused with the flag named",
               code == 2 and "--scan-distance: the atoms and N are whole numbers" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "water", "--scan-angle", "1", "0", "2", "62", "13",
             "--no-focus", "--draft", str(root / "s13")])
         check("--scan-angle writes the measured angle",
@@ -16218,7 +16112,7 @@ def test_a_draft_scans_only_when_asked():
             (root / name / "job.out").write_text(FINISHED)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "scan", "--step", "3", "--keywords", "! XTB Opt ALPB(water)",
             "--no-focus", "--draft", str(root / "opt")])
         written = (root / "opt" / "job.inp").read_text()
@@ -16231,7 +16125,7 @@ def test_a_draft_scans_only_when_asked():
         check("the text says the Scan block was dropped and names the remedy",
               DROPPED in out, f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([
+        code, doc, err = run_json([
             *argv, "derive", "scan", "--step", "2", "--keywords", "! XTB Opt",
             "--no-focus", "--draft", str(root / "opt_json")])
         check("--json carries the same sentence in the draft's existing warnings list",
@@ -16239,7 +16133,7 @@ def test_a_draft_scans_only_when_asked():
               and set(doc) == {"schema", "job", "point", "scan", "draft"},
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "plain", "--no-focus", "--draft", str(root / "no_flags")])
         check("with no --keywords and no --step the Scan still goes, and is said so",
               code == 0 and DROPPED in out
@@ -16247,14 +16141,14 @@ def test_a_draft_scans_only_when_asked():
                           (root / "no_flags" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "opener", "--step", "3", "--keywords", "! XTB Opt",
             "--no-focus", "--draft", str(root / "op")])
         check("the `%geom Scan` opener form goes whole, leaving no %geom at all",
               code == 0 and "%geom" not in (root / "op" / "job.inp").read_text()
               and DROPPED in out, f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "edit", "scan", "--set-distance", "0", "1", "1.10",
             "--draft", str(root / "ed"), "--no-focus"])
         check("edit --draft gets the rule through the shared writer",
@@ -16263,7 +16157,7 @@ def test_a_draft_scans_only_when_asked():
                           for line in (root / "ed" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "plain", "--like", "scan", "--keywords", "! XTB Opt",
             "--no-focus", "--draft", str(root / "like")])
         check("--like takes the template's input and still drops its Scan block",
@@ -16272,7 +16166,7 @@ def test_a_draft_scans_only_when_asked():
                           for line in (root / "like" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "scan", "--scan-distance", "0", "1", "2.0", "5",
             "--keywords", "! XTB Opt", "--no-focus", "--draft", str(root / "rescan")])
         written = (root / "rescan" / "job.inp").read_text()
@@ -16280,7 +16174,7 @@ def test_a_draft_scans_only_when_asked():
               code == 0 and DROPPED not in out and "    B 0 1 = 0.96, 2, 5\n" in written,
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "scan", "--step", "3", "--replace", "--yes",
             "--keywords", "! XTB Opt", "--no-focus"])
         check("--replace keeps the job's own Scan block and prints no dropped-Scan line",
@@ -16288,7 +16182,7 @@ def test_a_draft_scans_only_when_asked():
               and "    B 0 1 = 1.0, 2.0, 3\n" in (root / "scan" / "job.inp").read_text(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "scan", "--step", "3", "--single-point",
             "--keywords", "! XTB Freq", "--no-focus", "--draft", str(root / "sp")])
         check("--single-point prints its own line and no dropped-Scan line",
@@ -16330,7 +16224,7 @@ def test_single_point_leaves_no_dangling_block():
         (opener / "job.out").write_text("")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "scan", "--step", "3", "--single-point",
             "--keywords", "! XTB Freq ALPB(water)", "--no-focus", "--draft", str(root / "sp")])
         written = (root / "sp" / "job.inp").read_text()
@@ -16340,7 +16234,7 @@ def test_single_point_leaves_no_dangling_block():
               and "MaxIter" not in blocked and "end" not in blocked,
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "nested", "--single-point", "--keywords", "! XTB",
             "--no-focus", "--draft", str(root / "nested_sp")])
         written = (root / "nested_sp" / "job.inp").read_text()
@@ -16349,7 +16243,7 @@ def test_single_point_leaves_no_dangling_block():
               and "%neb" not in written and "%irc" not in written,
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "opener", "--single-point", "--keywords", "! XTB",
             "--no-focus", "--draft", str(root / "opener_sp")])
         written = (root / "opener_sp" / "job.inp").read_text()
@@ -16359,7 +16253,7 @@ def test_single_point_leaves_no_dangling_block():
               code == 0 and blocked == "%maxcore 4000\n",
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "after", "--single-point", "--keywords", "! XTB",
             "--no-focus", "--draft", str(root / "after_sp")])
         written = (root / "after_sp" / "job.inp").read_text()
@@ -16382,7 +16276,7 @@ def test_irc_leaves_no_empty_geom():
             "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
         (src / "job.hess").write_text("hessian\n")
         (src / "job.out").write_text("")
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "derive", "ts", "--keywords", "! B97-3c IRC", "--irc", "--no-focus",
             "--draft", str(root / "irc")])
@@ -16411,7 +16305,7 @@ def test_an_irc_from_an_neb_ts_drops_the_neb_block():
         (neb / "job.out").write_text("")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "derive", "neb", "--irc", "--keywords",
+        code, out, err = run_orcamon([*argv, "derive", "neb", "--irc", "--keywords",
                                    "! XTB IRC", "--no-focus", "--draft", str(root / "irc")])
         written = (root / "irc" / "job.inp").read_text()
         check("an IRC from an NEB-TS job keeps no %neb block, and says so",
@@ -16419,20 +16313,20 @@ def test_an_irc_from_an_neb_ts_drops_the_neb_block():
               and "the source's %neb block was dropped: its keywords run no NEB" in out
               and "product.xyz" not in out + written and "tsguess.xyz" not in out + written,
               f"{code} {out!r} {err!r} {written!r}")
-        code, out, err = _orcamon([*argv, "check", "irc"])
+        code, out, err = run_orcamon([*argv, "check", "irc"])
         check("and the IRC draft passes check", code == 0, f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "irc", "--keywords", "! XTB Opt Freq",
+        code, out, err = run_orcamon([*argv, "derive", "irc", "--keywords", "! XTB Opt Freq",
                                    "--inhess", "neb", "--no-focus", "--draft", str(root / "rc")])
         written = (root / "rc" / "job.inp").read_text()
         check("an optimisation from the IRC keeps no %irc block, and says so",
               code == 0 and "%irc" not in written and "Hess_Filename" not in written
               and "the source's %irc block was dropped: its keywords run no IRC" in out,
               f"{code} {out!r} {err!r} {written!r}")
-        code, out, err = _orcamon([*argv, "check", "rc"])
+        code, out, err = run_orcamon([*argv, "check", "rc"])
         check("and the optimisation draft passes check", code == 0, f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "neb", "--no-focus",
+        code, out, err = run_orcamon([*argv, "derive", "neb", "--no-focus",
                                    "--draft", str(root / "again")])
         written = (root / "again" / "job.inp").read_text()
         check("a draft whose own ! line still runs the NEB keeps its %neb block",
@@ -16460,18 +16354,18 @@ def test_check_reports_an_unbalanced_block():
             (d / "job.inp").write_text(body)
             if xyz:
                 (d / "job.xyz").write_text("3\n\n" + G)
-            code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+            code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                     "check", name])
             check(f"{name}: check exits 1 with an unbalanced_block error",
                   code == 1 and doc is not None
                   and any(f["code"] == "unbalanced_block" for f in doc["errors"]),
                   f"{code} {doc} {err}")
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                        "check", name])
             check(f"{name}: the text names the error too",
                   code == 1 and "error: " in out and "no block" in out or "still open" in out,
                   f"{code} {out!r} {err!r}")
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                        "run", name, "--dry-run"])
             check(f"{name}: run --dry-run exits 2 and starts nothing",
                   code == 2, f"{code} {out!r} {err!r}")
@@ -16506,7 +16400,7 @@ def test_check_reports_an_unbalanced_block():
             d = root / name
             d.mkdir()
             (d / "job.inp").write_text(body)
-            code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+            code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                     "check", name])
             check(f"{name}: no unbalanced_block and the exit code the input earns",
                   doc is not None and not any(f["code"] == "unbalanced_block"
@@ -16519,7 +16413,7 @@ def test_check_reports_an_unbalanced_block():
         (coords / "job.inp").write_text(
             "! B97-3c\n%coords\n  CTyp xyz\n  Charge 0\n  Mult 1\n  coords\n" + G + "  end\n"
             "end\n")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "check", "coords"])
         check("a %coords geometry with its nested coords ... end is balanced",
               doc is not None and not any(f["code"] == "unbalanced_block"
@@ -16537,12 +16431,12 @@ def test_derive_takes_a_crest_source():
         _water_job(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         (root / "in.xyz").write_text("3\n\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n")
-        _orcamon([*argv, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*argv, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "src"), "--no-focus"])
-        _orcamon([*argv, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+        run_orcamon([*argv, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                   "--threads", "1", "--draft", str(root / "cj"), "--no-focus"])
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "cj", "--keywords", "! XTB Opt",
             "--scan-distance", "0", "1", "2.0", "5", "--no-focus", "--draft", str(root / "d1")])
         written = (root / "d1" / "job.inp").read_text()
@@ -16553,7 +16447,7 @@ def test_derive_takes_a_crest_source():
               and "* xyzfile 0 1 job.xyz" in written,
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "cj", "--keywords", "! XTB Opt", "--like", "water",
             "--no-focus", "--draft", str(root / "d2")])
         check("--like takes an ORCA job's input with the CREST job's geometry",
@@ -16561,14 +16455,14 @@ def test_derive_takes_a_crest_source():
               and "! XTB Opt" in (root / "d2" / "job.inp").read_text(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "cj", "--no-focus", "--draft", str(root / "d3")])
         check("without --keywords or --like a CREST source is refused, writing nothing",
               code == 2 and "needs --keywords for the ! line" in err
               and not (root / "d3").exists(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "cj", "--keywords", "! XTB Opt", "--replace", "--yes", "--no-focus"])
         check("--replace is refused for a source with no ORCA input",
               code == 2 and "--replace rewrites the source's own ORCA input" in err,
@@ -16580,7 +16474,6 @@ def test_derive_rewrites_qm_atoms():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
     with tempfile.TemporaryDirectory() as tmp:
@@ -16595,7 +16488,7 @@ def test_derive_rewrites_qm_atoms():
         (plain / "job.inp").write_text("! B97-3c\n* xyz 0 1\n" + geometry + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
+        code, out, err = run_orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
                                    "--draft", str(root / "d1")])
         draft_input = (root / "d1" / "job.inp").read_text()
         check("--remove-qm shrinks the list and prints both sizes with the charge warning",
@@ -16605,7 +16498,7 @@ def test_derive_rewrites_qm_atoms():
                   "QMAtoms changed, so check them" in out,
               f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "derive", "qmx", "--add-qm", "7:9",
+        code, doc, err = run_json([*argv, "derive", "qmx", "--add-qm", "7:9",
                                 "--draft", str(root / "d2")])
         check("--add-qm's JSON carries the before and after atoms",
               code == 0 and doc is not None
@@ -16613,14 +16506,14 @@ def test_derive_rewrites_qm_atoms():
                                                "after": [0, 1, 2, 3, 7, 8, 9]},
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "derive", "qmx", "--qm-atoms", "0:3",
+        code, out, err = run_orcamon([*argv, "derive", "qmx", "--qm-atoms", "0:3",
                                    "--draft", str(root / "d3")])
         check("--qm-atoms sets the list and warns about no change",
               code == 0 and "QMAtoms 4 -> 4 atoms: {0:3}" in out
               and "QMAtoms changed" not in out,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "plain", "--add-qm", "1",
+        code, out, err = run_orcamon([*argv, "derive", "plain", "--add-qm", "1",
                                    "--draft", str(root / "d4")])
         check("an input without a QMAtoms list is refused before a draft exists",
               code == 2 and "the input has no QMAtoms { } list to change: "
@@ -16628,21 +16521,21 @@ def test_derive_rewrites_qm_atoms():
               and not (root / "d4").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "0:3",
+        code, out, err = run_orcamon([*argv, "derive", "qmx", "--remove-qm", "0:3",
                                    "--draft", str(root / "d5")])
         check("removing every QM atom is refused as an empty region",
               code == 2 and "the QM region would be empty" in err
               and not (root / "d5").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "qmx", "--add-qm", "12",
+        code, out, err = run_orcamon([*argv, "derive", "qmx", "--add-qm", "12",
                                    "--draft", str(root / "d6")])
         check("an atom outside the geometry is refused naming the range",
               code == 2 and "atom 12 is out of range: the geometry has 10 atoms (0-9)" in err
               and not (root / "d6").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
+        code, out, err = run_orcamon([*argv, "derive", "qmx", "--remove-qm", "3",
                                    "--replace", "--yes", "--no-focus"])
         check("--replace rewrites the seed's QMAtoms and keeps the old input as .bak",
               code == 0 and "QMAtoms {0:2}" in (qmx / "job.inp").read_text()
@@ -16655,7 +16548,6 @@ def test_derive_takes_the_input_of_a_like_job():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
     with tempfile.TemporaryDirectory() as tmp:
@@ -16683,7 +16575,7 @@ def test_derive_takes_the_input_of_a_like_job():
         (anion / "job.inp").write_text("! XTB Opt\n* xyz -1 2\n" + geometry + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "plain", "--like", "qmx", "--qm-atoms", "0:2",
             "--keywords", "! QM/XTB B97-3c Freq", "--draft", str(root / "d1"), "--no-focus"])
         check("--like writes the template's input with the source's geometry",
@@ -16699,7 +16591,7 @@ def test_derive_takes_the_input_of_a_like_job():
                  "  Charge_Total 0\n  Mult_Total 1\nend\n* xyzfile 0 1 job.xyz\n",
               repr((root / "d1" / "job.inp").read_text()))
 
-        code, doc, err = _json([
+        code, doc, err = run_json([
             *argv, "derive", "plain", "--like", "qmx", "--draft", str(root / "d2"),
             "--no-focus"])
         check("--like's JSON is the same draft document",
@@ -16708,7 +16600,7 @@ def test_derive_takes_the_input_of_a_like_job():
                                            "input", "qm_atoms", "warnings"],
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "small", "--like", "qmx", "--draft", str(root / "x1"),
             "--no-focus"])
         check("a template of another size is refused before a draft exists",
@@ -16717,7 +16609,7 @@ def test_derive_takes_the_input_of_a_like_job():
               and not (root / "x1").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "nitro", "--like", "qmx", "--draft", str(root / "x2"),
             "--no-focus"])
         check("a template whose element order differs is refused",
@@ -16725,7 +16617,7 @@ def test_derive_takes_the_input_of_a_like_job():
               and not (root / "x2").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "anion", "--like", "qmx", "--draft", str(root / "x3"),
             "--no-focus"])
         check("a template with another charge or multiplicity is refused",
@@ -16734,14 +16626,14 @@ def test_derive_takes_the_input_of_a_like_job():
               and not (root / "x3").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "plain", "--like", "qmx", "--replace", "--yes", "--no-focus"])
         check("--like with --replace is refused and changes nothing",
               code == 2 and "--like writes a new job: use it with --draft, not --replace" in err
               and (plain / "job.inp").read_text() == plain_input,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "plain", "--like", "qmx", "--crest", "imtd-gc",
             "--method", "gfn2", "--draft", str(root / "x4"), "--no-focus"])
         check("--like with --crest is refused as an ORCA flag",
@@ -16765,14 +16657,14 @@ def test_edit_replaces_the_seed_in_place():
         (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + atoms + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "edit", str(d), "--set-angle", "0", "1", "3", "90",
             "--replace", "--yes", "--no-focus"])
         check("--replace --yes rewrites the input in place and backs it up",
               code == 0 and (d / "job.inp.bak").is_file(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "measure", str(d), "0", "1", "3"])
+        code, out, err = run_orcamon([*argv, "measure", str(d), "0", "1", "3"])
         check("the replaced geometry measures as edited",
               code == 0 and "90.0°" in out, f"{code} {(out + err)!r}")
 
@@ -16800,8 +16692,8 @@ def test_the_rerun_hint_names_the_job():
         (r / "job.inp").write_text("! B97-3c Opt\n* xyzfile 0 1 seed.xyz\n")
         (r / "seed.xyz").write_text("3\nseed\nO 0 0 0\nH 0 0 1\nH 0 1 0\n")
         (r / "job.out").write_text(_opt(3, [-76.10, -76.20, -76.25]) + _CONVERGED + "\n"
-                                   + _DONE + "\n")
-        code, doc, err = _json([*base, "derive", str(r), "--replace",
+                                   + DONE + "\n")
+        code, doc, err = run_json([*base, "derive", str(r), "--replace",
                                 "--keywords", "! B97-3c Freq", "--yes", "--no-focus"])
         check("derive --replace's next names the job, not <label>",
               code == 0 and doc is not None
@@ -16812,8 +16704,8 @@ def test_the_rerun_hint_names_the_job():
         e.mkdir()
         atoms = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in F)
         (e / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + atoms + "*\n")
-        (e / "job.out").write_text(_DONE + "\n")
-        code, doc, err = _json([*base, "edit", str(e), "--set-angle", "0", "1", "3", "90",
+        (e / "job.out").write_text(DONE + "\n")
+        code, doc, err = run_json([*base, "edit", str(e), "--set-angle", "0", "1", "3", "90",
                                 "--replace", "--yes", "--no-focus"])
         check("edit --replace's next names the job too",
               code == 0 and doc is not None
@@ -16840,14 +16732,14 @@ def test_check_finds_what_would_fail():
                 (d / "job.out").write_text("")
 
         draft("water", "! B97-3c Opt\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "water"])
+        code, out_text, err = run_orcamon([*argv, "check", "water"])
         check("a clean input exits 0 and counts the whole system",
               code == 0 and out_text.splitlines()[-1]
               == "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1",
               f"{code} {(out_text + err)!r}")
 
         draft("doublet", "! B97-3c Opt\n* xyz 0 2\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "doublet"])
+        code, out_text, err = run_orcamon([*argv, "check", "doublet"])
         check("an even electron count cannot have an odd multiplicity",
               code == 1 and "error: 10 electrons cannot have multiplicity 2: "
                             "it needs an odd number" in out_text,
@@ -16855,28 +16747,28 @@ def test_check_finds_what_would_fail():
 
         draft("scan", "! B97-3c Opt\n%geom\n  Scan\n    B 0 5 = 1.0, 2.0, 3\n  end\nend\n"
                       "* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "scan"])
+        code, out_text, err = run_orcamon([*argv, "check", "scan"])
         check("an atom number past the geometry names the group it came from",
               code == 1 and "error: atom 5 in `Scan B 0 5` is out of range: "
                             "the geometry has 3 atoms (0-2)" in out_text,
               f"{code} {(out_text + err)!r}")
 
         draft("missing", "! B97-3c Opt\n* xyzfile 0 1 missing.xyz\n")
-        code, out_text, err = _orcamon([*argv, "check", "missing"])
+        code, out_text, err = run_orcamon([*argv, "check", "missing"])
         check("a geometry file that is not there is an error, not a silent skip",
               code == 1 and "error: missing.xyz: missing or not an XYZ file" in out_text,
               f"{code} {(out_text + err)!r}")
 
         draft("pal", "! B97-3c Opt\n%pal nprocs 100000 end\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "pal"])
+        code, out_text, err = run_orcamon([*argv, "check", "pal"])
         check("more processes than this machine's physical cores is a warning, not an error",
               code == 0 and "warning: nprocs 100000 is more than this machine's "
                             "16 physical cores" in out_text.splitlines(),
               f"{code} {(out_text + err)!r}")
 
         draft("pal10", "! XTB SP PAL10\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "pal10"])
-        code_json, doc, json_err = _json([*argv, "check", "pal10"])
+        code, out_text, err = run_orcamon([*argv, "check", "pal10"])
+        code_json, doc, json_err = run_json([*argv, "check", "pal10"])
         check("a PALn ORCA has no keyword for is an error naming the form that takes any count",
               code == 1 and code_json == 1 and doc is not None
               and {"code": "pal_keyword",
@@ -16886,7 +16778,7 @@ def test_check_finds_what_would_fail():
               f"{code} {doc} {(out_text + err + json_err)!r}")
 
         draft("pal1", "! XTB SP PAL1\n* xyz 0 1\n" + water + "*\n")
-        code, doc, err = _json([*argv, "check", "pal1"])
+        code, doc, err = run_json([*argv, "check", "pal1"])
         check("PAL1, below ORCA's keyword set, is a pal_keyword error too",
               code == 1 and doc is not None
               and any(f["code"] == "pal_keyword" and "PAL1 is not an ORCA keyword" in f["message"]
@@ -16894,15 +16786,15 @@ def test_check_finds_what_would_fail():
               f"{code} {doc} {err}")
 
         draft("pal32", "! XTB SP PAL32\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "pal32"], cpus=24)
+        code, out_text, err = run_orcamon([*argv, "check", "pal32"], cpus=24)
         check("a PALn ORCA has a keyword for is fine, and warns above the physical cores",
               code == 0 and "warning: nprocs 32 is more than this machine's "
                             "24 physical cores" in out_text.splitlines(),
               f"{code} {(out_text + err)!r}")
 
         draft("pal_nprocs", "! XTB SP\n%pal nprocs 10 end\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "pal_nprocs"], cpus=24)
-        code_json, doc, json_err = _json([*argv, "check", "pal_nprocs"], cpus=24)
+        code, out_text, err = run_orcamon([*argv, "check", "pal_nprocs"], cpus=24)
+        code_json, doc, json_err = run_json([*argv, "check", "pal_nprocs"], cpus=24)
         check("%pal nprocs takes any count: no pal_keyword error, no warning on enough cores",
               code == 0 and code_json == 0 and doc is not None
               and all(f["code"] != "pal_keyword" for f in doc["errors"])
@@ -16911,7 +16803,7 @@ def test_check_finds_what_would_fail():
               f"{code} {doc} {(out_text + err + json_err)!r}")
 
         draft("again", "! B97-3c Opt\n* xyz 0 1\n" + water + "*\n", out=True)
-        code, doc, err = _json([*argv, "check", "again"])
+        code, doc, err = run_json([*argv, "check", "again"])
         check("an output a run would overwrite is reported in the JSON",
               code == 0 and doc is not None and {"code": "output_exists",
                   "message": "job.out exists: running this job again overwrites it"}
@@ -16919,13 +16811,13 @@ def test_check_finds_what_would_fail():
 
         draft("boundary", "! QM/XTB B97-3c Opt\n%qmmm\n  QMAtoms {0 1} end\n"
                           "  Charge_Total 0\n  Mult_Total 1\nend\n* xyz 0 1\n" + water + "*\n")
-        code, out_text, err = _orcamon([*argv, "check", "boundary"])
+        code, out_text, err = run_orcamon([*argv, "check", "boundary"])
         check("a bond to a hydrogen across the QM boundary is named",
               code == 0 and "warning: QM atom 0 O is 0.96 Å from environment atom 2 H: "
                             "a bond to hydrogen crosses the QM boundary" in out_text,
               f"{code} {(out_text + err)!r}")
 
-        code, doc, err = _json([*argv, "check", "doublet"])
+        code, doc, err = run_json([*argv, "check", "doublet"])
         check("--json reports the parity code and the electron count",
               doc is not None and code == 1 and doc["errors"][0]["code"] == "parity"
               and doc["electrons"] == 10, f"{code} {doc} {err}")
@@ -16944,7 +16836,7 @@ def test_check_and_connectivity_refuse_max_lines():
         (job / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + water + "*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         for command in ("check", "connectivity"):
-            code, out, err = _orcamon([*argv, command, "water", "--max-lines", "1"])
+            code, out, err = run_orcamon([*argv, command, "water", "--max-lines", "1"])
             check(f"{command} --max-lines is a usage error, naming the flag",
                   code == 2 and "--max-lines" in err, f"{code} {out!r} {err!r}")
 
@@ -17016,7 +16908,7 @@ def test_check_names_a_missing_hessian_and_the_freq_cost():
             return d
 
         def check_json(d):
-            return _json(["--root", str(d), "--liveness", "mtime", "--no-cache", "check", str(d)])
+            return run_json(["--root", str(d), "--liveness", "mtime", "--no-cache", "check", str(d)])
 
         read_hess = write("a_read", "! B97-3c OptTS NumFreq\n%geom\n inhess Read\n"
                                     " InHessName \"job.hess\"\nend\n* xyz 0 1\n" + atoms + "*\n")
@@ -17046,7 +16938,7 @@ def test_check_names_a_missing_hessian_and_the_freq_cost():
         freq = write("c_freq", "! B97-3c OptTS Freq\n%geom\n Calc_Hess true\nend\n"
                                "* xyz 0 1\n" + atoms + "*\n")
         code, doc, err = check_json(freq)
-        code_text, out_text, err_text = _orcamon(
+        code_text, out_text, err_text = run_orcamon(
             ["--root", str(freq), "--liveness", "mtime", "--no-cache", "check", str(freq)])
         check("a single-layer Freq computes neither Hessian numerically",
               doc is not None and doc["seed_hessian_displacements"] is None
@@ -17077,32 +16969,32 @@ def test_check_counts_the_seed_hessian_of_an_optimization():
             (d / "job.inp").write_text(body)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "check", "scan"])
+        code, out, err = run_orcamon([*argv, "check", "scan"])
         check("a scan that keeps Calc_Hess warns and still exits 0",
               code == 0 and "warning: a relaxed scan keeps Calc_Hess or Recalc_Hess" in out,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*argv, "check", "recalc"])
+        code, out, err = run_orcamon([*argv, "check", "recalc"])
         check("a scan that keeps Recalc_Hess warns too",
               code == 0 and "warning: a relaxed scan keeps Calc_Hess or Recalc_Hess" in out,
               f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "check", "scan"])
+        code, doc, err = run_json([*argv, "check", "scan"])
         check("the scan warning has its own code",
               doc is not None and any(w["code"] == "scan_hessian" for w in doc["warnings"]),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "freq"])
+        code, doc, err = run_json([*argv, "check", "freq"])
         check("a frequency-only job counts no seed Hessian",
               doc is not None and doc["seed_hessian_displacements"] is None
               and doc["final_hessian_displacements"] == 12 and doc["warnings"] == [],
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*argv, "check", "freq"])
+        code, out, err = run_orcamon([*argv, "check", "freq"])
         check("and its text names no seed",
               code == 0 and "seed about" not in out, f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "check", "tight"])
+        code, doc, err = run_json([*argv, "check", "tight"])
         check("an optimization with the same %geom counts the seed and the final",
               doc is not None and doc["seed_hessian_displacements"] == 6
               and doc["final_hessian_displacements"] == 12,
@@ -17114,7 +17006,6 @@ def test_check_reads_the_qm_boundary():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import SELECT_ATOMS
 
     geometry = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
 
@@ -17131,7 +17022,7 @@ def test_check_reads_the_qm_boundary():
             (d / "job.inp").write_text(input_text(qm, mult))
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "check", "q02"])
+        code, doc, err = run_json([*argv, "check", "q02"])
         warnings = [] if doc is None else doc["warnings"]
         check("a QM region with an odd electron count is named against its multiplicity",
               code == 0 and any(
@@ -17142,13 +17033,13 @@ def test_check_reads_the_qm_boundary():
         check("and its one clean C-C boundary cut is not warned about",
               not any(w["code"] == "qm_boundary_cut" for w in warnings), f"{warnings}")
 
-        code, doc, err = _json([*argv, "check", "q02t"])
+        code, doc, err = run_json([*argv, "check", "q02t"])
         warnings = [] if doc is None else doc["warnings"]
         check("the same region with multiplicity 2 needs no parity warning",
               code == 0 and not any(w["code"] == "qm_parity" for w in warnings),
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*argv, "check", "q03"])
+        code, doc, err = run_json([*argv, "check", "q03"])
         warnings = [] if doc is None else doc["warnings"]
         check("a C-S cut is named with its reason, and the C-H cut keeps its old finding",
               code == 0 and any(
@@ -17160,7 +17051,7 @@ def test_check_reads_the_qm_boundary():
         check("26 electrons with multiplicity 1 need no parity warning",
               not any(w["code"] == "qm_parity" for w in warnings), f"{warnings}")
 
-        code, doc, err = _json([*argv, "check", "q0"])
+        code, doc, err = run_json([*argv, "check", "q0"])
         warnings = [] if doc is None else doc["warnings"]
         cuts = [w for w in warnings if w["code"] == "qm_boundary_cut"]
         check("a lone ring atom cuts both ring bonds, each with the ring reason",
@@ -17183,14 +17074,13 @@ def test_boundary_hydrogens_are_one_warning():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import DIMER_QMXTB_INP, PROPANE_QMXTB_INP
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         d = root / "dimer"
         d.mkdir()
         (d / "job.inp").write_text(DIMER_QMXTB_INP.replace("QMAtoms {0:2}", "QMAtoms {0}"))
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "check", "dimer"])
         boundary = [] if doc is None else [w for w in doc["warnings"]
                                            if w["code"] == "qm_boundary_h"]
@@ -17205,7 +17095,7 @@ def test_boundary_hydrogens_are_one_warning():
         p = root / "propane"
         p.mkdir()
         (p / "job.inp").write_text(PROPANE_QMXTB_INP)
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "check", "propane"])
         boundary = [] if doc is None else [w for w in doc["warnings"]
                                            if w["code"] == "qm_boundary_h"]
@@ -17222,7 +17112,6 @@ def test_connectivity_names_bonds_made_and_broken():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import _irc_tree
 
     G = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("O", 2.1, 1.2, 0.0),
          ("O", 2.1, -1.9, 0.0), ("H", -0.5, 0.9, 0.0), ("H", -0.5, -0.9, 0.0)]
@@ -17238,7 +17127,7 @@ def test_connectivity_names_bonds_made_and_broken():
         return "\n".join([_CYCLE.format(n=1), block(G),
                           "FINAL SINGLE POINT ENERGY     -80.000000000",
                           _CYCLE.format(n=2), block(atoms),
-                          "FINAL SINGLE POINT ENERGY     -80.100000000", _DONE]) + "\n"
+                          "FINAL SINGLE POINT ENERGY     -80.100000000", DONE]) + "\n"
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -17250,10 +17139,10 @@ def test_connectivity_names_bonds_made_and_broken():
         draft = root / "draft"
         draft.mkdir()
         (draft / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n" + water + "*\n")
-        _irc_tree(root / "irc")
+        irc_tree(root / "irc")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, text, err = _orcamon([*argv, "connectivity", "c"])
+        code, text, err = run_orcamon([*argv, "connectivity", "c"])
         lines = text.splitlines()
         check("the changes are named from the first geometry to the latest, with both distances",
               code == 0 and lines[0] == "first printed geometry -> cycle 2: 1 bond formed, 1 broken"
@@ -17263,13 +17152,13 @@ def test_connectivity_names_bonds_made_and_broken():
                                "1.0 Å between hydrogens",
               f"{code} {text!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "c", "--cycle", "1"])
+        code, text, err = run_orcamon([*argv, "connectivity", "c", "--cycle", "1"])
         check("a cycle with no change reports only the count of bonds",
               code == 0 and text.splitlines()[0]
               == "first printed geometry -> cycle 1: no bond formed or broken (4 bonds)",
               f"{code} {text!r}")
 
-        code, doc, err = _json([*argv, "connectivity", "c"])
+        code, doc, err = run_json([*argv, "connectivity", "c"])
         check("--json gives the same changes as atom numbers and rounded distances",
               doc is not None
               and doc["formed"] == [{"atoms": [2, 3], "elements": ["O", "O"],
@@ -17278,23 +17167,23 @@ def test_connectivity_names_bonds_made_and_broken():
                                      "before": 1.342, "after": 2.088}]
               and doc["bonds"] == 4, f"{code} {doc} {err}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "irc", "--point", "1"])
+        code, text, err = run_orcamon([*argv, "connectivity", "irc", "--point", "1"])
         check("on a path, point 0 (the TS) is the baseline",
               code == 0 and text.splitlines()[0]
               == "IRC TS -> IRC forward 0: no bond formed or broken (2 bonds)",
               f"{code} {text!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "draft"])
+        code, text, err = run_orcamon([*argv, "connectivity", "draft"])
         check("an output that printed no geometry has nothing to compare",
               code == 2 and "this output has printed no geometry yet" in err,
               f"{code} {text!r} {err!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "short"])
+        code, text, err = run_orcamon([*argv, "connectivity", "short"])
         check("two printed parts of the system are refused, not compared atom for atom",
               code == 2 and "the first printed geometry has 6 atoms and cycle 2 has 2" in err,
               f"{code} {text!r} {err!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "c", "--list"])
+        code, text, err = run_orcamon([*argv, "connectivity", "c", "--list"])
         lines = text.splitlines()
         current = ["current bonds (4):", "bond  0 C-1 C  1.500 Å", "bond  0 C-4 H  1.030 Å",
                    "bond  0 C-5 H  1.030 Å", "bond  2 O-3 O  1.000 Å"]
@@ -17305,15 +17194,15 @@ def test_connectivity_names_bonds_made_and_broken():
                                "1.0 Å between hydrogens",
               f"{code} {text!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "c"])
+        code, text, err = run_orcamon([*argv, "connectivity", "c"])
         check("without --list the current bonds stay out of the text",
               code == 0 and "current bonds" not in text, f"{code} {text!r}")
 
-        code, doc, err = _json([*argv, "connectivity", "c"])
+        code, doc, err = run_json([*argv, "connectivity", "c"])
         check("--json without --list has no current key",
               doc is not None and "current" not in doc, f"{code} {doc} {err!r}")
 
-        code, doc, err = _json([*argv, "connectivity", "c", "--list"])
+        code, doc, err = run_json([*argv, "connectivity", "c", "--list"])
         check("--json --list gives every current bond as atoms, elements and distance",
               doc is not None
               and doc["current"] == [{"atoms": [0, 1], "elements": ["C", "C"], "distance": 1.5},
@@ -17334,7 +17223,7 @@ def test_select_builds_a_group_step_by_step():
         _select_jobs(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule"])
         lines = out.splitlines()
         check("a picked atom's molecule: count, formula, ranges, no cuts, electrons and the focus command",
               code == 0 and lines[0] == "7 atoms C4H2S · sel · input geometry"
@@ -17344,7 +17233,7 @@ def test_select_builds_a_group_step_by_step():
               and lines[4].startswith("as focus   orcamon focus ") and lines[4].endswith(" --group 0:6"),
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "sel", "--atoms", "0", "--ring", "0"])
+        code, doc, err = run_json([*argv, "select", "sel", "--atoms", "0", "--ring", "0"])
         check("--json: the ring's atoms, formula, one clean cut, its electrons, the cap and no bond order",
               code == 0 and doc is not None and doc["atoms"] == [0, 1, 2] and doc["formula"] == "C3"
               and doc["cuts"] == [{"inside": 0, "outside": 3, "inside_element": "C",
@@ -17353,7 +17242,7 @@ def test_select_builds_a_group_step_by_step():
               and doc["electrons"] == 19 and doc["caps"] == 1 and doc["orca"] == "{0:2}",
               f"{code} {doc} {err!r}")
 
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0:3"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "0:3"])
         lines = out.splitlines()
         cuts_at = next((k for k, line in enumerate(lines) if line == "cuts       2 bonds, 0 clean"), None)
         check("every unclean cut is named with its distance and reason",
@@ -17371,57 +17260,57 @@ def test_select_builds_a_group_step_by_step():
             (["--atoms", "0", "--grow", "1", "--subtract", "1"], [0, 2, 3],
              "subtract comes after the grow it trims"),
         ):
-            code, doc, err = _json([*argv, "select", "sel", *extra])
+            code, doc, err = run_json([*argv, "select", "sel", *extra])
             check(f"steps run in order: {why}",
                   code == 0 and doc is not None and doc["atoms"] == expected,
                   f"{code} {doc and doc.get('atoms')} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "sel", "--atoms", "5", "--molecule", "--cut", "0", "3"])
+        code, doc, err = run_json([*argv, "select", "sel", "--atoms", "5", "--molecule", "--cut", "0", "3"])
         check("a cut bond is never crossed by a walk",
               code == 0 and doc is not None and doc["atoms"] == [3, 4, 5, 6], f"{code} {doc and doc.get('atoms')} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule",
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "5", "--molecule",
                                    "--cut", "0", "4"])
         check("a cut that names no bond is refused with its distance",
               code == 2 and "--cut 0 4: atoms 0 and 4 are not bonded: 2.36 Å apart" in err,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "sel", "--atoms", "7", "--within", "3.6"])
+        code, doc, err = run_json([*argv, "select", "sel", "--atoms", "7", "--within", "3.6"])
         check("within R adds the atoms in range",
               code == 0 and doc is not None and doc["atoms"] == [1, 7, 8, 9], f"{code} {doc and doc.get('atoms')} {err!r}")
-        code, doc, err = _json([*argv, "select", "sel", "--atoms", "7", "--invert"])
+        code, doc, err = run_json([*argv, "select", "sel", "--atoms", "7", "--invert"])
         check("invert takes every other atom",
               code == 0 and doc is not None and doc["atoms"] == [0, 1, 2, 3, 4, 5, 6, 8, 9],
               f"{code} {doc and doc.get('atoms')} {err!r}")
 
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0", "--side", "0", "1"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "0", "--side", "0", "1"])
         check("the side of a ring bond is refused",
               code == 2 and "the bond 0-1 is in a ring" in err, f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "3", "--ring", "3"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "3", "--ring", "3"])
         check("an atom in no ring is refused, naming it",
               code == 2 and "atom 3 is in no ring" in err, f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0:12"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "0:12"])
         check("an atom outside the geometry is refused with its range",
               code == 2 and "atom 10 is out of range: the geometry has 10 atoms (0-9)" in err,
               f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel"])
+        code, out, err = run_orcamon([*argv, "select", "sel"])
         check("no steps says what to select",
               code == 2 and "say what to select: --atoms, --name or --input, then the steps that change it" in err,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "sel", "--atoms", "0:3", "--clean-cuts"])
+        code, doc, err = run_json([*argv, "select", "sel", "--atoms", "0:3", "--clean-cuts"])
         check("clean-cuts grows until every cut bond is clean",
               code == 0 and doc is not None and doc["atoms"] == [0, 1, 2, 3, 4, 5, 6], f"{code} {doc and doc.get('atoms')} {err!r}")
 
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0", "--molecule"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "0", "--molecule"])
         check("one molecule has no pieces row", code == 0 and "pieces" not in out, f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "0,7"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "0,7"])
         check("two molecules are a pieces row",
               code == 0 and "pieces     2, not bonded to each other" in out, f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "qm", "--input"])
+        code, doc, err = run_json([*argv, "select", "qm", "--input"])
         check("--input takes the input's QMAtoms", code == 0 and doc is not None and doc["atoms"] == [7, 8, 9],
               f"{code} {doc and doc.get('atoms')} {err!r}")
-        code, out, err = _orcamon([*argv, "select", "sel", "--input"])
+        code, out, err = run_orcamon([*argv, "select", "sel", "--input"])
         check("--input on an input with no QMAtoms is refused",
               code == 2 and "the input has no QMAtoms" in err, f"{code} {out!r} {err!r}")
 
@@ -17440,12 +17329,12 @@ def test_bond_orders_reach_connectivity_and_select():
             _opt(2, [-80.00, -80.10])
             + "  Mayer bond orders larger than 0.100000\n"
             + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
-            + _CONVERGED + "\n" + _DONE + "\n")
+            + _CONVERGED + "\n" + DONE + "\n")
         plain = root / "plain"
         plain.mkdir()
         (plain / "job.inp").write_text(_OPT_FREQ)
         (plain / "job.out").write_text(
-            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + _DONE + "\n")
+            _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n" + DONE + "\n")
         _runs_tree(root)
         # xtb writes a plain `wbo` unless its command line named a namespace,
         # so `wbo` is the file `select` reads; `slurm-7.wbo` beside it is a
@@ -17458,7 +17347,7 @@ def test_bond_orders_reach_connectivity_and_select():
 
         rule = ("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                 "1.0 Å between hydrogens")
-        code, text, err = _orcamon([*argv, "connectivity", "bo"])
+        code, text, err = run_orcamon([*argv, "connectivity", "bo"])
         lines = text.splitlines()
         at = next((k for k, line in enumerate(lines) if line == rule), None)
         check("the bond orders sit directly before the bond-rule line, weak and partial named",
@@ -17468,7 +17357,7 @@ def test_bond_orders_reach_connectivity_and_select():
                   "partial  1 H-2 H 1.52 Å: not bonded by distance, bond order 0.30"],
               f"{code} {text!r} {err!r}")
 
-        code, doc, err = _json([*argv, "connectivity", "bo"])
+        code, doc, err = run_json([*argv, "connectivity", "bo"])
         orders = doc.get("bond_orders") if doc else None
         check("--json carries the Mayer source, the point and both pairs",
               code == 0 and orders is not None and orders["source"] == "Mayer"
@@ -17478,10 +17367,10 @@ def test_bond_orders_reach_connectivity_and_select():
               and orders["partial"][0]["order"] == 0.3,
               f"{code} {doc} {err!r}")
 
-        code, text, err = _orcamon([*argv, "connectivity", "plain"])
+        code, text, err = run_orcamon([*argv, "connectivity", "plain"])
         check("a run with no bond-order block prints no bond orders line",
               code == 0 and "bond orders" not in text, f"{code} {text!r} {err!r}")
-        code, doc, err = _json([*argv, "connectivity", "plain"])
+        code, doc, err = run_json([*argv, "connectivity", "plain"])
         check("and its JSON says bond_orders is null",
               code == 0 and doc is not None and doc["bond_orders"] is None,
               f"{code} {doc} {err!r}")
@@ -17496,8 +17385,8 @@ def test_bond_orders_reach_connectivity_and_select():
             + "\n".join([_CYCLE.format(n=2), _coords(0.2),
                         "FINAL SINGLE POINT ENERGY     -80.100000000",
                         _TABLE.format(g=5e-3, c="YES")]) + "\n"
-            + _CONVERGED + "\n" + _DONE + "\n")
-        code, doc, err = _json([*argv, "connectivity", "bo_first"])
+            + _CONVERGED + "\n" + DONE + "\n")
+        code, doc, err = run_json([*argv, "connectivity", "bo_first"])
         orders = doc.get("bond_orders") if doc else None
         check("a block printed after an earlier cycle is used, and that point is named",
               code == 0 and orders is not None and orders["point"] == "cycle 1"
@@ -17507,7 +17396,7 @@ def test_bond_orders_reach_connectivity_and_select():
                                          "distance": 1.518, "order": 0.3}],
               f"{code} {doc} {err!r}")
 
-        code, doc, err = _json([*argv, "select", "xtb_slurm", "--atoms", "0"])
+        code, doc, err = run_json([*argv, "select", "xtb_slurm", "--atoms", "0"])
         cuts = doc.get("cuts") if doc else None
         check("each select cut carries its Wiberg bond order",
               code == 0 and cuts is not None
@@ -17515,7 +17404,7 @@ def test_bond_orders_reach_connectivity_and_select():
                   == [(0, 1, 0.9624), (0, 2, 0.95)],
               f"{code} {doc} {err!r}")
 
-        code, text, err = _orcamon([*argv, "select", "xtb_slurm", "--atoms", "0"])
+        code, text, err = run_orcamon([*argv, "select", "xtb_slurm", "--atoms", "0"])
         rows = [line for line in text.splitlines() if line.startswith("           0 ")]
         check("the select text rows end with the bond order",
               code == 0 and rows == [
@@ -17537,37 +17426,37 @@ def test_select_saves_and_lists_named_groups():
         os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         try:
-            code, out, err = _orcamon([*argv, "select", "sel", "--list"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--list"])
             check("a job with nothing saved says so",
                   code == 0 and out.strip() == "no saved selections for sel", f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
             check("saving a group prints its name", code == 0 and "saved      guest" in out,
                   f"{code} {out!r} {err!r}")
-            code, out, err = _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "guest"])
             check("saving the same name again says it replaced it",
                   code == 0 and "saved      guest (replaced)" in out, f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*argv, "select", "sel", "--list"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--list"])
             check("--list names the group, its size and its ranges",
                   code == 0 and any(line.startswith("guest") and "3 atoms {7:9}" in line
                                     for line in out.splitlines()), f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json([*argv, "select", "sel", "--name", "guest", "--hydrogens"])
+            code, doc, err = run_json([*argv, "select", "sel", "--name", "guest", "--hydrogens"])
             check("a saved group is a step like any other",
                   code == 0 and doc is not None and doc["atoms"] == [7, 8, 9], f"{code} {doc and doc.get('atoms')} {err!r}")
 
-            code, out, err = _orcamon([*argv, "select", "sel", "--delete", "guest"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--delete", "guest"])
             check("--delete prints what it deleted", code == 0 and out.strip() == "deleted guest",
                   f"{code} {out!r} {err!r}")
-            code, out, err = _orcamon([*argv, "select", "sel", "--name", "guest"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--name", "guest"])
             check("a deleted name is refused, naming the job",
                   code == 2 and "no selection named guest for sel" in err, f"{code} {out!r} {err!r}")
-            _orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "again"])
-            code, out, err = _orcamon([*argv, "select", "sel", "--delete", "again", "--max-lines", "0"])
+            run_orcamon([*argv, "select", "sel", "--atoms", "7:9", "--save", "again"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--delete", "again", "--max-lines", "0"])
             check("--max-lines does not cut what --delete prints",
                   code == 0 and out.strip() == "deleted again", f"{code} {out!r} {err!r}")
-            code, out, err = _orcamon([*argv, "select", "sel", "--list", "--atoms", "1"])
+            code, out, err = run_orcamon([*argv, "select", "sel", "--list", "--atoms", "1"])
             check("--list takes no selection steps",
                   code == 2 and "--list and --delete take no selection steps" in err,
                   f"{code} {out!r} {err!r}")
@@ -17596,7 +17485,7 @@ def test_focus_and_view_carry_a_group():
         _select_jobs(root)
         os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
         file = str((root / "sel" / "job.inp").resolve())
-        cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+        cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", *a])
         try:
             base = {
@@ -17616,7 +17505,7 @@ def test_focus_and_view_carry_a_group():
             }
 
             def view():
-                code, out, err = _orcamon(["view"])
+                code, out, err = run_orcamon(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -17818,7 +17707,7 @@ def test_run_starts_orca_only_when_it_should():
             base = ["--root", str(root), "--liveness", "process", "--no-cache"]
 
             def run(*argv, local=True):
-                return _orcamon([*base, "run", *argv, "--orca", str(fake),
+                return run_orcamon([*base, "run", *argv, "--orca", str(fake),
                                  "--settle", "0.5", *(["--local"] if local else [])])
 
             def pid_of(text):
@@ -17838,7 +17727,7 @@ def test_run_starts_orca_only_when_it_should():
                   and "fake ORCA running job.inp" in (root / "water" / "job.out").read_text(),
                   f"{code} {out!r} {err!r} comm={comm!r}")
 
-            code, doc, err = _json([*base, "show", "water"])
+            code, doc, err = run_json([*base, "show", "water"])
             check("show sees the started job running",
                   code == 0 and (doc or {}).get("job", {}).get("status") == "running",
                   f"{code} {doc} {err!r}")
@@ -17934,7 +17823,6 @@ def test_run_reads_a_per_root_environment():
     from pathlib import Path
 
     from orcamon.core import runner
-    from test_monitor import WATER_XYZ
 
     started = []
     saved = {k: os.environ.get(k)
@@ -17955,7 +17843,7 @@ def test_run_reads_a_per_root_environment():
             base = ["--root", str(root), "--liveness", "process", "--no-cache"]
 
             def run(name, *extra):
-                return _orcamon([*base, "run", name, "--local", "--settle", "0.5",
+                return run_orcamon([*base, "run", name, "--local", "--settle", "0.5",
                                  "--no-focus", *extra])
 
             def pid_of(text):
@@ -18015,9 +17903,9 @@ def test_run_reads_a_per_root_environment():
                   and "ENV OMP_STACKSIZE=9G" in x_out,
                   f"{code} {out!r} {err!r} {x_out!r}")
 
-            _orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+            run_orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
                       "--draft", str(root / "src"), "--no-focus"])
-            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+            run_orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                       "--threads", "2", "--draft", str(root / "cjob"), "--no-focus"])
             code, out, err = run("cjob", "--crest", str(fake_crest))
             started.append(pid_of(out))
@@ -18052,7 +17940,7 @@ def test_run_reads_a_per_root_environment():
                   and not (root / "g" / "job.out").exists(),
                   f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json([*base, "run", "g", "--local", "--settle", "0.5",
+            code, doc, err = run_json([*base, "run", "g", "--local", "--settle", "0.5",
                                     "--no-focus", "--orca", str(fake_orca), "--dry-run"])
             check("--json --dry-run carries the file and its keys",
                   code == 0 and doc is not None
@@ -18088,7 +17976,6 @@ def test_the_env_file_also_resolves_the_binary():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     saved = {k: os.environ.get(k)
              for k in ("PATH", "ORCAMON_ORCA", "ORCAMON_CREST", "XDG_STATE_HOME")}
@@ -18115,28 +18002,28 @@ def test_the_env_file_also_resolves_the_binary():
             (a / "job.inp").write_text(
                 "# FAKE_DONE\n! B97-3c Opt\n* xyz 0 1\n"
                 "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
-            _orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
+            run_orcamon([*base, "new", str(root / "in.xyz"), "--charge", "0", "--mult", "1",
                       "--draft", str(root / "src"), "--no-focus"])
-            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+            run_orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                       "--threads", "2", "--draft", str(root / "cjob"), "--no-focus"])
 
             env_path = root / ".orcamon.env"
             env_path.write_text(f"ORCAMON_ORCA={fake_orca}\nORCAMON_CREST={fake_crest}\n")
 
-            code, out, err = _orcamon([*base, "run", "a", "--local", "--dry-run",
+            code, out, err = run_orcamon([*base, "run", "a", "--local", "--dry-run",
                                        "--no-focus"])
             check("the env file's ORCAMON_ORCA is used, so --orca is not needed",
                   code == 0 and f"would start: {fake_orca.resolve()} " in out,
                   f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*base, "run", "cjob", "--local", "--dry-run",
+            code, out, err = run_orcamon([*base, "run", "cjob", "--local", "--dry-run",
                                        "--no-focus"])
             check("and its ORCAMON_CREST, so --crest is not needed",
                   code == 0 and str(fake_crest.resolve()) in out,
                   f"{code} {out!r} {err!r}")
 
             env_path.write_text("# nothing names a binary here\n")
-            code, out, err = _orcamon([*base, "run", "cjob", "--local", "--dry-run",
+            code, out, err = run_orcamon([*base, "run", "cjob", "--local", "--dry-run",
                                        "--no-focus"])
             check("with no binary named anywhere, the refusal names the env file",
                   code == 2 and "crest not found" in err and str(env_path) in err,
@@ -18184,7 +18071,7 @@ def test_the_env_file_is_found_above_the_root():
         (job / "job.inp").write_text(
             "# FAKE_DONE\n! B97-3c Opt\n* xyz 0 1\n"
             "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
-        code, out, err = _orcamon(["--root", str(reaction), "--liveness", "process",
+        code, out, err = run_orcamon(["--root", str(reaction), "--liveness", "process",
                                    "--no-cache", "run", "job", "--local",
                                    "--settle", "0.5", "--no-focus",
                                    "--orca", str(fake_orca), "--dry-run"])
@@ -18213,11 +18100,11 @@ def test_check_and_show_report_the_external_xtb():
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         try:
             os.environ["XTBEXE"] = "/proc/wrap/xtb"
-            code, out, err = _orcamon([*argv, "show", "qxtb"])
+            code, out, err = run_orcamon([*argv, "show", "qxtb"])
             check("show names the XTBEXE from the process environment",
                   code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "show", "qxtb"])
+            code, doc, err = run_json([*argv, "show", "qxtb"])
             check("show --json carries external_xtb, from the process",
                   doc is not None
                   and doc.get("external_xtb") == {"value": "/proc/wrap/xtb", "source": "process"},
@@ -18225,24 +18112,24 @@ def test_check_and_show_report_the_external_xtb():
 
             os.environ.pop("XTBEXE", None)
             (root / ".orcamon.env").write_text("XTBEXE=/file/wrap/xtb\n")
-            code, out, err = _orcamon([*argv, "check", "qxtb"])
+            code, out, err = run_orcamon([*argv, "check", "qxtb"])
             check("check names the env-file XTBEXE with its source",
                   code == 0
                   and f"external xtb  XTBEXE=/file/wrap/xtb (from {root / '.orcamon.env'})" in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "check", "qxtb"])
+            code, doc, err = run_json([*argv, "check", "qxtb"])
             check("check --json carries external_xtb",
                   doc is not None and doc.get("external_xtb") == {
                       "value": "/file/wrap/xtb", "source": str(root / ".orcamon.env")},
                   f"{code} {doc} {err}")
 
             (root / ".orcamon.env").unlink()
-            code, out, err = _orcamon([*argv, "show", "qxtb"])
+            code, out, err = run_orcamon([*argv, "show", "qxtb"])
             check("with nothing set the line says unset",
                   code == 0 and "external xtb  XTBEXE unset" in out,
                   f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json([*argv, "show", "qxtb"])
+            code, doc, err = run_json([*argv, "show", "qxtb"])
             check("the line raises no attention flag",
                   code == 0 and doc is not None and doc["job"]["status"] == "finished"
                   and doc["job"]["attention"] == [],
@@ -18252,8 +18139,8 @@ def test_check_and_show_report_the_external_xtb():
             plain.mkdir()
             (plain / "job.inp").write_text(
                 "! B97-3c Opt\n* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
-            code, out, err = _orcamon([*argv, "show", "plain"])
-            code2, doc2, err2 = _json([*argv, "show", "plain"])
+            code, out, err = run_orcamon([*argv, "show", "plain"])
+            code2, doc2, err2 = run_json([*argv, "show", "plain"])
             check("a job that does not call xtb gets neither line nor key",
                   "external xtb" not in out and doc2 is not None
                   and "external_xtb" not in doc2,
@@ -18264,7 +18151,7 @@ def test_check_and_show_report_the_external_xtb():
             (qm / "job.inp").write_text(
                 "! QM/XTB B97-3c Opt\n%qmmm\n  QMAtoms { 0:2 }\nend\n"
                 "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
-            code, out, err = _orcamon([*argv, "show", "qmxtb"])
+            code, out, err = run_orcamon([*argv, "show", "qmxtb"])
             check("a QM/XTB keyword gets the line too",
                   code == 0 and "external xtb  XTBEXE unset" in out,
                   f"{code} {out!r} {err!r}")
@@ -18311,13 +18198,13 @@ def test_show_says_whether_the_run_had_xtbexe():
             (root / ".orcamon.env").write_text("XTBEXE=/file/wrap/xtb\n")
 
             job("ran_with", header + set_line + done)
-            code, out, err = _orcamon([*argv, "show", "ran_with"])
+            code, out, err = run_orcamon([*argv, "show", "ran_with"])
             check("an output with ORCA's line says the run had XTBEXE set, "
                   "whatever the caller and the file say",
                   code == 0 and "external xtb  this run had XTBEXE set" in out
                   and "XTBEXE=" not in out and "XTBEXE unset" not in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "show", "ran_with"])
+            code, doc, err = run_json([*argv, "show", "ran_with"])
             check("show --json carries xtbexe_set true beside the unchanged external_xtb",
                   code == 0 and doc["job"]["xtbexe_set"] is True
                   and doc.get("external_xtb") == {"value": "/proc/wrap/xtb",
@@ -18325,11 +18212,11 @@ def test_show_says_whether_the_run_had_xtbexe():
                   f"{code} {doc} {err}")
 
             job("own_xtb", header + banner + done)
-            code, out, err = _orcamon([*argv, "show", "own_xtb"])
+            code, out, err = run_orcamon([*argv, "show", "own_xtb"])
             check("a call with no such line says the run used ORCA's own xtb",
                   code == 0 and "external xtb  this run used ORCA's own xtb" in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "show", "own_xtb"])
+            code, doc, err = run_json([*argv, "show", "own_xtb"])
             check("show --json carries xtbexe_set false, external_xtb still the coming run's",
                   code == 0 and doc["job"]["xtbexe_set"] is False
                   and doc.get("external_xtb") == {"value": "/proc/wrap/xtb",
@@ -18337,26 +18224,26 @@ def test_show_says_whether_the_run_had_xtbexe():
                   f"{code} {doc} {err}")
 
             job("no_output", None)
-            code, out, err = _orcamon([*argv, "show", "no_output"])
+            code, out, err = run_orcamon([*argv, "show", "no_output"])
             check("a job with no output prints the coming run's binary, as before",
                   code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "show", "no_output"])
+            code, doc, err = run_json([*argv, "show", "no_output"])
             check("and its xtbexe_set is null",
                   code == 0 and doc["job"]["xtbexe_set"] is None, f"{code} {doc} {err}")
 
             job("before_call", header)
-            code, out, err = _orcamon([*argv, "show", "before_call"])
+            code, out, err = run_orcamon([*argv, "show", "before_call"])
             check("an output that has not reached the call prints the coming run's binary",
                   code == 0 and "external xtb  XTBEXE=/proc/wrap/xtb" in out,
                   f"{code} {out!r} {err!r}")
-            code, doc, err = _json([*argv, "show", "before_call"])
+            code, doc, err = run_json([*argv, "show", "before_call"])
             check("and its xtbexe_set is null too",
                   code == 0 and doc["job"]["xtbexe_set"] is None, f"{code} {doc} {err}")
 
             job("plain", header + done, inp=other_inp)
-            code, out, err = _orcamon([*argv, "show", "plain"])
-            code2, doc2, err2 = _json([*argv, "show", "plain"])
+            code, out, err = run_orcamon([*argv, "show", "plain"])
+            code2, doc2, err2 = run_json([*argv, "show", "plain"])
             check("an ORCA job that calls no xtb prints no line and its key is null",
                   code == 0 and "external xtb" not in out and doc2 is not None
                   and "external_xtb" not in doc2 and doc2["job"]["xtbexe_set"] is None,
@@ -18391,20 +18278,20 @@ def test_run_with_an_env_file_is_reported_by_show():
                 return d
 
             def run(name):
-                return _orcamon([*base, "run", name, "--local", "--settle", "0.5",
+                return run_orcamon([*base, "run", name, "--local", "--settle", "0.5",
                                  "--no-focus", "--orca", str(fake_orca)])
 
             env_path = root / ".orcamon.env"
             env_path.write_text(f"XTBEXE={root / 'wrap_xtb'}\n")
             make("with_env")
             code, out, err = run("with_env")
-            gcode, gout, gerr = _orcamon([*base, "show", "with_env"])
+            gcode, gout, gerr = run_orcamon([*base, "show", "with_env"])
             check("a run with an env file's XTBEXE, then show: this run had XTBEXE set",
                   code == 0 and gcode == 0
                   and "external xtb  this run had XTBEXE set" in gout,
                   f"{code} {out!r} {err!r} | {gcode} {gout!r} {gerr!r}")
-            lcode, doc, lerr = _json([*base, "ls"])
-            wcode, wdoc, werr = _json([*base, "wait", "with_env", "--until", "finished"])
+            lcode, doc, lerr = run_json([*base, "ls"])
+            wcode, wdoc, werr = run_json([*base, "wait", "with_env", "--until", "finished"])
             check("ls --json and wait --json carry the key for the job",
                   lcode == 0 and wcode == 0
                   and {j["label"]: j["xtbexe_set"] for j in doc["jobs"]} == {"with_env": True}
@@ -18414,12 +18301,12 @@ def test_run_with_an_env_file_is_reported_by_show():
             env_path.unlink()
             make("without_env")
             code, out, err = run("without_env")
-            gcode, gout, gerr = _orcamon([*base, "show", "without_env"])
+            gcode, gout, gerr = run_orcamon([*base, "show", "without_env"])
             check("a run with no XTBEXE anywhere, then show: this run used ORCA's own xtb",
                   code == 0 and gcode == 0
                   and "external xtb  this run used ORCA's own xtb" in gout,
                   f"{code} {out!r} {err!r} | {gcode} {gout!r} {gerr!r}")
-            gcode, doc, gerr = _json([*base, "show", "without_env"])
+            gcode, doc, gerr = run_json([*base, "show", "without_env"])
             check("and --json says false for it",
                   gcode == 0 and doc["job"]["xtbexe_set"] is False,
                   f"{gcode} {doc} {gerr}")
@@ -18445,12 +18332,12 @@ def test_a_launched_job_with_a_dead_pid_is_stopped():
         pidfile = d / f"job{runner.PIDFILE_SUFFIX}"
         host = socket.gethostname()
 
-        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone = subprocess.Popen([sys.executable, "-c", "pass"], env=child_environment())
         gone.wait()
         dead = gone.pid
 
         def show():
-            return _json(["--root", str(d), "--liveness", "mtime", "--quiet-after", "999999",
+            return run_json(["--root", str(d), "--liveness", "mtime", "--quiet-after", "999999",
                           "--no-cache", "show", str(d)])[1]["job"]
 
         pidfile.write_text(f"{dead} {host} 0\n")
@@ -18503,7 +18390,7 @@ def test_stop_ends_the_whole_run():
             base = ["--root", str(root), "--liveness", "process", "--no-cache"]
 
             def run(*argv):
-                return _orcamon([*base, "run", *argv, "--orca", str(fake),
+                return run_orcamon([*base, "run", *argv, "--orca", str(fake),
                                  "--settle", "0.5", "--local"])
 
             def pid_of(text):
@@ -18514,7 +18401,7 @@ def test_stop_ends_the_whole_run():
             pid = pid_of(out)
             started.append(pid)
             children = runner.descendants(pid)
-            code2, out2, err2 = _orcamon([*base, "stop", "water", "--grace", "2"])
+            code2, out2, err2 = run_orcamon([*base, "stop", "water", "--grace", "2"])
             check("stop water takes the driver and its sleep child and says so",
                   code == 0 and code2 == 0
                   and (out2.splitlines() or [""])[0].startswith(
@@ -18523,7 +18410,7 @@ def test_stop_ends_the_whole_run():
                   and not runner.alive(pid) and not runner.alive(children[0]),
                   f"{code} {out!r} {err!r} | {code2} {out2!r} {err2!r} children={children}")
 
-            code, out, err = _orcamon([*base, "stop", "water"])
+            code, out, err = run_orcamon([*base, "stop", "water"])
             check("a second stop says there is no ORCA of that job running",
                   code == 2 and "water is not running: no ORCA in" in err
                   and "names job.inp" in err,
@@ -18532,7 +18419,7 @@ def test_stop_ends_the_whole_run():
             code, out, err = run("stubborn")
             pid = pid_of(out)
             started.append(pid)
-            code2, doc, err2 = _json([*base, "stop", "stubborn", "--grace", "0.5"])
+            code2, doc, err2 = run_json([*base, "stop", "stubborn", "--grace", "0.5"])
             doc = doc or {}
             terminated = doc.get("terminated") or []
             killed = doc.get("killed") or []
@@ -18563,26 +18450,26 @@ def test_clean_removes_only_scratch():
     with tempfile.TemporaryDirectory(prefix="orcamon_clean_") as tmp:
         d = Path(tmp)
         (d / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n")
-        (d / "job.out").write_text(_DONE + "\n")
+        (d / "job.out").write_text(DONE + "\n")
         names = ("job.hess", "job.gbw", "job_D00001.gbw", "job_D00001.cosmo",
                  "job_extra.tmp", "other_D00001.gbw")
         for name in names:
             (d / name).write_text("")
         argv = ["--root", str(d), "--liveness", "mtime", "--no-cache", "clean", str(d)]
 
-        code, out, err = _orcamon([*argv, "--scratch", "--dry-run"])
+        code, out, err = run_orcamon([*argv, "--scratch", "--dry-run"])
         check("--dry-run names the three scratch files and removes nothing",
               code == 0 and "would remove 3 file(s)" in out
               and all((d / name).exists() for name in ("job.inp", "job.out", *names)),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "--scratch"])
+        code, out, err = run_orcamon([*argv, "--scratch"])
         check("without --yes it exits 2 and removes nothing",
               code == 2 and "refusing to delete without --yes" in err
               and all((d / name).exists() for name in ("job.inp", "job.out", *names)),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "--scratch", "--yes"])
+        code, out, err = run_orcamon([*argv, "--scratch", "--yes"])
         check("--yes removes exactly the three scratch files",
               code == 0 and "removed 3 file(s)" in out
               and not any((d / name).exists()
@@ -18614,24 +18501,24 @@ def test_clean_leaves_a_sibling_jobs_files():
         inp = "! B97-3c Opt\n* xyz 0 1\nH 0 0 0\n*\n"
         (d / "opt.inp").write_text(inp)
         (d / "opt_ts.inp").write_text(inp)
-        (d / "opt.out").write_text(_DONE + "\n")
-        (d / "opt_ts.out").write_text(_DONE + "\n")
+        (d / "opt.out").write_text(DONE + "\n")
+        (d / "opt_ts.out").write_text(DONE + "\n")
         for name in ("opt_D00001.gbw", "opt_ts.gbw", "opt_ts.tmp", "opt_ts_D00001.gbw"):
             (d / name).write_text("")
         base = ["--root", tmp, "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*base, "clean", str(d / "opt.inp"), "--scratch", "--dry-run"])
+        code, doc, err = run_json([*base, "clean", str(d / "opt.inp"), "--scratch", "--dry-run"])
         check("cleaning opt lists only opt's own scratch",
               code == 0 and doc is not None and doc["files"] == ["opt_D00001.gbw"],
               f"{code} {doc} {err}")
 
-        code, doc, err = _json([*base, "clean", str(d / "opt_ts.inp"), "--scratch", "--dry-run"])
+        code, doc, err = run_json([*base, "clean", str(d / "opt_ts.inp"), "--scratch", "--dry-run"])
         check("cleaning opt_ts still claims its own scratch, not opt's",
               code == 0 and doc is not None
               and doc["files"] == ["opt_ts.tmp", "opt_ts_D00001.gbw"],
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*base, "clean", str(d / "opt.inp"), "--scratch", "--yes"])
+        code, out, err = run_orcamon([*base, "clean", str(d / "opt.inp"), "--scratch", "--yes"])
         check("--yes removes opt's scratch and leaves every other file alone",
               code == 0 and not (d / "opt_D00001.gbw").exists()
               and all((d / name).is_file() for name in
@@ -18680,7 +18567,7 @@ def test_slurm_names_what_the_login_node_cannot_see():
             check("auto picks slurm when squeue is on PATH", liveness.make_probe("auto").name == "slurm")
 
             def status(name, argv=slurm):
-                code, doc, err = _json([*argv, "show", name])
+                code, doc, err = run_json([*argv, "show", name])
                 return (doc or {}).get("job", {}), err
 
             job, _ = status("not_yet")
@@ -18693,7 +18580,7 @@ def test_slurm_names_what_the_login_node_cannot_see():
             check("a working directory above exactly one unfinished job matches it",
                   job.get("status") == "running" and job.get("sched_id") == "103", f"{job}")
             job, _ = status("multi/a")
-            code, out, err = _orcamon([*slurm, "show", "multi/a"])
+            code, out, err = run_orcamon([*slurm, "show", "multi/a"])
             check("above two unfinished jobs it matches neither, and says why",
                   job.get("sched_id") is None and job.get("liveness_source") == "mtime"
                   and "squeue workdir ambiguous" in out, out)
@@ -18722,8 +18609,8 @@ def test_slurm_names_what_the_login_node_cannot_see():
 
             reset()
             os.environ["FAKE_SQUEUE_EXIT"] = "1"
-            code, out, err = _orcamon([*slurm, "ls"])
-            code2, out2, err2 = _orcamon([*slurm, "show", "scan_running"])
+            code, out, err = run_orcamon([*slurm, "ls"])
+            code2, out2, err2 = run_orcamon([*slurm, "show", "scan_running"])
             check("squeue failing does not crash, and says so once",
                   code in (0, 1) and err.count("squeue failed") == 1 and "squeue failed" not in err2, err + err2)
             check("the fallback reads the output's age", "running" in out2.split("\n")[5], out2)
@@ -18777,9 +18664,9 @@ def test_liveness_names_the_job_not_only_the_directory():
         shutil.copy("/bin/tail", fake)
         os.chmod(fake, 0o755)
         proc = subprocess.Popen([str(fake), "-f", "opt.inp"], cwd=j,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_environment())
         try:
-            _code, doc, err = _json(["--root", str(root), "--liveness", "process",
+            _code, doc, err = run_json(["--root", str(root), "--liveness", "process",
                                      "--no-cache", "ls"])
             status = {r["label"]: r["status"] for r in (doc or {}).get("jobs", [])}
             check("the driver's own job is running", status.get("j/opt") == "running", f"{status} {err}")
@@ -18857,7 +18744,7 @@ def _run_helper(request, path_env=None):
 
     source = Path(remote_helper.__file__).read_bytes()
     stdin = f"{len(source)}\n".encode() + source + json.dumps(request).encode()
-    env = dict(os.environ)
+    env = child_environment()
     if path_env is not None:
         env["PATH"] = path_env
     done = subprocess.run([sys.executable, "-c", remote_helper.BOOT],
@@ -19252,15 +19139,14 @@ def test_commands_answer_on_a_remote_root():
     import time as _time
 
     from orcamon.core import steer
-    from test_monitor import SYNTHETIC_OUTPUT
 
     with _Remote() as t:
         root, spec, mirror = t.root, t.spec, t.mirror
         R = ["--root", spec, "--liveness", "mtime"]
         L = ["--root", str(root), "--liveness", "mtime"]
 
-        code_r, doc_r, err_r = _json([*R, "ls"])
-        code_l, doc_l, err_l = _json([*L, "ls"])
+        code_r, doc_r, err_r = run_json([*R, "ls"])
+        code_l, doc_l, err_l = run_json([*L, "ls"])
         labels = ["B97-3c_XTB /pair/freq", "B97-3c_XTB /pair/opt", "broken", "not_yet",
                   "opt_done", "opt_maxiter", "scan_done", "scan_profile", "scan_running",
                   "ts/final"]
@@ -19282,7 +19168,7 @@ def test_commands_answer_on_a_remote_root():
               f"{code_r}/{code_l} equal={same} root={(doc_r or {}).get('root')} "
               f"want={mirror.root.resolve()} err={err_r}{err_l}")
 
-        code, doc, err = _json([*R, "show", str(root / "opt_done")])
+        code, doc, err = run_json([*R, "show", str(root / "opt_done")])
         job = (doc or {}).get("job") or {}
         check("show takes the remote path and answers from the mirror",
               code == 0 and job.get("label") == "opt_done"
@@ -19290,7 +19176,7 @@ def test_commands_answer_on_a_remote_root():
               and job.get("status") == "finished",
               f"{code} {job.get('path')} {job.get('status')} {err}")
 
-        code, doc, err = _json(["--liveness", "mtime", "show",
+        code, doc, err = run_json(["--liveness", "mtime", "show",
                                 str(mirror.root / "opt_done" / "job.inp")])
         job = (doc or {}).get("job") or {}
         check("a mirror path is a handle: show reads it with no --root",
@@ -19304,12 +19190,12 @@ def test_commands_answer_on_a_remote_root():
                 f.write(SYNTHETIC_OUTPUT[
                     len(SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]):].encode())
 
-        code, doc, err = _json([*R, "wait", "opt_done", "--until", "done", "--timeout", "5"])
+        code, doc, err = run_json([*R, "wait", "opt_done", "--until", "done", "--timeout", "5"])
         first_met = (doc or {}).get("met")
         thread = threading.Thread(target=append_later)
         thread.start()
         try:
-            code2, doc2, err2 = _json([*R, "wait", "scan_running", "--until", "done",
+            code2, doc2, err2 = run_json([*R, "wait", "scan_running", "--until", "done",
                                        "--interval", "0.2", "--timeout", "10"])
         finally:
             thread.join()
@@ -19331,21 +19217,21 @@ def test_commands_answer_on_a_remote_root():
         ]
         results = []
         for argv in refused:
-            code, out, err = _orcamon(argv)
+            code, out, err = run_orcamon(argv)
             results.append((code, err))
         check("edit, check, run, stop and displace refuse a remote root, and write nothing",
               all(code == 2 and "works only on a local root" in err for code, err in results)
               and not (tmp / "x.xyz").exists(),
               f"{results}")
 
-        code, out, err = _orcamon(["--root", f"unreachable:{root}", "ls"])
+        code, out, err = run_orcamon(["--root", f"unreachable:{root}", "ls"])
         check("a host orcamon cannot reach exits 2 and says how to connect",
               code == 2 and "cannot reach unreachable over ssh" in err
               and "orcamon connect unreachable" in err,
               f"{code} {err}")
 
-        code, out, err = _orcamon(["connect", "fakehost"])
-        code2, out2, err2 = _orcamon(["connect", "unreachable", "--check"])
+        code, out, err = run_orcamon(["connect", "fakehost"])
+        code2, out2, err2 = run_orcamon(["connect", "unreachable", "--check"])
         check("connect opens (or reuses) a connection; --check only looks",
               code == 0 and out.startswith("connected to fakehost")
               and code2 == 2 and "no open connection to unreachable" in err2,
@@ -19356,7 +19242,7 @@ def test_commands_answer_on_a_remote_root():
                                 "root": str(mirror.root.resolve()), "job": None,
                                 "updated_unix_s": _time.time()})
         try:
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
         finally:
             view.unlink(missing_ok=True)
         lines = out.splitlines()
@@ -19373,20 +19259,20 @@ def test_derive_clean_and_files_refuse_a_remote_root():
         tmp = t.root.parent
         (t.root / "opt_done" / "job_D00009.gbw").write_text("")
 
-        code, out, err = _orcamon([*R, "derive", "opt_done", "--no-focus",
+        code, out, err = run_orcamon([*R, "derive", "opt_done", "--no-focus",
                                    "--draft", str(tmp / "drv")])
         check("derive refuses the remote root and writes no draft",
               code == 2 and "works only on a local root" in err
               and not (tmp / "drv").exists(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*R, "clean", "opt_done", "--scratch", "--yes"])
+        code, out, err = run_orcamon([*R, "clean", "opt_done", "--scratch", "--yes"])
         check("clean refuses the remote root and deletes no scratch",
               code == 2 and "works only on a local root" in err
               and (t.root / "opt_done" / "job_D00009.gbw").exists(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*R, "files", "opt_done"])
+        code, out, err = run_orcamon([*R, "files", "opt_done"])
         check("files refuses the remote root",
               code == 2 and "works only on a local root" in err,
               f"{code} {out!r} {err!r}")
@@ -19398,7 +19284,6 @@ def test_the_tui_watches_a_remote_root():
     import time as _time
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import SYNTHETIC_OUTPUT
 
     labels = {"B97-3c_XTB /pair/freq", "B97-3c_XTB /pair/opt", "broken", "not_yet",
               "opt_done", "opt_maxiter", "scan_done", "scan_profile", "scan_running",
@@ -19678,7 +19563,7 @@ def test_the_skill_examples_run():
         try:
             for line, argv, expected in examples:
                 try:
-                    code, out, err = _orcamon(["--root", str(clean), "--liveness", "process", *argv])
+                    code, out, err = run_orcamon(["--root", str(clean), "--liveness", "process", *argv])
                 except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
                     check(f"`{line}` runs", False, repr(exc))
                     continue
@@ -19780,7 +19665,7 @@ def test_every_inline_skill_command_passes_argument_checking():
                 os.chdir(work)
                 try:
                     try:
-                        code, out, err = _orcamon([*t.args, *argv])
+                        code, out, err = run_orcamon([*t.args, *argv])
                     except Exception as exc:  # noqa: BLE001 -- a raise is the failure being tested
                         check(f"`orcamon {signature}` runs", False, repr(exc))
                         continue
@@ -19896,35 +19781,35 @@ def test_skill_install_and_check():
         project = Path(tmp)
         where = ["--project", str(project)]
         path = project / ".claude" / "skills" / "orcamon" / "SKILL.md"
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("absent: --check exits 2", code == 2, out + err)
-        code, out, err = _orcamon(["skill", "install", *where])
+        code, out, err = run_orcamon(["skill", "install", *where])
         check("install writes it and prints the path", code == 0 and out.strip() == str(path) and path.exists(),
               out + err)
         text = path.read_text()
         check("with the version in its frontmatter",
               text.startswith("---\nname: orcamon\n") and f"orcamon_version: {__version__}" in text.split("---")[1])
-        code, out, err = _orcamon(["skill"])
+        code, out, err = run_orcamon(["skill"])
         check("and otherwise exactly what `orcamon skill` prints",
               text.replace(f"metadata:\n  orcamon_version: {__version__}\n", "") == out, "")
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("current: --check exits 0", code == 0, out + err)
         leftover = path.parent / "reaction.md"
         leftover.write_text("# a topic this orcamon no longer ships\n")
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("a leftover topic: --check exits 1 and names it",
               code == 1 and "reaction.md" in out, out + err)
-        code, out, err = _orcamon(["skill", "install", *where])
+        code, out, err = run_orcamon(["skill", "install", *where])
         check("install removes it (#333)", code == 0 and not leftover.exists()
               and "removed reaction.md" in out, out + err)
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("and the folder is current again", code == 0, out + err)
         reference = path.parent / "reference.md"
         check("install writes reference.md beside SKILL.md",
               reference.exists() and reference.read_text().startswith("# orcamon command reference"),
               out + err)
-        code, out, err = _orcamon(["skill", "--file", "reference.md"])
-        unknown_code, unknown_out, unknown_err = _orcamon(["skill", "--file", "nope.md"])
+        code, out, err = run_orcamon(["skill", "--file", "reference.md"])
+        unknown_code, unknown_out, unknown_err = run_orcamon(["skill", "--file", "nope.md"])
         check("`skill --file NAME` prints one file, and an unknown name exits 2",
               code == 0 and out.startswith("# orcamon command reference") and unknown_code == 2,
               out + err + unknown_out + unknown_err)
@@ -19932,20 +19817,20 @@ def test_skill_install_and_check():
               unknown_out == "" and unknown_err.startswith("no skill file 'nope.md': SKILL.md"),
               unknown_err)
         reference.unlink()
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("a missing file: --check exits 1 and says so",
               code == 1 and "is missing" in out, out + err)
         path.write_text(text.replace("## Waiting", "## Waiting (edited)"))
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("edited: --check exits 1", code == 1 and "differs" in out, out)
         path.write_text(text.replace(f"orcamon_version: {__version__}", "orcamon_version: 0.0.1"))
-        code, out, err = _orcamon(["skill", "--check", *where])
+        code, out, err = run_orcamon(["skill", "--check", *where])
         check("stale: --check exits 1 naming both versions",
               code == 1 and f"installed skill is 0.0.1, orcamon is {__version__}" in out, out)
         path.write_text("---\nname: my-own\n---\nmine\n")
-        code, out, err = _orcamon(["skill", "install", *where])
+        code, out, err = run_orcamon(["skill", "install", *where])
         check("someone else's SKILL.md is not overwritten", code == 2 and path.read_text().endswith("mine\n"), err)
-        code, out, err = _orcamon(["skill", "install", "--force", *where])
+        code, out, err = run_orcamon(["skill", "install", "--force", *where])
         check("unless --force", code == 0 and "orcamon_version" in path.read_text())
 
 
@@ -20021,14 +19906,14 @@ def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
         _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
         line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
         with _skill_home(home, base / "state_warned_text"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         with _skill_home(home, base / "state_warned_json"):
-            json_code, json_out, json_err = _orcamon(
+            json_code, json_out, json_err = run_orcamon(
                 ["--root", str(root), "ls", "--json"])
         with _skill_home(home, base / "state_silent"):
             os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
-            plain_code, plain_out, plain_err = _orcamon(["--root", str(root), "ls"])
-            silent_code, silent_out, silent_err = _orcamon(
+            plain_code, plain_out, plain_err = run_orcamon(["--root", str(root), "ls"])
+            silent_code, silent_out, silent_err = run_orcamon(
                 ["--root", str(root), "ls", "--json"])
 
         check("with a stale copy an ordinary command prints the version-gap line "
@@ -20064,14 +19949,14 @@ def test_a_same_version_edited_skill_is_called_edited():
         root.mkdir()
         directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon")
         with _skill_home(home, base / "state_current"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         check("a current copy prints neither line", "orcamon: warning: the skill"
               not in err, err)
 
         edited = skill.all_files(build_parser())["monitoring.md"] + "\n# edited\n"
         _write_installed_skill(directory, edit=("monitoring.md", edited))
         with _skill_home(home, base / "state_edited"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         line = _skill_edited_line("~/.claude/skills/orcamon/monitoring.md")
         check("the same version with a changed shipped file prints the edited line",
               line in err, err)
@@ -20082,7 +19967,7 @@ def test_a_same_version_edited_skill_is_called_edited():
         (directory / "reaction.md").write_text("# a topic this orcamon does not ship\n")
         _write_installed_skill(directory)
         with _skill_home(home, base / "state_leftover"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         check("a leftover topic this orcamon no longer ships raises no warning",
               "orcamon: warning: the skill" not in err, err)
 
@@ -20100,7 +19985,7 @@ def test_a_current_skill_prints_neither_line():
         root.mkdir()
         _write_installed_skill(home / ".claude" / "skills" / "orcamon")
         with _skill_home(home, base / "state"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         check("a current skill prints neither line", code == 0 and err == "",
               f"{code} {out!r} {err!r}")
 
@@ -20125,7 +20010,7 @@ def test_the_project_copy_is_found_walking_up_and_the_user_copy_once():
         user_line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
         project_line = _skill_version_line(str(project_copy), "0.0.2")
         with _skill_home(home, base / "state_project"):
-            code, out, err = _orcamon(["--root", str(deep), "ls"])
+            code, out, err = run_orcamon(["--root", str(deep), "ls"])
         check("the project copy found walking up warns with its own path",
               project_line in err, err)
         check("both copies warn, the user copy first",
@@ -20137,7 +20022,7 @@ def test_the_project_copy_is_found_walking_up_and_the_user_copy_once():
         work = home / "work"
         work.mkdir()
         with _skill_home(home, base / "state_same"):
-            code, out, err = _orcamon(["--root", str(work), "ls"])
+            code, out, err = run_orcamon(["--root", str(work), "ls"])
         check("a project walk that meets the user copy reports it once",
               err.count(user_line) == 1 and err.count("orcamon: warning:") == 1,
               err)
@@ -20159,15 +20044,15 @@ def test_the_line_is_printed_once_a_day():
         root.mkdir()
         _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
         with _skill_home(home, base / "state"):
-            code, out, first = _orcamon(["--root", str(root), "ls"])
-            code, out, second = _orcamon(["--root", str(root), "ls"])
+            code, out, first = run_orcamon(["--root", str(root), "ls"])
+            code, out, second = run_orcamon(["--root", str(root), "ls"])
             check("the first command prints the line", _skill_version_line(
                 "~/.claude/skills/orcamon", "0.0.1") in first, first)
             check("the second command that day prints nothing", second == "", second)
 
             _write_installed_skill(home / ".claude" / "skills" / "orcamon",
                                    version="0.0.2")
-            code, out, changed = _orcamon(["--root", str(root), "ls"])
+            code, out, changed = run_orcamon(["--root", str(root), "ls"])
             check("a changed line prints again the same day",
                   _skill_version_line("~/.claude/skills/orcamon", "0.0.2") in changed,
                   changed)
@@ -20175,7 +20060,7 @@ def test_the_line_is_printed_once_a_day():
             real_today = skill_check._today
             skill_check._today = lambda: "2999-01-01"
             try:
-                code, out, tomorrow = _orcamon(["--root", str(root), "ls"])
+                code, out, tomorrow = run_orcamon(["--root", str(root), "ls"])
             finally:
                 skill_check._today = real_today
             check("after the cache's day moves on the line prints again",
@@ -20196,7 +20081,7 @@ def test_a_foreign_skill_md_raises_no_warning():
         root.mkdir()
         _write_installed_skill(home / ".claude" / "skills" / "orcamon", stamp=False)
         with _skill_home(home, base / "state"):
-            code, out, err = _orcamon(["--root", str(root), "ls"])
+            code, out, err = run_orcamon(["--root", str(root), "ls"])
         check("a copy without the stamp prints nothing", err == "", err)
 
 
@@ -20215,20 +20100,20 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon",
                                            version="0.0.1")
         with _skill_home(home, base / "state"):
-            code, out, err = _orcamon(["--root", str(root), "skill", "install"])
+            code, out, err = run_orcamon(["--root", str(root), "skill", "install"])
             check("skill install repairs the copy without telling the person to "
                   "run itself",
                   code == 0 and err == "" and "orcamon_version: " in
                   (directory / "SKILL.md").read_text(), f"{code} {err!r}")
 
             _write_installed_skill(directory, version="0.0.1")
-            code, out, err = _orcamon(["--root", str(root), "skill", "--check"])
+            code, out, err = run_orcamon(["--root", str(root), "skill", "--check"])
             check("skill --check reports the gap itself and does not also warn",
                   code == 1 and err == "" and "0.0.1" in out,
                   f"{code} {out!r} {err!r}")
 
             _write_installed_skill(directory, version="0.0.1")
-            code, out, err = _orcamon(["--root", str(root), "skill"])
+            code, out, err = run_orcamon(["--root", str(root), "skill"])
             check("printing the skill still warns about a stale copy",
                   code == 0 and _skill_version_line(
                       "~/.claude/skills/orcamon", "0.0.1") in err, err)
@@ -20240,7 +20125,7 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         project_copy = _write_installed_skill(
             project / ".claude" / "skills" / "orcamon", version="0.0.1")
         with _skill_home(home, base / "state_check_other"):
-            code, out, err = _orcamon(["--root", str(project), "skill", "--check"])
+            code, out, err = run_orcamon(["--root", str(project), "skill", "--check"])
         check("skill --check on the user copy still warns about another stale copy",
               code == 0 and _skill_version_line(
                   str(project_copy.resolve()), "0.0.1") in err,
@@ -20254,7 +20139,7 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         other = base / "other"
         other.mkdir()
         with _skill_home(other_home, base / "state_install_other"):
-            code, out, err = _orcamon(["--root", str(other), "skill", "install",
+            code, out, err = run_orcamon(["--root", str(other), "skill", "install",
                                        "--project", str(other)])
         check("skill install --project still warns about a stale user copy",
               code == 0 and _skill_version_line(
@@ -20267,7 +20152,7 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         _write_installed_skill(file_home / ".claude" / "skills" / "orcamon",
                                version="0.0.1")
         with _skill_home(file_home, base / "state_file_check"):
-            code, out, err = _orcamon(["--root", str(root), "skill", "--file",
+            code, out, err = run_orcamon(["--root", str(root), "skill", "--file",
                                        "reference.md", "--check"])
         check("skill --file --check still warns, because --file wins",
               code == 0 and out and _skill_version_line(
@@ -20403,7 +20288,7 @@ def test_explore_md_runs_its_partners_line():
                 .replace("PARTNER_A", "benzyl_alcohol").replace("PARTNER_B", "dmdo")
                 .replace("'SMILES_A'", "'OCc1ccccc1'")
                 .replace("'SMILES_B'", "'CC1(C)OO1'"))
-        env = dict(os.environ)
+        env = child_environment()
         for key in ("ORCAMON_XTB", "ORCAMON_FAKE_FUKUI", "ORCAMON_FAKE_XTB_FAIL",
                     "ORCAMON_FAKE_XTB_HANG"):
             env.pop(key, None)
@@ -20457,10 +20342,10 @@ def test_explore_screen_takes_a_partners_charge_from_its_smiles():
              "bonds": [[0, 1], [0, 2], [0, 3]]})
         document["candidates"][0]["products"] = products
         path.write_text(json.dumps(document, indent=1))
-        binary = _screen_standin(root, {"[OH-]|-1|0": {"energy": -10.0},
+        binary = screen_standin(root, {"[OH-]|-1|0": {"energy": -10.0},
                                         "[CH3]|0|1": {"energy": -20.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "water", "--open-shell", "--xtb",
                                       str(binary), "--cores", "1")
         stored = json.loads(path.read_text())
@@ -20640,7 +20525,7 @@ def test_the_old_class_route_is_gone():
     import subprocess
     from pathlib import Path
 
-    code, out, err = _orcamon(["propose", "partners/A", "partners/B", "--class",
+    code, out, err = run_orcamon(["propose", "partners/A", "partners/B", "--class",
                                "addition"])
     check("orcamon propose --class is an unrecognized argument",
           code == 2 and "unrecognized arguments" in (out + err),
@@ -20648,7 +20533,7 @@ def test_the_old_class_route_is_gone():
     root = Path(__file__).resolve().parents[1]
     grep = subprocess.run(
         ["grep", "-rn", "--", "--class\\|reaction\\.md", "src/orcamon",
-         "docs/skill-evals", "README.md"], cwd=root, capture_output=True, text=True)
+         "docs/skill-evals", "README.md"], cwd=root, capture_output=True, text=True, env=child_environment())
     keep = [line for line in grep.stdout.splitlines()
             if not re.search(r"docs/skill-evals/benchmark/.*record\.(md|json):", line)
             and "__pycache__" not in line]
@@ -20838,10 +20723,6 @@ def test_a_directory_names_its_runs():
     import time
     from pathlib import Path
     from orcamon.core.discovery import other_runs, probe_log
-    from test_monitor import (
-        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_HEAD, CREST_KILLED_LOG,
-        WATER_XYZ, XTB_BANNER, XTB_FAIL_LOG, XTB_OPT_LOG,
-    )
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -20948,10 +20829,6 @@ def _runs_tree(root):
     sharing its directory with an xtb run, a launcher for a run not started,
     and a directory that is no job at all (D2, D5)."""
     from pathlib import Path
-    from test_monitor import (
-        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, CREST_KILLED_LOG, WATER_XYZ,
-        XTB_FAIL_LOG, XTB_OPT_LOG,
-    )
 
     root = Path(root)
 
@@ -21011,20 +20888,20 @@ def test_xtb_and_crest_runs_are_jobs():
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
             args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-            code, out, err = _orcamon(
+            code, out, err = run_orcamon(
                 [*args, "show", str(root / "xtb_slurm" / "slurm-7.out")])
             check("a run's log path resolves and names the run",
                   code == 0 and out.splitlines()[:1] == ["xtb_slurm"],
                   f"{code} {out[:200]} {err[:200]}")
-            code, out, err = _orcamon([*args, "show", str(root / "crest_done")])
+            code, out, err = run_orcamon([*args, "show", str(root / "crest_done")])
             check("a CREST run resolves by its directory",
                   code == 0 and out.splitlines()[:1] == ["crest_done"],
                   f"{code} {out[:200]} {err[:200]}")
-            code, out, err = _orcamon([*args, "show", str(root / "mixed")])
+            code, out, err = run_orcamon([*args, "show", str(root / "mixed")])
             check("a directory holding two programs' jobs is refused with both files",
                   code == 2 and "job.inp" in err and "run.log" in err,
                   f"{code} {out[:200]} {err[:200]}")
-            code, out, err = _orcamon([*args, "show", "fast"])
+            code, out, err = run_orcamon([*args, "show", "fast"])
             check("a run is reachable by its label alone",
                   code == 0 and out.splitlines()[:1] == ["mixed/fast"],
                   f"{code} {out[:200]} {err[:200]}")
@@ -21046,10 +20923,6 @@ def test_a_run_says_how_it_stands():
     import tempfile
     import time
     from pathlib import Path
-    from test_monitor import (
-        CREST_DONE_LOG, CREST_KILLED_LOG, WATER_XYZ, XTB_ERROR_LOG, XTB_FAIL_LOG,
-        XTB_OPT_LOG,
-    )
     from orcamon.core.discovery import JobRef
     from orcamon.core.job import Job
     from orcamon.core.liveness import Liveness
@@ -21201,7 +21074,7 @@ def test_a_crest_ensemble_is_a_path():
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
-            code, doc, err = _json([*argv, "energies", "crest_done"])
+            code, doc, err = run_json([*argv, "energies", "crest_done"])
             rows = doc["rows"] if doc else []
             check("energies --json lists one conformer per frame, dE from the lowest",
                   code == 0 and doc is not None and doc["mode"] == "ensemble"
@@ -21210,15 +21083,15 @@ def test_a_crest_ensemble_is_a_path():
                           for r, want in zip(rows, [0.0, 6.1437, 19.2712])),
                   f"{code} {doc} {err}")
 
-            code, out, err = _orcamon([*argv, "energies", "crest_done"])
+            code, out, err = run_orcamon([*argv, "energies", "crest_done"])
             check("the text footer says the dE is from the lowest conformer",
                   code == 0 and out.splitlines()[-1] == "dE from the lowest conformer",
                   f"{code} {out!r} {err!r}")
 
-            code, doc, err = _json([*argv, "geom", "crest_done", "--point", "2"])
+            code, doc, err = run_json([*argv, "geom", "crest_done", "--point", "2"])
             point = doc["point"] if doc else {}
             atoms = doc["atoms"] if doc else []
-            code2, out, err2 = _orcamon([*argv, "geom", "crest_done", "--point", "2"])
+            code2, out, err2 = run_orcamon([*argv, "geom", "crest_done", "--point", "2"])
             check("geom --point gives that conformer's geometry and names it",
                   code == 0 and point.get("energy_eh") == -12.51
                   and point.get("source") == "crest_conformers.xyz"
@@ -21226,9 +21099,9 @@ def test_a_crest_ensemble_is_a_path():
                   and code2 == 0 and "conformer 2" in out.split("\n")[1],
                   f"{code} {doc} {err} {code2} {out!r} {err2}")
 
-            code, doc, err = _json([*argv, "energies", "crest_killed"])
+            code, doc, err = run_json([*argv, "energies", "crest_killed"])
             rows = doc["rows"] if doc else None
-            code2, out, err2 = _orcamon([*argv, "geom", "crest_killed", "--point", "1"])
+            code2, out, err2 = run_orcamon([*argv, "geom", "crest_killed", "--point", "1"])
             check("a killed CREST run is not a result: mode opt, no rows, --point refused",
                   code == 0 and doc is not None and doc["mode"] == "opt" and rows == []
                   and code2 == 2 and "finished CREST ensemble" in err2,
@@ -21245,7 +21118,6 @@ def test_the_cli_refuses_a_running_crest_ensemble():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"
@@ -21259,10 +21131,10 @@ def test_the_cli_refuses_a_running_crest_ensemble():
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
-            code, doc, err = _json([*argv, "energies", "crest_running"])
+            code, doc, err = run_json([*argv, "energies", "crest_running"])
             rows = doc["rows"] if doc else None
-            code2, out, err2 = _orcamon([*argv, "geom", "crest_running", "--point", "2"])
-            code3, out3, err3 = _orcamon([*argv, "show", "crest_running"])
+            code2, out, err2 = run_orcamon([*argv, "geom", "crest_running", "--point", "2"])
+            code3, out3, err3 = run_orcamon([*argv, "show", "crest_running"])
             check("energies keeps telling a running run's story, with no rows",
                   code == 0 and doc is not None and doc["mode"] == "opt" and rows == [],
                   f"{code} {doc} {err}")
@@ -21288,7 +21160,6 @@ def test_the_tui_shows_a_running_crest_search_provisional():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import CREST_KILLED_LOG, CREST_RUNNING_LOG, WATER_XYZ
 
     async def drive(root, liveness):
         app = MonitorApp(root, liveness=liveness, notify_mode="off")
@@ -21347,9 +21218,6 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
 
     from orcamon.core import steer
     from orcamon.tui.app import MonitorApp
-    from test_monitor import (
-        CREST_CONFORMERS_MORE_XYZ, CREST_CONFORMERS_XYZ, CREST_RUNNING_LOG, WATER_XYZ,
-    )
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -21417,7 +21285,7 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():
                   and (document.get("measurement") or {}).get("kind") == "distance"
                   and commands and all(value is None for value in commands.values()),
                   f"{document.get('geometry')} {document.get('selection')} {commands}")
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             check("`orcamon view` says so and prints no command line",
                   code == 0
                   and any(line.startswith("geometry   conformer 2 · provisional (not a result)")
@@ -21454,7 +21322,6 @@ def test_the_tui_scrubs_an_ensemble():
     from pathlib import Path
 
     from orcamon.tui.app import MonitorApp
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -21529,7 +21396,7 @@ def test_the_tui_scrubs_docker_poses():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "runs"
-        _docker_job(root / "docker")
+        docker_job(root / "docker")
 
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
@@ -21607,10 +21474,10 @@ def test_ordinary_commands_answer_for_every_program():
         try:
             # RX5 gives run and stop their own path for an xtb or CREST job:
             # with no job file they answer rather than refuse as ORCA-only.
-            refused = {command: _orcamon([*argv, command, "xtb_slurm"])
+            refused = {command: run_orcamon([*argv, command, "xtb_slurm"])
                        for command in ("check", "input", "errors")}
-            run = _orcamon([*argv, "run", "xtb_slurm"])
-            stop = _orcamon([*argv, "stop", "xtb_slurm"])
+            run = run_orcamon([*argv, "run", "xtb_slurm"])
+            stop = run_orcamon([*argv, "stop", "xtb_slurm"])
             check("check, input and errors still refuse an xtb run; run and stop "
                   "answer for it from its log alone",
                   all(code == 2 and "is a xtb job" in err
@@ -21627,18 +21494,18 @@ def test_ordinary_commands_answer_for_every_program():
                   f"{refused['input'][2]!r}")
 
             draft = root / "d1"
-            code, out, err = _orcamon([*argv, "edit", "xtb_slurm", "--rotate-bond", "0", "1",
+            code, out, err = run_orcamon([*argv, "edit", "xtb_slurm", "--rotate-bond", "0", "1",
                                        "10", "--draft", str(draft)])
             check("edit --draft refuses before it would write the draft",
                   code == 2 and "is a xtb job" in err and not draft.exists(),
                   f"{code} {out[:120]} {err[:200]} {draft.exists()}")
 
-            code, out, err = _orcamon([*argv, "tail", "xtb_slurm"])
+            code, out, err = run_orcamon([*argv, "tail", "xtb_slurm"])
             check("tail answers on an xtb run",
                   code == 0 and out.splitlines()[-1] == "normal termination of xtb",
                   f"{code} {out[-80:]!r} {err!r}")
 
-            code, doc, err = _json([*argv, "ls"])
+            code, doc, err = run_json([*argv, "ls"])
             jobs = doc["jobs"] if doc else []
             programs = {j["label"]: j["program"] for j in jobs}
             check("ls lists every program, and nothing is failed or stopped",
@@ -21648,7 +21515,7 @@ def test_ordinary_commands_answer_for_every_program():
                       "xtb_slurm": "xtb"},
                   f"{code} {programs} {err}")
 
-            code, doc, err = _json([*argv, "freqs", "xtb_slurm"])
+            code, doc, err = run_json([*argv, "freqs", "xtb_slurm"])
             imaginary = doc["imaginary"] if doc else None
             check("freqs reads an xtb run's own frequency block",
                   code == 0 and imaginary == [{"mode": 6, "cm1": -183.34}],
@@ -21671,7 +21538,7 @@ def test_conv_and_files_speak_for_crest_and_xtb():
         root = Path(tmp) / "runs"
         _runs_tree(root)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = _orcamon([*argv, "conv", "xtb_slurm"])
+        code, out, err = run_orcamon([*argv, "conv", "xtb_slurm"])
         wanted = ("xtb prints no ORCA convergence criteria: orcamon energies "
                   "xtb_slurm gives the energy of every cycle")
         check("conv on an xtb run names its energies instead of ORCA's criteria",
@@ -22053,7 +21920,6 @@ def test_new_makes_a_job_from_a_structure_file():
     from pathlib import Path
 
     from orcamon.core.geometry import read_xyz
-    from test_monitor import WATER_MOL, WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -22065,7 +21931,7 @@ def test_new_makes_a_job_from_a_structure_file():
         run = ["--root", str(root), "--liveness", "mtime", "--no-cache", "new"]
 
         w = root / "w"
-        code, out, err = _orcamon([*run, P, "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, P, "--charge", "0", "--mult", "1",
                                    "--draft", str(w), "--no-focus"])
         check("exit 0 writes job.inp exactly and job.xyz with the same atoms",
               code == 0
@@ -22080,7 +21946,7 @@ def test_new_makes_a_job_from_a_structure_file():
                   "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1"],
               repr(out))
 
-        code, out, err = _orcamon([*run, str(root / "water.mol"), "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, str(root / "water.mol"), "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "m"), "--no-focus"])
         expected = read_xyz(root / "water.xyz")
         written = read_xyz(root / "m" / "job.xyz")
@@ -22092,14 +21958,14 @@ def test_new_makes_a_job_from_a_structure_file():
               f"{code} {written} {err!r}")
 
         before = (w / "job.inp").read_text()
-        code, out, err = _orcamon([*run, P, "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, P, "--charge", "0", "--mult", "1",
                                    "--draft", str(w), "--no-focus"])
         check("a second run into the same directory is refused and changes nothing",
               code == 2 and "exists: a draft never goes into an existing directory" in err
               and (w / "job.inp").read_text() == before,
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*run, P, "--charge", "-1", "--mult", "2",
+        code, out, err = run_orcamon([*run, P, "--charge", "-1", "--mult", "2",
                                    "--keywords", "B97-3c Opt", "--stem", "water",
                                    "--draft", str(root / "a"), "--no-focus"])
         check("the charge, multiplicity, keywords and stem reach a/water.inp",
@@ -22108,16 +21974,16 @@ def test_new_makes_a_job_from_a_structure_file():
               == f"# orcamon new: {P}\n! B97-3c Opt\n* xyzfile -1 2 water.xyz\n",
               f"{code} {(out + err)!r}")
 
-        code, out, err = _orcamon([*run, str(root / "notes.txt"), "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, str(root / "notes.txt"), "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "n"), "--no-focus"])
         suffix_refused = code == 2 and "orcamon new reads .xyz, .mol and .sdf files" in err
-        code, out, err = _orcamon([*run, str(root / "empty.xyz"), "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, str(root / "empty.xyz"), "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "e"), "--no-focus"])
         check("a suffix that is not .xyz/.mol/.sdf and an empty xyz are refused",
               suffix_refused and code == 2 and "no atoms in" in err,
               f"{suffix_refused} {code} {(out + err)!r}")
 
-        code, doc, err = _json([*run, P, "--charge", "0", "--mult", "1",
+        code, doc, err = run_json([*run, P, "--charge", "0", "--mult", "1",
                                 "--draft", str(root / "j"), "--no-focus"])
         check("--json reports the source, the draft and a clean check",
               code == 0 and doc is not None
@@ -22146,7 +22012,7 @@ def test_new_smiles_writes_a_checked_job():
         root = Path(tmp)
         run = _smiles_run(root)
         d = root / "d"
-        code, out, err = _orcamon([*run, "--smiles", "OCc1ccccc1",
+        code, out, err = run_orcamon([*run, "--smiles", "OCc1ccccc1",
                                    "--draft", str(d), "--no-focus"])
         inp = (d / "job.inp").read_text() if code == 0 else ""
         xyz = read_xyz(d / "job.xyz") if code == 0 else None
@@ -22163,7 +22029,7 @@ def test_new_smiles_writes_a_checked_job():
         check("the Provenance line records the SMILES verbatim, its canonical form, "
               "RDKit's version, the seed and MMFF94",
               re.match(pattern, line) is not None, line)
-        code, doc, err = _json([*run, "--smiles", "OCc1ccccc1",
+        code, doc, err = run_json([*run, "--smiles", "OCc1ccccc1",
                                 "--draft", str(root / "j"), "--no-focus"])
         check("--json gives source \"smiles\" and the molecule's facts",
               code == 0 and doc is not None and doc.get("source") == "smiles"
@@ -22176,7 +22042,7 @@ def test_new_smiles_writes_a_checked_job():
               and doc["molecule"]["mult"] == 1
               and doc["molecule"]["force_field"] == "MMFF94",
               f"{code} {doc} {err!r}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "check", str(d)])
         check("orcamon check accepts the written draft", code == 0, f"{code} {(out + err)!r}")
 
@@ -22201,7 +22067,7 @@ def test_new_smiles_takes_charge_and_multiplicity_from_the_smiles():
         ]
         for index, (smiles, extra, charge, mult) in enumerate(cases):
             d = root / f"c{index}"
-            code, doc, err = _json([*run, "--smiles", smiles, *extra,
+            code, doc, err = run_json([*run, "--smiles", smiles, *extra,
                                     "--draft", str(d), "--no-focus"])
             written = (d / "job.inp").read_text() if code == 0 else ""
             check(f"{smiles}{' '.join(extra)} writes charge {charge} and multiplicity {mult}",
@@ -22210,7 +22076,7 @@ def test_new_smiles_takes_charge_and_multiplicity_from_the_smiles():
                   and doc["molecule"]["mult"] == mult
                   and f"* xyzfile {charge} {mult} job.xyz" in written,
                   f"{code} {doc} {written!r} {err!r}")
-        code, out, err = _orcamon([*run, "--smiles", "[N]", "--mult", "4",
+        code, out, err = run_orcamon([*run, "--smiles", "[N]", "--mult", "4",
                                    "--draft", str(root / "n"), "--no-focus"])
         # 3 radical electrons plus 1 is 4, so --mult 4 agrees with the SMILES.
         warnings = [line for line in out.splitlines() if line.startswith("warning:")]
@@ -22241,19 +22107,19 @@ def test_new_smiles_refuses_what_it_cannot_state():
         ]
         for index, (argv, words) in enumerate(refusals):
             d = root / f"r{index}"
-            code, out, err = _orcamon([*run, *argv, "--draft", str(d), "--no-focus"])
+            code, out, err = run_orcamon([*run, *argv, "--draft", str(d), "--no-focus"])
             check(f"{' '.join(argv)} is refused with exit 2, its message and no directory",
                   code == 2 and not d.exists()
                   and all(word in (out + err) for word in words),
                   f"{code} {(out + err)!r} exists={d.exists()}")
         d = root / "missing"
-        code, out, err = _orcamon([*run, str(root / "w.xyz"),
+        code, out, err = run_orcamon([*run, str(root / "w.xyz"),
                                    "--draft", str(d), "--no-focus"])
         check("a FILE without --charge and --mult is refused with the old wording",
               code == 2 and "the following arguments are required: --charge, --mult"
               in (out + err) and not d.exists(), f"{code} {(out + err)!r}")
         d = root / "missing-mult"
-        code, out, err = _orcamon([*run, str(root / "w.xyz"), "--charge", "0",
+        code, out, err = run_orcamon([*run, str(root / "w.xyz"), "--charge", "0",
                                    "--draft", str(d), "--no-focus"])
         check("a FILE with only --charge names --mult alone, as argparse did",
               code == 2 and "the following arguments are required: --mult" in (out + err)
@@ -22268,12 +22134,12 @@ def test_new_smiles_uses_a_disagreeing_mult_with_a_warning():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         run = _smiles_run(root)
-        code, out, err = _orcamon([*run, "--smiles", "CCO", "--charge", "0",
+        code, out, err = run_orcamon([*run, "--smiles", "CCO", "--charge", "0",
                                    "--draft", str(root / "quiet"), "--no-focus"])
         warnings = [line for line in out.splitlines() if line.startswith("warning:")]
         check("CCO --charge 0 writes and says no warning",
               code == 0 and not warnings, f"{code} {(out + err)!r}")
-        code, out, err = _orcamon([*run, "--smiles", "O=O", "--mult", "3",
+        code, out, err = run_orcamon([*run, "--smiles", "O=O", "--mult", "3",
                                    "--draft", str(root / "triplet"), "--no-focus"])
         written = (root / "triplet" / "job.inp").read_text() if code == 0 else ""
         check("O=O --mult 3 writes a triplet and warns with the SMILES's multiplicity 1",
@@ -22297,13 +22163,13 @@ def test_new_smiles_refuses_or_warns_on_stereo():
         root = Path(tmp)
         run = _smiles_run(root)
         d = root / "centre"
-        code, out, err = _orcamon([*run, "--smiles", "CC(O)CC",
+        code, out, err = run_orcamon([*run, "--smiles", "CC(O)CC",
                                    "--draft", str(d), "--no-focus"])
         check("CC(O)CC is refused, naming atom 1 (C), and nothing is written",
               code == 2 and not d.exists() and "atom 1 (C)" in err,
               f"{code} {(out + err)!r}")
         d = root / "bond"
-        code, out, err = _orcamon([*run, "--smiles", "CC=CC",
+        code, out, err = run_orcamon([*run, "--smiles", "CC=CC",
                                    "--draft", str(d), "--no-focus"])
         check("CC=CC is refused, naming both double-bond atoms with their elements",
               code == 2 and not d.exists()
@@ -22311,7 +22177,7 @@ def test_new_smiles_refuses_or_warns_on_stereo():
               f"{code} {(out + err)!r}")
 
         d = root / "assigned"
-        code, doc, err = _json([*run, "--smiles", "C[C@H](O)CC",
+        code, doc, err = run_json([*run, "--smiles", "C[C@H](O)CC",
                                 "--draft", str(d), "--no-focus"])
         check("C[C@H](O)CC writes, and molecule.stereo is the centre's S",
               code == 0 and doc is not None
@@ -22335,13 +22201,13 @@ def test_new_smiles_refuses_or_warns_on_stereo():
               found is not None and found == expected, f"{found!r} != {expected!r}")
 
         d = root / "ring"
-        code, out, err = _orcamon([*run, "--smiles", "C[C@H]1CC[C@@H](C)CC1",
+        code, out, err = run_orcamon([*run, "--smiles", "C[C@H]1CC[C@@H](C)CC1",
                                    "--draft", str(d), "--no-focus"])
         check("a flagged centre that cannot really vary, labelled, is accepted",
               code == 0 and (d / "job.xyz").is_file(), f"{code} {(out + err)!r}")
 
         d = root / "allene"
-        code, out, err = _orcamon([*run, "--smiles", "CC=C=CC",
+        code, out, err = run_orcamon([*run, "--smiles", "CC=C=CC",
                                    "--draft", str(d), "--no-focus"])
         check("CC=C=CC writes, with a warning about axial stereo",
               code == 0 and (d / "job.xyz").is_file()
@@ -22357,20 +22223,20 @@ def test_new_smiles_reports_a_preferred_tautomer():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         run = _smiles_run(root)
-        code, doc, err = _json([*run, "--smiles", "C[C@@H](N)C(=O)O",
+        code, doc, err = run_json([*run, "--smiles", "C[C@@H](N)C(=O)O",
                                 "--draft", str(root / "alanine"), "--no-focus"])
         check("alanine reports no tautomer change",
               code == 0 and doc is not None and doc["molecule"]["tautomer"] is None,
               f"{code} {doc} {err!r}")
-        code, doc, err = _json([*run, "--smiles", "Oc1ccccn1",
+        code, doc, err = run_json([*run, "--smiles", "Oc1ccccn1",
                                 "--draft", str(root / "pyridone"), "--no-focus"])
         check("2-hydroxypyridine reports RDKit's canonical tautomer, the pyridone",
               code == 0 and doc is not None
               and doc["molecule"]["tautomer"] == "O=c1cccc[nH]1",
               f"{code} {doc} {err!r}")
-        code, enol, err = _json([*run, "--smiles", "C=CO",
+        code, enol, err = run_json([*run, "--smiles", "C=CO",
                                  "--draft", str(root / "enol"), "--no-focus"])
-        code2, enol_h, err2 = _json([*run, "--smiles", "[H]OC([H])=C([H])[H]",
+        code2, enol_h, err2 = run_json([*run, "--smiles", "[H]OC([H])=C([H])[H]",
                                      "--draft", str(root / "enol-h"),
                                      "--no-focus"])
         check("an enol written with explicit hydrogens builds, and reports the "
@@ -22379,12 +22245,12 @@ def test_new_smiles_reports_a_preferred_tautomer():
               and enol["molecule"]["tautomer"] == "CC=O"
               and enol_h["molecule"]["tautomer"] == enol["molecule"]["tautomer"],
               f"{code} {code2} {enol} {enol_h} {err!r} {err2!r}")
-        code, doc, err = _json([*run, "--smiles",
+        code, doc, err = run_json([*run, "--smiles",
                                 "[H]O/C(=C(\\[H])C([H])([H])[H])C([H])([H])[H]",
                                 "--draft", str(root / "enol-h-e"), "--no-focus"])
         check("a second explicit-H enol, with its E double bond, builds as well",
               code == 0 and doc is not None, f"{code} {doc} {err!r}")
-        code, doc, err = _json([*run, "--smiles", "[2H]OC([H])=C([H])[H]",
+        code, doc, err = run_json([*run, "--smiles", "[2H]OC([H])=C([H])[H]",
                                 "--draft", str(root / "enol-d"), "--no-focus"])
         check("a deuterated enol reports the same tautomer",
               code == 0 and doc is not None
@@ -22401,7 +22267,7 @@ def test_new_smiles_keeps_the_smiles_atom_order():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        code, out, err = _orcamon([*_smiles_run(root), "--smiles", "[H]OC",
+        code, out, err = run_orcamon([*_smiles_run(root), "--smiles", "[H]OC",
                                    "--draft", str(root / "hoc"), "--no-focus"])
         atoms = read_xyz(root / "hoc" / "job.xyz") if code == 0 else None
         check("[H]OC writes 6 atoms, H O C H H H",
@@ -22487,7 +22353,7 @@ def test_every_reader_refuses_a_schema_1_file():
                                 str(root / "picked.json")]),
         ]
         for name, argv in calls:
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *argv])
             check(f"{name}: exits non-zero, naming schema 1",
                   failed is None and code != 0 and "schema 1" in (out + err),
@@ -22514,7 +22380,7 @@ def test_the_chain_refuses_a_schema_1_set_by_name():
                 "reacting_pair": 0,
                 "source": {"kind": "given"}, "resolved": None}))
         for tier in ("--status", "--ts"):
-            code, out, err = _explore(root, folder, tier)
+            code, out, err = explore_route(root, folder, tier)
             check(f"explore {tier} exits non-zero naming schema 1",
                   code != 0 and "schema 1" in (out + err),
                   f"exit {code} {(out + err).strip()[:300]}")
@@ -22530,7 +22396,7 @@ def test_propose_prints_no_reacting_pair():
                 ">>[CH2:1]=[C:2]([O:3][H:6])[CH:4]([H:7])[O-:5]")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[CH2]=[CH][O-]"),
+        failed = partner_drafts(root, [("A", "[CH2]=[CH][O-]"),
                                         ("B", "[H][CH]=O")])
         code, out, err = _propose_mapped(root, reaction)
         document = (json.loads((root / "set.json").read_text())
@@ -22551,25 +22417,12 @@ def test_propose_prints_no_reacting_pair():
 
 
 
-def _partner_drafts(root, partners):
-    """Two partner drafts from SMILES, as the skill writes them:
-    `new --smiles` into `root/partners/A` and `root/partners/B`. Returns None
-    or a description of the first draft that failed."""
-    (root / "partners").mkdir(parents=True, exist_ok=True)
-    for label, smiles in partners:
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
-                                   "--no-cache", "new", "--smiles", smiles,
-                                   "--draft", str(root / "partners" / label),
-                                   "--no-focus"])
-        if code != 0:
-            return f"{label} ({smiles}): exit {code} {(out + err).strip()}"
-    return None
 
 
 def _propose_mapped(root, reaction):
     """`orcamon propose partners/A partners/B --mapped REACTION` in `root`,
     writing `root/set.json`."""
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "partners/B", "--mapped", reaction,
                      "--out", str(root / "set.json")])
 
@@ -22623,7 +22476,7 @@ def test_the_bond_change_set_from_a_mapped_reaction():
     for name, partners, reaction, expected in cases:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            failed = partner_drafts(root, list(zip(("A", "B"), partners)))
             code, out, err = _propose_mapped(root, reaction)
             path = root / "set.json"
             document = json.loads(path.read_text()) if path.is_file() else None
@@ -22648,7 +22501,7 @@ def test_the_bond_change_set_from_a_mapped_reaction():
     # partner, number and element, the Reacting pair marked, then its source.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]")
         lines = out.strip().splitlines()
         check("the text prints the set on one line, with no Reacting pair mark, "
@@ -22678,7 +22531,7 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
     for reaction in (addition, swapped):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+            failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
             code, out, err = _propose_mapped(root, reaction)
             documents.append(json.loads((root / "set.json").read_text())
                              if failed is None and code == 0 else None)
@@ -22698,7 +22551,7 @@ def test_a_bond_change_set_ignores_the_order_the_reaction_writes():
     ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+            failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
             code, out, err = _propose_mapped(root, reaction)
             document = (json.loads((root / "set.json").read_text())
                         if failed is None and code == 0 else None)
@@ -22740,7 +22593,7 @@ def test_the_writers_put_the_lowest_bond_formed_between_partners_first():
     for name, partners, reaction, atoms, why in cases:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
+            failed = partner_drafts(root, list(zip(("A", "B"), partners)))
             code, out, err = _propose_mapped(root, reaction)
             document = (json.loads((root / "set.json").read_text())
                         if failed is None and code == 0 else None)
@@ -22776,7 +22629,7 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
     ]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         for name, reaction, reason in cases:
             code, out, err = _propose_mapped(root, reaction)
             check(f"{name} exits 2 naming the reason",
@@ -22808,7 +22661,7 @@ def test_the_set_file_keys_are_stable():
     reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, reaction)
         document = bondset.read(root / "set.json")
         check("the two partner drafts were written", failed is None, f"{failed}")
@@ -22829,7 +22682,7 @@ def test_the_set_file_keys_are_stable():
               and document["partners"][1]["bonds"] == [[0, 1], [0, 2], [0, 3]],
               f"{[item['bonds'] for item in document['partners']]}")
 
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "propose", "partners/A", "partners/B", "--mapped",
                                 reaction, "--out", str(root / "set.json")])
         check("propose --json prints exactly schema, path, replaced and set",
@@ -22878,7 +22731,7 @@ def _change_jobs(root, shapes):
         path.write_text(f"{len(atoms)}\n\n"
                         + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                                   for element, x, y, z in atoms))
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", str(path), "--charge", "0",
                                    "--mult", "1", "--draft", str(root / name),
                                    "--no-focus"])
@@ -22896,13 +22749,13 @@ def _water_formaldehyde_set(root):
     moving to the carbonyl O, written by `propose --mapped` on two drafts."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
     for label, smiles in (("A", "O"), ("B", "C=O")):
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles, "--draft",
                                    str(root / "partners" / label), "--no-focus"])
         if code != 0:
             return f"partner {label}: exit {code} {(out + err).strip()}"
     reaction = ("[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:1][O:2][CH2:4][O:5][H:3]")
-    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "partners/A", "partners/B", "--mapped", reaction,
                                "--out", str(root / "set.json")])
     return None if code == 0 else f"propose: exit {code} {(out + err).strip()}"
@@ -22916,7 +22769,7 @@ def test_changes_reports_the_bonds_between_two_geometries():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = _change_jobs(root, _CHANGES_SHAPES)
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "changes", "complex", "hydrate"])
         check("the complex to the hydrate forms O0-C3 and H1-O6 and breaks O0-H1",
               failed is None and code == 0 and doc is not None
@@ -22926,13 +22779,13 @@ def test_changes_reports_the_bonds_between_two_geometries():
         check("A and B are named as they were given, and no set was compared",
               doc is not None and doc["a"] == "complex" and doc["b"] == "hydrate"
               and doc["against"] is None, f"{doc}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "complex", "hydrate"])
         check("the text lists each bond with its 0-based atom and element",
               code == 0 and out.splitlines() == ["formed  O0–C3, H1–O6",
                                                  "broken  O0–H1"],
               f"{code} {out!r} {err!r}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "hydrate", "hydrate"])
         check("an unchanged system prints `none` for both lists",
               code == 0 and out.splitlines() == ["formed  none", "broken  none"],
@@ -22955,27 +22808,27 @@ def test_changes_matches_a_set_up_to_symmetry():
                             "water hydrogens moved"),
             ("h_on_c", False, "a hydrogen bonded to the carbon, not the oxygen"),
         ):
-            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+            code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                     "--no-cache", "changes", "complex", shape,
                                     "--against", str(root / "set.json")])
             check(f"complex to {shape}: match {want} for {why}",
                   failed is None and code == 0 and doc is not None
                   and doc["against"] == {"set": str(root / "set.json"), "match": want},
                   f"{failed or ''} exit {code} {doc} {err.strip()[:200]}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "changes", "complex", "h_on_c",
                                 "--against", str(root / "set.json")])
         check("a mismatch still lists the observed changes and says `another reaction`",
               doc is not None and doc["formed"] == [[0, 3], [1, 3]]
               and doc["broken"] == [[0, 1]],
               f"{doc}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                    "changes", "complex", "h_on_c",
                                    "--against", str(root / "set.json")])
         check("the text says `mismatch: another reaction` after the changes",
               code == 0 and out.strip().endswith("mismatch: another reaction"),
               f"{code} {out!r}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "changes", "complex", "complex",
                                 "--against", str(root / "set.json")])
         check("an unchanged system against a one-bond set is no change and no match",
@@ -23002,12 +22855,12 @@ def test_changes_refuses_two_different_systems():
         swapped = [("S", 0.0, 0.0, 0.0) if index == 0 else atom
                    for index, atom in enumerate(_CH_COMPLEX)]
         failed = failed or _change_jobs(root, [("short", short), ("swapped", swapped)])
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "complex", "short"])
         check("a different atom count exits 2 naming both counts",
               failed is None and code == 2 and "7 atoms" in (out + err)
               and "6 atoms" in (out + err), f"{code} {(out + err).strip()[:200]}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "complex", "swapped"])
         check("another element at one index exits 2 naming the index and both elements",
               failed is None and code == 2 and "atom 0 is O in A and S in B" in (out + err),
@@ -23015,7 +22868,7 @@ def test_changes_refuses_two_different_systems():
 
         bad = root / "schema1.json"
         bad.write_text('{"schema": 1, "partners": [], "changes": []}')
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "changes", "complex", "hydrate",
                                    "--against", str(bad)])
         check("a set of schema 1 exits 2 with the reader's refusal naming it",
@@ -23042,7 +22895,7 @@ def test_the_changes_json_keys_and_registration():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _change_jobs(root, [("complex", _CH_COMPLEX), ("hydrate", _CH_HYDRATE)])
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                 "changes", "complex", "hydrate"])
         check("the document's keys are exactly schema, a, b, formed, broken and against",
               code == 0 and doc is not None
@@ -23106,7 +22959,7 @@ def _rc_geometry(root, name, atoms):
     path.write_text(f"{len(atoms)}\n\n"
                     + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                               for element, x, y, z in atoms))
-    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "new", str(path), "--charge", "0", "--mult", "1",
                                "--draft", str(root / name), "--no-focus"])
     return None if code == 0 else f"{name}: exit {code} {(out + err).strip()}"
@@ -23128,7 +22981,7 @@ CANDIDATES_PRODUCT_KEYS = ["smiles", "charge", "unpaired"]
 def _propose_enumerate(root, *extra, out="candidates.json"):
     """`orcamon propose partners/A partners/B --enumerate` in `root`, writing
     `root/out`."""
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "partners/B", "--enumerate",
                      "--out", str(root / out), *extra])
 
@@ -23168,7 +23021,7 @@ def test_propose_enumerate_lists_water_and_formaldehydes_candidates():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -23207,7 +23060,7 @@ def test_propose_enumerate_counts_each_symmetry_class_once():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -23242,7 +23095,7 @@ def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
     # Two Candidates.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
+        failed = partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -23268,7 +23121,7 @@ def test_propose_enumerate_caps_the_total_changes():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--max-changes", "2")
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -23297,7 +23150,7 @@ def test_propose_enumerate_takes_a_search_region():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, out="everywhere.json")
         everywhere = (json.loads((root / "everywhere.json").read_text())
                       if code == 0 else None)
@@ -23333,7 +23186,7 @@ def test_propose_enumerate_takes_a_search_region():
 
 def _propose_enumerate_one(root, *extra, out="candidates.json"):
     """`orcamon propose partners/A --enumerate` in `root`, writing `root/out`."""
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "--enumerate",
                      "--out", str(root / out), *extra])
 
@@ -23341,7 +23194,7 @@ def _propose_enumerate_one(root, *extra, out="candidates.json"):
 def _one_partner_draft(root, smiles):
     """One partner draft from SMILES, as a one-molecule run writes it."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles,
                      "--draft", str(root / "partners" / "A"), "--no-focus"])
 
@@ -23538,7 +23391,7 @@ def test_a_one_molecule_image_count_is_reported():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = (json.loads(path.read_text()) if path.is_file() else None)
@@ -23638,7 +23491,7 @@ def test_a_given_product_keeps_a_charge_separated_product():
     plain = [("formed", ("O", "C"))]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--product",
                                             "[OH2+][CH2][O-]")
         path = root / "candidates.json"
@@ -23713,7 +23566,7 @@ def test_the_pruned_count_counts_candidates():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "C=C"), ("B", "O")])
+        failed = partner_drafts(root, [("A", "C=C"), ("B", "O")])
         code, out, err = _propose_enumerate(
             root, "--atoms", "a0 a1 b0", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1")
@@ -23738,7 +23591,7 @@ def test_a_formed_only_charge_separation_is_refused():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "C=C"), ("B", "C=C")])
+        failed = partner_drafts(root, [("A", "C=C"), ("B", "C=C")])
         code, out, err = _propose_enumerate(
             root, "--atoms", "a0 a1 b0 b1", "--max-form", "1",
             "--max-break", "0", "--max-changes", "1")
@@ -23911,8 +23764,8 @@ def test_one_partner_refuses_mapped_and_product():
         failed = _one_partner_draft(root, "O")
         base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
                 "propose", "partners/A"]
-        mapped = _orcamon([*base, "--mapped", reaction])
-        product = _orcamon([*base, "--product", "OCO"])
+        mapped = run_orcamon([*base, "--mapped", reaction])
+        product = run_orcamon([*base, "--product", "OCO"])
         check("--mapped with one partner exits 2 naming the two partners",
               failed[0] == 0 and mapped[0] == 2 and "two partners" in (mapped[1] + mapped[2]),
               f"{failed} {mapped}")
@@ -23972,7 +23825,7 @@ def test_propose_enumerates_three_breaking_bonds_by_default():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "C"),
+        failed = partner_drafts(root, [("A", "C"),
                                         ("B", "O=S(=O)(O)O")])
         code, out, err = _propose_enumerate(root, out="default.json")
         default = (json.loads((root / "default.json").read_text())
@@ -24042,7 +23895,7 @@ def test_propose_region_prints_no_total():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--atoms", "a0", "b0")
         check("the CLI's output carries no whole-space total",
               failed is None and code == 0
@@ -24110,7 +23963,7 @@ def test_the_candidates_file_keys_are_stable():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -24149,7 +24002,7 @@ def test_the_candidates_file_keys_are_stable():
               and [candidate["rank"] for candidate in document["candidates"]]
               == list(range(1, len(document["candidates"]) + 1)),
               f"{[candidate['rank'] for candidate in document['candidates']]}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "propose", "partners/A", "partners/B",
                                 "--enumerate", "--out", str(path)])
         check("propose --json prints exactly schema, path, replaced and candidates",
@@ -24171,7 +24024,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
+        failed = partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
         code, out, err = _propose_enumerate(root)
         document = (json.loads((root / "candidates.json").read_text())
                     if code == 0 else None)
@@ -24180,7 +24033,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
         if document is None:
             return
         picked = root / "picked.json"
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
             "--out", str(picked)])
@@ -24197,7 +24050,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
               and set_document["changes"] == document["candidates"][0]["changes"]
               and "reacting_pair" not in set_document,
               f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "propose", "--pick", "3", "--candidates", str(root / "candidates.json"),
             "--out", str(root / "past.json")])
@@ -24211,7 +24064,7 @@ def _partner_draft_with(root, label, smiles, *extra):
     """One partner draft from SMILES with extra `new` flags, as a class test
     needs for a spin state the SMILES alone does not state."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles, *extra,
                      "--draft", str(root / "partners" / label), "--no-focus"])
 
@@ -24225,7 +24078,7 @@ def test_propose_enumerate_restricts_to_a_given_product():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--product", "OCO")
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
@@ -24313,7 +24166,7 @@ def test_propose_enumerate_given_product_ranks_fewest_changes_first():
     # on the way (4 changes), so the list holds both sizes.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(
             root, "--product", "[H][O-].[H][O+]=C([H])[H]")
         path = root / "candidates.json"
@@ -24340,11 +24193,11 @@ def test_propose_enumerate_mapped_gives_one_candidate():
     reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root, "--mapped", reaction)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
-        code2, out2, err2 = _orcamon(
+        code2, out2, err2 = run_orcamon(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "propose", "partners/A", "partners/B", "--mapped", reaction,
              "--out", str(root / "set.json")])
@@ -24377,60 +24230,10 @@ def test_propose_enumerate_mapped_gives_one_candidate():
 # and writes the geometry and energy the case's results file gives its species
 # key (the xyz comment line). A species with no entry gets -40 Eh and keeps its
 # geometry.
-_SCREEN_XTB = r'''import json, os, shutil, sys
-if "--version" in sys.argv:
-    print("   * xtb version 6.7.1 (fake, screen)")
-    sys.exit(0)
-calls = os.environ.get("FAKE_XTB_CALLS")
-if calls:
-    with open(calls, "a") as handle:
-        handle.write(" ".join(sys.argv[1:]) + "\n")
-geometry = next(arg for arg in sys.argv[1:] if arg.endswith(".xyz"))
-lines = open(geometry).read().splitlines()
-key = lines[1].strip()
-results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
-answer = results.get(key, {"energy": -40.0})
-print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
-if answer.get("converged", True):
-    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
-move = answer.get("move")
-if move:
-    count = int(lines[0])
-    atoms = [line.split() for line in lines[2:2 + count]]
-    atoms[-1][1] = str(float(atoms[-1][1]) + move)
-    open("xtbopt.xyz", "w").write(f"{count}\n\n" + "\n".join(" ".join(row) for row in atoms) + "\n")
-else:
-    shutil.copyfile(geometry, "xtbopt.xyz")
-'''
 
 
-def _screen_standin(root, results):
-    """The stand-in binary and its results file: a reaction folder per case
-    gets its own output."""
-    import json
-
-    script = root / "xtb"
-    script.write_text(f"#!{sys.executable}\n" + _SCREEN_XTB)
-    script.chmod(0o755)
-    (root / "results.json").write_text(json.dumps(results))
-    return script
 
 
-@contextlib.contextmanager
-def _screen_env(root):
-    """The stand-in's results and call log, set for one command."""
-    saved = {key: os.environ.get(key)
-             for key in ("FAKE_XTB_RESULTS", "FAKE_XTB_CALLS")}
-    os.environ["FAKE_XTB_RESULTS"] = str(root / "results.json")
-    os.environ["FAKE_XTB_CALLS"] = str(root / "calls.log")
-    try:
-        yield root / "calls.log"
-    finally:
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
 def _screen_key(product):
@@ -24477,9 +24280,6 @@ def _screen_results(products, product_energies, partners=(-10.0, -20.0)):
     return results
 
 
-def _explore(root, folder, *extra):
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "explore", str(folder), *extra])
 
 
 def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,
@@ -24494,10 +24294,10 @@ def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,
                                         "unpaired": 0} for item in written]
     # The partners are two methanes at -20 Eh each, so a product at -40 Eh is
     # at 0 kJ/mol and under any ceiling the test sets.
-    screen = _screen_standin(root, _screen_results(
+    screen = screen_standin(root, _screen_results(
         products, [{"energy": -40.0} for _ in products]))
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   "none", "--xtb", str(screen), "--cores", "1")
     if code != 0:
         raise AssertionError(f"the plan fixture's --screen exited {code}: "
@@ -24510,7 +24310,7 @@ def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,
         (folder / "reference.json").write_text(json.dumps({
             "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
     if poses is not None:
-        _xtb_dock_job(folder / "dock", 1,
+        xtb_dock_job(folder / "dock", 1,
                       [(-41.0 + 0.01 * index, atoms)
                        for index, atoms in enumerate(poses)])
     return folder, written
@@ -24528,14 +24328,14 @@ def test_plan_starts_no_orca():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05),
-                   _bench_pair_at(2.1)])
-        standins = _bench_arm_standins(root)
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05),
+                   bench_pair_at(2.1)])
+        standins = bench_arm_standins(root)
         calls = root / "orca-calls.log"
         saved = os.environ.get("ORCAMON_TEST_CALLS")
         os.environ["ORCAMON_TEST_CALLS"] = str(calls)
         try:
-            code, out, err = _explore(root, folder, "--plan",
+            code, out, err = explore_route(root, folder, "--plan",
                                       "--xtb", str(standins["xtb"]),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
@@ -24563,14 +24363,14 @@ def test_plan_keeps_the_two_closest_poses():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0), _bench_pair_at(2.05), _bench_pair_at(2.1)]
+        poses = [bench_pair_at(2.0), bench_pair_at(2.05), bench_pair_at(2.1)]
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         def plan(*extra):
-            return _explore(root, folder, "--plan",
+            return explore_route(root, folder, "--plan",
                             "--orca", str(standins["orca"]),
                             "--xtb", str(standins["xtb"]),
                             "--crest", str(standins["crest"]),
@@ -24608,9 +24408,9 @@ def test_a_shared_pose_and_bond_is_one_scan():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        code, out, err = _explore(root, folder, "--plan",
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(standins["xtb"]),
                                   "--crest", str(standins["crest"]),
@@ -24631,15 +24431,15 @@ def test_breaking_bond_to_hydrogen_is_not_scanned():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        entry = _bench_arm_entry()
+        entry = bench_arm_entry()
         entry["bonds"] = [({**bond, "state": "broken"} if bond["atoms"] == [1, 2]
                            else bond) for bond in entry["bonds"]]
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        code, out, err = _explore(root, folder, "--plan",
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(standins["xtb"]),
                                   "--crest", str(standins["crest"]),
@@ -24666,10 +24466,10 @@ def test_charged_candidates_get_no_concerted_scan():
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "C[N+](C)(C)C", "charge": 1,
                                 "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
         def plan(*extra):
-            return _explore(root, folder, "--plan",
+            return explore_route(root, folder, "--plan",
                             "--orca", str(standins["orca"]),
                             "--xtb", str(standins["xtb"]),
                             "--crest", str(standins["crest"]),
@@ -24741,12 +24541,12 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
         xtb = root / "route-xtb"
         xtb.write_text(f"#!{sys.executable}\n" + _ROUTE_XTB)
         xtb.chmod(0o755)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         calls = root / "xtb-calls.log"
         saved = os.environ.get("ROUTE_XTB_CALLS")
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
-            code, out, err = _explore(root, folder, "--plan",
+            code, out, err = explore_route(root, folder, "--plan",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -24766,7 +24566,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
               and tokens[tokens.index("--uhf") + 1] == "1",
               f"{code} {line} {(out + err)[:300]}")
         (folder / "crest").mkdir()
-        derived = _orcamon(["--root", str(folder), "derive",
+        derived = run_orcamon(["--root", str(folder), "derive",
                             "partners/A", "--crest", "imtd-gc",
                             "--md-method", "gfnff", "--method", "gfn2",
                             "--quick-mode", "quick", "--no-focus",
@@ -24810,14 +24610,14 @@ def test_plan_runs_in_order():
         folder = root / "reaction"
         (folder / "partners").mkdir(parents=True)
         for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
-            written = _new_smiles_job(folder, smiles, name)
+            written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = _screen_standin(root, {})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         assert code == 0, (out, err)
@@ -24836,7 +24636,7 @@ def test_plan_runs_in_order():
         # A lowest far below the screen's partner sum makes every Candidate
         # cross the ceiling once the reference is in.
         (crest / "job.out").write_text(
-            _BENCH_CREST_LOG.replace("-12.51000", "-100.00000"))
+            BENCH_CREST_LOG.replace("-12.51000", "-100.00000"))
         (crest / "crest_best.xyz").write_text(geometry)
         (crest / "crest_conformers.xyz").write_text(geometry * 3)
         crest_bin = root / "route-crest"
@@ -24845,7 +24645,7 @@ def test_plan_runs_in_order():
         xtb = root / "route-xtb"
         xtb.write_text(f"#!{sys.executable}\n" + _ROUTE_XTB)
         xtb.chmod(0o755)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         calls = root / "route-calls.log"
         saved = {key: os.environ.get(key) for key in
                  ("ROUTE_CALLS", "ROUTE_CREST_PREPARED", "ROUTE_XTB_CALLS")}
@@ -24853,7 +24653,7 @@ def test_plan_runs_in_order():
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         os.environ["ROUTE_XTB_CALLS"] = str(calls)
         try:
-            code, out, err = _explore(root, folder, "--plan",
+            code, out, err = explore_route(root, folder, "--plan",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
@@ -24887,7 +24687,7 @@ def test_plan_json_keys_are_stable():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         check("the plan's top-level keys are exactly these",
               plan["schema"] == 5
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
@@ -24917,8 +24717,8 @@ def test_plan_json_keys_are_stable():
 def _crest_plan(root, folder, *extra, crest=None):
     """`explore --plan` over a fixture, with the suite's stand-in xtb and
     ORCA (and a named CREST stand-in when a test watches it)."""
-    standins = _bench_arm_standins(root)
-    xtb = _route_xtb(root)
+    standins = bench_arm_standins(root)
+    xtb = route_xtb(root)
     with _route_env(root, folder, root / "prepared"):
         return _route_plan_run(root, folder, standins, xtb, *extra,
                                *(("--crest", str(crest)) if crest else ()))
@@ -24987,7 +24787,7 @@ def test_plan_reuses_a_matching_crest_search():
               and plan["crest"]["A"]["conformers"] == 7
               and plan["crest"]["A"]["version"] == "3.0.2",
               f"{plan.get('crest')}")
-        code, status, err = _explore(root, folder, "--status")
+        code, status, err = explore_route(root, folder, "--status")
         check("--status prints the reuse line for each search",
               code == 0
               and "crest/A: reused · 7 conformers · lowest -12.51000 Eh · "
@@ -24998,9 +24798,9 @@ def test_plan_reuses_a_matching_crest_search():
         # The summary is read, not stored: change what the search found and
         # --status says the new values while plan.json keeps the plan's.
         (folder / "crest" / "A" / "job.out").write_text(
-            _BENCH_CREST_LOG.replace("-12.51000", "-13.00000").replace(
+            BENCH_CREST_LOG.replace("-12.51000", "-13.00000").replace(
                 "COUNT", "9"))
-        code, status, err = _explore(root, folder, "--status")
+        code, status, err = explore_route(root, folder, "--status")
         check("--status reads what the search holds now, not plan.json's copy",
               code == 0 and "crest/A: reused · 9 conformers · lowest "
                             "-13.00000 Eh" in status
@@ -25198,13 +24998,13 @@ def test_plan_reuses_a_hand_derived_or_copied_crest_search():
         root = Path(tmp)
         folder = _plan_two_flexible(root, 7, 3)
         shutil.rmtree(folder / "crest" / "A")
-        derived = _orcamon(["--root", str(folder), "derive", "partners/A",
+        derived = run_orcamon(["--root", str(folder), "derive", "partners/A",
                             "--crest", "imtd-gc", "--md-method", "gfnff",
                             "--method", "gfn2", "--quick-mode", "quick",
                             "--threads", "1", "--no-focus",
                             "--draft", str(folder / "crest" / "A")])
         hand = folder / "crest" / "A"
-        (hand / "job.out").write_text(_BENCH_CREST_LOG.replace("COUNT", "7"))
+        (hand / "job.out").write_text(BENCH_CREST_LOG.replace("COUNT", "7"))
         (hand / "crest_conformers.xyz").write_text(
             _ensemble_frames((folder / "partners" / "A" / "job.xyz").read_text(),
                              7))
@@ -25250,7 +25050,7 @@ def _prepare_crest(root, name, lowest=-12.51, conformers=2, shift=0.0):
     folder = root / "prepared" / "crest" / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "job.out").write_text(
-        _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}").replace(
+        BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}").replace(
             "COUNT", str(conformers)))
     geometry = (root / "reaction" / "partners" / name / "job.xyz").read_text()
     (folder / "crest_conformers.xyz").write_text(
@@ -25336,7 +25136,7 @@ def test_refresh_crest_all_covers_every_flexible_partner():
             rigid_root, [{"rank": 1, "entry": _explore_entry(False),
                           "product": {"smiles": "CC", "charge": 0,
                                       "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         code, out, err = _crest_plan(rigid_root, rigid, "--refresh-crest", "all")
         check("a rigid partner has no search to refresh",
               code == 0 and not (rigid / "crest").exists(),
@@ -25391,7 +25191,7 @@ def test_ts_passes_refresh_crest_and_replans():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         from orcamon.core import explore
 
         modes = {explore.scan_folder_name(scan): "last"
@@ -25422,14 +25222,14 @@ def _plan_one_flexible(root, keep=True, solvent=None):
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
     for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
-        written = _new_smiles_job(folder, smiles, name)
+        written = new_smiles_job(folder, smiles, name)
         assert written[0] == 0, (name, written)
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
-    screen = _screen_standin(root, {})
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    screen = screen_standin(root, {})
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   solvent or "none", "--xtb", str(screen),
                                   "--cores", "1")
     assert code == 0, (out, err)
@@ -25607,10 +25407,10 @@ def test_ts_passes_crest_ok_to_its_replan():
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
         with _with_prepared_crest(root, root / "prepared"):
-            code, out, err = _explore(
+            code, out, err = explore_route(
                 root, folder, "--ts", "--crest-ok", "A",
-                "--orca", str(_bench_arm_standins(root)["orca"]),
-                "--xtb", str(_route_xtb(root)),
+                "--orca", str(bench_arm_standins(root)["orca"]),
+                "--xtb", str(route_xtb(root)),
                 "--crest", str(crest), "--cores", "1")
         consent = json.loads((folder / "crest" / "consent.json").read_text())
         check("the replan derived the search with the passed consent",
@@ -25691,7 +25491,7 @@ def test_ts_passes_crest_floor_and_replans():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         from orcamon.core import explore
 
         modes = {explore.scan_folder_name(scan): "last"
@@ -25907,8 +25707,8 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
         folder = _plan_one_flexible(root)
         _prepare_crest(root, "A", conformers=2)
         crest = _long_crest(root, 120, name="sleeping-crest")
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         process = None
         try:
             with _with_prepared_crest(root, root / "prepared"):
@@ -25921,7 +25721,7 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(crest), "--cores", "1"],
                     start_new_session=True, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True)
+                    stderr=subprocess.STDOUT, text=True, env=child_environment())
                 deadline = time.time() + 60
                 job_out = folder / "crest" / "A" / "job.out"
                 while time.time() < deadline and not job_out.is_file():
@@ -25945,87 +25745,8 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
 
 
 
-_ROUTE_SCAN_XTB = r'''import json, os, shutil, sys, time
-args = sys.argv[1:]
-log = os.environ.get("ROUTE_XTB_CALLS")
-if log:
-    with open(log, "a") as handle:
-        handle.write(" ".join(args) + " @ " + os.getcwd() + "\n")
-if "--version" in args:
-    print("   * xtb version 6.7.0 (fake, route)")
-    sys.exit(0)
-here = os.path.basename(os.path.dirname(os.getcwd()))
-if os.environ.get("ROUTE_SCAN_HANG") == here:
-    marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
-    if marker:
-        open(marker, "w").write(here + "\n")
-    time.sleep(3600)
-    sys.exit(0)
-if "dock" in args:
-    print("   * xtb-docking algorithm 6.7.1 (fake, route)", flush=True)
-    host = open("host.xyz").read().splitlines()
-    guest = open("guest.xyz").read().splitlines()
-    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
-    open("final_structures.xyz", "w").write(
-        f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-if "--input" in args:
-    here = os.path.basename(os.path.dirname(os.getcwd()))
-    modes = {}
-    if os.environ.get("ROUTE_SCAN_PEAKS"):
-        modes = json.load(open(os.environ["ROUTE_SCAN_PEAKS"]))
-    mode = modes.get(here, "last")
-    lines = open("pose.xyz").read().splitlines()
-    count = int(lines[0])
-    atoms = lines[2:2 + count]
-    points = 10 if mode == "short" else 19
-    energies = []
-    for index in range(points):
-        if mode == "interior":
-            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
-        elif mode == "first":
-            energies.append(-20.0 - 0.001 * index)
-        else:
-            energies.append(-20.0 - 0.001 * (points - 1 - index))
-    frames = "".join(f"{count}\nenergy: {energy:.10f}\n" + "\n".join(atoms) + "\n"
-                     for energy in energies)
-    open("xtbscan.log", "w").write(frames)
-    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-if "--opt" in args:
-    geometry = args[0]
-    namespace = "xtbopt"
-    if "--namespace" in args:
-        namespace = args[args.index("--namespace") + 1]
-    prepared = os.environ.get("ROUTE_PREPARED")
-    tree = os.environ.get("ROUTE_TREE")
-    relative = os.path.relpath(os.getcwd(), tree) if tree else ""
-    source = os.path.join(prepared, relative, f"{namespace}.xtbopt.xyz") if prepared else ""
-    if source and os.path.isfile(source):
-        shutil.copyfile(source, f"{namespace}.xtbopt.xyz")
-    else:
-        lines = open(geometry).read().splitlines()
-        count = int(lines[0])
-        atoms = lines[2:2 + count]
-        open(f"{namespace}.xtbopt.xyz", "w").write(
-            f"{count}\nenergy: -20.0000000000 gnorm: 0.001\n"
-            + "\n".join(atoms) + "\n")
-    print("          :: TOTAL ENERGY  -20.0000000000 Eh", flush=True)
-    print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-print("normal termination of xtb", flush=True)
-sys.exit(0)
-'''
 
 
-def _route_xtb(root):
-    path = root / "route-scan-xtb"
-    path.write_text(f"#!{sys.executable}\n" + _ROUTE_SCAN_XTB)
-    path.chmod(0o755)
-    return path
 
 
 def _dying_xtb(root, marker):
@@ -26084,12 +25805,12 @@ def _route_folder(root, entries, poses, partner_atoms=None):
 
     folder, _entries = _plan_folder(root, entries, poses=poses,
                                     partner_atoms=partner_atoms)
-    xtb = _route_xtb(root)
-    standins = _bench_arm_standins(root)
+    xtb = route_xtb(root)
+    standins = bench_arm_standins(root)
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
     with _route_env(root, folder, prepared):
-        code, out, err = _explore(root, folder, "--plan",
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -26113,16 +25834,16 @@ def _route_prepare(root, folder, plan, modes, full=None):
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
         imaginary_modes = ((imaginary,) if isinstance(imaginary, (int, float))
                            else tuple(imaginary))
-        _bench_ts(prepared, f"scans/{name}/ts-active", _bench_pair_at(1.60),
-                  imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
+        bench_ts(prepared, f"scans/{name}/ts-active", bench_pair_at(1.60),
+                  imaginary=(-150.0,), amplitudes=BENCH_TS_MODE)
         (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
             "$hessian\n$end\n")
-        _bench_ts(prepared, f"scans/{name}/full", _bench_pair_at(1.55),
-                  imaginary=imaginary_modes, amplitudes=_BENCH_TS_MODE,
+        bench_ts(prepared, f"scans/{name}/full", bench_pair_at(1.55),
+                  imaginary=imaginary_modes, amplitudes=BENCH_TS_MODE,
                   energy=energy)
         (prepared / "scans" / name / "full" / "job.hess").write_text(
             "$hessian\n$end\n")
-        _bench_irc10(prepared, f"scans/{name}/irc",
+        bench_irc10(prepared, f"scans/{name}/irc",
                      (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00), pair=(0, 5))
         for stage in ("ts-active", "full", "irc"):
             path = prepared / "scans" / name / stage / "job.out"
@@ -26143,7 +25864,7 @@ def _proton_entry():
              (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
              (6, 9, "kept"), (6, 10, "kept"),
              (1, 6, "formed"), (2, 6, "formed")]
-    return _bench_entry("c9", atoms, bonds, smiles=("C", "C"),
+    return bench_entry("c9", atoms, bonds, smiles=("C", "C"),
                         forming=[[1, 6]])
 
 
@@ -26167,7 +25888,7 @@ def _two_heavy_entry():
     bonds = [(1, 3, "kept"), (1, 4, "kept"), (1, 5, "kept"),
              (6, 8, "kept"), (6, 9, "kept"), (6, 10, "kept"),
              (1, 6, "formed"), (2, 7, "formed")]
-    return _bench_entry("c1", atoms, bonds, smiles=("C", "C"),
+    return bench_entry("c1", atoms, bonds, smiles=("C", "C"),
                         forming=[[1, 6]])
 
 
@@ -26182,7 +25903,7 @@ def _write_one_bond_profile(folder, plan, bond, distances):
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
     frames = "".join(
-        _bench_frame(_bench_pair_at(distance),
+        bench_frame(bench_pair_at(distance),
                      f"energy: {-20.0 - 0.001 * index:.10f}")
         for index, distance in enumerate(distances))
     (job / "xtbscan.log").write_text(frames)
@@ -26191,8 +25912,8 @@ def _write_one_bond_profile(folder, plan, bond, distances):
 def _proton_irc_ends():
     """The c9 reactant and product geometries: C0-H1 and no C0-C5 at one
     end, C0-C5 and C5-H1 with no C0-H1 at the other."""
-    reactant = _bench_pair_at(3.00)
-    product = _bench_pair_at(1.52)
+    reactant = bench_pair_at(3.00)
+    product = bench_pair_at(1.52)
     product[1] = ("H", 2.20, 0.0, 0.0)
     return reactant, product
 
@@ -26210,17 +25931,17 @@ def _proton_route_prepare(root, folder, plan, modes):
         name = explore.scan_folder_name(scan)
         irc = prepared / "scans" / name / "irc"
         irc.mkdir(parents=True, exist_ok=True)
-        (irc / "job.out").write_text(_BENCH_IRC_OUT)
+        (irc / "job.out").write_text(BENCH_IRC_OUT)
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(product, "IRC forward")
-            + _bench_frame(reactant, "IRC forward"))
+            bench_frame(product, "IRC forward")
+            + bench_frame(reactant, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(reactant, "IRC backward")
-            + _bench_frame(product, "IRC backward"))
+            bench_frame(reactant, "IRC backward")
+            + bench_frame(product, "IRC backward"))
         for side, atoms, energy in (("F", reactant, -20.0),
                                     ("B", product, -20.0)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, f"energy: {energy:.10f} gnorm: 0.001"))
+                bench_frame(atoms, f"energy: {energy:.10f} gnorm: 0.001"))
     return prepared
 
 
@@ -26244,25 +25965,25 @@ def _prepare_scan_outputs(prepared, name, ts_atoms, rc, pc,
     """One scan's ORCA outputs (TS-active, full, Hessian, IRC and ends) and
     the minimised IRC ends xtb writes back. The lower energy and distinct
     frequency keep a Nested saddle from merging into the first pass's."""
-    _bench_ts(prepared, f"scans/{name}/ts-active", ts_atoms,
-              imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
+    bench_ts(prepared, f"scans/{name}/ts-active", ts_atoms,
+              imaginary=(-150.0,), amplitudes=BENCH_TS_MODE)
     (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
         "$hessian\n$end\n")
-    _bench_ts(prepared, f"scans/{name}/full", ts_atoms,
-              imaginary=(imaginary,), amplitudes=_BENCH_TS_MODE,
+    bench_ts(prepared, f"scans/{name}/full", ts_atoms,
+              imaginary=(imaginary,), amplitudes=BENCH_TS_MODE,
               energy=energy)
     (prepared / "scans" / name / "full" / "job.hess").write_text(
         "$hessian\n$end\n")
     irc = prepared / "scans" / name / "irc"
     irc.mkdir(parents=True, exist_ok=True)
-    (irc / "job.out").write_text(_BENCH_IRC_OUT)
+    (irc / "job.out").write_text(BENCH_IRC_OUT)
     (irc / "job_IRC_F_trj.xyz").write_text(
-        _bench_frame(pc, "IRC forward") + _bench_frame(rc, "IRC forward"))
+        bench_frame(pc, "IRC forward") + bench_frame(rc, "IRC forward"))
     (irc / "job_IRC_B_trj.xyz").write_text(
-        _bench_frame(rc, "IRC backward") + _bench_frame(pc, "IRC backward"))
+        bench_frame(rc, "IRC backward") + bench_frame(pc, "IRC backward"))
     for side, atoms in (("F", rc), ("B", pc)):
         (irc / f"min{side}.xtbopt.xyz").write_text(
-            _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+            bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
 
 
 def _write_heavy_profile(folder, plan, bond, mode):
@@ -26284,7 +26005,7 @@ def _write_heavy_profile(folder, plan, bond, mode):
         else:
             energies.append(-20.0 - 0.001 * index)
     (job / "xtbscan.log").write_text("".join(
-        _bench_frame(atoms, f"energy: {energy:.10f}")
+        bench_frame(atoms, f"energy: {energy:.10f}")
         for energy in energies))
 
 
@@ -26348,20 +26069,20 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
         name = explore.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(first_pc, "IRC forward")
-            + _bench_frame(first_rc, "IRC forward"))
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(first_rc, "IRC backward")
-            + _bench_frame(first_pc, "IRC backward"))
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
         for side, atoms in (("F", first_rc), ("B", first_pc)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         prepared, attempts = _prepare_nested(root, folder, plan,
                                              _nested_irc_ends(), prepared)
         modes.update({explore.scan_folder_name(attempt): "interior"
                       for attempt in attempts})
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26411,23 +26132,23 @@ def test_a_nested_scan_that_finds_nothing_leaves_a_clear_no_hit():
         name = explore.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(first_pc, "IRC forward")
-            + _bench_frame(first_rc, "IRC forward"))
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(first_rc, "IRC backward")
-            + _bench_frame(first_pc, "IRC backward"))
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
         for side, atoms in (("F", first_rc), ("B", first_pc)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
             folders = sorted(path.name for path in
                              (folder / "scans").glob("p1-nested-*"))
-            second, out2, err2 = _explore(root, folder, "--ts",
+            second, out2, err2 = explore_route(root, folder, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -26456,11 +26177,11 @@ def test_a_nested_scan_is_skipped_for_one_changed_heavy_bond():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26498,16 +26219,16 @@ def test_a_nested_scan_ranks_the_bond_with_no_peak_first():
         name = explore.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(first_pc, "IRC forward")
-            + _bench_frame(first_rc, "IRC forward"))
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(first_rc, "IRC backward")
-            + _bench_frame(first_pc, "IRC backward"))
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
         for side, atoms in (("F", first_rc), ("B", first_pc)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26558,7 +26279,7 @@ def test_a_nested_scan_does_not_run_under_no_irc():
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts", "--no-irc",
+            code, out, err = explore_route(root, folder, "--ts", "--no-irc",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26596,20 +26317,20 @@ def test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries():
         name = explore.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(first_pc, "IRC forward")
-            + _bench_frame(first_rc, "IRC forward"))
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(first_rc, "IRC backward")
-            + _bench_frame(first_pc, "IRC backward"))
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
         for side, atoms in (("F", first_rc), ("B", first_pc)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         prepared, attempts = _prepare_nested(root, folder, plan,
                                              _nested_irc_ends(), prepared)
         attempts = [attempt for attempt in attempts
                     if attempt["kind"] == "nested"]
         with _route_env(root, folder, prepared, modes) as calls:
-            code, _out, _err = _explore(root, folder, "--ts",
+            code, _out, _err = explore_route(root, folder, "--ts",
                                         "--orca", str(standins["orca"]),
                                         "--xtb", str(xtb),
                                         "--crest", str(standins["crest"]),
@@ -26626,7 +26347,7 @@ def test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries():
                            / explore.scan_folder_name(failed)
                            / "scan" / "job.out")
             failed_path.write_text("abnormal termination of xtb\n")
-            second, out2, err2 = _explore(root, folder, "--ts",
+            second, out2, err2 = explore_route(root, folder, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -26659,7 +26380,7 @@ def test_a_charged_candidate_gets_no_nested_scan():
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26698,16 +26419,16 @@ def test_nested_scans_stay_within_the_plans_bound():
         name = explore.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
-            _bench_frame(first_pc, "IRC forward")
-            + _bench_frame(first_rc, "IRC forward"))
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
         (irc / "job_IRC_B_trj.xyz").write_text(
-            _bench_frame(first_rc, "IRC backward")
-            + _bench_frame(first_pc, "IRC backward"))
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
         for side, atoms in (("F", first_rc), ("B", first_pc)):
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                _bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26731,7 +26452,7 @@ def _same_heavy_bonds_entry(entry_id, remove, added):
                for bond in base["bonds"]
                if sorted(bond["atoms"]) != sorted(remove)]
     triples.extend(added)
-    return _bench_entry(entry_id, atoms, triples, smiles=("C", "C"),
+    return bench_entry(entry_id, atoms, triples, smiles=("C", "C"),
                         forming=[[1, 6]])
 
 
@@ -26758,7 +26479,7 @@ def test_two_candidates_never_share_a_nested_folder():
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes) as calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26814,7 +26535,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
         document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = _explore(root, folder, "--plan", "--ceiling",
+            code, out, err = explore_route(root, folder, "--plan", "--ceiling",
                                       "250", "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26825,7 +26546,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26871,12 +26592,12 @@ def test_a_dropped_candidate_does_not_read_nested_scan_waiting():
         document["candidates"][1]["screen"]["product_energy_kj"] = 1000.0
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = _explore(root, folder, "--plan", "--ceiling",
+            code, out, err = explore_route(root, folder, "--plan", "--ceiling",
                                       "250", "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-            code, out, err = _explore(root, folder, "--status", "--json",
+            code, out, err = explore_route(root, folder, "--status", "--json",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -26914,7 +26635,7 @@ def test_status_names_a_proton_transfer_scan_waiting():
         folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
 
         def stage():
@@ -26988,7 +26709,7 @@ def test_a_proton_transfer_scan_with_no_peak_reads_no_peak():
         folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
             _finish_scan(folder, scan)
             if scan["kind"] == "proton-transfer":
@@ -26997,7 +26718,7 @@ def test_a_proton_transfer_scan_with_no_peak_reads_no_peak():
                 energies = [-20.0 - 0.001 * (18 - index)
                             for index in range(19)]
                 (job / "xtbscan.log").write_text("".join(
-                    _bench_frame(_bench_pair_at(2.0),
+                    bench_frame(bench_pair_at(2.0),
                                  f"energy: {energy:.10f}")
                     for energy in energies))
         document = json.loads((folder / "candidates.json").read_text())
@@ -27084,8 +26805,8 @@ def test_the_known_limits_name_linear_interpolation():
         folder, document = _route_table_folder(root)
         plan = _route_plan(scans=1, poses=1)
         _finish_scan(folder, plan["scans"][0])
-        _route_saddle(folder, "p1-0-5", _bench_pair_at(2.0),
-                      _bench_pair_at(1.52))
+        _route_saddle(folder, "p1-0-5", bench_pair_at(2.0),
+                      bench_pair_at(1.52))
         found = explore.render_route_table(
             document, plan, explore.read_saddles(folder), tree=folder)
         check("a found own saddle does not add the limitation",
@@ -27104,9 +26825,9 @@ def test_a_charged_candidate_reads_charged_no_concerted_nested_scan():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "[O-]C=O", "charge": -1,
                                 "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        code, out, err = _explore(root, folder, "--plan",
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(standins["xtb"]),
                                   "--crest", str(standins["crest"]),
@@ -27170,8 +26891,8 @@ def test_show_labels_an_xtb_scan_and_shows_its_steps():
         root = Path(tmp)
         _xtb_scan_folder(root)
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = _orcamon([*args, "show", "scan-job"])
-        code_json, document, err_json = _json([*args, "show", "scan-job",
+        code, out, err = run_orcamon([*args, "show", "scan-job"])
+        code_json, document, err_json = run_json([*args, "show", "scan-job",
                                                "--json"])
         job = (document or {}).get("job") or {}
         check("the run line says the job is a scan",
@@ -27197,7 +26918,7 @@ def test_show_shows_a_one_parameter_scan_distance_per_step():
         root = Path(tmp)
         _xtb_scan_folder(root, params=1)
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        code, document, err = run_json([*args, "energies", "scan-job", "--json"])
         rows = (document or {}).get("rows") or []
         distances = [row.get("coordinate") for row in rows]
         check("every step carries the scanned distance from its frame",
@@ -27206,7 +26927,7 @@ def test_show_shows_a_one_parameter_scan_distance_per_step():
               and abs(distances[0] - 1.5) < 1e-6
               and abs(distances[-1] - 0.9) < 1e-6,
               f"{code} {rows} {err[-200:]}")
-        code, out, err = _orcamon([*args, "show", "scan-job"])
+        code, out, err = run_orcamon([*args, "show", "scan-job"])
         check("show's energy line names the scan's maximum",
               code == 0 and "scan max" in out, f"{code} {out[:600]}")
 
@@ -27221,7 +26942,7 @@ def test_show_shows_a_multi_parameter_scan_by_step_and_energy():
         root = Path(tmp)
         _xtb_scan_folder(root, params=2)
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        code, document, err = run_json([*args, "energies", "scan-job", "--json"])
         rows = (document or {}).get("rows") or []
         check("rows carry step and energy and no coordinate",
               code == 0 and len(rows) == 5
@@ -27229,7 +26950,7 @@ def test_show_shows_a_multi_parameter_scan_by_step_and_energy():
               and all(row.get("step") == index + 1
                       for index, row in enumerate(rows)),
               f"{code} {rows} {err[-200:]}")
-        code, out, err = _orcamon([*args, "energies", "scan-job"])
+        code, out, err = run_orcamon([*args, "energies", "scan-job"])
         check("the text has no distance column for a multi-parameter scan",
               code == 0 and "B(" not in out and "step" in out,
               f"{code} {out[:500]}")
@@ -27248,13 +26969,13 @@ def test_energies_shows_an_xtb_scan_profile():
         with (folder / "job.out").open("a") as handle:
             handle.write(" CYCLE    1\n")
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, document, err = _json([*args, "energies", "scan-job", "--json"])
+        code, document, err = run_json([*args, "energies", "scan-job", "--json"])
         rows = (document or {}).get("rows") or []
         check("energies reports the scan's five steps, mode scan",
               code == 0 and (document or {}).get("mode") == "scan"
               and [row.get("step") for row in rows] == [1, 2, 3, 4, 5],
               f"{code} {(document or {}).get('mode')} {rows} {err[-200:]}")
-        code, out, err = _orcamon([*args, "energies", "scan-job"])
+        code, out, err = run_orcamon([*args, "energies", "scan-job"])
         check("the text is a scan profile, not a cycle table",
               code == 0 and "step" in out and "cycle" not in out,
               f"{code} {out[:500]}")
@@ -27266,7 +26987,6 @@ def test_an_xtb_optimisation_still_reads_as_an_optimisation():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import XTB_OPT_LOG
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -27275,9 +26995,9 @@ def test_an_xtb_optimisation_still_reads_as_an_optimisation():
         (folder / "xtb.out").write_text(XTB_OPT_LOG)
         (folder / "job.xtb").write_text("xtb job.xyz --opt\n")
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, document, err = _json([*args, "show", "opt-job", "--json"])
+        code, document, err = run_json([*args, "show", "opt-job", "--json"])
         job = (document or {}).get("job") or {}
-        code_e, energies, err_e = _json([*args, "energies", "opt-job",
+        code_e, energies, err_e = run_json([*args, "energies", "opt-job",
                                          "--json"])
         check("show keeps the optimisation run type",
               code == 0 and "Opt" in (job.get("run_types") or [])
@@ -27301,7 +27021,7 @@ def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False, "c2"),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         first = [scan["kind"] for scan in plan["scans"] if scan["answer"] == 1]
         second = [scan["kind"] for scan in plan["scans"] if scan["answer"] == 2]
         check("the proton Candidate plans Proton-transfer scans and no "
@@ -27332,7 +27052,7 @@ def test_a_charged_proton_candidate_still_gets_proton_transfer_scans():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "[O-]C=O", "charge": -1,
                                 "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         kinds = [scan["kind"] for scan in plan["scans"]]
         check("the charged proton Candidate gets Proton-transfer scans",
               "proton-transfer" in kinds and "concerted" not in kinds,
@@ -27353,11 +27073,11 @@ def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(3.0)])
+            poses=[bench_pair_at(3.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27418,13 +27138,13 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
         _write_one_bond_profile(folder, plan, [0, 5], distances)
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27450,11 +27170,11 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(3.0)])
+            poses=[bench_pair_at(3.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27486,11 +27206,11 @@ def test_proton_scans_run_after_the_one_bond_scans_they_read():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False, "c2"),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes) as calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27529,14 +27249,14 @@ def test_two_candidates_with_the_same_proton_transfer_share_a_scan():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         proton = [scan for scan in plan["scans"]
                   if scan["kind"] == "proton-transfer"]
         names = {explore.scan_folder_name(scan) for scan in proton}
         modes = {name: "last" for name in
                  (explore.scan_folder_name(scan) for scan in plan["scans"])}
         with _route_env(root, folder, root / "prepared", modes) as calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27570,8 +27290,8 @@ def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        code, out, err = _explore(root, folder, "--plan",
+            poses=[bench_pair_at(2.0)])
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -27590,7 +27310,7 @@ def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        code, out, err = _explore(root, folder, "--plan",
+        code, out, err = explore_route(root, folder, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -27641,7 +27361,7 @@ def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         path = folder / "plan.json"
         old = json.loads(path.read_text())
         old["schema"] = 4
@@ -27651,7 +27371,7 @@ def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
         orca_calls = root / "orca-calls.log"
         before = calls.stat().st_size if calls.is_file() else 0
         with _route_env(root, folder, root / "prepared", {}) as _calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27680,13 +27400,13 @@ def test_the_route_finds_the_c9_hydration_saddle():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "proton-transfer" else "last")
                  for scan in plan["scans"]}
         prepared = _proton_route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -27716,53 +27436,6 @@ def test_the_route_finds_the_c9_hydration_saddle():
               f"{row}")
 
 
-def _one_molecule_rigid_folder(root, smiles="C1CC1"):
-    """A screened one-molecule Reaction folder whose molecule is rigid: its
-    own ring-opening Candidate, with the screen's stand-in energies.
-
-    The Candidate comes from the enumeration's given-product seam: a saturated
-    ring's opening is a separated charge pair that the #404 rule refuses, and
-    these route tests need the ring-opening bond their IRC ends break."""
-    import json
-
-    from orcamon.build import enumeration
-
-    folder = root / "reaction"
-    (folder / "partners").mkdir(parents=True)
-    made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
-                     "new", "--smiles", smiles,
-                     "--draft", str(folder / "partners" / "A"), "--no-focus"])
-    if made[0] != 0:
-        raise AssertionError(f"the fixture's new exited {made[0]}: "
-                             f"{(made[1] + made[2])[:300]}")
-    proposed = _orcamon(["--root", str(folder), "--liveness", "mtime",
-                         "--no-cache", "propose", "partners/A", "--enumerate",
-                         "--max-form", "0", "--max-break", "1",
-                         "--atoms", "a0", "a1",
-                         "--out", str(folder / "candidates.json")])
-    if proposed[0] != 0:
-        raise AssertionError(f"the fixture's propose exited {proposed[0]}: "
-                             f"{(proposed[1] + proposed[2])[:300]}")
-    document = json.loads((folder / "candidates.json").read_text())
-    labels, _side_of, before, _number = enumeration._side(document["partners"])
-    after = sorted(before - {(0, 1)})
-    chosen = enumeration.enumerate_sets(
-        document["partners"], region=(("A", 0), ("A", 1)),
-        max_form=0, max_break=1, max_changes=1,
-        product=(labels, after))
-    if not chosen:
-        raise AssertionError(f"the fixture found no ring-opening Candidate for "
-                             f"{smiles}")
-    document["candidates"] = chosen
-    (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
-    screen = _screen_standin(root, {})
-    with _screen_env(root):
-        screened = _explore(root, folder, "--screen", "--solvent", "none",
-                            "--xtb", str(screen), "--cores", "1")
-    if screened[0] != 0:
-        raise AssertionError(f"the fixture's screen exited {screened[0]}: "
-                             f"{(screened[1] + screened[2])[:300]}")
-    return folder
 
 
 def _one_molecule_irc_ends(atoms):
@@ -27809,40 +27482,36 @@ def _one_molecule_route_prepared(root, folder, plan):
                   + [0.1] * (3 * len(rc) - 6)}
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
-    _bench_ts(prepared, f"scans/{name}/ts-active", middle,
+    bench_ts(prepared, f"scans/{name}/ts-active", middle,
               imaginary=(-150.0,), amplitudes=amplitudes)
     (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
         "$hessian\n$end\n")
-    _bench_ts(prepared, f"scans/{name}/full", middle, imaginary=(-460.0,),
+    bench_ts(prepared, f"scans/{name}/full", middle, imaginary=(-460.0,),
               amplitudes=amplitudes, energy=-75.0)
     (prepared / "scans" / name / "full" / "job.hess").write_text(
         "$hessian\n$end\n")
     irc = prepared / "scans" / name / "irc"
     irc.mkdir(parents=True, exist_ok=True)
-    (irc / "job.out").write_text(_BENCH_IRC_OUT)
+    (irc / "job.out").write_text(BENCH_IRC_OUT)
     (irc / "job_IRC_F_trj.xyz").write_text(
-        _bench_frame(middle, "IRC forward")
-        + _bench_frame(pc, "IRC forward"))
+        bench_frame(middle, "IRC forward")
+        + bench_frame(pc, "IRC forward"))
     (irc / "job_IRC_B_trj.xyz").write_text(
-        _bench_frame(middle, "IRC backward")
-        + _bench_frame(rc, "IRC backward"))
-    (irc / "start.xyz").write_text(_bench_frame(middle, "the TS geometry"))
+        bench_frame(middle, "IRC backward")
+        + bench_frame(rc, "IRC backward"))
+    (irc / "start.xyz").write_text(bench_frame(middle, "the TS geometry"))
     return prepared, name
 
 
-def _one_molecule_plan(root, folder, *extra, xtb=None):
-    return _explore(root, folder, "--plan",
-                    "--xtb", str(xtb or _route_xtb(root)),
-                    "--cores", "1", *extra)
 
 
 def _one_molecule_ts(root, folder, prepared, name, *extra):
-    standins = _bench_arm_standins(root)
+    standins = bench_arm_standins(root)
     with _route_env(root, folder, prepared,
                     {name: "interior"}):
-        return _explore(root, folder, "--ts",
+        return explore_route(root, folder, "--ts",
                         "--orca", str(standins["orca"]),
-                        "--xtb", str(_route_xtb(root)),
+                        "--xtb", str(route_xtb(root)),
                         "--cores", "1", *extra)
 
 
@@ -27855,12 +27524,12 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
+        folder = one_molecule_rigid_folder(root)
         missing = root / "no-such-crest"
         saved_path = os.environ.get("PATH")
         os.environ["PATH"] = str(root / "empty-bin")
         try:
-            code, out, err = _one_molecule_plan(root, folder,
+            code, out, err = one_molecule_plan(root, folder,
                                                 "--crest", str(missing))
         finally:
             if saved_path is None:
@@ -27877,7 +27546,7 @@ def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
         prepared, name = _one_molecule_route_prepared(root, folder, plan)
         code, out, err = _one_molecule_ts(
             root, folder, prepared, name, "--crest", str(missing))
-        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+        code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "explore", str(folder),
                                      "--status"])
         check("the stand-in route exits 0 and writes a verified saddle",
@@ -27928,18 +27597,18 @@ def test_a_changed_bond_graph_member_leaves_the_rigid_pool():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
+        folder = one_molecule_rigid_folder(root)
         xtb = root / "changed-xtb"
         xtb.write_text(_RIGID_CHANGED_XTB)
         xtb.chmod(0o755)
-        code, out, err = _one_molecule_plan(root, folder, xtb=xtb)
+        code, out, err = one_molecule_plan(root, folder, xtb=xtb)
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("the plan exits 0 with 9 kept members",
               code == 0 and "pool: conf · 9 members" in out
               and len(plan.get("poses") or []) == 9,
               f"{code} {out!r} {(err or '')[-400:]}")
-        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+        code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "explore", str(folder),
                                      "--status"])
         check("--status reads the same 9 members",
@@ -27958,8 +27627,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
-        code, out, err = _one_molecule_plan(root, folder)
+        folder = one_molecule_rigid_folder(root)
+        code, out, err = one_molecule_plan(root, folder)
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         energies = []
@@ -27985,10 +27654,10 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
                   "energy_eh": lowest}]
               and reference.get("energy_eh") == lowest,
               f"{reference}")
-        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+        code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "explore", str(folder),
                                      "--status"])
-        code3, text, err3 = _explore(root, folder, "--status")
+        code3, text, err3 = explore_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
         check("--status --json's pool is additive and STATUS_SCHEMA is unchanged",
@@ -28003,7 +27672,7 @@ def _one_molecule_flexible_folder(root, smiles="OCCC"):
     """A screened one-molecule Reaction folder whose molecule is flexible:
     propanol's rotatable bond makes `sites` call it flexible, and its broken
     bond Candidate is the one the test's IRC ends break."""
-    return _one_molecule_rigid_folder(root, smiles=smiles)
+    return one_molecule_rigid_folder(root, smiles=smiles)
 
 
 def _finished_one_crest(folder, conformers=3):
@@ -28028,8 +27697,8 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
         _finished_one_crest(folder)
-        standins = _bench_arm_standins(root)
-        code, out, err = _one_molecule_plan(
+        standins = bench_arm_standins(root)
+        code, out, err = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]))
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
@@ -28044,7 +27713,7 @@ def test_a_flexible_one_molecule_route_reaches_hit_from_crest_a():
         prepared, name = _one_molecule_route_prepared(root, folder, plan)
         code, out, err = _one_molecule_ts(
             root, folder, prepared, name, "--crest", str(standins["crest"]))
-        code2, status, err2 = _json(["--root", str(root), "--liveness", "mtime",
+        code2, status, err2 = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "explore", str(folder),
                                      "--status"])
         check("the stand-in route exits 0 and writes a verified saddle",
@@ -28068,8 +27737,8 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
-        standins = _bench_arm_standins(root)
-        code, out, err = _one_molecule_plan(
+        standins = bench_arm_standins(root)
+        code, out, err = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]))
         text = out + err
         check("the first plan stops with #382's consent refusal",
@@ -28083,7 +27752,7 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
         with _with_prepared_crest(root, root / "prepared"):
-            code, out, err = _one_molecule_plan(
+            code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(crest), "--crest-ok", "A")
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
@@ -28107,12 +27776,12 @@ def test_a_flexible_molecules_first_crest_search_asks_and_names_its_pool():
                   "energy_eh": lowest}]
               and reference.get("energy_eh") == lowest,
               f"{reference}")
-        code2, text, err2 = _explore(root, folder, "--status")
+        code2, text, err2 = explore_route(root, folder, "--status")
         check("--status prints the search's own line",
               code2 == 0 and "crest/A: ran · 2 conformers" in text,
               f"{code2} {text!r} {(err2 or '')[:200]}")
         # A second plan reuses the search and its line says so.
-        code3, out3, err3 = _one_molecule_plan(
+        code3, out3, err3 = one_molecule_plan(
             root, folder, "--crest", str(crest))
         check("a second plan reuses crest/A and prints the reuse line",
               code3 == 0 and "crest/A: reused · 2 conformers" in out3,
@@ -28129,8 +27798,8 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
         _finished_one_crest(folder)
-        standins = _bench_arm_standins(root)
-        code, out, err = _one_molecule_plan(
+        standins = bench_arm_standins(root)
+        code, out, err = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]))
         assert code == 0, (out, err)
         geometry = folder / "partners" / "A" / "job.xyz"
@@ -28139,7 +27808,7 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
         parts[1] = f"{float(parts[1]) + 0.01:.8f}"
         lines[2] = " ".join(parts)
         geometry.write_text("\n".join(lines) + "\n")
-        code, out, err = _one_molecule_plan(
+        code, out, err = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]))
         text = out + err
         check("the changed molecule is refused by #382's mismatch line",
@@ -28149,7 +27818,7 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
         _prepare_crest(root, "A", conformers=2)
         crest = _crest_copies_prepared(root)
         with _with_prepared_crest(root, root / "prepared"):
-            code, out, err = _one_molecule_plan(
+            code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(crest),
                 "--refresh-crest", "A", "--crest-ok", "A")
         check("--refresh-crest A archives the old search and runs a fresh one",
@@ -28158,7 +27827,7 @@ def test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b():
               f"{code} {sorted(path.name for path in (folder / 'crest').iterdir())} "
               f"{(out + err)[-400:]}")
         for flag in ("--crest-ok", "--refresh-crest"):
-            code, out, err = _one_molecule_plan(
+            code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(crest), flag, "B")
             text = out + err
             check(f"{flag} B on a one-molecule folder is a usage error naming A",
@@ -28198,7 +27867,7 @@ def _finished_supplied_search(root, folder, conformers=4, lowest=-12.51,
     if constraints:
         (source / "job.xcontrol").write_text("$constrain\n$end\n")
     (source / "job.out").write_text(
-        _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}"))
+        BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}"))
     (source / "crest_conformers.xyz").write_text(
         _ensemble_frames(geometry, conformers, lowest=lowest))
     return source
@@ -28217,7 +27886,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         folder = _one_molecule_flexible_folder(root)
         source = _finished_supplied_search(root, folder, conformers=4)
         missing = root / "no-such-crest"
-        code, out, err = _one_molecule_plan(
+        code, out, err = one_molecule_plan(
             root, folder, "--pool", str(source), "--crest", str(missing))
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
@@ -28255,11 +27924,11 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
                   "energy_eh": -12.51}]
               and reference.get("energy_eh") == -12.51,
               f"{reference}")
-        code2, status_text, err2 = _explore(root, folder, "--status")
+        code2, status_text, err2 = explore_route(root, folder, "--status")
         check("--status prints the same supplied line",
               code2 == 0 and line in status_text,
               f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
-        code3, status, err3 = _json(["--root", str(root), "--liveness",
+        code3, status, err3 = run_json(["--root", str(root), "--liveness",
                                      "mtime", "--no-cache", "explore",
                                      str(folder), "--status"])
         check("--status --json carries the record's source and runtype",
@@ -28275,7 +27944,7 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
         check("the stand-in route reaches a verified saddle from it",
               code4 == 0 and "verified: 1" in out4,
               f"{code4} {(out4 + err4)[-600:]}")
-        code5, out5, err5 = _one_molecule_plan(
+        code5, out5, err5 = one_molecule_plan(
             root, folder, "--crest", str(missing))
         kept = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
@@ -28305,7 +27974,7 @@ def test_a_supplied_pool_is_renumbered_into_the_molecules_order():
                               + "\n".join(reversed(rows)) + "\n")
             index += count + 2
         (source / "crest_conformers.xyz").write_text(reversed_text)
-        code, out, err = _one_molecule_plan(root, folder, "--pool", str(source))
+        code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
         record = json.loads(
             (folder / "pool" / "provenance.json").read_text()) if (
                 folder / "pool" / "provenance.json").is_file() else {}
@@ -28338,7 +28007,7 @@ def test_a_supplied_pool_names_the_runtype_its_toml_states():
         toml = (source / "job.toml").read_text().replace(
             'input = "job.xyz"', 'input = "start.xyz"')
         (source / "job.toml").write_text(toml)
-        code, out, err = _one_molecule_plan(root, folder, "--pool", str(source))
+        code, out, err = one_molecule_plan(root, folder, "--pool", str(source))
         record = json.loads(
             (folder / "pool" / "provenance.json").read_text()) if (
                 folder / "pool" / "provenance.json").is_file() else {}
@@ -28361,10 +28030,10 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
-        other = _one_molecule_rigid_folder(root / "other", smiles="C1CC1")
+        other = one_molecule_rigid_folder(root / "other", smiles="C1CC1")
         wrong = _finished_supplied_search(root, folder, conformers=2,
                                           molecule=other / "partners" / "A")
-        code, out, err = _one_molecule_plan(root, folder, "--pool", str(wrong))
+        code, out, err = one_molecule_plan(root, folder, "--pool", str(wrong))
         text = out + err
         check("a search of another molecule is refused, naming both formulae",
               code == 2 and "the search is of another molecule" in text
@@ -28376,12 +28045,12 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
               f"{sorted(path.name for path in folder.iterdir())}")
         empty = _finished_supplied_search(root, folder, conformers=1)
         (empty / "crest_conformers.xyz").write_text("")
-        code, out, err = _one_molecule_plan(root, folder, "--pool", str(empty))
+        code, out, err = one_molecule_plan(root, folder, "--pool", str(empty))
         text = out + err
         check("a search with no frame is refused",
               code == 2 and "holds no conformer" in text, f"{code} {text[-400:]}")
         good = _finished_supplied_search(root, folder, conformers=2)
-        code, out, err = _one_molecule_plan(
+        code, out, err = one_molecule_plan(
             root, folder, "--pool", str(good), "--crest-ok", "A")
         text = out + err
         check("a search flag beside --pool is refused, naming the flags",
@@ -28402,8 +28071,8 @@ def test_a_supplied_pool_is_refused_for_two_partners():
         root = Path(tmp)
         folder = _plan_two_flexible(root)
         source = _finished_supplied_search(root, folder, conformers=2)
-        code, out, err = _explore(root, folder, "--plan",
-                                  "--xtb", str(_route_xtb(root)),
+        code, out, err = explore_route(root, folder, "--plan",
+                                  "--xtb", str(route_xtb(root)),
                                   "--cores", "1", "--pool", str(source))
         text = out + err
         check("the two-partner plan refuses --pool and says why",
@@ -28458,13 +28127,13 @@ def _one_molecule_proposed_folder(root, name, smiles):
 
     folder = root / name
     (folder / "partners").mkdir(parents=True)
-    made = _orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
+    made = run_orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles,
                      "--draft", str(folder / "partners" / "A"), "--no-focus"])
     if made[0] != 0:
         raise AssertionError(f"the fixture's new exited {made[0]}: "
                              f"{(made[1] + made[2])[:300]}")
-    proposed = _orcamon(["--root", str(folder), "--liveness", "mtime",
+    proposed = run_orcamon(["--root", str(folder), "--liveness", "mtime",
                          "--no-cache", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1", "a2",
@@ -28498,9 +28167,9 @@ def _one_molecule_proposed_folder(root, name, smiles):
 
 def _screen_one_molecule(root, folder):
     """Screen a one-molecule folder with the suite's stand-in xtb."""
-    screen = _screen_standin(root, {})
-    with _screen_env(root):
-        return _explore(root, folder, "--screen", "--solvent", "none",
+    screen = screen_standin(root, {})
+    with screen_env(root):
+        return explore_route(root, folder, "--screen", "--solvent", "none",
                         "--xtb", str(screen), "--cores", "1")
 
 
@@ -28520,8 +28189,8 @@ def test_a_one_molecule_screen_measures_the_folder_being_screened():
         old = os.getcwd()
         os.chdir(root / "r1")
         try:
-            with _screen_env(root):
-                code, out, err = _explore(root, r2, "--screen", "--solvent",
+            with screen_env(root):
+                code, out, err = explore_route(root, r2, "--screen", "--solvent",
                                           "none", "--xtb", str(xtb),
                                           "--cores", "1")
         finally:
@@ -28543,12 +28212,12 @@ def test_a_one_molecule_plan_keeps_the_starts_it_stored():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
-        first, out1, err1 = _one_molecule_plan(root, folder, "--starts", "1")
+        folder = one_molecule_rigid_folder(root)
+        first, out1, err1 = one_molecule_plan(root, folder, "--starts", "1")
         plan1 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
         document = json.loads((folder / "candidates.json").read_text())
-        second, out2, err2 = _one_molecule_plan(root, folder)
+        second, out2, err2 = one_molecule_plan(root, folder)
         plan2 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
         check("the first plan stores starts 1",
@@ -28570,12 +28239,12 @@ def test_a_one_molecule_plan_keeps_charged_concerted():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
-        first, out1, err1 = _one_molecule_plan(root, folder,
+        folder = one_molecule_rigid_folder(root)
+        first, out1, err1 = one_molecule_plan(root, folder,
                                                "--charged-concerted")
         plan1 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
-        second, out2, err2 = _one_molecule_plan(root, folder, "--ceiling", "300")
+        second, out2, err2 = one_molecule_plan(root, folder, "--ceiling", "300")
         plan2 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
         check("the first plan records the consent",
@@ -28600,15 +28269,15 @@ def test_a_stopped_one_molecule_plan_keeps_charged_concerted():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with mock.patch.object(explore, "drive",
                                side_effect=explore.Stopped("crest/A: stopped")):
-            first, _, err1 = _one_molecule_plan(
+            first, _, err1 = one_molecule_plan(
                 root, folder, "--charged-concerted",
                 "--crest", str(standins["crest"]), "--crest-ok", "A")
         stopped_early = not (folder / "plan.json").exists()
         _finished_one_crest(folder)
-        second, _, err2 = _one_molecule_plan(
+        second, _, err2 = one_molecule_plan(
             root, folder, "--crest", str(standins["crest"]), "--crest-ok", "A")
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
@@ -28630,10 +28299,10 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_flexible_folder(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with mock.patch.object(explore, "drive",
                                side_effect=explore.Stopped("crest/A: stopped")):
-            code, out, err = _one_molecule_plan(
+            code, out, err = one_molecule_plan(
                 root, folder, "--crest", str(standins["crest"]),
                 "--crest-ok", "A")
         check("the stopped plan exits 0 with its note",
@@ -28654,7 +28323,7 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root)
+        folder = one_molecule_rigid_folder(root)
         started = root / "started"
         xtb = root / "slow-conf-xtb"
         xtb.write_text(
@@ -28678,7 +28347,7 @@ def test_sigterm_during_a_one_molecule_conf_build_stops_the_member():
              "explore", str(folder), "--plan", "--xtb", str(xtb),
              "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
+            stderr=subprocess.STDOUT, text=True, env=child_environment())
         try:
             deadline = time.time() + 60
             while time.time() < deadline and not started.is_file():
@@ -28714,8 +28383,8 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        folder = _one_molecule_rigid_folder(root, smiles="C1CC1")
-        first, out1, err1 = _one_molecule_plan(root, folder)
+        folder = one_molecule_rigid_folder(root, smiles="C1CC1")
+        first, out1, err1 = one_molecule_plan(root, folder)
         before = (folder / "conf" / "1" / "job.xyz").read_text()
         plan1 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
@@ -28726,7 +28395,7 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
             (folder / name).unlink(missing_ok=True)
         _one_molecule_proposed_folder(root, "reaction", "C=CC")
         screened = _screen_one_molecule(root, folder)
-        second, out2, err2 = _one_molecule_plan(root, folder)
+        second, out2, err2 = one_molecule_plan(root, folder)
         after = (folder / "conf" / "1" / "job.xyz").read_text()
         plan2 = (json.loads((folder / "plan.json").read_text())
                  if (folder / "plan.json").is_file() else {})
@@ -28758,14 +28427,14 @@ def test_the_route_runs_a_saddle_end_to_end():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan):
                  ("interior" if explore.scan_folder_name(scan) == name else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -28787,7 +28456,7 @@ def test_the_route_runs_a_saddle_end_to_end():
               and (tree / "irc" / "minB.xtbopt.xyz").is_file()
               and record["reaction"] is not None,
               f"{record.get('reaction')}")
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         saddles = (status or {}).get("saddles") or []
@@ -28808,7 +28477,7 @@ def test_the_scan_input_is_the_measured_one():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         from orcamon.core import explore
 
         poses = {pose.index: pose for pose in explore.dock_pool(folder / "dock")}
@@ -28843,7 +28512,7 @@ def test_a_scan_peak_at_either_end_gives_no_guess():
     from pathlib import Path
     from orcamon.core import explore
 
-    atoms = _bench_pair_at(2.0)
+    atoms = bench_pair_at(2.0)
 
     def profile(energies):
         return [(energy, atoms) for energy in energies]
@@ -28887,7 +28556,7 @@ def test_ts_active_uses_the_answering_candidate_atoms():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         shared = next(scan for scan in plan["scans"]
                       if scan["kind"] == "one-bond" and scan["bonds"] == [[0, 5]])
         check("the shared one-bond scan answers to the lower rank",
@@ -28897,7 +28566,7 @@ def test_ts_active_uses_the_answering_candidate_atoms():
         modes[explore.scan_folder_name(shared)] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -28924,7 +28593,7 @@ def test_a_ts_active_that_did_not_converge_hands_the_full_stage_the_scan_guess()
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -28957,16 +28626,16 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         broken = prepared / "scans" / name / "ts-active"
-        _bench_job(broken, "", "! XTB OptTS Freq", _bench_pair_at(1.60))
+        bench_job(broken, "", "! XTB OptTS Freq", bench_pair_at(1.60))
         (broken / "job.out").write_text(
             "ORCA finished by error termination in SCF\n")
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -28993,7 +28662,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         first, second, third = names[0], names[1], names[2]
@@ -29005,7 +28674,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
             third: (-75.0002, -460.0),
         })
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -29032,7 +28701,7 @@ def test_a_refused_job_ends_only_its_guess():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -29042,7 +28711,7 @@ def test_a_refused_job_ends_only_its_guess():
         bad.mkdir(parents=True, exist_ok=True)
         (bad / "job.inp").write_text("! XTB OptTS Freq\n")
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -29099,7 +28768,7 @@ sys.exit(0)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -29117,7 +28786,7 @@ sys.exit(0)
         try:
             with _route_env(root, folder, prepared, modes):
                 os.environ["ROUTE_OVERLAP"] = str(root / "overlap.jsonl")
-                code, out, err = _explore(root, folder, "--ts",
+                code, out, err = explore_route(root, folder, "--ts",
                                           "--orca", str(orca),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -29144,13 +28813,13 @@ sys.exit(0)
             root / "one", [{"rank": 1, "entry": _explore_entry(False),
                             "product": {"smiles": "CC", "charge": 0,
                                         "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name2 = explore.scan_folder_name(plan2["scans"][0])
         modes2 = {name2: "interior"}
         prepared2 = _route_prepare(root / "one", folder2, plan2, modes2)
         with _route_env(root / "one", folder2, prepared2, modes2):
             os.environ["ROUTE_OVERLAP"] = str(root / "one" / "overlap.jsonl")
-            code2, out2, err2 = _explore(root / "one", folder2, "--ts",
+            code2, out2, err2 = explore_route(root / "one", folder2, "--ts",
                                          "--orca", str(orca),
                                          "--xtb", str(xtb2),
                                          "--crest", str(standins2["crest"]),
@@ -29177,7 +28846,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         for name, charge, mult in (("A", -1, 2), ("B", 0, 1)):
             path = folder / "partners" / name / "job.inp"
             path.write_text(path.read_text().replace("* xyz 0 1",
@@ -29187,7 +28856,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
         prepared = _route_prepare(root, folder, plan, modes)
         calls = root / "route-xtb-calls.log"
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -29219,12 +28888,12 @@ def test_timings_name_every_job():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -29357,7 +29026,7 @@ def _combined_env(root):
 
 
 def _plan_pose(distance=2.0):
-    return _bench_pair_at(distance)
+    return bench_pair_at(distance)
 
 
 def test_a_real_dock_log_reads_as_finished():
@@ -29371,7 +29040,7 @@ def test_a_real_dock_log_reads_as_finished():
         root = Path(tmp)
         job = root / "dock" / "g1"
         job.mkdir(parents=True)
-        atoms = _bench_pair_at(2.0)
+        atoms = bench_pair_at(2.0)
         (job / "host.xyz").write_text(explore.scan_xyz(atoms[:5], "host"))
         (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
         (job / "job.xtb").write_text(
@@ -29384,10 +29053,10 @@ def test_a_real_dock_log_reads_as_finished():
             "normal termination of xtb\n")
         (job / "final_structures.xyz").write_text(
             explore.scan_xyz(atoms, "  -40.65502529078379"))
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "show", "dock/g1"])
         status = ((doc or {}).get("job") or {}).get("status")
-        wait_code, wait_doc, wait_err = _json(
+        wait_code, wait_doc, wait_err = run_json(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "wait", "dock/g1", "--until", "done", "--timeout", "5"])
         check("a finished real xtb dock job reads finished",
@@ -29409,7 +29078,7 @@ def test_a_fast_first_guest_leaves_the_others_docked():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        atoms = _bench_pair_at(2.0)
+        atoms = bench_pair_at(2.0)
         for number in (1, 2):
             job = folder / "dock" / f"g{number}"
             job.mkdir(parents=True)
@@ -29417,8 +29086,8 @@ def test_a_fast_first_guest_leaves_the_others_docked():
             (job / "guest.xyz").write_text(explore.scan_xyz(atoms[5:], "guest"))
             (job / "job.xtb").write_text(
                 "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("both guests are docked by one --plan",
@@ -29441,9 +29110,9 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
-        low = _bench_pair_at(3.3)
-        _xtb_dock_job(folder / "dock", 2, [(-50.0, low)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
+        low = bench_pair_at(3.3)
+        xtb_dock_job(folder / "dock", 2, [(-50.0, low)])
         g2 = folder / "dock" / "g2"
         done = (g2 / "job.out").read_text()
         (g2 / "job.out").write_text("still going\n")
@@ -29463,8 +29132,8 @@ def test_a_late_guest_does_not_renumber_planned_poses():
                  if after.get(number) != atoms]
         check("a pose a planned scan refers to keeps its number", not moved,
               f"pose numbers whose geometry changed: {moved}")
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
@@ -29494,7 +29163,7 @@ def test_a_dead_docking_is_not_a_clean_empty_plan():
         marker = root / "crash"
         marker.write_text("")
         xtb = _dying_xtb(root, marker)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("--plan names the build and writes no plan",
@@ -29528,7 +29197,7 @@ def test_a_fresh_ts_says_the_docking_died():
         marker = root / "crash"
         marker.write_text("")
         xtb = _dying_xtb(root, marker)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
         check("--ts with no plan and a dead docking names the build",
@@ -29565,7 +29234,7 @@ def test_a_docking_that_dies_after_the_settle_names_the_build():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
         xtb = _slow_dying_xtb(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         start = time.time()
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
@@ -29582,7 +29251,7 @@ def test_stored_starts_reach_the_plan():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        poses = [bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -29590,8 +29259,8 @@ def test_stored_starts_reach_the_plan():
         document = json.loads((folder / "candidates.json").read_text())
         document["starts"] = 3
         (folder / "candidates.json").write_text(json.dumps(document))
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         plan = json.loads((folder / "plan.json").read_text())
@@ -29608,7 +29277,7 @@ def test_ts_starts_on_a_planned_folder():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        poses = [bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -29635,8 +29304,8 @@ def test_poses_on_a_later_plan():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             first = _route_plan_run(root, folder, standins, xtb)
             code, out, err = _route_plan_run(root, folder, standins, xtb,
@@ -29660,7 +29329,7 @@ def test_ts_flags_replan():
              {"rank": 2, "entry": _explore_entry(False),
               "product": {"smiles": "C[N+](C)(C)C", "charge": 1,
                           "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         before = json.loads((folder / "plan.json").read_text())
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb,
@@ -29695,8 +29364,8 @@ def test_a_refused_or_missing_partner_is_a_usage_error():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
         shutil.rmtree(folder / "partners" / "B")
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("--plan with a partner gone exits with a message",
@@ -29716,8 +29385,8 @@ def test_plan_catches_a_stopped_step():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with mock.patch.object(
                 explore, "drive",
                 side_effect=explore.TimedOut("dock/g1: timed out")):
@@ -29747,14 +29416,14 @@ def test_the_run_cores_reach_docking_and_crest():
         folder = root / "reaction"
         (folder / "partners").mkdir(parents=True)
         for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
-            written = _new_smiles_job(folder, smiles, name)
+            written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = _screen_standin(root, {})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         assert code == 0, (out, err)
@@ -29769,7 +29438,7 @@ def test_the_run_cores_reach_docking_and_crest():
         crest.mkdir(parents=True)
         geometry = (folder / "partners" / "A" / "job.xyz").read_text()
         (crest / "job.out").write_text(
-            _BENCH_CREST_LOG.replace("-12.51000", "-12.51000"))
+            BENCH_CREST_LOG.replace("-12.51000", "-12.51000"))
         (crest / "crest_best.xyz").write_text(geometry)
         (crest / "crest_conformers.xyz").write_text(geometry * 3)
         env_log = root / "env.log"
@@ -29812,12 +29481,12 @@ def test_the_run_cores_reach_docking_and_crest():
             "    sys.exit(0)\n"
             "sys.exit(0)\n")
         xtb.chmod(0o755)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         saved = {key: os.environ.get(key)
                  for key in ("ROUTE_CREST_PREPARED",)}
         os.environ["ROUTE_CREST_PREPARED"] = str(prepared)
         try:
-            code, out, err = _explore(root, folder, "--plan",
+            code, out, err = explore_route(root, folder, "--plan",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
@@ -29846,10 +29515,10 @@ def test_explore_reference_refuses_an_unconverged_partner():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)], reference=False)
+            poses=[bench_pair_at(2.0)], reference=False)
         xtb = _combined_xtb(root, {"C|0|0": {"energy": -25.0,
                                              "converged": False}})
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with _combined_env(root):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
@@ -29882,7 +29551,7 @@ def test_explore_reference_not_ready_says_why():
         folder = root / "reaction"
         (folder / "partners").mkdir(parents=True)
         for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
-            written = _new_smiles_job(folder, smiles, name)
+            written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         document = {"partners": [
             {"label": "A", "job": "partners/A", "smiles": "OCc1ccccc1"},
@@ -29920,7 +29589,7 @@ def test_irc_input_quotes_the_hessian():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -29945,7 +29614,7 @@ def test_the_orca_inputs_are_the_measured_ones():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         scan = plan["scans"][0]
         name = explore.scan_folder_name(scan)
         modes = {explore.scan_folder_name(item): "last"
@@ -30010,7 +29679,7 @@ def test_table_reads_the_minimised_ends():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30019,7 +29688,7 @@ def test_table_reads_the_minimised_ends():
         irc = prepared / "scans" / name / "irc"
         for side in "FB":
             (irc / f"min{side}.xtbopt.xyz").write_text(
-                explore.scan_xyz(_bench_pair_atoms(2.10),
+                explore.scan_xyz(bench_pair_atoms(2.10),
                                  "energy: -20.0 gnorm: 0.001"))
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -30046,7 +29715,7 @@ def test_no_irc_then_ts_runs_the_irc():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30078,7 +29747,7 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30113,8 +29782,8 @@ def test_hit_is_the_answering_candidates_set():
                    {"rank": 2, "entry": _explore_entry(False, "c2"),
                     "product": one}], None)
         document = json.loads((folder / "candidates.json").read_text())
-        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                               _bench_pair_atoms(1.40))
+        record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                               bench_pair_atoms(1.40))
         marks = explore.route_marks(folder, document, record)
         check("a saddle answering to c1 that shows c2's reaction is not a hit",
               marks["hit"] is False, f"hit={marks['hit']}")
@@ -30129,10 +29798,10 @@ def test_a_reaction_and_its_reverse_are_one_group():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        one = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                            _bench_pair_atoms(1.40), energy=-75.0)
-        two = _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.40),
-                            _bench_pair_atoms(2.10), energy=-75.01)
+        one = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                            bench_pair_atoms(1.40), energy=-75.0)
+        two = _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.40),
+                            bench_pair_atoms(2.10), energy=-75.01)
         groups = explore.route_groups(folder, document, [one, two])
         check("one reaction read both ways is one row of the table",
               len(groups["reactions"]) == 1,
@@ -30149,8 +29818,8 @@ def test_a_first_step_reads_from_the_partners():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(1.40),
-                               _bench_pair_atoms(2.10), energy=-75.0)
+        record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(1.40),
+                               bench_pair_atoms(2.10), energy=-75.0)
         path = folder / "scans" / "p1-0-5" / "saddle.json"
         data = json.loads(path.read_text())
         data["pc_energy_eh"] = -74.99
@@ -30174,7 +29843,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0), _bench_pair_at(2.5)]
+        poses = [bench_pair_at(2.0), bench_pair_at(2.5)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -30221,7 +29890,7 @@ def test_a_merged_ts_stays_readable_in_explore_md():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         check("the plan holds two scans, one per pose", len(names) >= 2,
               f"{names}")
@@ -30268,7 +29937,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.5)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         # 0.25 kJ/mol apart: the merge keeps the first and third passes and
@@ -30321,7 +29990,7 @@ def test_a_planned_scan_answers_after_renumbering():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": one,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         first, second = document["candidates"]
         scan = next(item for item in plan["scans"] if item["answer"] == 1)
@@ -30352,8 +30021,8 @@ def test_the_seed_set_is_in_the_table():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        record = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                               _bench_pair_atoms(1.40))
+        record = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                               bench_pair_atoms(1.40))
         text = explore.render_route_table(document, _route_plan(),
                                           [record], tree=folder)
         seed = text.split("## Seed set", 1)[-1].split("## Known limits", 1)[0]
@@ -30380,12 +30049,12 @@ def test_status_before_a_plan_prints():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = explore_route(root, folder, "--status")
         check("text --status on a screened folder with no plan works",
               code == 0 and "candidates: 1" in out
               and "plan: not run" in out,
               f"{code} {(out + err).strip().splitlines()[-1] if out + err else ''}")
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "explore", str(folder), "--status"])
         check("--status --json on the same folder works",
               code == 0 and doc is not None
@@ -30403,25 +30072,25 @@ def test_explore_screen_resumes_and_reports_status():
         root = Path(tmp)
         products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0}]))
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = explore_route(root, folder, "--status")
         check("--status before the screen says it has not run",
               code == 0 and "candidates: 1" in out and "screen: not run" in out,
               f"exit {code} {(out + err).strip()[:300]}")
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root) as calls:
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "1")
             first = len(calls.read_text().splitlines()) if calls.is_file() else 0
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = explore_route(root, folder, "--status")
         check("--status after the screen counts what it found",
               code == 0 and "candidates: 1" in out
               and "screen: 1 stable, 0 unstable, 0 open-shell" in out
               and "ceiling: not chosen" in out,
               f"exit {code} {(out + err).strip()[:300]}")
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--xtb",
+        with screen_env(root) as calls:
+            code, out, err = explore_route(root, folder, "--screen", "--xtb",
                                       str(binary), "--cores", "1")
             second = len(calls.read_text().splitlines()) if calls.is_file() else 0
         check("a second --screen starts no finished species and needs no solvent",
@@ -30440,7 +30109,7 @@ def test_a_reacted_pose_with_a_candidates_product_is_in_the_table():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_atoms(1.52)])
+            poses=[bench_pair_at(2.0), bench_pair_atoms(1.52)])
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()
@@ -30460,14 +30129,14 @@ def test_a_candidate_never_scanned_is_not_no_peak():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         extra = json.loads(json.dumps(document["candidates"][0]))
         extra["rank"] = 2
         extra["screen"]["stable"] = False
         document["candidates"].append(extra)
         (folder / "candidates.json").write_text(json.dumps(document))
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         rows = {row["rank"]: row["stage"] for row in status["candidates"]}
@@ -30492,7 +30161,7 @@ def test_no_peak_counts_shared_scans():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -30520,7 +30189,7 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
             scan = folder / "scans" / explore.scan_folder_name(item) / "scan"
@@ -30530,7 +30199,7 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
         active.mkdir(parents=True, exist_ok=True)
         (active / "job.out").write_text(
             "ORCA finished by error termination in SCF\n")
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         rows = {row["rank"]: row["stage"] for row in status["candidates"]}
@@ -30552,9 +30221,9 @@ def test_charge_skips_reach_the_table_and_a_fresh_ts():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": charged}],
-            poses=[_bench_pair_at(2.0)])
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+            poses=[bench_pair_at(2.0)])
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()
@@ -30607,8 +30276,8 @@ def test_status_cost_on_a_large_document():
             (folder_ / "scan" / "job.out").write_text(
                 "normal termination of xtb\n")
             (folder_ / "ts-active").mkdir()
-            _route_saddle(folder, name, _bench_pair_atoms(2.10),
-                          _bench_pair_atoms(1.40))
+            _route_saddle(folder, name, bench_pair_atoms(2.10),
+                          bench_pair_atoms(1.40))
         for scan in scans:
             name = explore.scan_folder_name(scan)
             path = folder / "scans" / name
@@ -30643,13 +30312,13 @@ def test_explore_every_tier_writes_the_summary():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         after_screen = (folder / "explore.md").read_text()
         check("--screen wrote explore.md before any plan",
               "# The exploration route" in after_screen
               and "Candidates 1" in after_screen, after_screen[:300])
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         after_plan = (folder / "explore.md").read_text()
@@ -30681,7 +30350,7 @@ def _start_route(root, folder, standins, xtb, env):
 
 
 def _children_named(text):
-    done = subprocess.run(["pgrep", "-af", text], capture_output=True, text=True)
+    done = subprocess.run(["pgrep", "-af", text], capture_output=True, text=True, env=child_environment())
     return [line for line in done.stdout.splitlines() if "pgrep" not in line]
 
 
@@ -30711,7 +30380,7 @@ def test_sigterm_during_an_orca_job_stops_the_run():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30719,7 +30388,7 @@ def test_sigterm_during_an_orca_job_stops_the_run():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             marker = root / "orca-sleep.marker"
-            env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+            env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                    "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
             process = _start_route(root, folder, standins, xtb, env)
             job = folder / "scans" / name / "ts-active" / "job.inp"
@@ -30761,7 +30430,7 @@ def _orca_bystander(root):
     path = Path(root) / "bystander" / "orca"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.symlink_to("/bin/sleep")
-    return subprocess.Popen([str(path), "60"], start_new_session=True)
+    return subprocess.Popen([str(path), "60"], start_new_session=True, env=child_environment())
 
 
 def test_a_stop_signals_only_the_runs_children():
@@ -30777,7 +30446,7 @@ def test_a_stop_signals_only_the_runs_children():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30787,7 +30456,7 @@ def test_a_stop_signals_only_the_runs_children():
         try:
             with _route_env(root, folder, prepared, modes):
                 marker = root / "orca-sleep.marker"
-                env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                        "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
                 job = folder / "scans" / name / "ts-active" / "job.inp"
@@ -30828,7 +30497,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0), _bench_pair_at(2.5)]
+        poses = [bench_pair_at(2.0), bench_pair_at(2.5)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -30838,7 +30507,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             marker = root / "orca-sleep.marker"
-            env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+            env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                    "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
             process = _start_route(root, folder, standins, xtb, env)
             deadline = time.time() + 120
@@ -30887,7 +30556,7 @@ def test_ctrl_c_stops_the_queue():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
+        poses = [bench_pair_at(2.0 + 0.1 * index) for index in range(4)]
         folder, _plan, standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -30931,7 +30600,7 @@ def test_a_crash_in_one_guess_ends_only_it():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -30967,7 +30636,7 @@ def test_timings_hold_only_jobs_started():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -30996,7 +30665,7 @@ def test_orcamon_overhead_on_an_orca_job():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -31029,8 +30698,8 @@ def test_an_unplanned_reaction_is_in_the_table():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root, _explore_entry(True))
-        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40))
+        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40))
         saddles = explore.read_saddles(folder)
         groups = explore.route_groups(folder, document, saddles)
         text = explore.render_route_table(document, _route_plan(), saddles,
@@ -31055,8 +30724,8 @@ def test_a_saddle_row_shows_its_reaction_changes():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root, _explore_entry(True))
-        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40))
+        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40))
         saddles = explore.read_saddles(folder)
         text = explore.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
@@ -31075,10 +30744,10 @@ def test_first_steps_are_counted_apart():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        first = _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                              _bench_pair_atoms(1.40), energy=-75.0)
-        later = _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.80),
-                              _bench_pair_atoms(1.30), energy=-75.0002)
+        first = _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                              bench_pair_atoms(1.40), energy=-75.0)
+        later = _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80),
+                              bench_pair_atoms(1.30), energy=-75.0002)
         checks = [explore.route_marks(folder, document, record)
                   for record in (first, later)]
         text = explore.render_route_table(document, _route_plan(), [first, later],
@@ -31101,9 +30770,9 @@ def test_a_lone_h_end_reads_h_atom_lost():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
-        broken = list(_bench_pair_atoms(1.40))
+        broken = list(bench_pair_atoms(1.40))
         broken[1] = ("H", 20.0, 0.0, 0.0)
-        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10), broken)
+        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10), broken)
         groups = explore.route_groups(folder, document, explore.read_saddles(folder))
         text = explore.render_route_table(document, _route_plan(),
                                           explore.read_saddles(folder), tree=folder)
@@ -31166,19 +30835,19 @@ def test_no_irc_reads_unverified():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts", "--no-irc",
+            code, out, err = explore_route(root, folder, "--ts", "--no-irc",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         record = json.loads((folder / "scans" / name / "saddle.json").read_text())
         text = (folder / "explore.md").read_text()
-        code_status, status, err_status = _json([
+        code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         check("both OptTS stages ran and no IRC did",
@@ -31209,16 +30878,16 @@ def test_no_peak_is_never_barrierless():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        code_status, status, err_status = _json([
+        code_status, status, err_status = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         text = (folder / "explore.md").read_text()
@@ -31230,12 +30899,12 @@ def test_no_peak_is_never_barrierless():
         # A pose whose bond graph is the product is the route's barrierless.
         reacted = folder / "dock" / "g1"
         (reacted / "job.out").write_text("normal termination of xtb\n")
-        atoms = list(_bench_pair_atoms(1.30))
+        atoms = list(bench_pair_atoms(1.30))
         (reacted / "final_structures.xyz").write_text(
             f"{len(atoms)}\n-41.0000000000\n"
             + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                       for element, x, y, z in atoms))
-        code2, status2, err2 = _json([
+        code2, status2, err2 = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         check("a reacted pose answers the Candidate as barrierless",
@@ -31255,7 +30924,7 @@ def test_the_funnel_reads_the_route():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.05)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
         names = [explore.scan_folder_name(scan) for scan in plan["scans"]]
         # Hand-made records: four guesses, three gate passes, two saddles,
         # one verified.
@@ -31264,10 +30933,10 @@ def test_the_funnel_reads_the_route():
         for name in names[:3]:
             (folder / "scans" / name / "pass.json").write_text("{}\n")
         document = json.loads((folder / "candidates.json").read_text())
-        _route_saddle(folder, names[0], _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40))
-        _route_saddle(folder, names[1], _bench_pair_atoms(1.80),
-                      _bench_pair_atoms(1.30), verified=False)
+        _route_saddle(folder, names[0], bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40))
+        _route_saddle(folder, names[1], bench_pair_atoms(1.80),
+                      bench_pair_atoms(1.30), verified=False)
         funnel = explore.route_funnel(folder, document, plan)
         text = explore.render_route_table(document, plan,
                                           explore.read_saddles(folder),
@@ -31360,7 +31029,7 @@ def test_status_marks_a_symmetry_image():
         folder.mkdir()
         document = _one_molecule_image_document()
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        code, out, err = _explore(root, folder, "--status", "--all")
+        code, out, err = explore_route(root, folder, "--status", "--all")
         rows = {line.split()[0]: line for line in out.splitlines()
                 if line.startswith(("c1", "c2", "c3"))}
         check("the later image's text row ends with its mark",
@@ -31371,7 +31040,7 @@ def test_status_marks_a_symmetry_image():
               "symmetry image" not in rows.get("c1", "c1"), f"{rows}")
         check("a Candidate whose classes match no earlier one carries no mark",
               "symmetry image" not in rows.get("c3", "c3"), f"{rows}")
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
@@ -31391,7 +31060,7 @@ def test_status_text_prints_only_findings_unless_all():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _document = _status_findings_folder(root)
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = explore_route(root, folder, "--status")
         lines = out.splitlines()
         rows = [line for line in lines if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("a Candidate with a waiting scan is printed, with its stage",
@@ -31409,7 +31078,7 @@ def test_status_text_prints_only_findings_unless_all():
               f"{lines}")
         check("the text stays bounded: counts, findings and the closing line",
               len(lines) <= 8, f"{len(lines)} {lines}")
-        code, out, err = _explore(root, folder, "--status", "--all")
+        code, out, err = explore_route(root, folder, "--status", "--all")
         rows = [line for line in out.splitlines()
                 if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("--all prints every row as before",
@@ -31433,19 +31102,19 @@ def test_status_without_a_plan_prints_only_the_count():
         folder.mkdir()
         (folder / "candidates.json").write_text(
             json.dumps(_one_molecule_image_document(), indent=1))
-        code, out, err = _explore(root, folder, "--status")
+        code, out, err = explore_route(root, folder, "--status")
         check("no quiet Candidate prints a row",
               code == 0 and not any(line.startswith(("c1 ", "c2 ", "c3 "))
                                     for line in out.splitlines()),
               f"{code} {out!r} {(err or '')[-200:]}")
         check("the closing line names all three",
               "3 more Candidates with nothing to report (--all)" in out, out)
-        code, out, err = _explore(root, folder, "--status", "--all")
+        code, out, err = explore_route(root, folder, "--status", "--all")
         rows = [line for line in out.splitlines()
                 if line.startswith(("c1 ", "c2 ", "c3 "))]
         check("--all restores the three no-plan rows",
               code == 0 and len(rows) == 3, f"{code} {rows}")
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         check("--json without --all keeps every row and STATUS_SCHEMA",
@@ -31453,7 +31122,7 @@ def test_status_without_a_plan_prints_only_the_count():
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
-        code, out, err = _explore(root, folder, "--plan", "--all")
+        code, out, err = explore_route(root, folder, "--plan", "--all")
         check("a tier other than --status refuses --all",
               code == 2 and "--all needs --status" in (out + err),
               f"{code} {(out + err)[-300:]}")
@@ -31466,13 +31135,13 @@ def test_status_without_a_plan_prints_only_the_count():
         crowded = root / "many"
         crowded.mkdir()
         (crowded / "candidates.json").write_text(json.dumps(many, indent=1))
-        code, out, err = _explore(root, crowded, "--status")
+        code, out, err = explore_route(root, crowded, "--status")
         check("120 quiet Candidates print a bounded text",
               code == 0 and len(out.splitlines()) <= 6,
               f"{code} {len(out.splitlines())} {out[-300:]}")
         check("its closing line counts all 120",
               "120 more Candidates with nothing to report (--all)" in out, out)
-        code, out, err = _explore(root, crowded, "--status", "--all",
+        code, out, err = explore_route(root, crowded, "--status", "--all",
                                   "--max-lines", "500")
         rows = [line for line in out.splitlines()
                 if line.startswith("c") and line.split()[0][1:].isdigit()]
@@ -31510,7 +31179,7 @@ def test_status_filters_the_rows_read_status_built():
         (folder / "candidates.json").write_text(
             json.dumps(_one_molecule_image_document(), indent=1))
         with mock.patch.object(core, "read_status", return_value=counts) as read:
-            code, out, err = _explore(root, folder, "--status")
+            code, out, err = explore_route(root, folder, "--status")
         printed = {int(line.split()[0][1:]) for line in out.splitlines()
                    if line.startswith("c") and line.split()[0][1:].isdigit()}
         check("every stage but the three quiet ones is a finding",
@@ -31577,15 +31246,15 @@ def test_explore_status_names_the_plan_and_saddles():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
-            _explore(root, folder, "--ts",
+            explore_route(root, folder, "--ts",
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(standins["crest"]), "--cores", "1")
-        code, status, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}])[0]
@@ -31615,7 +31284,7 @@ def test_the_route_adds_little_between_jobs():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(20)]
+        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(20)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -31623,7 +31292,7 @@ def test_the_route_adds_little_between_jobs():
         # Every one of the 20 poses is a start: 40 scans, one worker at
         # --cores 2.
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = _explore(root, folder, "--plan", "--starts", "20",
+            code, out, err = explore_route(root, folder, "--plan", "--starts", "20",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -31648,7 +31317,7 @@ def test_the_route_adds_little_between_jobs():
         os.environ["PATH"] = str(root / "bin") + os.pathsep + (saved_path or "")
         try:
             with _route_env(root, folder, prepared, modes):
-                code, out, err = _explore(root, folder, "--ts",
+                code, out, err = explore_route(root, folder, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -31716,7 +31385,7 @@ def test_status_is_quick_on_a_large_route():
             return real(*args, **kwargs)
 
         with mock.patch.object(chain.subprocess, "Popen", counted):
-            code, status, err = _json([
+            code, status, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
                 "explore", str(folder), "--status"])
         check("--status names the 200 saddles",
@@ -31759,7 +31428,7 @@ def test_status_starts_no_process_with_crest_searches():
                 "explore", str(folder), "--status"]
         with mock.patch.object(subprocess, "run", refused), \
                 mock.patch.object(subprocess, "Popen", refused):
-            code, status, err = _json(argv)
+            code, status, err = run_json(argv)
         crest = (status or {}).get("crest") or {}
         check("--status exits 0 and starts no process",
               code == 0 and not started,
@@ -31798,14 +31467,14 @@ def test_status_fails_on_an_unreadable_record():
         folder, _plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
 
         def malformed(name, path, label):
             saved = path.read_text() if path.is_file() else None
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{not json\n")
             try:
-                code, _status, err = _json([
+                code, _status, err = run_json([
                     "--root", str(root), "--liveness", "mtime", "--no-cache",
                     "explore", str(folder), "--status"])
             finally:
@@ -31845,12 +31514,12 @@ def test_status_reads_a_missing_record_as_absent():
         folder, _plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         for _name, path in _status_record_cases(folder):
             if path.is_file():
                 path.unlink()
-        code, status, err = _json([
+        code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         rows = (status or {}).get("candidates") or []
@@ -31991,7 +31660,7 @@ def test_a_crest_output_that_cannot_be_read_is_named():
 
 
 def _route_ts(root, folder, standins, xtb, *extra):
-    return _explore(root, folder, "--ts",
+    return explore_route(root, folder, "--ts",
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb),
                     "--crest", str(standins["crest"]),
@@ -31999,7 +31668,7 @@ def _route_ts(root, folder, standins, xtb, *extra):
 
 
 def _route_plan_run(root, folder, standins, xtb, *extra):
-    return _explore(root, folder, "--plan",
+    return explore_route(root, folder, "--plan",
                     "--orca", str(standins["orca"]),
                     "--xtb", str(xtb),
                     "--crest", str(standins["crest"]),
@@ -32147,7 +31816,7 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
             (guest / "crest_conformers.xyz").read_text() + frame)
 
         def dock(*extra):
-            return _orcamon(["--root", str(root), "dock", "host", "guest",
+            return run_orcamon(["--root", str(root), "dock", "host", "guest",
                              "--no-focus", "--draft", str(root / "dock"),
                              *extra])
 
@@ -32193,17 +31862,17 @@ def test_a_candidates_poses_come_from_different_conformers():
         folder, _entries = _explore_folder(
             root, [{"rank": 1, "entry": _explore_entry(False)}], None)
         document = bondset.read(folder / "c1" / "set.json")
-        poses = [pool.Pose(1, _bench_pair_at(2.0), -41.0, guest=1,
+        poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, guest=1,
                            structure=1),
-                 pool.Pose(2, _bench_pair_at(2.01), -41.1, guest=1,
+                 pool.Pose(2, bench_pair_at(2.01), -41.1, guest=1,
                            structure=2),
-                 pool.Pose(3, _bench_pair_at(2.2), -41.2, guest=2,
+                 pool.Pose(3, bench_pair_at(2.2), -41.2, guest=2,
                            structure=1)]
         two = pool.shortlist(document, poses, 2)
         three = pool.shortlist(document, poses, 3)
-        one = [pool.Pose(1, _bench_pair_at(2.0), -41.0, guest=1,
+        one = [pool.Pose(1, bench_pair_at(2.0), -41.0, guest=1,
                          structure=1),
-               pool.Pose(2, _bench_pair_at(2.01), -41.1, guest=1,
+               pool.Pose(2, bench_pair_at(2.01), -41.1, guest=1,
                          structure=2)]
         same = pool.shortlist(document, one, 2)
         check("the second pick leaves the first conformer",
@@ -32227,15 +31896,15 @@ def test_pool_labels_name_the_partner():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
-        _xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
-        _xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
+        xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
+        xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
         poses = explore.dock_pool(dock)
         labels = [pose.label for pose in poses]
         check("the pool names the guest and host conformers",
               labels == ["guest 1 · structure 1", "host 2 · structure 1"],
               f"{labels}")
         host = next(pose for pose in poses if pose.side == "host")
-        code, doc, err = _json([
+        code, doc, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "geom", str(dock), "--point", str(host.index), "--json"])
         check("geom --point reads the host pose's own geometry",
@@ -32247,16 +31916,16 @@ def test_pool_labels_name_the_partner():
             root / "planned",
             [{"rank": 1, "entry": _explore_entry(False),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        _xtb_dock_job(planned / "dock", 2,
-                      [(-45.0, _bench_pair_at(3.3))], side="h")
-        standins = _bench_arm_standins(root / "planned")
+            poses=[bench_pair_at(2.0)])
+        xtb_dock_job(planned / "dock", 2,
+                      [(-45.0, bench_pair_at(3.3))], side="h")
+        standins = bench_arm_standins(root / "planned")
         with _route_env(root / "planned", planned, root / "planned" / "prepared"):
-            code, plan_doc, err = _json([
+            code, plan_doc, err = run_json([
                 "--root", str(root / "planned"), "--liveness", "mtime",
                 "--no-cache", "explore", str(planned), "--plan", "--json",
                 "--orca", str(standins["orca"]), "--xtb",
-                str(_route_xtb(root / "planned")), "--crest",
+                str(route_xtb(root / "planned")), "--crest",
                 str(standins["crest"]), "--cores", "1"])
         labels = (plan_doc or {}).get("pose_labels") or []
         check("--plan --json names the guest and host poses",
@@ -32284,14 +31953,14 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
         (folder / "partners").mkdir(parents=True)
         for smiles, name in (("OCc1ccccc1", "partners/A"),
                              ("OCCC", "partners/B")):
-            written = _new_smiles_job(folder, smiles, name)
+            written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = _screen_standin(root, {})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         assert code == 0, (out, err)
@@ -32303,8 +31972,8 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
         finished_crest(folder, "A", 20)
         finished_crest(folder, "B", 3)
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--conformers", "4")
@@ -32399,7 +32068,7 @@ def _stop_a_route_job(signum):
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -32408,7 +32077,7 @@ def _stop_a_route_job(signum):
         try:
             with _route_env(root, folder, prepared, modes):
                 marker = root / "orca-sleep.marker"
-                env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                        "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
                 job = folder / "scans" / name / "ts-active" / "job.inp"
@@ -32431,7 +32100,7 @@ def _stop_a_route_job(signum):
                      "--root", str(root), "--liveness", "mtime",
                      "--no-cache", "show",
                      str(folder / "scans" / name / "ts-active")],
-                    capture_output=True, text=True)
+                    capture_output=True, text=True, env=child_environment())
             with _route_env(root, folder, prepared, modes):
                 code, out2, err2 = _route_ts(root, folder, standins, xtb)
             resumed = folder / "scans" / name / "ts-active" / "job.out"
@@ -32476,7 +32145,7 @@ def test_sigterm_during_plan_leaves_no_wait():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
@@ -32489,7 +32158,7 @@ def test_sigterm_during_plan_leaves_no_wait():
              "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
+            stderr=subprocess.STDOUT, text=True, env=child_environment())
         try:
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
@@ -32532,7 +32201,7 @@ def test_a_writing_tier_refuses_while_a_plan_docks():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
@@ -32545,7 +32214,7 @@ def test_a_writing_tier_refuses_while_a_plan_docks():
              "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
+            stderr=subprocess.STDOUT, text=True, env=child_environment())
         try:
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
@@ -32553,7 +32222,7 @@ def test_a_writing_tier_refuses_while_a_plan_docks():
             before = snapshot(folder)
             request = (folder / "dock" / "request.json").read_text() \
                 if (folder / "dock" / "request.json").is_file() else None
-            code, out, err = _explore(root, folder, "--plan", "--starts", "1",
+            code, out, err = explore_route(root, folder, "--plan", "--starts", "1",
                                       "--conformers", "8",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(slow),
@@ -32605,7 +32274,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
         explore.write_route_stopped(folder)
         before = (explore._guess_state(folder, "s1"),
                   explore._guess_state(folder, "s2"))
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
@@ -32618,7 +32287,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
              "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
+            stderr=subprocess.STDOUT, text=True, env=child_environment())
         try:
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
@@ -32656,7 +32325,7 @@ def test_the_second_plan_after_a_sigterm_resumes():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
@@ -32669,7 +32338,7 @@ def test_the_second_plan_after_a_sigterm_resumes():
              "--orca", str(standins["orca"]), "--xtb", str(slow),
              "--crest", str(standins["crest"]), "--cores", "1"],
             start_new_session=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
+            stderr=subprocess.STDOUT, text=True, env=child_environment())
         try:
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
@@ -32703,7 +32372,7 @@ def test_a_docking_that_times_out_is_not_a_clean_plan():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         slow = root / "slow-xtb"
         slow.write_text(f"#!{sys.executable}\n"
                         "import sys, time\n"
@@ -32737,8 +32406,8 @@ def test_lowering_the_ceiling_narrows_the_plan():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0), _bench_pair_at(2.3),
-                 _bench_pair_at(2.6)]
+        poses = [bench_pair_at(2.0), bench_pair_at(2.3),
+                 bench_pair_at(2.6)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -32770,7 +32439,7 @@ def test_lower_starts_drops_unstarted_scans():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
         folder, _plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -32798,7 +32467,7 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -32850,9 +32519,9 @@ def test_a_narrower_region_drops_unstarted_scans():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb)
             big = json.loads((folder / "plan.json").read_text())
@@ -32882,8 +32551,8 @@ def test_charged_concerted_is_remembered_by_a_later_plan():
         folder, _plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": charged}],
-            poses=[_bench_pair_at(2.0), _bench_pair_at(2.2),
-                   _bench_pair_at(2.4)])
+            poses=[bench_pair_at(2.0), bench_pair_at(2.2),
+                   bench_pair_at(2.4)])
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb, "--charged-concerted")
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
@@ -32913,14 +32582,14 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
         folder = root / "reaction"
         (folder / "partners").mkdir(parents=True)
         for smiles, name in (("OCc1ccccc1", "partners/A"), ("C", "partners/B")):
-            written = _new_smiles_job(folder, smiles, name)
+            written = new_smiles_job(folder, smiles, name)
             assert written[0] == 0, (name, written)
         proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                       out="candidates.json")
         assert proposed[0] == 0, proposed
-        screen = _screen_standin(root, {})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         assert code == 0, (out, err)
@@ -32938,10 +32607,10 @@ def test_a_dead_crest_does_not_blame_the_xtb_build():
                          "echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
                          "sleep 2\necho boom\nexit 1\n")
         crest.chmod(0o755)
-        xtb = _route_xtb(root)
-        standins = _bench_arm_standins(root)
+        xtb = route_xtb(root)
+        standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
-            code, out, err = _explore(root, folder, "--plan",
+            code, out, err = explore_route(root, folder, "--plan",
                                       "--crest-ok", "A",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
@@ -32963,13 +32632,13 @@ def test_poses_over_an_unfinished_docking():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "die"
         marker.write_text("x")
         dying = _dying_xtb(root, marker)
         _route_plan_run(root, folder, standins, dying)
         marker.unlink()
-        xtb = _route_xtb(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--poses", "7")
@@ -32994,7 +32663,7 @@ def test_a_shared_scan_with_a_peak_is_not_no_peak():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
             _finish_a_scan(folder, explore.scan_folder_name(scan))
         (folder / "scans" / "p1-0-5" / "ts-active").mkdir()
@@ -33028,7 +32697,7 @@ def test_a_shared_scan_still_waiting_is_scans_waiting():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
             if explore.scan_folder_name(scan) != "p1-0-5":
                 _finish_a_scan(folder, explore.scan_folder_name(scan))
@@ -33055,7 +32724,7 @@ def test_a_charged_candidate_with_only_shared_scans_is_planned():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": charged}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -33085,7 +32754,7 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         two = next(explore.scan_folder_name(scan) for scan in plan["scans"]
@@ -33124,7 +32793,7 @@ def test_a_merged_candidates_set_can_be_the_hit():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         one = next(explore.scan_folder_name(scan) for scan in plan["scans"]
@@ -33162,7 +32831,7 @@ def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
         folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
             _finish_a_scan(folder, explore.scan_folder_name(item))
@@ -33192,7 +32861,7 @@ def test_a_running_optts_is_not_job_failed():
         folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
             _finish_a_scan(folder, explore.scan_folder_name(item))
@@ -33221,7 +32890,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         entries = [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
         folder, plan, standins, xtb = _route_folder(
-            root, entries, poses=[_bench_pair_at(2.0)])
+            root, entries, poses=[bench_pair_at(2.0)])
         scan = plan["scans"][0]
         name = explore.scan_folder_name(scan)
         document = json.loads((folder / "candidates.json").read_text())
@@ -33240,8 +32909,8 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         check("a saddle whose set has gone answers to no Candidate",
               found is None and rank is None,
               f"{found} {rank}")
-        _route_saddle(folder, name, _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40))
+        _route_saddle(folder, name, bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40))
         (folder / "candidates.json").write_text(json.dumps(document))
         table = explore.render_route_table(
             document, plan, explore.read_saddles(folder), tree=folder)
@@ -33263,13 +32932,13 @@ def test_point_reads_the_pinned_numbers():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         explore.dock_pool(folder / "dock")
-        _xtb_dock_job(folder / "dock", 2,
-                      [(-45.0, _bench_pair_at(3.3))])
+        xtb_dock_job(folder / "dock", 2,
+                      [(-45.0, bench_pair_at(3.3))])
         pool = {pose.index: gap(pose.atoms)
                 for pose in explore.dock_pool(folder / "dock")}
-        code, doc, err = _json([
+        code, doc, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "geom", str(folder / "dock"), "--point", "1", "--json"])
         check("geom dock --point 1 is the pool's pose 1",
@@ -33290,11 +32959,11 @@ def test_plan_json_carries_the_notes():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": charged}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
-            code, doc, err = _json([
+            code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
                 "explore", str(folder), "--plan", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
@@ -33306,7 +32975,7 @@ def test_plan_json_carries_the_notes():
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
         (folder / "plan.json").unlink()
         with _route_env(root, folder, root / "prepared"):
-            code, doc, err = _json([
+            code, doc, err = run_json([
                 "--root", str(root), "--liveness", "mtime", "--no-cache",
                 "explore", str(folder), "--ts", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
@@ -33329,7 +32998,7 @@ def test_the_table_after_plan_says_no_scan_has_run():
         folder, _plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         table = (folder / "explore.md").read_text()
         check("the table says no scan has run",
               "No scan has run yet." in table,
@@ -33359,7 +33028,6 @@ def _xyz_coords(path):
 
 def _distinct_ensemble(path, count=4):
     """A CREST ensemble whose conformers differ, by shifting x."""
-    from test_monitor import CREST_CONFORMERS_XYZ
 
     base = _xyz_frames(CREST_CONFORMERS_XYZ)[0]
     text = ""
@@ -33385,7 +33053,7 @@ def test_guest_jobs_dock_on_the_hosts_lowest():
         _dock_guest(guest)
         _distinct_ensemble(host)
         _distinct_ensemble(guest)
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(root), "--no-cache", "dock", "host", "guest",
             "--guest-points", "1,2,3", "--host-points", "2,3",
             "--no-focus", "--draft", str(root / "dock")])
@@ -33420,14 +33088,14 @@ def _plan_two_flexible(root, a=20, b=3):
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
     for smiles, name in (("OCc1ccccc1", "partners/A"), ("OCCC", "partners/B")):
-        written = _new_smiles_job(folder, smiles, name)
+        written = new_smiles_job(folder, smiles, name)
         assert written[0] == 0, written
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                   out="candidates.json")
     assert proposed[0] == 0, proposed
-    screen = _screen_standin(root, {})
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    screen = screen_standin(root, {})
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   "none", "--xtb", str(screen), "--cores", "1")
     assert code == 0, (out, err)
     document = json.loads((folder / "candidates.json").read_text())
@@ -33485,8 +33153,8 @@ def test_a_plan_docks_guests_on_the_hosts_lowest():
                     text += (f"{parts[0]} {float(parts[1]) + number:.8f} "
                              f"{parts[2]} {parts[3]}\n")
             (job / "crest_conformers.xyz").write_text(text)
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--conformers", "4")
@@ -33510,7 +33178,7 @@ def test_host_point_writes_only_guest_jobs():
         _dock_guest(host)
         _dock_guest(guest)
         _distinct_ensemble(host)
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(root), "--no-cache", "dock", "host", "guest",
             "--host-point", "2", "--guest-points", "1",
             "--no-focus", "--draft", str(root / "dock")])
@@ -33528,7 +33196,7 @@ def _slow_plan(root, folder, standins, slow, *extra):
          "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True)
+        stderr=subprocess.STDOUT, text=True, env=child_environment())
 
 
 def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
@@ -33542,7 +33210,7 @@ def _slow_plan_with_timeout(root, folder, standins, slow, timeout, *extra):
          "--orca", str(standins["orca"]), "--xtb", str(slow),
          "--crest", str(standins["crest"]), "--cores", "1", *extra],
         start_new_session=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True)
+        stderr=subprocess.STDOUT, text=True, env=child_environment())
 
 
 def _prepare_two_dock_jobs(root, folder):
@@ -33567,12 +33235,12 @@ def test_a_stop_leaves_a_docking_it_did_not_start():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
         _prepare_two_dock_jobs(root, folder)
-        started = _orcamon(["--root", str(root), "--liveness", "mtime",
+        started = run_orcamon(["--root", str(root), "--liveness", "mtime",
                             "--no-cache", "run", str(folder / "dock/g2"),
                             "--no-focus", "--xtb", str(slow)])
         time.sleep(2)
@@ -33609,12 +33277,12 @@ def test_a_timeout_leaves_a_docking_it_did_not_start():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
         _prepare_two_dock_jobs(root, folder)
-        started = _orcamon(["--root", str(root), "--liveness", "mtime",
+        started = run_orcamon(["--root", str(root), "--liveness", "mtime",
                             "--no-cache", "run", str(folder / "dock/g2"),
                             "--no-focus", "--xtb", str(slow)])
         time.sleep(2)
@@ -33650,7 +33318,7 @@ def test_poses_over_a_running_docking():
         folder, _ = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "sleep"
         marker.write_text("x")
         slow = _plan_slow_xtb(root, marker)
@@ -33695,7 +33363,7 @@ def _status_cost_folder(root, candidates=27, scans=300):
     folder, plan, _standins, _xtb = _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-        poses=[_bench_pair_at(2.0)])
+        poses=[bench_pair_at(2.0)])
     document = json.loads((folder / "candidates.json").read_text())
     base = document["candidates"][0]
     set_text = (folder / "c1" / "set.json").read_text()
@@ -33706,9 +33374,9 @@ def _status_cost_folder(root, candidates=27, scans=300):
         (folder / f"c{number + 1}").mkdir(exist_ok=True)
         (folder / f"c{number + 1}" / "set.json").write_text(set_text)
     for number in range(44):
-        _xtb_dock_job(folder / "dock", number + 2,
+        xtb_dock_job(folder / "dock", number + 2,
                       [(-41.0 - 0.01 * number,
-                        _bench_pair_at(2.0 + 0.01 * number))])
+                        bench_pair_at(2.0 + 0.01 * number))])
     (folder / "candidates.json").write_text(json.dumps(document))
     scans = [{**plan["scans"][0], "pose": 1 + number % 45,
               "bonds": [[number, number + 1]], "answer": 1}
@@ -33785,7 +33453,7 @@ def test_a_stopped_job_does_not_read_running():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
@@ -33794,7 +33462,7 @@ def test_a_stopped_job_does_not_read_running():
         try:
             with _route_env(root, folder, prepared, modes):
                 marker = root / "orca-sleep.marker"
-                env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+                env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                        "ORCAMON_TEST_SLEEP_MARKER": str(marker)}
                 process = _start_route(root, folder, standins, xtb, env)
                 job = folder / "scans" / name / "ts-active" / "job.inp"
@@ -33828,7 +33496,7 @@ def test_a_killed_optts_reads_job_failed():
         folder, plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
             name = explore.scan_folder_name(scan)
             (folder / "scans" / name / "scan").mkdir(parents=True,
@@ -33860,11 +33528,11 @@ def test_table_of_a_dropped_scan_with_a_gone_set():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         name = explore.scan_folder_name(plan["scans"][0])
-        _route_saddle(folder, name, _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40))
+        _route_saddle(folder, name, bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40))
         (folder / "scans" / name / "answer.json").write_text(json.dumps(
             {"answer": 1, "atoms": [], "changes": [],
              "set": [{"kind": "formed", "atoms": [["A", 9], ["B", 9]]}]}))
@@ -33892,8 +33560,8 @@ def test_added_jobs_keep_the_dockings_poses():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             first = _route_plan_run(root, folder, standins, xtb,
                                     "--conformers", "2", "--poses", "7")
@@ -33914,8 +33582,8 @@ def test_a_lower_conformer_cap_docks_nothing_new():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
             first = _route_plan_run(root, folder, standins, xtb,
                                     "--conformers", "10")
@@ -33933,7 +33601,7 @@ def test_a_lower_conformer_cap_docks_nothing_new():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "die"
         marker.write_text("x")
         dying = _dying_xtb(root, marker)
@@ -33957,7 +33625,7 @@ def test_a_failed_plan_keeps_its_conformer_cap():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "die"
         marker.write_text("x")
         dying = _dying_xtb(root, marker)
@@ -33987,7 +33655,7 @@ def test_a_failed_plan_keeps_charged_concerted():
         document = json.loads((folder / "candidates.json").read_text())
         document["candidates"][0]["screen"]["charge_free"] = False
         (folder / "candidates.json").write_text(json.dumps(document))
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "die"
         marker.write_text("x")
         dying = _dying_xtb(root, marker)
@@ -34008,12 +33676,12 @@ def test_a_read_only_pool_is_readable():
     print("\n#380: geom --point and energies read a read-only docking")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _xtb_dock_job(root / "dock", 1, [(-41.0, _bench_pair_at(2.0))])
+        xtb_dock_job(root / "dock", 1, [(-41.0, bench_pair_at(2.0))])
         (root / "dock").chmod(0o555)
         try:
-            point = _orcamon(["--root", str(root), "--no-cache", "geom",
+            point = run_orcamon(["--root", str(root), "--no-cache", "geom",
                               str(root / "dock"), "--point", "1"])
-            energies = _orcamon(["--root", str(root), "--no-cache",
+            energies = run_orcamon(["--root", str(root), "--no-cache",
                                  "energies", str(root / "dock")])
         finally:
             (root / "dock").chmod(0o755)
@@ -34028,10 +33696,10 @@ def test_read_commands_write_nothing():
     print("\n#380: geom --point and energies leave no pool.json")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        _xtb_dock_job(root / "dock", 1, [(-41.0, _bench_pair_at(2.0))])
-        _orcamon(["--root", str(root), "--no-cache", "geom",
+        xtb_dock_job(root / "dock", 1, [(-41.0, bench_pair_at(2.0))])
+        run_orcamon(["--root", str(root), "--no-cache", "geom",
                   str(root / "dock"), "--point", "1"])
-        _orcamon(["--root", str(root), "--no-cache", "energies",
+        run_orcamon(["--root", str(root), "--no-cache", "energies",
                   str(root / "dock")])
         check("the reads wrote no pool.json",
               not (root / "dock" / "pool.json").exists(),
@@ -34048,7 +33716,7 @@ def test_a_stale_rank_set_shares_no_scan():
         folder, _plan, _standins, _xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         base = document["candidates"][0]
         new = {**json.loads(json.dumps(base)), "rank": 2,
@@ -34076,7 +33744,7 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         saved = os.environ.get("ORCAMON_TEST_SLEEP")
         os.environ["ORCAMON_TEST_SLEEP"] = "1"
         try:
@@ -34085,7 +33753,7 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
                 job.mkdir()
                 (job / "job.inp").write_text(
                     "! XTB Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
-                code, out, err = _orcamon([
+                code, out, err = run_orcamon([
                     "--root", str(root), "--liveness", "process", "--no-cache",
                     "run", name, "--orca", str(standins["orca"]),
                     "--settle", "0.5", "--local", "--no-focus"])
@@ -34095,12 +33763,12 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
                 run_env = arm.check_env(root)
                 # The run's own stop, and the stop command a person gives.
                 explore.stop_jobs(arm, root, run_env, ["one"])
-                _orcamon(["--root", str(root), "--liveness", "process",
+                run_orcamon(["--root", str(root), "--liveness", "process",
                           "--no-cache", "stop", "two"])
             for mode in ("auto", "process", "mtime"):
                 statuses = {}
                 for name in ("one", "two"):
-                    code, document, err = _json([
+                    code, document, err = run_json([
                         "--root", str(root), "--liveness", mode,
                         "--no-cache", "show", name])
                     statuses[name] = (document or {}).get("job", {}).get("status")
@@ -34131,7 +33799,7 @@ def _one_candidate(root):
     return _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-        poses=[_bench_pair_at(2.0)])
+        poses=[bench_pair_at(2.0)])
 
 
 def _died_scans(folder, plan, text):
@@ -34235,7 +33903,7 @@ def test_a_second_ts_leaves_the_first_routes_record():
         folder, _plan, standins, xtb = _one_candidate(root)
         explore.write_route_pid(folder)   # this process stands in for a live route
         before = (folder / "route.pid").read_text()
-        code, out, err = _explore(root, folder, "--ts",
+        code, out, err = explore_route(root, folder, "--ts",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -34270,7 +33938,7 @@ def test_a_stop_marker_beats_a_fresh_file_under_mtime():
         # A run's fixed-name files carry its stem as namespace (D2).
         (job / "job.xtbrestart").write_text("restart\n")
         runner.stopped_marker_path(job, "job").write_text("")
-        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, document, err = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "show", "xjob/job.xtb"])
         status = (document or {}).get("job", {}).get("status")
         check("the stopped job reads stopped under mtime",
@@ -34293,7 +33961,7 @@ def _a_second_tier_leaves_the_folder(tier, *flags):
         folder, _plan, standins, xtb = _one_candidate(root)
         explore.write_route_pid(folder)
         before = snapshot(folder)
-        code, out, err = _explore(root, folder, tier, *flags,
+        code, out, err = explore_route(root, folder, tier, *flags,
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -34377,10 +34045,10 @@ def test_the_screen_expands_unassigned_stereo():
         root = Path(tmp)
         products = [{"smiles": "CC(Cl)Br", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0}]))
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root) as calls:
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "1")
         optimised = calls.read_text().splitlines()
@@ -34404,7 +34072,7 @@ def test_explore_screen_writes_at_intervals_not_per_candidate():
         products = [{"smiles": "C", "charge": 0, "unpaired": index}
                     for index in range(40)]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0} for _ in products]))
         real = candidates_file.write
         writes = []
@@ -34413,9 +34081,9 @@ def test_explore_screen_writes_at_intervals_not_per_candidate():
             writes.append(1)
             return real(path, document)
 
-        with _screen_env(root), mock.patch.object(candidates_file, "write",
+        with screen_env(root), mock.patch.object(candidates_file, "write",
                                                   counted):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "2")
         check("40 Candidates write the file at most eleven times",
@@ -34470,7 +34138,6 @@ def test_a_scan_the_run_stopped_does_not_read_running():
         prepared = _route_prepare(root, folder, plan, modes)
         hang = explore.scan_folder_name(plan["scans"][-1])
         marker = root / "scan-hang.marker"
-        src = Path(__file__).resolve().parents[1] / "src"
         try:
             with _route_env(root, folder, prepared, modes, hang=hang):
                 process = subprocess.Popen(
@@ -34481,8 +34148,7 @@ def test_a_scan_the_run_stopped_does_not_read_running():
                      "explore", str(folder), "--ts",
                      "--orca", str(standins["orca"]), "--xtb", str(xtb),
                      "--crest", str(standins["crest"]), "--cores", "1"],
-                    env={**os.environ, "PYTHONPATH": str(src),
-                         "HERDR_ENV": "0"},
+                    env=child_environment(),
                     start_new_session=True,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 deadline = time.time() + 120
@@ -34546,7 +34212,7 @@ def test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root)
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         marker = root / "die"
         dying = _dying_xtb(root, marker)
         with _route_env(root, folder, root / "prepared"):
@@ -34618,7 +34284,7 @@ def test_a_stale_rank_set_is_not_barrierless():
         (folder / "candidates.json").write_text(json.dumps(document))
         reacted = folder / "dock" / "g1"
         (reacted / "job.out").write_text("normal termination of xtb\n")
-        atoms = list(_bench_pair_atoms(1.30))
+        atoms = list(bench_pair_atoms(1.30))
         (reacted / "final_structures.xyz").write_text(
             f"{len(atoms)}\n-41.0000000000\n"
             + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
@@ -34647,8 +34313,8 @@ def test_a_restarted_job_is_not_read_as_stopped():
             "! XTB Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
         (job / "job.out").write_text(
             "                                 * O   R   C   A *\n")
-        standins = _bench_arm_standins(root)
-        env = {**os.environ, "ORCAMON_TEST_SLEEP": "1",
+        standins = bench_arm_standins(root)
+        env = {**child_environment(), "ORCAMON_TEST_SLEEP": "1",
                "ORCAMON_TEST_SLEEP_MARKER": str(root / "running.marker")}
         first = second = None
         try:
@@ -34660,7 +34326,7 @@ def test_a_restarted_job_is_not_read_as_stopped():
             while time.time() < deadline and not (
                     root / "running.marker").is_file():
                 time.sleep(0.1)
-            code, out, err = _orcamon([
+            code, out, err = run_orcamon([
                 "--root", str(root), "--liveness", "process", "--no-cache",
                 "stop", "job", "--grace", "1"])
             first.wait(timeout=20)
@@ -34675,7 +34341,7 @@ def test_a_restarted_job_is_not_read_as_stopped():
                 time.sleep(0.1)
             statuses = {}
             for mode in ("process", "auto"):
-                code, document, err = _json([
+                code, document, err = run_json([
                     "--root", str(root), "--liveness", mode, "--no-cache",
                     "show", "job"])
                 statuses[mode] = (document or {}).get("job", {}).get("status")
@@ -34737,8 +34403,8 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
         marker = root / "crest-sleep"
         marker.write_text("x")
         crest = _slow_crest(root, marker, prepared)
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         process = None
         try:
             process = subprocess.Popen(
@@ -34751,7 +34417,7 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
                  "--orca", str(standins["orca"]), "--xtb", str(xtb),
                  "--crest", str(crest), "--cores", "1"],
                 start_new_session=True, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True)
+                stderr=subprocess.STDOUT, text=True, env=child_environment())
             deadline = time.time() + 120
             while time.time() < deadline and not (
                     folder / "crest" / "A" / "job.out").is_file():
@@ -34770,7 +34436,7 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
             check("no plan is invented", not (folder / "plan.json").is_file(),
                   out[-300:])
             marker.unlink()
-            code, out2, err2 = _explore(
+            code, out2, err2 = explore_route(
                 root, folder, "--plan", "--crest-ok", "all",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(crest), "--cores", "1")
@@ -34793,7 +34459,7 @@ def _route_stopped_folder(root):
     last new scan hangs in the stand-in. Returns what the stop tests need."""
     from orcamon.core import explore
 
-    poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+    poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
     folder, plan, standins, xtb = _route_folder(
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -34833,7 +34499,6 @@ def test_a_stopped_run_shows_what_finished():
     import time
     from pathlib import Path
 
-    src = Path(__file__).resolve().parents[1] / "src"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (folder, _plan, standins, xtb, prepared, modes, hang,
@@ -34850,7 +34515,7 @@ def test_a_stopped_run_shows_what_finished():
                  "--xtb", str(xtb),
                  "--crest", str(standins["crest"]),
                  "--cores", "1"],
-                env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
+                env=child_environment(),
                 start_new_session=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             deadline = time.time() + 120
@@ -34865,7 +34530,7 @@ def test_a_stopped_run_shows_what_finished():
                 os.killpg(process.pid, signal.SIGKILL)
                 out, _ = process.communicate()
         table = (folder / "explore.md").read_text()
-        code, status, err = _json([
+        code, status, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         saddles = (status or {}).get("saddles") or []
@@ -34891,7 +34556,6 @@ def test_a_stopped_run_resumes_without_repeating():
     import time
     from pathlib import Path
 
-    src = Path(__file__).resolve().parents[1] / "src"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (folder, plan, standins, xtb, prepared, modes, hang,
@@ -34908,7 +34572,7 @@ def test_a_stopped_run_resumes_without_repeating():
                  "--xtb", str(xtb),
                  "--crest", str(standins["crest"]),
                  "--cores", "1"],
-                env={**os.environ, "PYTHONPATH": str(src), "HERDR_ENV": "0"},
+                env=child_environment(),
                 start_new_session=True,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             deadline = time.time() + 120
@@ -34945,7 +34609,7 @@ def test_a_failed_irc_retries_on_the_next_ts():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         name = explore.scan_folder_name(plan["scans"][0])
         modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
         modes[name] = "interior"
@@ -34962,7 +34626,7 @@ def test_a_failed_irc_retries_on_the_next_ts():
               code == 0 and not (folder / "scans" / name / "saddle.json").is_file()
               and "irc" in (out + err),
               f"{code} {(out + err)[-400:]}")
-        _bench_irc10(irc.parent, irc.name,
+        bench_irc10(irc.parent, irc.name,
                      (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.00),
                      pair=(0, 5))
         before = (root / "orca-calls.log").read_text().splitlines()
@@ -34990,7 +34654,7 @@ def test_lowering_starts_keeps_a_found_ts():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [_bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
+        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(3)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
@@ -35035,7 +34699,7 @@ def test_plan_counts_equal_the_scans_ts_runs():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
+            poses=[bench_pair_at(2.0)])
         modes = {explore.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -35064,7 +34728,7 @@ def test_a_wider_region_runs_only_the_new_scans():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             None)
         wide = root / "wide.json"
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             "--root", str(folder), "--liveness", "mtime", "--no-cache",
             "propose", "partners/A", "partners/B", "--enumerate",
             "--out", str(wide)])
@@ -35093,19 +34757,19 @@ def test_a_wider_region_runs_only_the_new_scans():
             json.dumps(narrow, indent=1) + "\n")
         for rank in (1, 2):
             (folder / f"c{rank}").mkdir(parents=True, exist_ok=True)
-            picked = _orcamon([
+            picked = run_orcamon([
                 "--root", str(folder), "--liveness", "mtime", "--no-cache",
                 "propose", "--pick", str(rank + 1), "--candidates", str(wide),
                 "--out", str(folder / f"c{rank}" / "set.json")])
             if picked[0] != 0:
                 raise AssertionError(f"the widening fixture's pick exited "
                                      f"{picked[0]}: {(picked[1] + picked[2])[:300]}")
-        _xtb_dock_job(folder / "dock", 1,
-                      [(-41.0, _bench_pair_at(2.0))])
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+        xtb_dock_job(folder / "dock", 1,
+                      [(-41.0, bench_pair_at(2.0))])
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--cores", "1")
         check("the narrow folder screens", code == 0, f"{code} {out} {err}")
         with _route_env(root, folder, root / "prepared"):
@@ -35138,7 +34802,7 @@ def test_a_wider_region_runs_only_the_new_scans():
         (folder / "candidates.json").write_text(
             json.dumps(document, indent=1) + "\n")
         with _route_env(root, folder, prepared, modes):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--cores", "1")
             code, plan_out, plan_err = _route_plan_run(root, folder, standins, xtb)
         second = json.loads((folder / "plan.json").read_text())
@@ -35207,8 +34871,8 @@ def test_push_is_gone():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        code, out, err = _explore(root, folder, "--push")
+            poses=[bench_pair_at(2.0)])
+        code, out, err = explore_route(root, folder, "--push")
         check("explore --push exits 2 and names --push",
               code == 2 and "--push" in (out + err), f"{code} {out} {err}")
 
@@ -35225,9 +34889,9 @@ def test_ts_plans_first():
         folder, _entries = _plan_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_bench_pair_at(2.0)])
-        standins = _bench_arm_standins(root)
-        xtb = _route_xtb(root)
+            poses=[bench_pair_at(2.0)])
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
         prepared = root / "prepared"
         prepared.mkdir()
         with _route_env(root, folder, prepared, {}):
@@ -35244,7 +34908,7 @@ def _one_molecule_geometry_folder(root, smiles="CC=O"):
     file, so its lineage has no `new: smiles`, with its Candidates from the
     molecule's own enumeration."""
     source = root / "source"
-    made = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    made = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles, "--draft", str(source),
                      "--no-focus"])
     if made[0] != 0:
@@ -35253,7 +34917,7 @@ def _one_molecule_geometry_folder(root, smiles="CC=O"):
     geometry = root / "molecule.xyz"
     geometry.write_text((source / "job.xyz").read_text())
     (root / "partners").mkdir(parents=True, exist_ok=True)
-    written = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    written = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                         "new", str(geometry), "--charge", "0", "--mult", "1",
                         "--draft", str(root / "partners" / "A"), "--no-focus"])
     if written[0] != 0:
@@ -35286,9 +34950,9 @@ def test_the_screen_runs_on_one_molecule_from_its_geometry():
               f"{[partner.get('smiles') for partner in document['partners']]}")
         # The molecule's provisional base is its own geometry, at -30 Eh; every
         # product's stand-in energy is -40 Eh.
-        screen = _screen_standin(root, {"|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {"|0|0": {"energy": -30.0}})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         screened = json.loads((folder / "candidates.json").read_text())
@@ -35326,22 +34990,22 @@ def test_the_reference_replaces_a_one_molecules_provisional_base():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _one_molecule_geometry_folder(root)
-        screen = _screen_standin(root, {"|0|0": {"energy": -30.0}})
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        screen = screen_standin(root, {"|0|0": {"energy": -30.0}})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(screen),
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
         document["ceiling"] = -40000.0
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        code, before, err = _json(["--root", str(folder), "--liveness", "mtime",
+        code, before, err = run_json(["--root", str(folder), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         (folder / "reference.json").write_text(json.dumps({
             "schema": 1, "energy_eh": -20.0,
             "partners": [{"label": "A", "job": "partners/A",
                           "source": "xtb", "energy_eh": -20.0}]}))
-        code2, after, err2 = _json(["--root", str(folder), "--liveness", "mtime",
+        code2, after, err2 = run_json(["--root", str(folder), "--liveness", "mtime",
                                     "--no-cache", "explore", str(folder),
                                     "--status"])
         reference = explore.read_reference(folder)
@@ -35376,10 +35040,10 @@ def test_explore_screen_records_stability_and_reaction_energy():
         products = [{"smiles": "CO", "charge": 0, "unpaired": 0},
                     {"smiles": "CC", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0}, {"energy": -30.0, "move": 5.0}]))
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "2")
         document = json.loads((folder / "candidates.json").read_text())
@@ -35414,10 +35078,10 @@ def test_explore_screen_marks_an_open_shell_product():
         root = Path(tmp)
         products = [{"smiles": "[H][C][H]", "charge": 0, "unpaired": 2}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0}]))
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
@@ -35441,10 +35105,10 @@ def test_the_screen_counts_read_the_reference():
         root = Path(tmp)
         products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0 + 10 / 2625.4996}]))
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
@@ -35454,8 +35118,8 @@ def test_the_screen_counts_read_the_reference():
         (folder / "reference.json").write_text(json.dumps({
             "schema": 1, "energy_eh": (partners - 200) / 2625.4996,
             "partners": []}))
-        with _screen_env(root):
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
                                       "--cores", "1")
         check("the repeated screen's ceiling line reads the reference",
@@ -35474,15 +35138,15 @@ def test_explore_screen_takes_and_records_the_solvent():
         root = Path(tmp)
         products = [{"smiles": "CO", "charge": 0, "unpaired": 0}]
         folder = _screen_folder(root, products)
-        binary = _screen_standin(root, _screen_results(
+        binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0}]))
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--xtb",
+        with screen_env(root) as calls:
+            code, out, err = explore_route(root, folder, "--screen", "--xtb",
                                       str(binary), "--cores", "1")
         check("a first --screen without --solvent is refused",
               code == 2 and "--solvent" in (out + err), f"exit {code} {out + err!r}")
-        with _screen_env(root) as calls:
-            code, out, err = _explore(root, folder, "--screen", "--solvent",
+        with screen_env(root) as calls:
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "water", "--xtb", str(binary),
                                       "--cores", "1")
             water_calls = calls.read_text() if calls.is_file() else ""
@@ -35493,10 +35157,10 @@ def test_explore_screen_takes_and_records_the_solvent():
               f"exit {code} {water_calls!r} {document['solvent']!r}")
 
         gas = _screen_folder(root / "gas", products)
-        binary = _screen_standin(root / "gas", _screen_results(
+        binary = screen_standin(root / "gas", _screen_results(
             products, [{"energy": -30.0}]))
-        with _screen_env(root / "gas") as calls:
-            code, out, err = _explore(root / "gas", gas, "--screen", "--solvent",
+        with screen_env(root / "gas") as calls:
+            code, out, err = explore_route(root / "gas", gas, "--screen", "--solvent",
                                       "none", "--xtb", str(binary), "--cores", "1")
             gas_calls = calls.read_text() if calls.is_file() else ""
         check("--solvent none runs gas phase: no --alpb reaches the stand-in",
@@ -35544,7 +35208,7 @@ def _explore_entry(second=True, entry_id="S2"):
              (6, 9, "kept"), (6, 10, "kept"), (1, 6, "formed")]
     if second:
         bonds.append((2, 3, "formed"))
-    return _bench_entry(entry_id, atoms,
+    return bench_entry(entry_id, atoms,
                         bonds if not second else bonds,
                         smiles=("C", "C"), forming=[[1, 6]])
 
@@ -35553,7 +35217,7 @@ def _explore_target(second=True, broken=False):
     """The Target complex's geometry: the carbons at a bond's length, and --
     when the set forms H1-H2 too -- those two hydrogens together. With
     `broken`, H2 also leaves C0: two hydrogens bond and one C-H bond breaks."""
-    atoms = list(_bench_pair_atoms(1.40))
+    atoms = list(bench_pair_atoms(1.40))
     if second:
         atoms[1], atoms[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
     if broken:
@@ -35567,9 +35231,9 @@ def _explore_docker(root, atoms):
 
     job = Path(root)
     job.mkdir(parents=True, exist_ok=True)
-    frame = _bench_frame(atoms, "2 Eopt=-10.0100000000 (Eh) "
+    frame = bench_frame(atoms, "2 Eopt=-10.0100000000 (Eh) "
                                 "Einter=-5.000000 (kcal/mol)")
-    (job / "job.docker.xyz").write_text(_bench_frame(atoms, "-10.0100000000"))
+    (job / "job.docker.xyz").write_text(bench_frame(atoms, "-10.0100000000"))
     (job / "job.docker.struc1.all.optimized.xyz").write_text(frame)
     (job / "job.docker.struc1.all.preoptimized.xyz").write_text(frame)
     (job / "job.out").write_text(
@@ -35595,32 +35259,32 @@ def _explore_prepare(root, ranks, entries, pushes=None, starts=None, poses=None)
 
     prepared = Path(root) / "prepared"
     if poses is None:
-        _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
+        _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
     else:
-        _pool_docker_job(prepared / "dock", poses)
+        pool_docker_job(prepared / "dock", poses)
     for position, rank in enumerate(ranks):
         for number in (starts or {}).get(rank) or [1]:
             base = f"c{rank}/ec-{number}"
-            atoms = _bench_pair_atoms(2.00)
-            _bench_opt(prepared, f"{base}/opt", atoms)
+            atoms = bench_pair_atoms(2.00)
+            bench_opt(prepared, f"{base}/opt", atoms)
             for step in range(1, 6):
-                _bench_opt(prepared, f"{base}/align/s{step}", atoms)
-            _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-            _bench_opt(prepared, f"{base}/aligned", atoms)
+                bench_opt(prepared, f"{base}/align/s{step}", atoms)
+            bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+            bench_opt(prepared, f"{base}/aligned", atoms)
             energies = (pushes or {}).get(rank) or [0.001 * step for step in range(1, 7)]
             for step in range(1, 7):
-                _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+                bench_opt(prepared, f"{base}/push/s{step}", atoms,
                            energy=-75.0 + energies[step - 1])
             target = (entries[position].get("target")
                       or _explore_target(entries[position].get("second", True)))
-            _bench_opt(prepared, f"{base}/target", target)
+            bench_opt(prepared, f"{base}/target", target)
     return prepared
 
 
 def _explore_folder(root, entries, products, source=None, partner_atoms=None):
     """A Reaction folder: the partners' jobs, each Candidate's partner set,
     and candidates.json with the screen not yet run. Each entry is a dict:
-    `entry` (a `_bench_entry`), `product`, and `second` for its target.
+    `entry` (a `bench_entry`), `product`, and `second` for its target.
     `source` is the document's: the enumeration by default, a mapped
     reaction or a product when the line gave one. `partner_atoms` is the two
     partners' geometries when a test's atoms are not the bench pair's."""
@@ -35629,18 +35293,18 @@ def _explore_folder(root, entries, products, source=None, partner_atoms=None):
 
     folder = Path(root) / "reaction"
     folder.mkdir(parents=True, exist_ok=True)
-    halves = _bench_pair_atoms(2.00)
+    halves = bench_pair_atoms(2.00)
     if partner_atoms is None:
         partner_atoms = (halves[:5], halves[5:])
     for name, atoms in zip(("A", "B"), partner_atoms):
-        job = _bench_job(folder, f"partners/{name}", "! XTB Opt", atoms)
-        (job / "job.out").write_text(_bench_out(atoms))
-        (job / "job.xyz").write_text(_bench_xyz(atoms))
+        job = bench_job(folder, f"partners/{name}", "! XTB Opt", atoms)
+        (job / "job.out").write_text(bench_out(atoms))
+        (job / "job.xyz").write_text(bench_xyz(atoms))
     entries = [{**item, "entry": item.get("entry") or _explore_entry(
         item.get("second", True), f"c{item['rank']}")} for item in entries]
     candidates = []
     for item in entries:
-        _bench_write_set(folder, f"c{item['rank']}", item["entry"], resolved=False)
+        bench_write_set(folder, f"c{item['rank']}", item["entry"], resolved=False)
         document = json.loads((folder / f"c{item['rank']}" / "set.json").read_text())
         product = item.get("product") or {"smiles": "CC", "charge": 0,
                                           "unpaired": 0}
@@ -35737,7 +35401,7 @@ def _built_once(name, build, root):
     else:
         build(root)
         _publish_once(name, root)
-    return root / "reaction", root / "prepared", _bench_arm_standins(root)
+    return root / "reaction", root / "prepared", bench_arm_standins(root)
 
 
 def _publish_once(name, root):
@@ -35788,7 +35452,7 @@ def _fixture_searched(root, name, items, source=None, extra=("--ts",)):
     def build(where):
         folder, prepared, standins = _explore_ts_folder(where, items, source)
         with _explore_chain_env(where, folder, prepared):
-            code, out, err = _explore(where, folder, *extra,
+            code, out, err = explore_route(where, folder, *extra,
                                       *_explore_binaries(where, standins),
                                       "--cores", "1")
         if code != 0:
@@ -35814,7 +35478,7 @@ def _fixture_searched_with_opt(root, name, items, opt_atoms,
         folder, prepared, standins = _explore_ts_folder_with_opt(
             where, items, opt_atoms)
         with _explore_chain_env(where, folder, prepared):
-            code, out, err = _explore(where, folder, *extra,
+            code, out, err = explore_route(where, folder, *extra,
                                       *_explore_binaries(where, standins),
                                       "--cores", "1")
         if code != 0:
@@ -35865,13 +35529,13 @@ def _push_a_folder(root, entries, folder, standins, starts=None, poses=None):
     the pool and push outputs `_explore_prepare` needs."""
     prepared = _explore_prepare(root, [item["rank"] for item in entries],
                                 entries, starts=starts, poses=poses)
-    screen = _screen_standin(root, {
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   "none", "--xtb", str(screen), "--cores", "1")
     with _explore_chain_env(root, folder, prepared):
-        code, out, err = _explore(root, folder, "--push",
+        code, out, err = explore_route(root, folder, "--push",
                                   *_explore_binaries(root, standins),
                                   "--cores", "1")
     return prepared, code, out + err
@@ -35978,21 +35642,21 @@ def _starts_folder(root, starts):
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
                 "second": True}]
     folder, written = _explore_folder(root, entries, None)
-    poses = [(_bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
+    poses = [(bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
              for number in range(1, len(starts) + 1)]
     prepared = _explore_prepare(root, [1], written,
                                 starts={1: list(range(1, len(starts) + 1))},
                                 poses=poses)
     for number, start in enumerate(starts, 1):
-        atoms = start.get("opt") or _bench_pair_at(2.0)
-        _bench_opt(prepared, f"c1/ec-{number}/opt", atoms)
-        aligned = start.get("aligned") or _bench_pair_at(2.0)
-        _bench_opt(prepared, f"c1/ec-{number}/aligned", aligned,
+        atoms = start.get("opt") or bench_pair_at(2.0)
+        bench_opt(prepared, f"c1/ec-{number}/opt", atoms)
+        aligned = start.get("aligned") or bench_pair_at(2.0)
+        bench_opt(prepared, f"c1/ec-{number}/aligned", aligned,
                    energy=start.get("aligned_energy", -75.0))
         for step, energy in enumerate(start["push"], 1):
-            _bench_opt(prepared, f"c1/ec-{number}/push/s{step}", atoms,
+            bench_opt(prepared, f"c1/ec-{number}/push/s{step}", atoms,
                        energy=-75.0 + energy)
-        _bench_opt(prepared, f"c1/ec-{number}/target",
+        bench_opt(prepared, f"c1/ec-{number}/target",
                    start.get("target") or _explore_target(True))
         if start.get("ts", True):
             _explore_ts_outputs(prepared, 1, ec=f"ec-{number}",
@@ -36000,22 +35664,22 @@ def _starts_folder(root, starts):
             if start.get("barrierless"):
                 # The path's highest image is its last: no barrier to the
                 # product (#351).
-                _bench_neb_below_its_ts(
+                bench_neb_below_its_ts(
                     prepared, f"c1/ec-{number}/ts",
                     (start.get("ts_energy", -74.99) - 0.02,
                      start.get("ts_energy", -74.99) - 0.01,
                      start.get("ts_energy", -74.99) + 0.01))
         elif start.get("gate_failed"):
-            _bench_ts(prepared, f"c1/ec-{number}/push/ts", atoms,
+            bench_ts(prepared, f"c1/ec-{number}/push/ts", atoms,
                       imaginary=(-20.0,))
-    standins = _bench_arm_standins(root)
-    screen = _screen_standin(root, {
+    standins = bench_arm_standins(root)
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0}})
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   "none", "--xtb", str(screen), "--cores", "1")
     with _explore_chain_env(root, folder, prepared):
-        code, out, err = _explore(root, folder, "--push",
+        code, out, err = explore_route(root, folder, "--push",
                                   *_explore_binaries(root, standins),
                                   "--cores", "1")
     if code != 0:
@@ -36045,7 +35709,7 @@ def _tops(value):
 def _four_change_target():
     """The Target complex of ethane + H2: the carbons at a bond's length, and
     each partner's H1 together as H2 (the test's own hand-worked product)."""
-    atoms = list(_bench_pair_atoms(1.40))
+    atoms = list(bench_pair_atoms(1.40))
     atoms[1], atoms[6] = ("H", 0.0, 2.00, 0.0), ("H", 0.0, 2.90, 0.0)
     return atoms
 
@@ -36056,23 +35720,23 @@ def _given_reaction_three_starts(root, propose):
     `(document, prepared, standins)`; the folder is `root` itself."""
     import json
 
-    failed = _partner_drafts(root, [("A", "C"), ("B", "C")])
+    failed = partner_drafts(root, [("A", "C"), ("B", "C")])
     if failed:
         raise AssertionError(failed)
     code, out, err = propose(root)
     if code != 0:
         raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
     document = json.loads((root / "candidates.json").read_text())
-    screen = _screen_standin(root, {
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -10.0},
         "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
         "[H][H]|0|0": {"energy": -1.0}})
-    with _screen_env(root):
-        code, out, err = _explore(root, root, "--screen", "--solvent", "none",
+    with screen_env(root):
+        code, out, err = explore_route(root, root, "--screen", "--solvent", "none",
                                   "--xtb", str(screen), "--cores", "1")
     if code != 0:
         raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
-    poses = [(_bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
+    poses = [(bench_pair_at(2.0 + 0.01 * number), -75.0 + 0.001 * number)
              for number in (1, 2, 3)]
     prepared = _explore_prepare(root, [1],
                                 [{"second": True,
@@ -36082,11 +35746,11 @@ def _given_reaction_three_starts(root, propose):
     # starts, and a passing TS under each so the tier searches rather than
     # retrying a failed stand-in.
     for number, distance in ((1, 2.00), (2, 2.40), (3, 2.80)):
-        _bench_opt(prepared, f"c1/ec-{number}/aligned", _bench_pair_at(distance))
+        bench_opt(prepared, f"c1/ec-{number}/aligned", bench_pair_at(distance))
         _explore_ts_outputs(prepared, 1, ec=f"ec-{number}")
-    standins = _bench_arm_standins(root)
+    standins = bench_arm_standins(root)
     with _explore_chain_env(root, root, prepared):
-        code, out, err = _explore(root, root, "--push",
+        code, out, err = explore_route(root, root, "--push",
                                   *_explore_binaries(root, standins),
                                   "--cores", "1")
     if code != 0:
@@ -36102,7 +35766,7 @@ def test_an_open_exploration_starts_at_two():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
         code, out, err = _propose_enumerate(root)
         document = (json.loads((root / "candidates.json").read_text())
                     if code == 0 else None)
@@ -36114,7 +35778,7 @@ def test_an_open_exploration_starts_at_two():
               f"{document and document.get('starts')} {(out + err)[:300]}")
 
 
-_BENCH_MAPPED_ETHANE_354 = (
+BENCH_MAPPED_ETHANE_354 = (
     "[H:2][C:1]([H:3])([H:4])[H:5].[H:7][C:6]([H:8])([H:9])[H:10]>>"
     "[H:4][C:1]([H:3])([H:5])[C:6]([H:8])([H:9])[H:10].[H:2][H:7]")
 
@@ -36124,19 +35788,19 @@ def _given_reaction_route(root, propose):
     pool and a `plan.json` written by `--plan`."""
     import json
 
-    failed = _partner_drafts(root, [("A", "C"), ("B", "C")])
+    failed = partner_drafts(root, [("A", "C"), ("B", "C")])
     if failed:
         raise AssertionError(failed)
     code, out, err = propose(root)
     if code != 0:
         raise AssertionError(f"propose exited {code}: {(out + err)[:400]}")
     document = json.loads((root / "candidates.json").read_text())
-    screen = _screen_standin(root, {
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -10.0},
         "[H]C([H])([H])C([H])([H])[H]|0|0": {"energy": -19.5},
         "[H][H]|0|0": {"energy": -1.0}})
-    with _screen_env(root):
-        code, out, err = _explore(root, root, "--screen", "--solvent", "none",
+    with screen_env(root):
+        code, out, err = explore_route(root, root, "--screen", "--solvent", "none",
                                   "--xtb", str(screen), "--cores", "1")
     if code != 0:
         raise AssertionError(f"screen exited {code}: {(out + err)[:400]}")
@@ -36144,15 +35808,15 @@ def _given_reaction_route(root, propose):
     partners = sum(partner["energy_kj"] for partner in document["partners"])
     (root / "reference.json").write_text(json.dumps({
         "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
-    _xtb_dock_job(root / "dock", 1,
-                  [(-75.0 + 0.001 * number, _bench_pair_at(2.0 + 0.01 * number))
+    xtb_dock_job(root / "dock", 1,
+                  [(-75.0 + 0.001 * number, bench_pair_at(2.0 + 0.01 * number))
                    for number in (1, 2, 3)])
-    standins = _bench_arm_standins(root)
-    xtb = _route_xtb(root)
+    standins = bench_arm_standins(root)
+    xtb = route_xtb(root)
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
     with _route_env(root, root, prepared):
-        code, out, err = _explore(root, root, "--plan",
+        code, out, err = explore_route(root, root, "--plan",
                                   "--orca", str(standins["orca"]),
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
@@ -36170,7 +35834,7 @@ def test_a_mapped_reaction_runs_two_starts():
     from pathlib import Path
     from orcamon.core import explore
 
-    reaction = _BENCH_MAPPED_ETHANE_354
+    reaction = BENCH_MAPPED_ETHANE_354
     for name, propose in (
             ("mapped", lambda folder: _propose_enumerate(
                 folder, "--mapped", reaction)),
@@ -36183,7 +35847,7 @@ def test_a_mapped_reaction_runs_two_starts():
             modes = {explore.scan_folder_name(scan): "last"
                      for scan in plan["scans"]}
             with _route_env(root, root, root / "prepared", modes):
-                code, out, err = _explore(root, root, "--ts",
+                code, out, err = explore_route(root, root, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
@@ -36214,11 +35878,11 @@ def test_a_known_reaction_reports_its_hit():
         document["source"] = {"kind": "mapped", "value": "a mapped reaction"}
         document["ceiling"] = None
         (folder / "candidates.json").write_text(json.dumps(document, indent=1))
-        _route_saddle(folder, "p1-0-5", _bench_pair_atoms(2.10),
-                      _bench_pair_atoms(1.40), energy=-75.0)
-        other = list(_bench_pair_atoms(1.40))
+        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40), energy=-75.0)
+        other = list(bench_pair_atoms(1.40))
         other[1] = ("H", 1.40, 1.09, 0.0)
-        _route_saddle(folder, "p2-0-5", _bench_pair_atoms(1.80), other,
+        _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80), other,
                       energy=-75.0002)
         groups = explore.route_groups(folder, document,
                                       explore.read_saddles(folder))
@@ -36242,11 +35906,11 @@ def test_a_mapped_reaction_has_no_ceiling_on_the_route():
         root = Path(tmp)
         document, standins, xtb = _given_reaction_route(
             root, lambda folder: _propose_enumerate(
-                folder, "--mapped", _BENCH_MAPPED_ETHANE_354))
+                folder, "--mapped", BENCH_MAPPED_ETHANE_354))
         plan = json.loads((root / "plan.json").read_text())
         modes = {"__none__": "last"}
         with _route_env(root, root, root / "prepared", modes):
-            code, out, err = _explore(root, root, "--ts",
+            code, out, err = explore_route(root, root, "--ts",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
@@ -36275,7 +35939,7 @@ def test_explore_refuses_top():
         root = Path(tmp)
         folder = _screen_folder(root, [{"smiles": "CO", "charge": 0,
                                         "unpaired": 0}])
-        code, out, err = _explore(root, folder, "--ts", "--top", "1")
+        code, out, err = explore_route(root, folder, "--ts", "--top", "1")
         check("--top is refused as an unknown argument",
               code == 2 and "--top" in (out + err), f"exit {code} {out + err!r}")
 
@@ -36307,15 +35971,15 @@ def _reacted_pool_folder(root):
         atoms[index] = (atoms[index][0], *where)
         return atoms
 
-    first = _bench_pair_atoms(1.40)
+    first = bench_pair_atoms(1.40)
     other_one = moved(first, 1)
-    other_two = moved(_bench_pair_atoms(1.50), 1)
+    other_two = moved(bench_pair_atoms(1.50), 1)
     # Energies descend, so the pose numbers are the list's order: 1 is the
     # reacted target, 4 the unreacted pose.
     poses = [(_explore_target(True), -75.004),
              (other_one, -75.003),
              (other_two, -75.002),
-             (_bench_pair_at(2.0), -75.001)]
+             (bench_pair_at(2.0), -75.001)]
     entries = [
         {"rank": 1, "entry": _explore_entry(True, "S2"),
          "product": {"smiles": "CC", "charge": 0, "unpaired": 0},
@@ -36326,18 +35990,18 @@ def _reacted_pool_folder(root):
     ]
     folder, written = _explore_folder(root, entries, None)
     prepared = _explore_prepare(root, [1], written, starts={1: [4]}, poses=poses)
-    standins = _bench_arm_standins(root)
-    screen = _screen_standin(root, {
+    standins = bench_arm_standins(root)
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -10.0}, "CC|0|0": {"energy": -30.0},
         "CCO|0|0": {"energy": -30.0 + 300 / 2625.4996}})
-    with _screen_env(root):
-        code, out, err = _explore(root, folder, "--screen", "--solvent",
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                   "none", "--xtb", str(screen), "--cores", "1")
     if code != 0:
         raise AssertionError(f"the reacted fixture's --screen exited {code}: "
                              f"{(out + err)[:400]}")
     with _explore_chain_env(root, folder, prepared):
-        code, out, err = _explore(root, folder, "--push", "--ceiling", "250",
+        code, out, err = explore_route(root, folder, "--push", "--ceiling", "250",
                                   *_explore_binaries(root, standins),
                                   "--cores", "1")
     if code != 0:
@@ -36375,8 +36039,8 @@ def test_propose_enumerate_prints_progress():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
-        code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "propose", "partners/A",
                                 "partners/B", "--enumerate", "--out",
                                 str(root / "candidates.json")])
@@ -36404,33 +36068,33 @@ def _explore_ts_outputs(prepared, rank, second=True, ts_energy=-74.99,
                         imaginary=-150.0, barriered=True, product=None,
                         ec="ec-1", rc=None):
     """The stand-in outputs of one Candidate's TS tier: the NEB-TS, its IRC,
-    and the two endpoints, as `_bench_arm_prepare` writes them. `product`
+    and the two endpoints, as `bench_arm_prepare` writes them. `product`
     gives the PC's geometry and `rc` the RC's when the set needs its own."""
     from pathlib import Path
 
     base = Path(prepared) / f"c{rank}" / ec
-    atoms = _bench_pair_atoms(1.52)
+    atoms = bench_pair_atoms(1.52)
     modes = (tuple(imaginary) if isinstance(imaginary, (tuple, list))
              else (imaginary,))
-    amplitudes = {index: _BENCH_TS_MODE[6]
+    amplitudes = {index: BENCH_TS_MODE[6]
                   for index in range(6, 6 + len(modes))}
-    _bench_ts(prepared, f"c{rank}/{ec}/ts",
+    bench_ts(prepared, f"c{rank}/{ec}/ts",
               atoms, imaginary=modes, amplitudes=amplitudes,
               energy=ts_energy)
     # A real NEB-TS's path peaks near its TS and ends far below it, so a reading
     # that takes a job's last row is wrong here too (#344).
-    _bench_neb_below_its_ts(prepared, f"c{rank}/{ec}/ts",
+    bench_neb_below_its_ts(prepared, f"c{rank}/{ec}/ts",
                             (ts_energy - 0.03, ts_energy, ts_energy - 0.05))
     (base / "ts" / "job.hess").write_text(
         "$hessian\n  3\n  0.1 0.0 0.0\n  0.0 0.1 0.0\n  0.0 0.0 0.1\n$end\n")
-    _bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
+    bench_irc10(prepared, f"c{rank}/{ec}/ts/irc",
                  (2.10, 2.00, 1.90, 1.80, 1.60, 1.40, 1.20, 1.00), pair=(0, 5))
-    _bench_opt(prepared, f"c{rank}/{ec}/ts/RC",
-               rc or _bench_pair_atoms(2.10))
-    pc = list(product or _bench_pair_atoms(1.52))
+    bench_opt(prepared, f"c{rank}/{ec}/ts/RC",
+               rc or bench_pair_atoms(2.10))
+    pc = list(product or bench_pair_atoms(1.52))
     if second and product is None:
         pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.45, 0.0)
-    _bench_opt(prepared, f"c{rank}/{ec}/ts/PC", pc)
+    bench_opt(prepared, f"c{rank}/{ec}/ts/PC", pc)
 
 
 def _explore_ts_folder(root, items, source=None):
@@ -36445,29 +36109,29 @@ def _explore_ts_folder(root, items, source=None):
         entries.append({**item, "entry": entry})
     folder, prepared_entries = _explore_folder(root, entries, None, source=source)
     prepared = root / "prepared"
-    _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
+    _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
     for item in prepared_entries:
         base = f"c{item['rank']}/ec-1"
-        atoms = _bench_pair_atoms(2.00)
-        _bench_opt(prepared, f"{base}/opt", atoms)
+        atoms = bench_pair_atoms(2.00)
+        bench_opt(prepared, f"{base}/opt", atoms)
         for step in range(1, 6):
-            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
-        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        _bench_opt(prepared, f"{base}/aligned", atoms,
+            bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        bench_opt(prepared, f"{base}/aligned", atoms,
                    energy=item.get("aligned_energy", -75.0))
         for step in range(1, 7):
-            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+            bench_opt(prepared, f"{base}/push/s{step}", atoms,
                        energy=-75.0 + item["push"][step - 1])
-        _bench_opt(prepared, f"{base}/target", item["target"])
-    standins = _bench_arm_standins(root)
-    screen = _screen_standin(root, {
+        bench_opt(prepared, f"{base}/target", item["target"])
+    standins = bench_arm_standins(root)
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0},
         "CCO|0|0": {"energy": -29.84}})
-    with _screen_env(root):
-        _explore(root, folder, "--screen", "--solvent", "none",
+    with screen_env(root):
+        explore_route(root, folder, "--screen", "--solvent", "none",
                  "--xtb", str(screen), "--cores", "1")
     with _explore_chain_env(root, folder, prepared):
-        _explore(root, folder, "--push", *_explore_binaries(root, standins),
+        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
                  "--cores", "1")
     for item in prepared_entries:
         if item.get("ts"):
@@ -36480,8 +36144,8 @@ def _explore_ts_folder(root, items, source=None):
                 # fallback. Without this output the stand-in would exit with
                 # no output, and the chain would name the fallback crashed
                 # (#321) rather than failing its gate.
-                _bench_ts(prepared, f"c{item['rank']}/ec-1/push/ts",
-                          _bench_pair_atoms(1.52), imaginary=(-20.0,))
+                bench_ts(prepared, f"c{item['rank']}/ec-1/push/ts",
+                          bench_pair_atoms(1.52), imaginary=(-20.0,))
     return folder, prepared, standins
 
 
@@ -36517,12 +36181,12 @@ def test_explore_ts_resumes_without_starting_a_finished_job():
         ]
         folder, prepared, standins = _explore_ts_folder(root, items)
         with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             first = len(calls.read_text().splitlines()) if calls.is_file() else 0
         with _explore_chain_env(root, folder, prepared) as calls:
-            code, out, err = _explore(root, folder, "--ts",
+            code, out, err = explore_route(root, folder, "--ts",
                                       *_explore_binaries(root, standins),
                                       "--cores", "1")
             second = len(calls.read_text().splitlines()) if calls.is_file() else 0
@@ -36541,27 +36205,27 @@ def _explore_ts_folder_with_opt(root, items, opt_atoms):
         entries.append({**item, "entry": entry})
     folder, prepared_entries = _explore_folder(root, entries, None)
     prepared = root / "prepared"
-    _explore_docker(prepared / "dock", _bench_pair_atoms(2.00))
+    _explore_docker(prepared / "dock", bench_pair_atoms(2.00))
     for item in prepared_entries:
         base = f"c{item['rank']}/ec-1"
-        atoms = _bench_pair_atoms(2.00)
-        _bench_opt(prepared, f"{base}/opt", opt_atoms.get(item["rank"], atoms))
+        atoms = bench_pair_atoms(2.00)
+        bench_opt(prepared, f"{base}/opt", opt_atoms.get(item["rank"], atoms))
         for step in range(1, 6):
-            _bench_opt(prepared, f"{base}/align/s{step}", atoms)
-        _bench_opt(prepared, f"{base}/aligned-constrained", atoms)
-        _bench_opt(prepared, f"{base}/aligned", atoms)
+            bench_opt(prepared, f"{base}/align/s{step}", atoms)
+        bench_opt(prepared, f"{base}/aligned-constrained", atoms)
+        bench_opt(prepared, f"{base}/aligned", atoms)
         for step in range(1, 7):
-            _bench_opt(prepared, f"{base}/push/s{step}", atoms,
+            bench_opt(prepared, f"{base}/push/s{step}", atoms,
                        energy=-75.0 + item["push"][step - 1])
-        _bench_opt(prepared, f"{base}/target", item["target"])
-    standins = _bench_arm_standins(root)
-    screen = _screen_standin(root, {
+        bench_opt(prepared, f"{base}/target", item["target"])
+    standins = bench_arm_standins(root)
+    screen = screen_standin(root, {
         "C|0|0": {"energy": -15.0}, "CC|0|0": {"energy": -30.0}})
-    with _screen_env(root):
-        _explore(root, folder, "--screen", "--solvent", "none",
+    with screen_env(root):
+        explore_route(root, folder, "--screen", "--solvent", "none",
                  "--xtb", str(screen), "--cores", "1")
     with _explore_chain_env(root, folder, prepared):
-        _explore(root, folder, "--push", *_explore_binaries(root, standins),
+        explore_route(root, folder, "--push", *_explore_binaries(root, standins),
                  "--cores", "1")
     for item in prepared_entries:
         if item.get("ts"):
@@ -36580,41 +36244,6 @@ def _explore_ts_folder_with_opt(root, items, opt_atoms):
 
 
 
-def _pool_docker_job(root, poses):
-    """A finished one-guest DOCKER job whose pose file holds `poses`: each a
-    13-atom complex, its frame comment ORCA's structure number and Eopt. The
-    pose numbers are the energies' order, so `poses` is read as 1..N."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "job.inp").write_text(
-        "! XTB\n%DOCKER\n  GUEST \"guest.xyz\"\n  FIXHOST TRUE\n"
-        "  DOCKLEVEL COMPLETE\nEND\n* xyzfile 0 1 host.xyz\n")
-    (root / "host.xyz").write_text("4\nhost\nC 0.0 0.0 0.0\nC 1.5 0.0 0.0\n"
-                                   "C 3.0 0.0 0.0\nC 4.5 0.0 0.0\n")
-    (root / "guest.xyz").write_text("6\n0 1\nguest\n")
-    frames = []
-    for number, (atoms, energy) in enumerate(poses, 1):
-        frames.append(f"{len(atoms)}\n{number} Eopt={energy:.10f} (Eh) "
-                      f"Einter=-5.000000 (kcal/mol)\n"
-                      + "".join(f"{atom[0]} {atom[1]:.8f} {atom[2]:.8f} "
-                                f"{atom[3]:.8f}\n" for atom in atoms))
-    (root / "job.docker.struc1.all.optimized.xyz").write_text("".join(frames))
-    first_atoms, first_energy = poses[0]
-    (root / "job.docker.xyz").write_text(
-        f"{len(first_atoms)}\n{first_energy:.10f}\n"
-        + "".join(f"{atom[0]} {atom[1]:.8f} {atom[2]:.8f} {atom[3]:.8f}\n"
-                  for atom in first_atoms))
-    (root / "job.out").write_text(
-        "Number of structures read from file  1\n"
-        "Docking approach                     independent\n"
-        "All preoptimized structures saved to:      "
-        "job.docker.struc1.all.preoptimized.xyz\n"
-        "All optimized structures saved to  :      "
-        "job.docker.struc1.all.optimized.xyz\n"
-        "LOWEST INTERACTION ENERGY: -5.000000 kcal/mol (structure 1)\n"
-        f"The lowest energy structure was 1, with energy {first_energy:.6f}.\n"
-        "Docked structures saved to    job.docker.xyz\n"
-        + _DONE + "\n")
-    return root
 
 
 def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
@@ -36631,7 +36260,7 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True, exist_ok=True)
     for name, smiles in (("A", "C"), ("B", "S1SSSSSSS1")):
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles,
                                    "--no-focus", "--draft",
                                    str(folder / "partners" / name)])
@@ -36653,10 +36282,10 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     guest = next(number for number, atom in enumerate(atoms_b)
                  if atom[0] == "S")
     entry_bonds.append((host + 1, offset + guest + 1, "formed"))
-    entry = _bench_entry("S", entry_atoms, entry_bonds,
+    entry = bench_entry("S", entry_atoms, entry_bonds,
                          smiles=("C", "S1SSSSSSS1"),
                          forming=[[host + 1, offset + guest + 1]])
-    _bench_write_set(folder, "c1", entry, resolved=False)
+    bench_write_set(folder, "c1", entry, resolved=False)
     first = json.loads((folder / "c1" / "set.json").read_text())
     document = {
         "schema": 2, "partners": first["partners"],
@@ -36731,30 +36360,30 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):
     # exactly the ECs it names (#350).
     poses = [(ec_atoms(2.6 + 0.05 * number), -75.0 + 0.001 * number)
              for number in numbers]
-    _pool_docker_job(folder / "dock", poses)
+    pool_docker_job(folder / "dock", poses)
     prepared = root / "prepared"
     for number in numbers:
-        _bench_write_set(folder, f"c1/ec-{number}", entry)
+        bench_write_set(folder, f"c1/ec-{number}", entry)
         # Different Aligned ECs, so the starts are not one minimum: the
         # duplicate rule compares their contacts (#351).
         near, far = ec_atoms(2.6 + 0.3 * (number - 1)), ec_atoms(1.8)
-        _bench_opt(folder, f"c1/ec-{number}/opt", near)
+        bench_opt(folder, f"c1/ec-{number}/opt", near)
         for step in range(1, 6):
-            _bench_opt(folder, f"c1/ec-{number}/align/s{step}", near)
-        _bench_opt(folder, f"c1/ec-{number}/aligned-constrained", near)
-        _bench_opt(folder, f"c1/ec-{number}/aligned", near)
+            bench_opt(folder, f"c1/ec-{number}/align/s{step}", near)
+        bench_opt(folder, f"c1/ec-{number}/aligned-constrained", near)
+        bench_opt(folder, f"c1/ec-{number}/aligned", near)
         peak = (peaks[number - 1] / 627.509 if peaks is not None
                 else 0.012 - 0.002 * number)
         for step, energy in enumerate((0.0, peak, peak * 0.8, peak * 0.6,
                                        peak * 0.4, peak * 0.2), 1):
-            _bench_opt(folder, f"c1/ec-{number}/push/s{step}", near,
+            bench_opt(folder, f"c1/ec-{number}/push/s{step}", near,
                        energy=-75.0 + energy)
-        _bench_opt(folder, f"c1/ec-{number}/target", far)
+        bench_opt(folder, f"c1/ec-{number}/target", far)
         # A TS that failed the gate, so the chain goes to the fallback; the
         # fallback fails it too, and the EC ends there.
-        _bench_ts(prepared, f"c1/ec-{number}/ts", ec_atoms(1.9),
+        bench_ts(prepared, f"c1/ec-{number}/ts", ec_atoms(1.9),
                   imaginary=(-20.0,))
-        _bench_ts(prepared, f"c1/ec-{number}/push/ts", ec_atoms(1.9),
+        bench_ts(prepared, f"c1/ec-{number}/push/ts", ec_atoms(1.9),
                   imaginary=(-20.0,))
     return folder, prepared, entry
 
@@ -36854,9 +36483,9 @@ def test_explore_summary_is_the_same_on_a_second_render():
         root = Path(tmp)
         folder, _prepared, _standins = _fixture_searched(
             root, "one-hit", _gate_items()[:1])
-        first_code, first_out, first_err = _explore(root, folder, "--screen")
+        first_code, first_out, first_err = explore_route(root, folder, "--screen")
         first = _summary(folder)
-        second_code, second_out, second_err = _explore(root, folder, "--screen")
+        second_code, second_out, second_err = explore_route(root, folder, "--screen")
         second = _summary(folder)
         check("two renders are identical, so nothing comes from the clock",
               first_code == 0 and second_code == 0 and first == second,
@@ -36919,7 +36548,7 @@ def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,
     (job / "job.toml").write_text(_crest_toml(partner, charge=charge, mult=mult))
     geometry = (Path(folder) / "partners" / partner / "job.xyz").read_text()
     (job / "job.xyz").write_text(geometry)
-    text = _BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}")
+    text = BENCH_CREST_LOG.replace("-12.51000", f"{lowest:.5f}")
     text = text.replace("COUNT", str(conformers))
     if not finished:
         text = text.replace("CREST terminated normally.", "")
@@ -36958,7 +36587,7 @@ def _one_ts_row(folder, job="c1/ec-1/ts"):
 # --------------------------------------------------------------------------
 
 def _graph_pair(distance, moves=None):
-    atoms = list(_bench_pair_atoms(distance))
+    atoms = list(bench_pair_atoms(distance))
     for index, position in (moves or {}).items():
         atoms[index] = (atoms[index][0], *position)
     return atoms
@@ -36966,7 +36595,7 @@ def _graph_pair(distance, moves=None):
 
 def _graph_geometries():
     return {
-        "r": _bench_pair_atoms(2.10),
+        "r": bench_pair_atoms(2.10),
         "p1": _graph_pair(1.52, {1: (0.0, 0.45, 0.0), 2: (0.0, -0.45, 0.0)}),
         "p2": _graph_pair(1.52),
         "p3": _graph_pair(1.52, {6: (1.52, 0.0, 4.0)}),
@@ -37021,10 +36650,10 @@ def _fixture_graph(root, name, items, partner=-50.0):
     stand-in made: two partners at `partner` Eh each."""
     def build(where):
         folder, prepared, standins = _explore_ts_folder(where, items)
-        xtb = _screen_standin(where, {"C|0|0": {"energy": partner}})
-        with _screen_env(where):
+        xtb = screen_standin(where, {"C|0|0": {"energy": partner}})
+        with screen_env(where):
             with _explore_chain_env(where, folder, prepared):
-                code, out, err = _explore(
+                code, out, err = explore_route(
                     where, folder, "--ts",
                     "--orca", str(standins["orca"]), "--xtb", str(xtb),
                     "--crest", str(standins["crest"]), "--cores", "1")
@@ -37083,10 +36712,10 @@ def _graph_summary(root, items, partner=-50.0, adjust=None):
     folder, prepared, standins = _explore_ts_folder(Path(root), items)
     if adjust is not None:
         adjust(folder, prepared)
-    xtb = _screen_standin(Path(root), {"C|0|0": {"energy": partner}})
-    with _screen_env(Path(root)):
+    xtb = screen_standin(Path(root), {"C|0|0": {"energy": partner}})
+    with screen_env(Path(root)):
         with _explore_chain_env(Path(root), folder, prepared):
-            code, out, err = _explore(
+            code, out, err = explore_route(
                 Path(root), folder, "--ts",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
@@ -37105,7 +36734,7 @@ def _graph_fixture(root, name, items, partner=-50.0, adjust=None):
     return _built_once(name, build, root)
 
 
-def _bench_neb_below_its_ts(prepared, job, images):
+def bench_neb_below_its_ts(prepared, job, images):
     """Give a prepared TS job an NEB-TS output whose MEP trajectory's last
     image has `images[-1]` Eh, as a real NEB-TS prints before the TS
     optimisation that follows it (#342). The job's final single point stays
@@ -37113,7 +36742,7 @@ def _bench_neb_below_its_ts(prepared, job, images):
     from pathlib import Path
 
     job = Path(prepared) / job
-    atoms = _bench_pair_atoms(2.10)
+    atoms = bench_pair_atoms(2.10)
     body = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                    for element, x, y, z in atoms)
     (job / "job_MEP_trj.xyz").write_text("".join(
@@ -37151,9 +36780,9 @@ def test_the_stand_in_neb_ts_ends_below_its_ts():
         root = Path(tmp)
         _explore_ts_outputs(root, 1)
         job = root / "c1" / "ec-1" / "ts"
-        code, shown, _err = _orcamon(["show", str(job), "--json"])
+        code, shown, _err = run_orcamon(["show", str(job), "--json"])
         energy = json.loads(shown)["job"]["energy_eh"]
-        code2, scan, _err = _orcamon(["energies", str(job), "--json"])
+        code2, scan, _err = run_orcamon(["energies", str(job), "--json"])
         rows = [row["energy_eh"] for row in json.loads(scan)["rows"]]
         check("show and energies read the job", code == 0 and code2 == 0 and rows,
               f"{code} {code2} {rows}")
@@ -37247,7 +36876,7 @@ def _screen_process_starts(root, candidates):
     folder, _entries = _explore_folder(
         Path(root), [{"rank": rank, "second": True}
                      for rank in range(1, candidates + 1)], None)
-    xtb = _screen_standin(Path(root), {"C|0|0": {"energy": -15.0},
+    xtb = screen_standin(Path(root), {"C|0|0": {"energy": -15.0},
                                        "CC|0|0": {"energy": -30.0}})
     started = []
     real = subprocess.Popen
@@ -37257,8 +36886,8 @@ def _screen_process_starts(root, candidates):
         return real(*args, **kwargs)
 
     with mock.patch.object(chain.subprocess, "Popen", counted):
-        with _screen_env(Path(root)):
-            code, out, err = _explore(
+        with screen_env(Path(root)):
+            code, out, err = explore_route(
                 Path(root), folder, "--screen", "--solvent", "none",
                 "--xtb", str(xtb), "--cores", "1")
     if code != 0:
@@ -37331,13 +36960,13 @@ def _review_push_folder(root, ranks=(1,)):
                 "second": True} for rank in ranks]
     folder, prepared_entries = _explore_folder(root, entries, None)
     prepared = _explore_prepare(root, list(ranks), prepared_entries)
-    standins = _bench_arm_standins(root)
+    standins = bench_arm_standins(root)
     energies = {"C|0|0": {"energy": -10.0}}
     for rank in ranks:
         energies["C" * (rank + 1) + "|0|0"] = {"energy": -29.0 - rank}
-    screen = _screen_standin(root, energies)
-    with _screen_env(root):
-        _explore(root, folder, "--screen", "--solvent", "none",
+    screen = screen_standin(root, energies)
+    with screen_env(root):
+        explore_route(root, folder, "--screen", "--solvent", "none",
                  "--xtb", str(screen), "--cores", "1")
     return folder, prepared, standins
 
@@ -37361,7 +36990,7 @@ def test_explore_wait_timeout_is_not_a_neb_failure():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         _review_hanging_standin(standins, "c1/ec-1/ts")
         pids = root / "pids"
         os.environ["REVIEW_PIDS"] = str(pids)
@@ -37370,7 +36999,7 @@ def test_explore_wait_timeout_is_not_a_neb_failure():
         E.STEP_TIMEOUT_S = 5
         try:
             with _explore_chain_env(root, folder, prepared):
-                code, out, err = _explore(root, folder, "--ts",
+                code, out, err = explore_route(root, folder, "--ts",
                                           *_explore_binaries(root, standins),
                                           "--cores", "1")
             neb = folder / "c1/ec-1/neb.failed"
@@ -37476,7 +37105,7 @@ def _explore_table_rows(folder, rank="c1"):
 
 def _explore_status_row(root, folder, rank="c1"):
     """`--status`'s text line for one Candidate."""
-    code, out, err = _explore(root, folder, "--status")
+    code, out, err = explore_route(root, folder, "--status")
     return next((line for line in out.splitlines() if line.startswith(rank + " ")),
                 out[-200:])
 
@@ -37487,8 +37116,8 @@ def _legacy_crashed_neb(folder, reason="Self consistent charge iterator did not 
     import os
     import time
 
-    job = _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
-                     _bench_pair_atoms(2.00))
+    job = bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq PAL2",
+                     bench_pair_atoms(2.00))
     (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
     (job / "job_im4.xtberr").write_text(reason + "\n")
     old = time.time() - 86400
@@ -37571,15 +37200,12 @@ def _status_row_default_liveness(root, folder, rank="c1"):
     liveness: an aged output with no process behind it reads stopped."""
     import subprocess
     import sys
-    from pathlib import Path
 
-    src = str(Path(__file__).resolve().parents[1] / "src")
     done = subprocess.run(
         [sys.executable, "-c", "import sys; from orcamon.cli import main; "
          "sys.exit(main(sys.argv[1:]))", "--root", str(root), "--no-cache",
          "explore", str(folder), "--status"],
-        capture_output=True, text=True,
-        env={**os.environ, "HERDR_ENV": "0", "PYTHONPATH": src})
+        capture_output=True, text=True, env=child_environment())
     return next((line for line in done.stdout.splitlines()
                  if line.startswith(rank + " ")), done.stdout[-200:])
 
@@ -37598,12 +37224,12 @@ def test_a_folder_moved_aside_anywhere_under_the_ec_is_ignored():
         folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
         for name in ("ts.crashed", "old/ts", "push/ts-old", "push/s2-unheld-1",
                      "ts.crashed/RC", "x/push/s1"):
-            job = _bench_job(folder, f"c1/ec-1/{name}", "! XTB Opt",
-                             _bench_pair_atoms(2.00))
+            job = bench_job(folder, f"c1/ec-1/{name}", "! XTB Opt",
+                             bench_pair_atoms(2.00))
             (job / "job.out").write_text("ERROR: GBW-File job_im4.gbw not found\n")
-        _bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
-                   _bench_pair_atoms(2.00))
-        standins = _bench_arm_standins(root)
+        bench_job(folder, "c1/ec-1/ts", "! XTB NEB-TS Freq",
+                   bench_pair_atoms(2.00))
+        standins = bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
             with explore.launcher() as launcher:
                 arm = explore.Arm(launcher[0], launcher[1])
@@ -37682,7 +37308,7 @@ def test_one_function_says_how_a_job_ended():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, prepared, _entry = _explore_three_ec_folder(root, numbers=(1,))
-        atoms = _bench_pair_atoms(2.00)
+        atoms = bench_pair_atoms(2.00)
         cases = {
             "never": ("! XTB NEB-TS Freq", None),
             "limit": ("! XTB NEB-TS Freq",
@@ -37695,13 +37321,13 @@ def test_one_function_says_how_a_job_ended():
             "partial": ("! XTB NEB-TS Freq", "partial output\n"),
         }
         for name, (keywords, output) in cases.items():
-            job = _bench_job(folder, f"c1/ec-1/{name}", keywords, atoms)
+            job = bench_job(folder, f"c1/ec-1/{name}", keywords, atoms)
             if output is not None:
                 (job / "job.out").write_text(output)
                 _age_job(job)
         (folder / "c1/ec-1/lost/job_im4.xtberr").write_text(
             "abnormal termination of xtb\n")
-        standins = _bench_arm_standins(root)
+        standins = bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
             with explore.launcher() as launcher:
                 arm = explore.Arm(launcher[0], launcher[1])
@@ -37746,7 +37372,7 @@ def _resolved_shape(document, atoms):
 
 
 def _resolve(root, ec):
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "--resolve", ec, "--set", str(root / "set.json"),
                      "--out", str(root / "ec.json")])
 
@@ -37797,7 +37423,7 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               "not isomorphic")
         for against, why in ((root / "set.json", "the partner set"),
                              (root / "ec.json", "the EC's copy")):
-            code, doc, err = _json(["--root", str(root), "--liveness", "mtime",
+            code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                     "--no-cache", "changes", "complex", "hydrate",
                                     "--against", str(against)])
             check(f"a pair of jobs that matches {why} matches both",
@@ -38248,7 +37874,7 @@ def test_propose_resolve_refuses_a_reacted_or_resolved_ec():
 
         code, out, err = _resolve(root, "ec")
         check("resolving a partner set writes its copy", code == 0, f"{(out + err)[:200]}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                    "propose", "--resolve", "ec", "--set",
                                    str(root / "ec.json"), "--out", str(root / "twice.json")])
         check("resolving a set that is already resolved exits 2 naming its EC",
@@ -38266,7 +37892,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
         failed = failed or _rc_geometry(root, "ec", _RC_EC)
         partner = root / "set.json"
         before = partner.read_bytes() if partner.is_file() else b""
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "propose", "--resolve", "ec",
                                    "--set", str(partner), "--out", str(partner)])
         check("naming the partner set as --out exits 2, saying to pass --out",
@@ -38274,7 +37900,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
               f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
         check("and the partner set is byte for byte unchanged",
               partner.read_bytes() == before, "set.json changed")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "propose", "--resolve", "ec",
                                    "--set", f"{root}/./set.json",
                                    "--out", str(partner)])
@@ -38283,11 +37909,11 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
               f"exit {code} {(out + err).strip()[:200]}")
         # The chain keeps an EC's resolved copy beside its job, ec-G/set.json
         # for ec-G/opt, so the refusal's example names that file (review 2).
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", str(root / "shapes" / "ec.xyz"),
                                    "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "ec-2" / "opt"), "--no-focus"])
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "propose", "--resolve", "ec-2/opt",
                                    "--set", str(partner), "--out", str(partner)])
         check("the refusal's example --out is the file the chain reads, ec-2/set.json",
@@ -38295,7 +37921,7 @@ def test_propose_resolve_refuses_to_overwrite_the_partner_set():
               and "ec-2/opt/set.json" not in (out + err),
               f"exit {code} {(out + err).strip()[:200]}")
         (root / "ec-1").mkdir(exist_ok=True)
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "propose", "--resolve", "ec",
                                    "--set", str(partner),
                                    "--out", str(root / "ec-1" / "set.json")])
@@ -38370,7 +37996,7 @@ def _derive_job(root, name, inp=_DERIVE_INPUT, xyz=_DERIVE_XYZ):
 
 
 def _derive(root, *argv):
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "derive", *argv])
 
 
@@ -38390,12 +38016,12 @@ def _hydride_set(root):
     (root / "partners").mkdir(parents=True, exist_ok=True)
     (root / "shapes").mkdir(parents=True, exist_ok=True)
     for label, smiles in (("A", "[H][C]([H])([H])[O-]"), ("B", "[H][CH]=O")):
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles, "--draft",
                                    str(root / "partners" / label), "--no-focus"])
         if code != 0:
             return f"partner {label}: exit {code} {(out + err).strip()}"
-    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "partners/A", "partners/B", "--mapped",
                                _HYDRIDE_REACTION, "--out", str(root / "set.json")])
     if code != 0:
@@ -38403,12 +38029,12 @@ def _hydride_set(root):
     atoms = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                     for element, x, y, z in _HYDRIDE_EC)
     (root / "shapes" / "ec.xyz").write_text(f"{len(_HYDRIDE_EC)}\n\n{atoms}")
-    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "new", str(root / "shapes" / "ec.xyz"), "--charge", "-1",
                                "--mult", "1", "--draft", str(root / "ec"), "--no-focus"])
     if code != 0:
         return f"ec: exit {code} {(out + err).strip()}"
-    code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "--resolve", "ec", "--set", str(root / "set.json"),
                                "--out", str(root / "ec.json")])
     return None if code == 0 else f"resolve: exit {code} {(out + err).strip()}"
@@ -38431,15 +38057,15 @@ def test_derive_writes_a_constraints_block():
               code == 0 and lines == ["%geom", "Constraints", "{ B 0 1 1.500 C }",
                                       "{ B 0 2 2.000 C }", "end", "MaxIter 400", "end"],
               f"exit {code} {lines} {(out + err).strip()[:200]}")
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "check", str(root / "d")])
         check("orcamon check accepts the constrained draft",
               code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
 
-        code, plain, err = _json(["--root", str(root), "--liveness", "mtime", "--no-cache",
+        code, plain, err = run_json(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                   "derive", "src", "--keywords", "! XTB Opt",
                                   "--draft", str(root / "plain"), "--no-focus"])
-        code, constrained, err = _json(["--root", str(root), "--liveness", "mtime",
+        code, constrained, err = run_json(["--root", str(root), "--liveness", "mtime",
                                         "--no-cache", "derive", "src", "--constrain",
                                         "0", "1", "1.5", "--keywords", "! XTB Opt",
                                         "--draft", str(root / "c2"), "--no-focus"])
@@ -38484,7 +38110,7 @@ def test_derive_constrains_from_a_resolved_set():
                                           f"{sum_fc * 1.6:.3f} C }}", "end", "end"],
                   f"exit {code} {lines} {(out + err).strip()[:200]}")
             for stage in ("aligned", "target"):
-                code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                            "--no-cache", "check", str(root / stage)])
                 check(f"orcamon check accepts the {stage} draft",
                       code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
@@ -38595,7 +38221,7 @@ def test_derive_replaces_a_one_line_constraints_group():
             check(f"{name}: the new group replaces the old one and every other "
                   f"%geom line stays",
                   code == 0 and lines == expected[name], f"exit {code} {lines}")
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", "check", str(root / f"{name}-d")])
             check(f"{name}: orcamon check accepts the constrained draft",
                   code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
@@ -38745,7 +38371,7 @@ def test_derive_push_interpolates_from_the_start():
                                                          target, step, 6),
                       f"{failed or ''} exit {code} {lines} "
                       f"{(out + err).strip()[:200]}")
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", "check", str(root / "p3")])
             check("orcamon check accepts the 3/6 push draft",
                   code == 0 and "0 error(s)" in out, f"exit {code} {out[-200:]}")
@@ -38800,7 +38426,7 @@ def test_derive_push_starts_from_s_not_prev():
                 f"{len(moved)}\n\n"
                 + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                           for element, x, y, z in moved))
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", "new",
                                        str(root / "shapes" / "moved.xyz"),
                                        "--charge", "-1", "--mult", "1",
@@ -38858,7 +38484,7 @@ def test_derive_push_takes_an_ec_that_lists_b_first():
                      ["propose", "--resolve", "swapped", "--set", str(root / "set.json"),
                       "--out", str(root / "swapped.json")]):
             if failed is None:
-                code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+                code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                            "--no-cache", *argv])
                 if code != 0:
                     failed = f"{argv[0]}: exit {code} {(out + err).strip()}"
@@ -38906,7 +38532,7 @@ def test_derive_push_holds_a_broken_bond_past_its_target():
                 f"{len(far)}\n\n"
                 + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                           for element, x, y, z in far))
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", "new", str(root / "shapes" / "far.xyz"),
                                        "--charge", "-1", "--mult", "1",
                                        "--draft", str(root / "far"), "--no-focus"])
@@ -38971,7 +38597,7 @@ def test_derive_push_holds_a_pair_outside_the_set():
                 f"{len(moved)}\n\n"
                 + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                           for element, x, y, z in moved))
-            _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", "new",
+            run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", "new",
                       str(root / "shapes" / "moved.xyz"), "--charge", "-1", "--mult", "1",
                       "--draft", str(root / "moved"), "--no-focus"])
             code, out, err = _derive(
@@ -39063,7 +38689,7 @@ def test_derive_push_refuses_what_it_cannot_mean():
                 f"{len(atoms)}\n\n"
                 + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                           for element, x, y, z in atoms))
-            code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+            code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", "new",
                                        str(root / "shapes" / f"{name}.xyz"),
                                        "--charge", charge, "--mult", mult,
@@ -39112,12 +38738,6 @@ def test_derive_push_refuses_what_it_cannot_mean():
                   f"{failed or ''} exit {code} {(out + err).strip()[:200]}")
 
 
-def _propose_product(root, product, *extra, out="set.json"):
-    """`orcamon propose partners/A partners/B --product PRODUCT` in `root`.
-    `extra` adds flags; the set goes to `root/out`."""
-    return _orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
-                     "propose", "partners/A", "partners/B", "--product", product,
-                     *extra, "--out", str(root / out)])
 
 
 def _planned_graph(document):
@@ -39200,8 +38820,8 @@ def test_propose_infers_the_set_from_a_product():
         for index, (what, partners, product, mapped, expected) in enumerate(cases):
             root = Path(tmp) / f"case{index}"
             root.mkdir()
-            failed = _partner_drafts(root, list(zip(("A", "B"), partners)))
-            code, out, err = _propose_product(root, product)
+            failed = partner_drafts(root, list(zip(("A", "B"), partners)))
+            code, out, err = propose_product(root, product)
             path = root / "set.json"
             document = json.loads(path.read_text()) if path.is_file() else None
             check(f"{what}: exit 0 writes a set of the expected changes",
@@ -39244,11 +38864,11 @@ def test_propose_product_accepts_every_atom_order():
         for index, ((first, second), pair) in enumerate(zip(orders, partners)):
             root = Path(tmp) / f"case{index}"
             root.mkdir()
-            failed = _partner_drafts(root, list(zip(("A", "B"), pair)))
-            code, out, err = _propose_product(root, first, out="first.json")
+            failed = partner_drafts(root, list(zip(("A", "B"), pair)))
+            code, out, err = propose_product(root, first, out="first.json")
             first_document = (json.loads((root / "first.json").read_text())
                               if code == 0 else None)
-            code2, out2, err2 = _propose_product(root, second, out="second.json")
+            code2, out2, err2 = propose_product(root, second, out="second.json")
             second_document = (json.loads((root / "second.json").read_text())
                                if code2 == 0 else None)
             check(f"both orders exit 0 and plan the same set: {first} / {second}",
@@ -39268,8 +38888,8 @@ def test_propose_product_writes_the_smallest_enumerated_set():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "CCO"), ("B", "CO")])
-        code, out, err = _propose_product(root, "CCOC.O")
+        failed = partner_drafts(root, [("A", "CCO"), ("B", "CO")])
+        code, out, err = propose_product(root, "CCOC.O")
         path = root / "set.json"
         document = json.loads(path.read_text()) if path.is_file() else None
         code2, out2, err2 = _propose_enumerate(root, "--product", "CCOC.O",
@@ -39290,7 +38910,7 @@ def test_propose_product_writes_the_smallest_enumerated_set():
               candidates is not None and len(candidates["candidates"]) > 1,
               f"{candidates and len(candidates['candidates'])} "
               f"{(out2 + err2).strip()[:200]}")
-        code, out, err = _propose_product(root, "CCOC.O", "--option", "1",
+        code, out, err = propose_product(root, "CCOC.O", "--option", "1",
                                           out="one.json")
         check("--option is an unrecognized argument now",
               code == 2 and "unrecognized" in (out + err)
@@ -39306,8 +38926,8 @@ def test_propose_product_json_keys():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        failed = _partner_drafts(root, [("A", "O"), ("B", "C=O")])
-        code, document, err = _json(["--root", str(root), "--liveness", "mtime",
+        failed = partner_drafts(root, [("A", "O"), ("B", "C=O")])
+        code, document, err = run_json(["--root", str(root), "--liveness", "mtime",
                                      "--no-cache", "propose", "partners/A",
                                      "partners/B", "--product", "OCO",
                                      "--out", str(root / "set.json"), "--json"])
@@ -39330,9 +38950,9 @@ def test_propose_product_bounds_its_search():
         # A thirty-atom pair: the formula refusal comes before the search.
         heavy = Path(tmp) / "heavy"
         heavy.mkdir()
-        failed = _partner_drafts(heavy, [("A", "CCOCCCC"), ("B", "CCO")])
+        failed = partner_drafts(heavy, [("A", "CCOCCCC"), ("B", "CCO")])
         started = time.time()
-        code, out, err = _propose_product(heavy, "C=O")
+        code, out, err = propose_product(heavy, "C=O")
         elapsed = time.time() - started
         check("a product of another formula exits 2 naming both formulas",
               failed is None and code == 2
@@ -39343,8 +38963,8 @@ def test_propose_product_bounds_its_search():
 
         past = Path(tmp) / "past"
         past.mkdir()
-        failed = _partner_drafts(past, [("A", "CO"), ("B", "CO")])
-        code, out, err = _propose_product(past, "C=C.[H]O[H].[H]O[H]")
+        failed = partner_drafts(past, [("A", "CO"), ("B", "CO")])
+        code, out, err = propose_product(past, "C=C.[H]O[H].[H]O[H]")
         check("a product needing more than five changes exits 2 naming the "
               "count and the flag to raise",
               failed is None and code == 2
@@ -39355,8 +38975,8 @@ def test_propose_product_bounds_its_search():
 
         exact = Path(tmp) / "exact"
         exact.mkdir()
-        failed = _partner_drafts(exact, [("A", "CO"), ("B", "C=C")])
-        code, out, err = _propose_product(exact, "CC(O)C")
+        failed = partner_drafts(exact, [("A", "CO"), ("B", "C=C")])
+        code, out, err = propose_product(exact, "CC(O)C")
         import json
         document = (json.loads((exact / "set.json").read_text())
                     if code == 0 else None)
@@ -39376,7 +38996,6 @@ def test_build_replaces_the_picked_atoms():
 
     from orcamon.build.core import BuildError, build
     from orcamon.core.geometry import read_xyz
-    from test_monitor import BRIDGE, DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "diol.xyz"
@@ -39495,7 +39114,6 @@ def test_build_writes_a_checked_draft():
     from pathlib import Path
 
     from orcamon.core.geometry import read_xyz
-    from test_monitor import BRIDGE, DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -39503,12 +39121,12 @@ def test_build_writes_a_checked_draft():
         (root / "diol.xyz").write_text(DIOL_XYZ)
         run = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = _orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
+        code, out, err = run_orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "diol"), "--no-focus"])
         made = code == 0 and not err
 
         bridged = root / "bridged"
-        code, out, err = _orcamon([*run, "build", "diol", "--at", "1", "7",
+        code, out, err = run_orcamon([*run, "build", "diol", "--at", "1", "7",
                                    "--fragment", BRIDGE, "--draft", str(bridged),
                                    "--no-focus"])
         lines = out.splitlines()
@@ -39544,7 +39162,7 @@ def test_build_writes_a_checked_draft():
                       for i, j in enumerate(kept)),
               f"{len(written) if written else None}")
 
-        code, doc, err = _json([*run, "build", "diol", "--at", "1", "7",
+        code, doc, err = run_json([*run, "build", "diol", "--at", "1", "7",
                                 "--fragment", BRIDGE, "--draft", str(root / "b2"),
                                 "--no-focus"])
         check("--json reports the counts, the formula and the new bonds",
@@ -39574,10 +39192,10 @@ def test_build_writes_a_checked_draft():
               f"{mapped!r} {len(built) if built else None}")
 
         ether = root / "ether.xyz"
-        code, out, err = _orcamon([*run, "build", "diol", "--at", "10",
+        code, out, err = run_orcamon([*run, "build", "diol", "--at", "10",
                                    "--fragment", "[*:1]C", "-o", str(ether)])
         lines = out.splitlines()
-        over, out2, err2 = _orcamon([*run, "build", "diol", "--at", "10",
+        over, out2, err2 = run_orcamon([*run, "build", "diol", "--at", "10",
                                      "--fragment", "[*:1]C", "-o", str(ether)])
         single = read_xyz(ether)
         check("one pick with -o writes a 29-atom XYZ and a second run never overwrites it",
@@ -39588,15 +39206,15 @@ def test_build_writes_a_checked_draft():
               f"{code} {lines!r} {over} {(out2 + err2)!r}")
 
         multi = root / "multi"
-        _orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
+        run_orcamon([*run, "new", P, "--charge", "0", "--mult", "1",
                   "--draft", str(multi), "--no-focus"])
         (multi / "job.inp").write_text("! QM/XTB B97-3c Opt\n%qmmm QMAtoms {0:9} end end\n"
                                        "* xyzfile 0 1 job.xyz\n")
-        code, out, err = _orcamon([*run, "build", "multi", "--at", "10",
+        code, out, err = run_orcamon([*run, "build", "multi", "--at", "10",
                                    "--fragment", "[*:1]C", "--draft", str(root / "bad1"),
                                    "--no-focus"])
         layered = code == 2 and "build works on a single-layer job" in err
-        code, out, err = _orcamon([*run, "build", "diol", "--at", "1", "7",
+        code, out, err = run_orcamon([*run, "build", "diol", "--at", "1", "7",
                                    "--fragment", "[*:1]C", "--draft", str(root / "bad2"),
                                    "--no-focus"])
         check("a multilayer source and a fragment that does not match the picks are refused",
@@ -39716,7 +39334,7 @@ def test_view_hands_over_a_build():
             }
 
             def view():
-                code, out, err = _orcamon(["view"])
+                code, out, err = run_orcamon(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -39747,9 +39365,6 @@ def test_an_xtb_optimisation_has_geometries():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import (
-        RING_BOAT, RING_CHAIR, XTB_FAIL_LOG, XTB_OPT_LOG, XTBOPT_RINGS, _xtbopt_frame,
-    )
 
     def same(got, want):
         """`got`'s [element, x, y, z] rows against `want`'s atoms, within 1e-6."""
@@ -39768,23 +39383,23 @@ def test_an_xtb_optimisation_has_geometries():
         fast.mkdir()
         (fast / "run.log").write_text(XTB_FAIL_LOG)
         (fast / "fast.xtbopt.log").write_text(
-            _xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08))
+            xtbopt_frame(RING_CHAIR, -5.07) + xtbopt_frame(RING_CHAIR, -5.08))
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, doc, err = _json([*argv, "geom", "ring", "--cycle", "3"])
-        code1, doc1, err1 = _json([*argv, "geom", "ring", "--cycle", "1"])
+        code, doc, err = run_json([*argv, "geom", "ring", "--cycle", "3"])
+        code1, doc1, err1 = run_json([*argv, "geom", "ring", "--cycle", "1"])
         check("frame k is cycle k+1: cycle 3 is the boat, cycle 1 the chair (within 1e-6)",
               code == 0 and doc is not None and same(doc["atoms"], RING_BOAT)
               and code1 == 0 and doc1 is not None and same(doc1["atoms"], RING_CHAIR),
               f"{code} {doc} {err!r} {code1} {doc1} {err1!r}")
 
-        code, out, err = _orcamon([*argv, "connectivity", "ring"])
+        code, out, err = run_orcamon([*argv, "connectivity", "ring"])
         check("the first frame is what the run started from, and no bond changed",
               code == 0 and out.splitlines()[:1]
               == ["first printed geometry -> cycle 3: no bond formed or broken (6 bonds)"],
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "geom", "fast", "--cycle", "2"])
+        code, doc, err = run_json([*argv, "geom", "fast", "--cycle", "2"])
         check("a namespaced run reads its own fast.xtbopt.log",
               code == 0 and doc is not None and same(doc["atoms"], RING_CHAIR),
               f"{code} {doc} {err!r}")
@@ -39795,7 +39410,6 @@ def test_connectivity_names_a_ring_that_left_its_chair():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import XTB_OPT_LOG, XTBOPT_RINGS
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -39805,14 +39419,14 @@ def test_connectivity_names_a_ring_that_left_its_chair():
         (ring / "xtbopt.log").write_text(XTBOPT_RINGS)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, text, err = _orcamon([*argv, "connectivity", "ring"])
+        code, text, err = run_orcamon([*argv, "connectivity", "ring"])
         lines = text.splitlines()
         check("the ring is named with its formula, second to last before the bond rule",
               code == 0 and len(lines) >= 2
               and lines[-2] == "ring 0-1-2-3-4-5 (C6): chair -> not a chair",
               f"{code} {text!r} {err!r}")
 
-        code, doc, err = _json([*argv, "connectivity", "ring"])
+        code, doc, err = run_json([*argv, "connectivity", "ring"])
         check("--json carries the ring's atoms and its two shapes",
               code == 0 and doc is not None
               and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
@@ -39825,7 +39439,6 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import RING_BOAT, RING_CHAIR, XTB_OPT_LOG, _xtbopt_frame
     from orcamon.core import cache
     from orcamon.core.job import Job
     from orcamon.core.liveness import Liveness
@@ -39841,7 +39454,7 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
     cut = XTB_OPT_LOG.index("........................................................................\n"
                              ".............................. CYCLE    3")
     head, tail = XTB_OPT_LOG[:cut], XTB_OPT_LOG[cut:]
-    first_frames = _xtbopt_frame(RING_CHAIR, -5.07) + _xtbopt_frame(RING_CHAIR, -5.08)
+    first_frames = xtbopt_frame(RING_CHAIR, -5.07) + xtbopt_frame(RING_CHAIR, -5.08)
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -39853,7 +39466,7 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
 
         (d / "xtb.out").write_text(head + tail)
         with (d / "xtbopt.log").open("a") as f:
-            f.write(_xtbopt_frame(RING_BOAT, -5.085))
+            f.write(xtbopt_frame(RING_BOAT, -5.085))
         job.refresh(Liveness(False, "process"))
         by_cycle = {p.cycle: p.atoms for p in job.state.points}
         check("cycle 3 takes frame 2 and cycle 1 keeps frame 0 as the log grows (D1)",
@@ -39873,15 +39486,15 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
-            code, _out, err = _orcamon([*argv, "show", "ring"])
+            code, _out, err = run_orcamon([*argv, "show", "ring"])
             entry = cache.entry_path(ring / "xtb.out")
             cached = code == 0 and err == "" and entry.exists()
 
             (ring / "xtb.out").write_text(head + tail)
             with (ring / "xtbopt.log").open("a") as f:
-                f.write(_xtbopt_frame(RING_BOAT, -5.085))
+                f.write(xtbopt_frame(RING_BOAT, -5.085))
 
-            code, doc, err = _json([*argv, "connectivity", "ring"])
+            code, doc, err = run_json([*argv, "connectivity", "ring"])
             check("a cycle read after a cached parse is its own frame: the ring left its chair (D1)",
                   cached and code == 0 and doc is not None
                   and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
@@ -39901,7 +39514,6 @@ def test_build_replaces_only_across_a_single_bond():
 
     from orcamon.build.core import BuildError, build
     from orcamon.core.geometry import read_xyz
-    from test_monitor import BRIDGE, DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "diol.xyz"
@@ -39932,7 +39544,7 @@ def test_new_and_build_refuse_a_remote_root():
                       "-o", str(tmp / "b.xyz")],
                      [*R, "new", str(tmp / "w.xyz"), "--charge", "0", "--mult", "1",
                       "--draft", str(tmp / "n")]):
-            results.append(_orcamon(argv))
+            results.append(run_orcamon(argv))
         check("new and build refuse the remote root before ssh and write nothing",
               all(code == 2 and "works only on a local root" in err
                   and "cannot reach" not in err for code, out, err in results)
@@ -39945,9 +39557,6 @@ def test_a_job_file_is_a_job():
     import tempfile
     from pathlib import Path
     from orcamon.core.discovery import discover
-    from test_monitor import (
-        CREST_CONFORMERS_XYZ, CREST_DONE_LOG, WATER_XYZ, XTB_OPT_LOG,
-    )
 
     xtb_job = "# orcamon xtb job: test\nxtb job.xyz --opt --gfnff --chrg 0 --uhf 0\n"
     with tempfile.TemporaryDirectory() as tmp:
@@ -39977,7 +39586,7 @@ def test_a_job_file_is_a_job():
               f"{[(r.label, r.program, r.log) for r in refs]}")
 
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, doc, err = _json([*args, "show", "a"])
+        code, doc, err = run_json([*args, "show", "a"])
         check("show reads the job file's command before the run",
               code == 0 and doc is not None and doc["job"]["status"] == "not run"
               and doc["job"]["program"] == "xtb"
@@ -39986,12 +39595,12 @@ def test_a_job_file_is_a_job():
               and doc["job"]["charge"] == 0 and doc["job"]["mult"] == 1,
               f"{code} {doc} {err}")
 
-        code, out, err = _orcamon([*args, "show", str(root / "a" / "job.xtb")])
+        code, out, err = run_orcamon([*args, "show", str(root / "a" / "job.xtb")])
         check("a job file's path resolves to the run it commands",
               code == 0 and out.splitlines()[:1] == ["a"],
               f"{code} {out[:200]} {err[:200]}")
 
-        code, doc, err = _json([*args, "ls"])
+        code, doc, err = run_json([*args, "ls"])
         by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
         check("ls lists each job file's run once: b finished from its log, c xtb",
               code == 0 and set(by_label) == {"a", "b", "c"}
@@ -40006,7 +39615,6 @@ def test_a_renamed_run_carries_its_job_file():
     from pathlib import Path
 
     from orcamon.core.discovery import refs_in
-    from test_monitor import WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -40034,7 +39642,6 @@ def test_show_resolves_a_renamed_runs_job_file():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -40044,7 +39651,7 @@ def test_show_resolves_a_renamed_runs_job_file():
         (pair / "opt.crest").write_text("crest opt.xyz --gfn2\n")
         (pair / "opt.xtb").write_text("xtb opt.xyz --opt --chrg 0 --uhf 0\n")
 
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "show", str(pair / "opt.xtb")])
         check("show <job file path> exits 0 and names the run",
               code == 0 and out.splitlines()[:1] == ["pair/opt.xtb"],
@@ -40056,7 +39663,6 @@ def test_check_reads_a_renamed_runs_job_file():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -40066,7 +39672,7 @@ def test_check_reads_a_renamed_runs_job_file():
         (pair / "opt.crest").write_text("crest opt.xyz --gfn2\n")
         (pair / "opt.xtb").write_text("xtb opt.xyz --opt --chrg 0 --uhf 0\n")
 
-        code, out, err = _orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "check", "pair/opt.xtb"])
         check("check reads opt.xtb and counts its atoms and electrons",
               code == 0 and out.splitlines()[-1]
@@ -40079,7 +39685,6 @@ def test_check_reads_an_xtb_or_crest_job():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -40093,14 +39698,14 @@ def test_check_reads_an_xtb_or_crest_job():
             return d
 
         job("water", "xtb", "xtb job.xyz --opt --chrg 0 --uhf 0\n")
-        code, out_text, err = _orcamon([*argv, "check", "water"])
+        code, out_text, err = run_orcamon([*argv, "check", "water"])
         check("a clean xtb job exits 0 and counts its electrons",
               code == 0 and out_text.splitlines()[-1]
               == "0 error(s), 0 warning(s) · 3 atoms, 10 electrons, charge 0, multiplicity 1",
               f"{code} {(out_text + err)!r}")
 
         job("charged", "xtb", "xtb job.xyz --opt --chrg 1 --uhf 0\n")
-        code, out_text, err = _orcamon([*argv, "check", "charged"])
+        code, out_text, err = run_orcamon([*argv, "check", "charged"])
         check("a charge the multiplicity cannot have is an error",
               code == 1 and "error: 9 electrons cannot have multiplicity 1: "
                             "it needs an even number" in out_text,
@@ -40108,8 +39713,8 @@ def test_check_reads_an_xtb_or_crest_job():
 
         job("missing_xtb", "xtb", "xtb job.xyz --opt --chrg 0 --uhf 0 --input c.xcontrol\n")
         job("missing_crest", "crest", "crest job.xyz --gfnff -cinp c.xcontrol\n")
-        code_x, out_x, err_x = _orcamon([*argv, "check", "missing_xtb"])
-        code_c, out_c, err_c = _orcamon([*argv, "check", "missing_crest"])
+        code_x, out_x, err_x = run_orcamon([*argv, "check", "missing_xtb"])
+        code_c, out_c, err_c = run_orcamon([*argv, "check", "missing_crest"])
         check("a constraint file the command names and that is not there is an error for both",
               code_x == 1 and "error: c.xcontrol: the file the command names does not exist"
               in out_x and code_c == 1
@@ -40117,7 +39722,7 @@ def test_check_reads_an_xtb_or_crest_job():
               f"{code_x} {(out_x + err_x)!r} {code_c} {(out_c + err_c)!r}")
 
         (root / "water" / "job.out").write_text("no banner here\n")
-        code, out_text, err = _orcamon([*argv, "check", "water"])
+        code, out_text, err = run_orcamon([*argv, "check", "water"])
         check("an output --rerun would keep is a warning, not an error",
               code == 0 and "warning: job.out exists: run --rerun keeps it as job.out.N"
               in out_text,
@@ -40129,7 +39734,6 @@ def test_check_reads_a_crest_toml():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     toml = (
         "# orcamon crest job: test\n"
@@ -40156,7 +39760,7 @@ def test_check_reads_a_crest_toml():
             (d / "job.toml").write_text(text)
             for file_name, file_text in (extra or {}).items():
                 (d / file_name).write_text(file_text)
-            return _json([*argv, "check", name])
+            return run_json([*argv, "check", name])
 
         def level(text):
             return toml.replace('method = "gfnff"', text)
@@ -40186,7 +39790,7 @@ def test_check_reads_a_crest_toml():
             "orca_bare",
             level('orca_cmd = "/x/orca"\norca_template = "job.orcatemplate"'),
             {"job.orcatemplate": "! r2scan-3c\n"})
-        _, show_out, _ = _orcamon([*argv, "show", "orca_bare"])
+        _, show_out, _ = run_orcamon([*argv, "show", "orca_bare"])
         check("a level with no method but ORCA keys is named ORCA",
               code == 0 and doc is not None and doc["errors"] == []
               and "CREST · Opt  ORCA" in show_out,
@@ -40367,7 +39971,6 @@ def test_check_warns_about_crest_run_state():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     def crest_toml(extra_top=""):
         return ("# orcamon crest job: test\n"
@@ -40401,10 +40004,10 @@ def test_check_warns_about_crest_run_state():
 
         planted = plant("planted", ["crest.restart", "METADYN1/",
                                     "calculation.level.1/", "crest_conformers.xyz"])
-        code, doc, err = _json([*argv, "check", "planted"])
+        code, doc, err = run_json([*argv, "check", "planted"])
         found = state_warnings(doc)
         plant("clean")
-        code_clean, doc_clean, err_clean = _json([*argv, "check", "clean"])
+        code_clean, doc_clean, err_clean = run_json([*argv, "check", "clean"])
         check("the clean job has no crest_run_state warning",
               code_clean == 0 and doc_clean is not None
               and not state_warnings(doc_clean),
@@ -40424,7 +40027,7 @@ def test_check_warns_about_crest_run_state():
                    "crest_conformers.xyz")))
 
         plant("md", ["run.mdrestart"])
-        code, doc, err = _json([*argv, "check", "md"])
+        code, doc, err = run_json([*argv, "check", "md"])
         found = state_warnings(doc)
         message = found[0]["message"] if found else ""
         check("a lone file ending .mdrestart is named, and nothing else is",
@@ -40435,7 +40038,7 @@ def test_check_warns_about_crest_run_state():
 
         plant("ensemble_in", ["crest_conformers.xyz"],
               text=crest_toml('input_ensemble = "crest_conformers.xyz"\n'))
-        code, doc, err = _json([*argv, "check", "ensemble_in"])
+        code, doc, err = run_json([*argv, "check", "ensemble_in"])
         check("an ensemble the job file names as its input is not leftover state",
               not state_warnings(doc), f"{code} {doc} {err}")
 
@@ -40444,13 +40047,13 @@ def test_check_warns_about_crest_run_state():
         (line / "job.xyz").write_text(WATER_XYZ)
         (line / "crest_conformers.xyz").write_text("x")
         (line / "job.crest").write_text("crest job.xyz --cregen crest_conformers.xyz --gfn2\n")
-        code, doc, err = _json([*argv, "check", "one_line"])
+        code, doc, err = run_json([*argv, "check", "one_line"])
         check("nor is an ensemble a one-line job names on its command line",
               doc is not None and not state_warnings(doc), f"{code} {doc} {err}")
 
         plant("elsewhere", ["crest_conformers.xyz"],
               text=crest_toml('input_ensemble = "../ensemble_in/crest_conformers.xyz"\n'))
-        code, doc, err = _json([*argv, "check", "elsewhere"])
+        code, doc, err = run_json([*argv, "check", "elsewhere"])
         found = state_warnings(doc)
         check("an ensemble named in another directory does not hide a leftover here",
               len(found) == 1 and "crest_conformers.xyz" in found[0]["message"],
@@ -40462,7 +40065,7 @@ def test_check_warns_about_crest_run_state():
         (orca / "crest.restart").write_text("x")
         (orca / "crest_conformers.xyz").write_text("x")
         (orca / "METADYN1").mkdir()
-        code, doc, err = _json([*argv, "check", "orca_job"])
+        code, doc, err = run_json([*argv, "check", "orca_job"])
         check("an ORCA job in a directory with those names gets no such warning",
               doc is not None and not any(f["code"] == "crest_run_state"
                                           for f in doc["warnings"]),
@@ -40475,20 +40078,19 @@ def test_derive_writes_a_crest_job():
     import tomllib
     from pathlib import Path
 
-    from test_monitor import DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "diol.xyz").write_text(DIOL_XYZ)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "diol"), "--no-focus"])
 
         def contents(path):
             path = Path(path)
             return path.read_text() if path.is_file() else None
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
             "--solvent", "water", "--threads", "8", "--draft", str(root / "x1"),
             "--no-focus"])
@@ -40517,7 +40119,7 @@ def test_derive_writes_a_crest_job():
               f"{code} {out!r} {err!r}")
 
         solvent = 'a"b\\c'
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
             "--threads", "2", "--solvent", solvent, "--draft", str(root / "x9"),
             "--no-focus"])
@@ -40529,7 +40131,7 @@ def test_derive_writes_a_crest_job():
               code in (0, 1) and alpb == 'a"b\\c',
               f"{code} {(out + err)!r} {alpb!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
             "--threads", "2", "--hold", "0:3", "--draft", str(root / "x1h"),
             "--no-focus"])
@@ -40545,7 +40147,7 @@ def test_derive_writes_a_crest_job():
                              "   reference=job.xyz\n$metadyn\n   atoms: 5-26\n$end\n",
               f"{code} {(out + err)!r} {toml!r} {xcontrol!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
             "--threads", "2", "--hold", "0:3", "--draft", str(root / "a1"),
             "--no-focus"])
@@ -40555,7 +40157,7 @@ def test_derive_writes_a_crest_job():
                             "   force constant=0.5\n   reference=job.xyz\n$end\n",
               f"{code} {(out + err)!r} {xcontrol!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "dynamics", "--method", "gfnff",
             "--threads", "2", "--md-length", "2", "--draft", str(root / "d1"),
             "--no-focus"])
@@ -40566,7 +40168,7 @@ def test_derive_writes_a_crest_job():
                   "temp = 298.15\nshake = 2\n"),
               f"{code} {(out + err)!r} {toml!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
             "--threads", "2", "--charge", "1", "--mult", "2",
             "--draft", str(root / "x10"), "--no-focus"])
@@ -40576,7 +40178,7 @@ def test_derive_writes_a_crest_job():
               and "uhf = 1" in toml.splitlines(),
               f"{code} {(out + err)!r} {toml!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "gfn2",
             "--draft", str(root / "x11"), "--no-focus"])
         toml = contents(root / "x11" / "job.toml") or ""
@@ -40602,7 +40204,7 @@ def test_derive_writes_a_crest_job():
             f"orca_cmd = {json.dumps(orca)}\n"
             'orca_template = "job.orcatemplate"\n')
         orca_template = "! r2scan-3c def2/J PAL4\n"
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
             "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J PAL4",
             "--threads", "8", "--draft", str(root / "o1"), "--no-focus"])
@@ -40617,7 +40219,7 @@ def test_derive_writes_a_crest_job():
         saved_orca = os.environ.get("ORCAMON_ORCA")
         try:
             os.environ["ORCAMON_ORCA"] = str(fake)
-            code, out, err = _orcamon([
+            code, out, err = run_orcamon([
                 *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
                 "--orca-input", "! r2scan-3c", "--draft", str(root / "o3"),
                 "--no-focus"])
@@ -40631,7 +40233,7 @@ def test_derive_writes_a_crest_job():
               code == 0 and f"orca_cmd = {json.dumps(orca)}" in toml.splitlines(),
               f"{code} {(out + err)!r} {toml!r}")
 
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "orca",
             "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c", "--hold", "0:3",
             "--draft", str(root / "h1"), "--no-focus"])
@@ -40690,20 +40292,20 @@ def test_derive_writes_a_crest_job():
         messages = []
         for i, (flags, message) in enumerate(refusals):
             target = root / f"r{i}"
-            code, out, err = _orcamon([*argv, "derive", "diol", *flags,
+            code, out, err = run_orcamon([*argv, "derive", "diol", *flags,
                                        "--draft", str(target), "--no-focus"])
             messages.append((code, target.exists(), message in err, err.strip()))
         check("every bad --crest derive exits 2 with its message and creates nothing",
               all(code == 2 and not exists and said for code, exists, said, _ in messages),
               f"{messages}")
 
-        code, out, err = _orcamon([*argv, "derive", "diol", "--xtb", "--opt",
+        code, out, err = run_orcamon([*argv, "derive", "diol", "--xtb", "--opt",
                                    "--draft", str(root / "xt"), "--no-focus"])
         check("derive --xtb is gone: argparse refuses the argument",
               code == 2 and not (root / "xt").exists(),
               f"{code} {(out + err)!r}")
 
-        code, doc, err = _json([*argv, "derive", "diol", "--crest", "ancopt",
+        code, doc, err = run_json([*argv, "derive", "diol", "--crest", "ancopt",
                                 "--method", "gfn2", "--draft", str(root / "j1"),
                                 "--no-focus"])
         draft = doc["draft"] if doc else {}
@@ -40718,7 +40320,7 @@ def test_derive_writes_a_crest_job():
                                            "check", "focus_queued"},
               f"{code} {sorted(draft)} {err}")
 
-        code, doc, err = _json([*argv, "ls"])
+        code, doc, err = run_json([*argv, "ls"])
         by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
         check("ls lists the derived CREST job with its program and not-run status",
               code == 0 and by_label.get("x1", {}).get("program") == "crest"
@@ -40738,14 +40340,13 @@ def test_derive_crest_dynamics_level_and_bounded_search():
     import tomllib
     from pathlib import Path
 
-    from test_monitor import DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "diol.xyz").write_text(DIOL_XYZ)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
         fake = _fake_program(root / "crest_bin", "crest")
-        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "diol"), "--no-focus"])
 
         def toml_of(path):
@@ -40754,7 +40355,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
 
         for rt in ("imtd-gc", "nci-mtd", "entropy"):
             target = root / f"md_{rt}"
-            code, out, err = _orcamon([
+            code, out, err = run_orcamon([
                 *argv, "derive", "diol", "--crest", rt, "--method", "gfn2",
                 "--md-method", "gfnff", "--solvent", "water",
                 "--draft", str(target), "--no-focus"])
@@ -40769,23 +40370,23 @@ def test_derive_crest_dynamics_level_and_bounded_search():
                   f"{code} {out!r} {err!r} {tables!r} {doc.get('dynamics')!r}")
 
         target = root / "md_hold"
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
             "--md-method", "gfnff", "--hold", "0:3", "--draft", str(target),
             "--no-focus"])
-        check_code, check_out, check_err = _orcamon([*argv, "check", "md_hold"])
+        check_code, check_out, check_err = run_orcamon([*argv, "check", "md_hold"])
         check("a two-level job with --hold checks clean: the constraints apply to both",
               code == 0 and check_code == 0 and "0 error(s)" in check_out,
               f"{code} {out!r} {err!r} / {check_code} {check_out!r} {check_err!r}")
 
         def run(name):
-            return _orcamon([*argv, "run", name, "--crest", str(fake), "--settle", "2",
+            return run_orcamon([*argv, "run", name, "--crest", str(fake), "--settle", "2",
                              "--no-focus"])
 
         seen = {}
         for mode in ("quick", "squick", "mquick"):
             target = root / f"q_{mode}"
-            code, out, err = _orcamon([
+            code, out, err = run_orcamon([
                 *argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
                 "--quick-mode", mode, "--draft", str(target), "--no-focus"])
             job_toml = target / "job.toml"
@@ -40801,7 +40402,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
               f"{seen}")
 
         target = root / "plain"
-        _orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
+        run_orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfn2",
                   "--draft", str(target), "--no-focus"])
         text = (target / "job.toml").read_text()
         check("without --quick-mode there is no flags line",
@@ -40838,9 +40439,9 @@ def test_derive_crest_dynamics_level_and_bounded_search():
         refused = []
         for name, extra in bad.items():
             hand_written(name, extra)
-            check_code, check_out, check_err = _orcamon([*argv, "check", name])
+            check_code, check_out, check_err = run_orcamon([*argv, "check", name])
             run_code, run_out, run_err = run(name)
-            ls_code, ls_doc, ls_err = _json([*argv, "ls"])
+            ls_code, ls_doc, ls_err = run_json([*argv, "ls"])
             listed = next((j for j in (ls_doc or {}).get("jobs", [])
                            if j["label"] == name), None)
             refused.append((name, check_code, (name / "job.out").exists()
@@ -40852,7 +40453,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
                   for _, check_code, ran, run_code, run_err, listed in refused),
               f"{refused}")
 
-        code, doc, err = _json([*argv, "show", "md_imtd-gc", "--json"])
+        code, doc, err = run_json([*argv, "show", "md_imtd-gc", "--json"])
         job = (doc or {}).get("job", {})
         check("show --json reads both levels' methods in order",
               code == 0 and "GFN2-xTB" in job.get("method", "")
@@ -40878,7 +40479,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
         messages = []
         for i, (flags, message) in enumerate(refusals):
             target = root / f"r{i}"
-            code, out, err = _orcamon([*argv, "derive", "diol", *flags,
+            code, out, err = run_orcamon([*argv, "derive", "diol", *flags,
                                        "--draft", str(target), "--no-focus"])
             messages.append((code, target.exists(), message in err, err.strip()))
         check("every refusal exits 2 naming its option and creates nothing",
@@ -40897,7 +40498,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
             (root / stem / "start.xyz").write_text(
                 "7\nx\nO 0 0 0\nH 0.96 0 0\nH -0.24 0.93 0\nO 5 0 0\nH 5.96 0 0\n"
                 "O 10 0 0\nH 10.96 0 0\n")
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "ml_total", "--crest", "imtd-gc", "--method", "gfn2",
             "--md-method", "gfnff", "--hold", "0:2", "--draft", str(root / "ml_crest"),
             "--no-focus"])
@@ -40906,7 +40507,7 @@ def test_derive_crest_dynamics_level_and_bounded_search():
               code == 0 and [table.get("chrg") for table in tables] == [-2, -2]
               and [table.get("uhf") for table in tables] == [0, 0],
               f"{code} {out!r} {err!r} {tables!r}")
-        code, out, err = _orcamon([
+        code, out, err = run_orcamon([
             *argv, "derive", "ml_untotalled", "--crest", "imtd-gc", "--method", "gfn2",
             "--draft", str(root / "ml_crest2"), "--no-focus"])
         check("and one with no Charge_Total is refused, not given the QM region's charge",
@@ -40919,26 +40520,25 @@ def test_input_describes_a_crest_toml():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import DIOL_XYZ
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "diol.xyz").write_text(DIOL_XYZ)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        _orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*argv, "new", str(root / "diol.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "diol"), "--no-focus"])
-        _orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
+        run_orcamon([*argv, "derive", "diol", "--crest", "imtd-gc", "--method", "gfnff",
                   "--solvent", "water", "--threads", "8", "--draft", str(root / "x1"),
                   "--no-focus"])
 
-        code, out, err = _orcamon([*argv, "input", "x1"])
+        code, out, err = run_orcamon([*argv, "input", "x1"])
         check("input reads the runtype, the method, the solvent and the threads "
               "off the derived job.toml",
               code == 0 and "runtype    imtd-gc  (Conformers)" in out
               and "method     GFN-FF · ALPB(water)" in out and "threads    8" in out,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "input", "x1", "--json"])
+        code, doc, err = run_json([*argv, "input", "x1", "--json"])
         crest = (doc or {}).get("crest", {})
         check("--json reports the runtype, the level methods as written, the "
               "threads and that the file is the source",
@@ -40949,11 +40549,11 @@ def test_input_describes_a_crest_toml():
 
         fake = _fake_orca(root / "orca_bin")
         orca = os.path.realpath(fake)
-        _orcamon([
+        run_orcamon([
             *argv, "derive", "diol", "--crest", "ancopt", "--method", "orca",
             "--orca-cmd", str(fake), "--orca-input", "! r2scan-3c def2/J PAL4",
             "--draft", str(root / "x2"), "--no-focus"])
-        code, out, err = _orcamon([*argv, "input", "x2"])
+        code, out, err = run_orcamon([*argv, "input", "x2"])
         check("input shows an ORCA level's binary, ! line and template",
               code == 0 and "method     ORCA" in out
               and f"orca cmd   {orca}" in out
@@ -40961,12 +40561,12 @@ def test_input_describes_a_crest_toml():
               and "template   job.orcatemplate" in out,
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*argv, "show", "x2"])
+        code, out, err = run_orcamon([*argv, "show", "x2"])
         check("show names the ORCA level on the run line",
               code == 0 and "CREST · Opt  ORCA" in out,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*argv, "input", "x2", "--json"])
+        code, doc, err = run_json([*argv, "input", "x2", "--json"])
         crest = (doc or {}).get("crest", {})
         check("--json keeps its twelve crest keys and reports the method as orca",
               code == 0
@@ -40982,7 +40582,6 @@ def test_input_reads_the_log_and_every_line():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import CREST_TOML_OPT_LOG, WATER_XYZ
 
     toml = (
         'input = "job.xyz"\n'
@@ -41013,7 +40612,7 @@ def test_input_reads_the_log_and_every_line():
         (md1 / "job.toml").write_text(toml)
 
         base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, doc, err = _json([*base, "input", "echoed"])
+        code, doc, err = run_json([*base, "input", "echoed"])
         crest = (doc or {}).get("crest", {})
         check("--json reads the log's copy: the source, the runtype, the threads "
               "and the constraint file",
@@ -41022,13 +40621,13 @@ def test_input_reads_the_log_and_every_line():
               and crest.get("constraints") == "job.xcontrol",
               f"{code} {doc} {err!r}")
 
-        code, out, err = _orcamon([*base, "input", "echoed"])
+        code, out, err = run_orcamon([*base, "input", "echoed"])
         check("the plain text names the log as the source and prints the held file",
               code == 0 and "echoed  (the run's log)" in out
               and "held       job.xcontrol" in out,
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*base, "input", "md1"])
+        code, out, err = run_orcamon([*base, "input", "md1"])
         check("the file's own freeze and dynamics lines are printed",
               code == 0 and "frozen     1,2" in out
               and "dynamics   1.0 ps at 298.15 K" in out,
@@ -41160,7 +40759,6 @@ def test_run_and_stop_an_xtb_or_crest_job():
     from pathlib import Path
 
     from orcamon.core import runner
-    from test_monitor import WATER_XYZ, XTB_OPT_LOG
 
     started = []
     with tempfile.TemporaryDirectory(prefix="orcamon_cli_program_") as tmp:
@@ -41170,7 +40768,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
         (root / "water.xyz").write_text(WATER_XYZ)
         base = ["--root", str(root), "--liveness", "process", "--no-cache"]
         try:
-            _orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0",
+            run_orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0",
                       "--mult", "1", "--draft", str(root / "src"), "--no-focus"])
             xtb_jobs = {"x1": "# test\nxtb job.xyz --opt --chrg 0 --uhf 0\n",
                         "f1": "# test\nxtb job.xyz --opt FAKE_FAIL\n",
@@ -41180,15 +40778,15 @@ def test_run_and_stop_an_xtb_or_crest_job():
                 d.mkdir()
                 (d / "job.xyz").write_text(WATER_XYZ)
                 (d / "job.xtb").write_text(text)
-            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+            run_orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                       "--threads", "2", "--draft", str(root / "c1"), "--no-focus"])
             _orca_bin = _fake_orca(root / "orca_bin")
-            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "orca",
+            run_orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "orca",
                       "--orca-cmd", str(_orca_bin), "--orca-input", "! r2scan-3c",
                       "--threads", "2", "--draft", str(root / "c2"), "--no-focus"])
 
             def run(name, program, *extra):
-                return _orcamon([*base, "run", name, f"--{program}", str(fake[program]),
+                return run_orcamon([*base, "run", name, f"--{program}", str(fake[program]),
                                  "--settle", "0.5", "--no-focus", *extra])
 
             def pid_of(text):
@@ -41198,7 +40796,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
             code, out, err = run("x1", "xtb")
             pid = pid_of(out)
             started.append(pid)
-            code_ls, doc, err_ls = _json([*base, "ls"])
+            code_ls, doc, err_ls = run_json([*base, "ls"])
             by_label = {j["label"]: j for j in doc["jobs"]} if doc else {}
             x1 = by_label.get("x1", {})
             check("run x1 starts the fake xtb, records job.xtb.pid, and ls sees it running",
@@ -41212,7 +40810,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
             check("a second run is refused while the fake xtb is alive",
                   code == 2 and "x1 is already running" in err, f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*base, "stop", "x1"])
+            code, out, err = run_orcamon([*base, "stop", "x1"])
             left = runner.program_pids(root / "x1", "xtb", "job.xyz")
             check("stop x1 ends the fake xtb and its child",
                   code == 0 and left == [], f"{code} {out!r} {err!r} left={left}")
@@ -41220,7 +40818,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
             code, out, err = run("x1", "xtb")
             code2, out2, err2 = run("x1", "xtb", "--rerun")
             started.append(pid_of(out2))
-            code3, out3, err3 = _orcamon([*base, "stop", "x1"])
+            code3, out3, err3 = run_orcamon([*base, "stop", "x1"])
             check("the old output needs --rerun, which keeps it as job.out.1 and runs again",
                   code == 2 and "job.out exists: --rerun" in err
                   and code2 == 0 and (root / "x1" / "job.out.1").is_file()
@@ -41237,7 +40835,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
 
             code, out, err = run("c1", "crest")
             started.append(pid_of(out))
-            code2, out2, err2 = _orcamon([*base, "stop", "c1"])
+            code2, out2, err2 = run_orcamon([*base, "stop", "c1"])
             check("run c1 starts CREST on its TOML, and stop c1 ends it",
                   code == 0 and "crest job.toml" in (out.splitlines() or [""])[0]
                   and code2 == 0
@@ -41248,7 +40846,7 @@ def test_run_and_stop_an_xtb_or_crest_job():
             started_line = next((line for line in out.splitlines()
                                  if line.startswith("started ")), "")
             started.append(pid_of(started_line))
-            code2, out2, err2 = _orcamon([*base, "stop", "c2"])
+            code2, out2, err2 = run_orcamon([*base, "stop", "c2"])
             check("run c2 starts CREST on an ORCA level and stop c2 ends it",
                   code == 0 and "crest job.toml" in out
                   and "warning: an ORCA level on runtype ancopt" in out
@@ -41280,17 +40878,16 @@ def test_run_reports_a_quick_finish():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     with tempfile.TemporaryDirectory(prefix="orcamon_cli_quick_") as tmp:
         root = Path(tmp)
         fake = _fake_program(root / "crest_bin", "crest")
         (root / "water.xyz").write_text(WATER_XYZ)
         base = ["--root", str(root), "--liveness", "process", "--no-cache"]
-        _orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0", "--mult", "1",
+        run_orcamon([*base, "new", str(root / "water.xyz"), "--charge", "0", "--mult", "1",
                   "--draft", str(root / "src"), "--no-focus"])
         for name in ("done", "quiet", "done_json"):
-            _orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
+            run_orcamon([*base, "derive", "src", "--crest", "ancopt", "--method", "gfnff",
                       "--threads", "2", "--draft", str(root / name), "--no-focus"])
         for name, marker in (("done", "FAKE_DONE"), ("quiet", "FAKE_QUIET"),
                              ("done_json", "FAKE_DONE")):
@@ -41298,7 +40895,7 @@ def test_run_reports_a_quick_finish():
             toml.write_text(toml.read_text() + f"# {marker}\n")
 
         def run(name):
-            return _orcamon([*base, "run", name, "--crest", str(fake),
+            return run_orcamon([*base, "run", name, "--crest", str(fake),
                              "--settle", "2", "--no-focus"])
 
         code, out, err = run("done")
@@ -41311,7 +40908,7 @@ def test_run_reports_a_quick_finish():
               code == 1 and "crest exited with status 0 within 2 s" in err,
               f"{code} {out!r} {err!r}")
 
-        code, doc, err = _json([*base, "run", "done_json", "--crest", str(fake),
+        code, doc, err = run_json([*base, "run", "done_json", "--crest", str(fake),
                                 "--settle", "2", "--no-focus"])
         check("--json keeps its document and reports the exit status",
               code == 0 and (doc or {}).get("exited") == 0,
@@ -41323,7 +40920,7 @@ def test_run_reports_a_quick_finish():
         (root / "orca_done" / "job.inp").write_text(
             "! B97-3c SP\n# FAKE_DONE\n* xyz 0 1\n" + water + "\n*\n")
 
-        code, out, err = _orcamon([*base, "run", "orca_done", "--orca", str(fake_orca),
+        code, out, err = run_orcamon([*base, "run", "orca_done", "--orca", str(fake_orca),
                                    "--settle", "2", "--no-focus"])
         check("an ORCA run that finishes inside --settle exits 0 and says so",
               code == 0 and "ORCA finished within 2 s: orcamon show " in out,
@@ -41336,7 +40933,6 @@ def test_a_crest_toml_job_is_found():
     from pathlib import Path
 
     from orcamon.core import runner
-    from test_monitor import WATER_XYZ
 
     toml = (
         "# orcamon crest job: test\n"
@@ -41367,7 +40963,7 @@ def test_a_crest_toml_job_is_found():
 
         base = ["--root", str(root), "--liveness", "process", "--no-cache"]
         try:
-            ls_code, doc, err_ls = _json([*base, "ls"])
+            ls_code, doc, err_ls = run_json([*base, "ls"])
             jobs = doc["jobs"] if doc else []
             here = [j for j in jobs if j["label"] == "jobdir"]
             check("ls lists the TOML directory as one crest job that has not run",
@@ -41376,7 +40972,7 @@ def test_a_crest_toml_job_is_found():
                   and here[0]["status"] == "not run",
                   f"{ls_code} {jobs} {err_ls}")
 
-            code, out, err = _orcamon([*base, "show", "jobdir"])
+            code, out, err = run_orcamon([*base, "show", "jobdir"])
             check("show names the runtype and method the TOML sets",
                   code == 0 and out.splitlines()[1:2] == ["CREST · Opt  GFN-FF"],
                   f"{code} {out!r} {err!r}")
@@ -41385,7 +40981,7 @@ def test_a_crest_toml_job_is_found():
                   ls_code == 0 and not any(j["label"] == "notoml" for j in jobs),
                   f"{ls_code} {jobs} {err_ls}")
 
-            code2, out2, err2 = _orcamon([*base, "show", "both"])
+            code2, out2, err2 = run_orcamon([*base, "show", "both"])
             check("a job.crest beside its job.toml is one job, and the TOML is the run",
                   ls_code == 0 and [j["label"] for j in jobs].count("both") == 1
                   and not any(j["label"].startswith("both/") for j in jobs)
@@ -41393,7 +40989,7 @@ def test_a_crest_toml_job_is_found():
                   f"{ls_code} {jobs} {code2} {out2!r} {err2!r}")
 
             fake = _fake_program(root / "crest_bin", "crest")
-            code, out, err = _orcamon([*base, "run", str(root / "jobdir"),
+            code, out, err = run_orcamon([*base, "run", str(root / "jobdir"),
                                        "--crest", str(fake), "--settle", "0.5",
                                        "--no-focus"])
             started_line = next((l for l in out.splitlines() if l.startswith("started ")), "")
@@ -41406,7 +41002,7 @@ def test_a_crest_toml_job_is_found():
                   and " $ crest job.toml" in output.read_text(errors="replace"),
                   f"{code} {out!r} {err!r}")
 
-            code, out, err = _orcamon([*base, "stop", str(root / "jobdir"), "--grace", "1"])
+            code, out, err = run_orcamon([*base, "stop", str(root / "jobdir"), "--grace", "1"])
             left = runner.program_pids(root / "jobdir", "crest", "job.toml")
             check("stop ends the fake CREST the TOML started",
                   code == 0 and left == [], f"{code} {out!r} {err!r} left={left}")
@@ -41422,7 +41018,6 @@ def test_a_newer_job_file_has_not_run():
     import time
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     toml = (
         "# orcamon crest job: test\n"
@@ -41452,7 +41047,7 @@ def test_a_newer_job_file_has_not_run():
         os.utime(d / "job.toml", (now - 60, now - 60))
 
         base = ["--root", str(root), "--liveness", "process", "--no-cache"]
-        code, doc, err = _json([*base, "ls"])
+        code, doc, err = run_json([*base, "ls"])
         job = next((j for j in (doc or {}).get("jobs", []) if j["label"] == "d"), {})
         check("a job file newer than the run's files means the job has not run",
               code == 0 and job.get("status") == "not run"
@@ -41461,7 +41056,7 @@ def test_a_newer_job_file_has_not_run():
 
         for name in ("crest_best.xyz", "crest_conformers.xyz"):
             os.utime(d / name, (now - 10, now - 10))
-        code, doc, err = _json([*base, "ls"])
+        code, doc, err = run_json([*base, "ls"])
         job = next((j for j in (doc or {}).get("jobs", []) if j["label"] == "d"), {})
         check("files newer than the job file are the run's: it reads stopped",
               job.get("status") == "stopped"
@@ -41474,7 +41069,6 @@ def test_a_finished_screen_reads_as_one():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import WATER_XYZ
 
     toml = (
         "# orcamon crest job: test\n"
@@ -41520,13 +41114,13 @@ def test_a_finished_screen_reads_as_one():
         (d / "deprotonated.xyz").write_text(deprotonated)
 
         base = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = _orcamon([*base, "ls"])
+        code, out, err = run_orcamon([*base, "ls"])
         row = next((line for line in out.splitlines() if "screen" in line), "")
         check("ls lists the finished screen as the structures it found",
               code == 0 and "2 structures" in row,
               f"{code} {out!r} {err!r}")
 
-        code, out, err = _orcamon([*base, "energies", "screen"])
+        code, out, err = run_orcamon([*base, "energies", "screen"])
         check("energies ends by naming the lowest structure",
               code == 0 and out.splitlines()[-1] == "dE from the lowest structure",
               f"{code} {out!r} {err!r}")
@@ -42383,7 +41977,7 @@ def _distribution_members(root):
     with tempfile.TemporaryDirectory(prefix="orcamon_dist_") as tmp:
         copy = Path(tmp)
         listing = subprocess.run(
-            ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+            ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True, env=child_environment())
         for name in listing.stdout.decode("utf-8", "surrogateescape").split("\0"):
             source = root / name
             if not name or not source.is_file():
@@ -42396,7 +41990,7 @@ def _distribution_members(root):
             shutil.copy2(source, target)
         done = subprocess.run(
             [sys.executable, "-m", "build", "--no-isolation", "--sdist", "--wheel"],
-            cwd=copy, capture_output=True, text=True, timeout=600)
+            cwd=copy, capture_output=True, text=True, timeout=600, env=child_environment())
         output = (done.stdout + done.stderr).strip()
         if done.returncode != 0:
             return None, licence, output
@@ -42507,7 +42101,6 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
     import time as _time
     from pathlib import Path
 
-    from test_monitor import _MODE_FREQS, _MODE_VECTORS
 
     from orcamon.tui import geometry_text
     from orcamon.tui.app import MonitorApp
@@ -42605,7 +42198,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():
         (job_dir / "job.inp").write_text(_OPT_FREQ)
         (job_dir / "job.out").write_text(
             _opt(2, [-80.00, -80.10]) + _CONVERGED + "\n"
-            + _freqs(_MODE_FREQS) + _normal_modes(_MODE_VECTORS) + _DONE + "\n")
+            + _freqs(MODE_FREQS) + _normal_modes(MODE_VECTORS) + DONE + "\n")
         asyncio.run(drive(root))
 
 
@@ -43097,7 +42690,6 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
     from rich._palettes import EIGHT_BIT_PALETTE
     from textual.color import Color
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui.app import TextGeometry
 
@@ -43149,7 +42741,6 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
     import math
     import tempfile
 
-    from test_monitor import geometry_fixture
 
     from orcamon.core.geometry import bonds
     from orcamon.tui.app import TextGeometry
@@ -43202,7 +42793,6 @@ def test_a_full_text_frame_grows_with_the_pane():
     import asyncio
     import tempfile
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui.app import TextGeometry
 
@@ -43237,7 +42827,6 @@ def test_the_text_palette_never_swallows_a_colour():
     from rich._palettes import EIGHT_BIT_PALETTE
     from rich.color import ColorType
 
-    from test_monitor import _tones
 
     from orcamon.core.geometry import (
         ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
@@ -43265,7 +42854,7 @@ def test_the_text_palette_never_swallows_a_colour():
                                    HOST_FOG * 0.5 ** HOST_FOG_POWER,
                                    HOST_FOG * (5.0 / 6.0) ** HOST_FOG_POWER):
                         lit = geometry_text._mix(base, background, amount)
-                        for rgb in _tones(lit):
+                        for rgb in tone_ramp(lit):
                             index = EIGHT_BIT_PALETTE.match(
                                 tuple(int(round(c)) for c in rgb))
                             style = geometry_text._style(rgb, background)
@@ -43293,7 +42882,6 @@ def test_the_text_pane_sends_only_the_cells_that_changed():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui import geometry_text
     from orcamon.tui.app import TextGeometry
@@ -43369,7 +42957,6 @@ def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui.app import TextGeometry
 
@@ -43450,7 +43037,6 @@ def test_a_still_text_pane_writes_nothing():
     import tempfile
     from pathlib import Path
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui.app import TextGeometry
 
@@ -43480,7 +43066,6 @@ def test_a_paced_span_keeps_the_panes_background():
     import asyncio
     import tempfile
 
-    from test_monitor import geometry_fixture
 
     from orcamon.tui.app import TextGeometry
 
@@ -43515,7 +43100,6 @@ def test_a_rocking_pane_never_draws_over_a_pop_up():
     import asyncio
     import tempfile
 
-    from test_monitor import geometry_fixture
     from textual.screen import ModalScreen
     from textual.widgets import Static
 
@@ -43567,7 +43151,6 @@ def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
     import asyncio
     import tempfile
 
-    from test_monitor import geometry_fixture
     from textual.color import Color
     from textual.widgets import Static
 
@@ -43618,7 +43201,6 @@ def test_textuals_own_repaint_after_a_span_write_sends_the_current_picture():
           "Textual makes from its own cache sends that frame, not an older one")
     import asyncio
 
-    from test_monitor import geometry_fixture
     from textual.color import Color
 
     from orcamon.tui.app import TextGeometry
@@ -43651,7 +43233,6 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
           "pop-up over it, leaves the rest of the pane turning")
     import asyncio
 
-    from test_monitor import geometry_fixture
     from textual.color import Color
     from textual.screen import ModalScreen
     from textual.widgets import Static
@@ -43745,10 +43326,6 @@ def _cheap_answer(directory, text, *, program="orca", log_name="job.out", stem="
 def _cheap_texts():
     """The synthetic outputs the cheap-status cases feed, one per program and
     status. The markers are the programs' own."""
-    from test_monitor import (
-        CREST_DONE_LOG, CREST_HEAD, CREST_KILLED_LOG, SYNTHETIC_OUTPUT,
-        XTB_ERROR_LOG, XTB_OPT_LOG,
-    )
 
     return {
         "orca": {
@@ -44248,7 +43825,7 @@ def test_a_job_event_raises_no_notice():
             driver.write = lambda data: (written.append(data), real_write(data))[1]
 
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
-                f.write(_DONE + "\n")
+                f.write(DONE + "\n")
             _AliveProbe.ALIVE = set()
             await pilot.press("r")
             deadline = _time.monotonic() + 5
@@ -44475,7 +44052,7 @@ def test_the_rows_agree_with_ls():
     from orcamon.tui.app import MonitorApp
 
     def ls_statuses(root, liveness):
-        code, doc, err = _json(["--root", str(root), "--liveness", liveness,
+        code, doc, err = run_json(["--root", str(root), "--liveness", liveness,
                                 "--no-cache", "ls", "--json"])
         return code, {job["label"]: job["status"] for job in (doc or {}).get("jobs", [])}, err
 
@@ -44524,7 +44101,7 @@ def test_a_finishing_running_job_raises_its_event():
                   app.jobs_list.status_fact("scan_running")[1] == "running",
                   f"{app.jobs_list.status_fact('scan_running')}")
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
-                f.write(_DONE + "\n")
+                f.write(DONE + "\n")
             _AliveProbe.ALIVE = set()
             deadline = _time.monotonic() + 8
             while _time.monotonic() < deadline and not (
@@ -44659,7 +44236,7 @@ def test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one():
         try:
             root = Path(tmp) / "tree"
             root.mkdir()
-            writable(root, "a_open", _opt(2, [-1.0, -1.1]) + _CONVERGED + "\n" + _DONE + "\n")
+            writable(root, "a_open", _opt(2, [-1.0, -1.1]) + _CONVERGED + "\n" + DONE + "\n")
             writable(root, "b_fresh", "a cycle that is still going\n", age=10)
             writable(root, "c_old", "a cycle that went quiet\n", age=4000)
 
@@ -44894,7 +44471,7 @@ def test_a_running_job_is_never_released_and_still_raises_its_event():
                   f"parsed={running.parsed}")
 
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
-                f.write(_DONE + "\n")
+                f.write(DONE + "\n")
             _AliveProbe.ALIVE = set()
             deadline = _time.monotonic() + 8
             while _time.monotonic() < deadline and not hook_file.exists():
@@ -45387,7 +44964,6 @@ def test_the_opening_follows_the_latest_start():
                   seen and _cursor_row_key(app) == expect,
                   f"{app.selected_label!r} {_cursor_row_key(app)!r}")
 
-    from test_monitor import SYNTHETIC_OUTPUT
 
     running_log = SYNTHETIC_OUTPUT.split("VIBRATIONAL FREQUENCIES")[0]
 
@@ -45622,7 +45198,7 @@ def test_a_job_that_starts_later_does_not_pull_the_cursor():
             # It starts running now; its log was terminated, so cut it back to
             # a run still in progress.
             out = t.dirs["opt_maxiter"] / "job.out"
-            out.write_text(out.read_text().replace(_DONE, ""))
+            out.write_text(out.read_text().replace(DONE, ""))
             _stamp(out, 1)
             _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["opt_maxiter"]}
             _AliveProbe.STARTS = {t.dirs["scan_running"].resolve(): now - 600,
@@ -45738,7 +45314,7 @@ def test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror():
         # opt_maxiter started: its log is in progress and fresh.
         _stamp(t.dirs["scan_running"] / "job.out", 3600)
         out = t.dirs["opt_maxiter"] / "job.out"
-        out.write_text(out.read_text().replace(_DONE, ""))
+        out.write_text(out.read_text().replace(DONE, ""))
         _stamp(out, 1)
         second = asyncio.run(drive(t, "opt_maxiter"))
         check("the second session opens on the Job running now, opt_maxiter",
@@ -45807,7 +45383,7 @@ def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
             check("two passes end after the failed sync", seen_passes >= 2,
                   f"{seen_passes}")
             out = t.mirror.root / "opt_maxiter" / "job.out"
-            out.write_text(out.read_text().replace(_DONE, ""))
+            out.write_text(out.read_text().replace(DONE, ""))
             _stamp(out, 1)
             seen = await _until(
                 lambda: (app.jobs_list.status_fact("opt_maxiter") or ("", ""))[1]
@@ -46185,7 +45761,6 @@ def test_the_relisting_matches_a_full_walk():
     from pathlib import Path
 
     from orcamon.core.discovery import Listing, discover
-    from test_monitor import CREST_CONFORMERS_XYZ, CREST_DONE_LOG, XTB_OPT_LOG
 
     inp = "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n"
     exclude = ("skip_*",)
@@ -46359,7 +45934,7 @@ def _pair_partners(root, source):
     _water_job(root, "other")
     source.write_text("3\npartner B\nC 0.0 0.0 0.0\nH 1.09 0.0 0.0\n"
                       "H -0.36 1.03 0.0\n")
-    return _orcamon(["new", str(source), "--charge", "0", "--mult", "1",
+    return run_orcamon(["new", str(source), "--charge", "0", "--mult", "1",
                      "--draft", str(root / "partner_b"), "--no-focus"])
 
 
@@ -46455,7 +46030,7 @@ def test_focus_beside_shows_the_pair_in_one_view():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -46596,7 +46171,7 @@ def test_focus_beside_refuses_bad_requests_before_the_tui():
             root = Path(tmp) / "tree"
             root.mkdir()
             code, out, err = _pair_partners(root, Path(tmp) / "partner_b.xyz")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             fake = _pair_fake_view(root)
             steer.write_json(steer.view_path(), fake)
@@ -46668,7 +46243,7 @@ def test_focus_beside_needs_the_tuis_echo():
             root = Path(tmp) / "tree"
             root.mkdir()
             _pair_partners(root, Path(tmp) / "partner_b.xyz")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             fake = _pair_fake_view(root)
             taken = []
@@ -46742,7 +46317,7 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -46831,7 +46406,7 @@ def test_the_pair_view_leaves_on_every_way_it_should():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -46939,7 +46514,7 @@ def test_the_pair_view_keeps_pending_work_and_the_snapshot():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -47070,7 +46645,7 @@ def test_view_prints_the_pair():
                 "focus": None,
             }
             steer.write_json(steer.view_path(), doc)
-            code, out, err = _orcamon(["view"])
+            code, out, err = run_orcamon(["view"])
             lines = out.strip().split("\n")
             check("view prints the pair line and the picks with their jobs",
                   code == 0 and "pair       A | B" in lines
@@ -47209,7 +46784,7 @@ def test_the_pair_view_s_names_each_atom_with_its_molecule():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -47318,7 +46893,7 @@ def test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -47405,7 +46980,7 @@ def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -47522,7 +47097,7 @@ def test_the_pair_view_measures_only_within_one_molecule():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -47622,9 +47197,6 @@ def test_the_pair_view_measures_only_within_one_molecule():
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
                 os.environ["XDG_STATE_HOME"] = saved
-def _sites_cli(root):
-    """The common arguments of a `sites` test: this root, no cache."""
-    return ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
 
 @contextlib.contextmanager
@@ -47662,10 +47234,6 @@ def _fake_xtb_on_path(binary_dir, values=None, fail=False, hang=False):
                 os.environ[key] = value
 
 
-def _new_smiles_job(root, smiles, name, *extra):
-    """`orcamon new --smiles` in `root`, with a draft named `name`."""
-    return _orcamon([*_sites_cli(root), "new", "--smiles", smiles,
-                     "--draft", str(root / name), "--no-focus", *extra])
 
 
 def test_sites_ranks_benzyl_alcohols_candidates():
@@ -47677,7 +47245,7 @@ def test_sites_ranks_benzyl_alcohols_candidates():
         base = Path(tmp)
         root, binaries = base / "root", base / "bin"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "benzyl")
         check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
         # In this geometry's atom order (O0, C1, ring C2-C7, H8 on O, H9-H10
         # on the benzylic C, ring H11-H15): the two benzylic H tie on f(-) and
@@ -47688,7 +47256,7 @@ def test_sites_ranks_benzyl_alcohols_candidates():
         values[9] = [0.0, 0.20, 0.10]
         values[10] = [0.0, 0.20, 0.10]
         with _fake_xtb_on_path(binaries, values):
-            code, doc, err = _json([*_sites_cli(root), "sites", "benzyl"])
+            code, doc, err = run_json([*sites_cli(root), "sites", "benzyl"])
             check("exit 0, a document of the spec's keys, and bonds_from smiles",
                   code == 0 and doc is not None
                   and set(doc) == {"schema", "job", "point", "atom_count", "charge",
@@ -47724,7 +47292,7 @@ def test_sites_ranks_benzyl_alcohols_candidates():
                                          "rigid": False},
                   f"{doc['flexibility']}")
 
-            code, out, err = _orcamon([*_sites_cli(root), "sites", "benzyl"])
+            code, out, err = run_orcamon([*sites_cli(root), "sites", "benzyl"])
             lines = out.splitlines()
             h_lines = [line for line in lines if line.split()[:1] in (["9"], ["10"], ["8"])]
             check("the text puts the flexibility line first and prints the H donors "
@@ -47754,8 +47322,8 @@ def test_sites_splits_nucleophiles_by_protomer_availability():
         root = Path(tmp) / "root"
         root.mkdir()
         for n, (smiles, element, must, must_not) in enumerate(cases):
-            code, out, err = _new_smiles_job(root, smiles, f"n{n}")
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"n{n}",
+            code, out, err = new_smiles_job(root, smiles, f"n{n}")
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", f"n{n}",
                                       "--no-fukui"])
             rows = doc.get("sites", []) if doc else []
             roles_by_atom = {}
@@ -47784,8 +47352,8 @@ def test_sites_lists_an_anionic_peroxide_as_an_electrophile():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "[O-]O", "hoo")
-        code2, doc, err2 = _json([*_sites_cli(root), "sites", "hoo", "--no-fukui"])
+        code, out, err = new_smiles_job(root, "[O-]O", "hoo")
+        code2, doc, err2 = run_json([*sites_cli(root), "sites", "hoo", "--no-fukui"])
         rows = doc.get("sites", []) if doc else []
         by_atom = {}
         for row in rows:
@@ -47807,14 +47375,14 @@ def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
         base = Path(tmp)
         root, binaries = base / "root", base / "bin"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "CC1(C)OO1", "dmdo")
+        code, out, err = new_smiles_job(root, "CC1(C)OO1", "dmdo")
         check("the DMDO job is written", code == 0, f"{code} {(out + err)!r}")
         # C0, C1(ring), C2, O3, O4, H5-H10: the two ring O's f(+) values.
         values = [[0.0, 0.0, 0.0] for _ in range(11)]
         values[3] = [0.15, 0.0, 0.0]
         values[4] = [0.31, 0.0, 0.0]
         with _fake_xtb_on_path(binaries, values):
-            code, doc, err = _json([*_sites_cli(root), "sites", "dmdo"])
+            code, doc, err = run_json([*sites_cli(root), "sites", "dmdo"])
             electrophiles = [row for row in doc["sites"]
                              if row["role"] == "electrophile"]
             check("both ring O are electrophiles, ranked by the f(+) values set",
@@ -47829,9 +47397,9 @@ def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
                                                          "rigid": True},
                   f"{doc['flexibility']}")
 
-        code, out, err = _new_smiles_job(root, "C1CCCCC1", "cyclohexane")
+        code, out, err = new_smiles_job(root, "C1CCCCC1", "cyclohexane")
         with _fake_xtb_on_path(binaries):
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", "cyclohexane",
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", "cyclohexane",
                                       "--no-fukui"])
             check("cyclohexane has 0 rotatable bonds, one 6-atom flexible ring, and is "
                   "not rigid",
@@ -47841,9 +47409,9 @@ def test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites():
                                              "rigid": False},
                   f"{code} {code2} {doc['flexibility']} {err2!r}")
 
-        code, out, err = _new_smiles_job(root, "O=C1C=CC(=O)C=C1", "benzoquinone")
+        code, out, err = new_smiles_job(root, "O=C1C=CC(=O)C=C1", "benzoquinone")
         with _fake_xtb_on_path(binaries):
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", "benzoquinone",
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", "benzoquinone",
                                       "--no-fukui"])
             check("benzoquinone has no sp3 ring atom, so it is rigid",
                   code == 0 and code2 == 0
@@ -47874,8 +47442,8 @@ def test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring():
         root = Path(tmp) / "root"
         root.mkdir()
         for n, (smiles, expected) in enumerate(cases):
-            code, out, err = _new_smiles_job(root, smiles, f"m{n}")
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"m{n}", "--no-fukui"])
+            code, out, err = new_smiles_job(root, smiles, f"m{n}")
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", f"m{n}", "--no-fukui"])
             found = [row["atom"] for row in doc.get("sites", [])
                      if row["role"] == "electrophile"
                      and row["environment"] == "aromatic C bearing a leaving group"]
@@ -47913,8 +47481,8 @@ def test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles():
         root = Path(tmp) / "root"
         root.mkdir()
         for n, (smiles, must, must_not) in enumerate(cases):
-            code, out, err = _new_smiles_job(root, smiles, f"h{n}")
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"h{n}", "--no-fukui"])
+            code, out, err = new_smiles_job(root, smiles, f"h{n}")
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", f"h{n}", "--no-fukui"])
             rows = doc.get("sites", [])
             have = {atom: {row["role"] for row in rows if row["atom"] == atom}
                     for atom in {*must, *must_not}}
@@ -47923,13 +47491,13 @@ def test_sites_gives_aromatic_heteroatoms_and_five_membered_rings_their_roles():
                   and all(roles <= have[atom] for atom, roles in must.items())
                   and all(not (roles & have[atom]) for atom, roles in must_not.items()),
                   f"{code} {code2} {have} {(err + err2)!r}")
-        pyridinium = _json([*_sites_cli(root), "sites", "h3", "--no-fukui"])[1]
+        pyridinium = run_json([*sites_cli(root), "sites", "h3", "--no-fukui"])[1]
         check("pyridinium's N-H hydrogen is an acidic H donor",
               any(row["role"] == "H donor" and row["environment"] == "acidic H on O, N or S"
                   for row in pyridinium.get("sites", [])), f"{pyridinium.get('sites')}")
         for n, (smiles, expected) in enumerate(activated):
-            code, out, err = _new_smiles_job(root, smiles, f"a{n}")
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", f"a{n}", "--no-fukui"])
+            code, out, err = new_smiles_job(root, smiles, f"a{n}")
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", f"a{n}", "--no-fukui"])
             found = sorted(row["atom"] for row in doc.get("sites", [])
                            if row["environment"] == "activated aromatic C")
             check(f"{smiles}: the activated aromatic C are {expected}",
@@ -47959,16 +47527,16 @@ def test_sites_reads_bonds_from_the_geometry_without_a_smiles():
             lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
                          f"{position.z!r}")
         (root / "benzyl.xyz").write_text("\n".join(lines) + "\n")
-        code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "benzyl.xyz"),
+        code, out, err = run_orcamon([*sites_cli(root), "new", str(root / "benzyl.xyz"),
                                    "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "from_file"), "--no-focus"])
         check("the FILE job is written", code == 0, f"{code} {(out + err)!r}")
-        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "from_smiles")
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "from_smiles")
         check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
         with _fake_xtb_on_path(binaries):
-            code, geometry, err = _json([*_sites_cli(root), "sites", "from_file",
+            code, geometry, err = run_json([*sites_cli(root), "sites", "from_file",
                                          "--no-fukui"])
-            code2, smiles, err2 = _json([*_sites_cli(root), "sites", "from_smiles",
+            code2, smiles, err2 = run_json([*sites_cli(root), "sites", "from_smiles",
                                          "--no-fukui"])
             pairs = lambda doc: sorted((row["atom"], row["role"])
                                        for row in doc["sites"])
@@ -47996,15 +47564,15 @@ def test_sites_uses_the_smiles_or_falls_back_to_the_geometry():
         root, binaries = base / "root", base / "bin"
         root.mkdir()
         with _fake_xtb_on_path(binaries):
-            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "parent")
-            code2, out2, err2 = _orcamon([*_sites_cli(root), "derive", "parent",
+            code, out, err = new_smiles_job(root, "OCc1ccccc1", "parent")
+            code2, out2, err2 = run_orcamon([*sites_cli(root), "derive", "parent",
                                           "--draft", str(root / "derived"),
                                           "--no-focus"])
             atoms = read_xyz(root / "derived" / "job.xyz")
             (root / "derived" / "job.xyz").write_text(
                 xyz_text([(element, x + 0.001, y + 0.001, z + 0.001)
                           for element, x, y, z in atoms], "derived"))
-            code3, doc, err3 = _json([*_sites_cli(root), "sites", "derived",
+            code3, doc, err3 = run_json([*sites_cli(root), "sites", "derived",
                                       "--no-fukui"])
             check("a derived job with a slightly displaced geometry still reads the "
                   "SMILES from its Provenance line",
@@ -48012,12 +47580,12 @@ def test_sites_uses_the_smiles_or_falls_back_to_the_geometry():
                   and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
                   f"{code} {code2} {code3} {doc} {err3!r}")
 
-            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "permuted")
+            code, out, err = new_smiles_job(root, "OCc1ccccc1", "permuted")
             lines = (root / "permuted" / "job.xyz").read_text().splitlines()
             head, body = lines[:2], lines[2:]
             body[0], body[1] = body[1], body[0]
             (root / "permuted" / "job.xyz").write_text("\n".join(head + body) + "\n")
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", "permuted",
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", "permuted",
                                       "--no-fukui"])
             check("a hand-permuted job's elements disagree with its SMILES, so the "
                   "bonds come from the geometry with a warning saying why",
@@ -48027,11 +47595,11 @@ def test_sites_uses_the_smiles_or_falls_back_to_the_geometry():
                           for warning in doc["warnings"]),
                   f"{code} {code2} {doc['bonds_from']} {doc['warnings']} {err2!r}")
 
-            code, out, err = _new_smiles_job(root, "OCc1ccccc1", "fewer")
+            code, out, err = new_smiles_job(root, "OCc1ccccc1", "fewer")
             text = (root / "fewer" / "job.inp").read_text()
             (root / "fewer" / "job.inp").write_text(
                 text.replace("smiles OCc1ccccc1 ", "smiles CO ", 1))
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", "fewer",
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", "fewer",
                                       "--no-fukui"])
             check("a SMILES naming fewer atoms than the geometry falls back with a "
                   "warning naming both counts",
@@ -48059,7 +47627,7 @@ def test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived():
             "# orcamon new: pdcl4.xyz\n! XTB Opt\n* xyzfile -2 1 job.xyz\n")
         values = [[0.1, 0.2, 0.3] for _ in range(5)]
         with _fake_xtb_on_path(binaries, values):
-            code, doc, err = _json([*_sites_cli(root), "sites", "pdcl4"])
+            code, doc, err = run_json([*sites_cli(root), "sites", "pdcl4"])
             check("exit 0 with bonds_from null, no roles and flexibility null, "
                   "saying why",
                   code == 0 and doc["bonds_from"] is None and doc["sites"] == []
@@ -48072,7 +47640,7 @@ def test_sites_lists_no_roles_when_the_bonds_cannot_be_perceived():
                   and len(doc["fukui"]["f_plus"]) == 5
                   and abs(doc["fukui"]["f_plus"][0] - 0.1) < 1e-9,
                   f"{doc['fukui']}")
-            code, out, err = _orcamon([*_sites_cli(root), "sites", "pdcl4"])
+            code, out, err = run_orcamon([*sites_cli(root), "sites", "pdcl4"])
             check("the text says there is no candidate and carries the warning",
                   code == 0 and "no candidate reacting atoms" in out
                   and "warning:" in out and "no valences defined" in out,
@@ -48090,12 +47658,12 @@ def test_sites_lists_roles_when_the_fukui_indices_are_absent():
         base = Path(tmp)
         root, binaries = base / "root", base / "bin"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "COCCOC", "ether")
+        code, out, err = new_smiles_job(root, "COCCOC", "ether")
         check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
         values = [[0.0, 0.1, 0.05] for _ in range(16)]
 
         def absent(label, argv, warning):
-            code, doc, err = _json([*_sites_cli(root), "sites", "ether", *argv])
+            code, doc, err = run_json([*sites_cli(root), "sites", "ether", *argv])
             doc = doc or {}
             sites = doc.get("sites", [])
             h_donors = [row for row in sites if row["role"] == "H donor"]
@@ -48142,16 +47710,16 @@ def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
         base = Path(tmp)
         root, binaries = base / "root", base / "bin"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "COCCOC", "ether")
+        code, out, err = new_smiles_job(root, "COCCOC", "ether")
         check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
         with _fake_xtb_on_path(binaries):
-            code, doc, err = _json([*_sites_cli(root), "sites", "ether", "--no-fukui"])
+            code, doc, err = run_json([*sites_cli(root), "sites", "ether", "--no-fukui"])
             h_donors = [row for row in doc["sites"] if row["role"] == "H donor"]
             check("--json lists all 10 H donors of COCCOC",
                   code == 0 and len(h_donors) == 10
                   and [row["atom"] for row in h_donors] == list(range(6, 16)),
                   f"{code} {len(h_donors)} {err!r}")
-            code, out, err = _orcamon([*_sites_cli(root), "sites", "ether",
+            code, out, err = run_orcamon([*sites_cli(root), "sites", "ether",
                                        "--no-fukui"])
             lines = out.splitlines()
             numbers = {str(i) for i in range(6, 16)}
@@ -48164,11 +47732,11 @@ def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
                   f"{code} {shown} {lines} {err!r}")
 
             (root / "he.xyz").write_text("1\n\nHe 0 0 0\n")
-            code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "he.xyz"),
+            code, out, err = run_orcamon([*sites_cli(root), "new", str(root / "he.xyz"),
                                        "--charge", "0", "--mult", "1",
                                        "--draft", str(root / "he"), "--no-focus"])
-            code2, doc, err2 = _json([*_sites_cli(root), "sites", "he", "--no-fukui"])
-            code3, out3, err3 = _orcamon([*_sites_cli(root), "sites", "he",
+            code2, doc, err2 = run_json([*sites_cli(root), "sites", "he", "--no-fukui"])
+            code3, out3, err3 = run_orcamon([*sites_cli(root), "sites", "he",
                                           "--no-fukui"])
             check("[He] has no candidate: an empty sites list, a line saying so, "
                   "and exit 0",
@@ -48187,7 +47755,7 @@ def test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder():
         root, binaries, scratch = base / "root", base / "bin", base / "scratch"
         root.mkdir()
         scratch.mkdir()
-        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "benzyl")
         check("the job is written", code == 0, f"{code} {(out + err)!r}")
         before = sorted((str(path.relative_to(root)), path.stat().st_mtime_ns,
                          path.stat().st_size)
@@ -48200,7 +47768,7 @@ def test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder():
         tempfile.tempdir = str(scratch)
         try:
             with _fake_xtb_on_path(binaries, [[0.0, 0.0, 0.0] for _ in range(16)]):
-                code, out, err = _orcamon([*_sites_cli(root), "sites", "benzyl"])
+                code, out, err = run_orcamon([*sites_cli(root), "sites", "benzyl"])
         finally:
             tempfile.tempdir = saved_tempdir
             if saved_env is None:
@@ -48225,16 +47793,16 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
         base = Path(tmp)
         root = base / "root"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "CCO", "ethanol")
+        code, out, err = new_smiles_job(root, "CCO", "ethanol")
         check("the ethanol job is written", code == 0, f"{code} {(out + err)!r}")
-        code, out, err = _orcamon([*_sites_cli(root), "sites", "ethanol",
+        code, out, err = run_orcamon([*sites_cli(root), "sites", "ethanol",
                                    "--point", "99"])
         check("an out-of-range --point exits 2", code == 2, f"{code} {(out + err)!r}")
 
     with _Remote() as t:
         results = []
         for argv in (["--root", t.spec, "--liveness", "mtime", "sites", "opt_done"],):
-            results.append(_orcamon(argv))
+            results.append(run_orcamon(argv))
         check("a remote root is refused before ssh, naming the local-root rule",
               all(code == 2 and "works only on a local root" in err
                   and "cannot reach" not in err for code, out, err in results),
@@ -48256,13 +47824,13 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
         root.mkdir()
         # Dimethyl succinate is symmetric about its middle C-C: the two acyl
         # carbons (atoms 2 and 6 in the written atom order) are one class.
-        failed = _partner_drafts(root, [("A", "COC(=O)CCC(=O)OC"), ("B", "O")])
+        failed = partner_drafts(root, [("A", "COC(=O)CCC(=O)OC"), ("B", "O")])
         check("the diester and water drafts are written", failed is None,
               f"{failed}")
         count = len(read_xyz(root / "partners" / "A" / "job.xyz"))
         values = [[0.0, 0.0, 0.0] for _ in range(count)]
         with _fake_xtb_on_path(binaries, values):
-            code, doc, err = _json([*_sites_cli(root), "sites", "partners/A"])
+            code, doc, err = run_json([*sites_cli(root), "sites", "partners/A"])
         check("the document carries class on every row and classes beside the "
               "existing keys", code == 0 and doc is not None
               and set(doc) == {"schema", "job", "point", "atom_count", "charge",
@@ -48294,7 +47862,7 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
 
         # The enumeration writes the same class for a change naming either
         # equivalent acyl carbon.
-        code2, out2, err2 = _orcamon(
+        code2, out2, err2 = run_orcamon(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "propose", "partners/A", "partners/B", "--enumerate",
              "--out", str(root / "candidates.json")])
@@ -48313,9 +47881,9 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
               f"{code2} {named} {acyl['class']} {err2!r}")
 
         # The formal charge, in both JSON and text.
-        code, out, err = _new_smiles_job(root, "[O-]O", "hoo")
-        code2, hoo, err2 = _json([*_sites_cli(root), "sites", "hoo", "--no-fukui"])
-        code3, text, err3 = _orcamon([*_sites_cli(root), "sites", "hoo",
+        code, out, err = new_smiles_job(root, "[O-]O", "hoo")
+        code2, hoo, err2 = run_json([*sites_cli(root), "sites", "hoo", "--no-fukui"])
+        code3, text, err3 = run_orcamon([*sites_cli(root), "sites", "hoo",
                                       "--no-fukui"])
         hoo_rows = {(row["atom"], row["role"]): row
                     for row in (hoo or {}).get("sites", [])}
@@ -48338,13 +47906,13 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
 
         # A non-positive index is no site: rank null, index kept, sorted last,
         # and the positive row keeps rank 1.
-        code, out, err = _new_smiles_job(root, "CC1(C)OO1", "dmdo")
+        code, out, err = new_smiles_job(root, "CC1(C)OO1", "dmdo")
         fukui = [[0.0, 0.0, 0.0] for _ in range(11)]
         fukui[3] = [-0.015, 0.0, 0.0]
         fukui[4] = [0.31, 0.0, 0.0]
         with _fake_xtb_on_path(binaries, fukui):
-            code2, dmdo, err2 = _json([*_sites_cli(root), "sites", "dmdo"])
-            code3, dmdo_text, err3 = _orcamon([*_sites_cli(root), "sites", "dmdo"])
+            code2, dmdo, err2 = run_json([*sites_cli(root), "sites", "dmdo"])
+            code3, dmdo_text, err3 = run_orcamon([*sites_cli(root), "sites", "dmdo"])
         electrophiles = [row for row in (dmdo or {}).get("sites", [])
                          if row["role"] == "electrophile"]
         dmdo_lines = dmdo_text.splitlines()
@@ -48367,9 +47935,9 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
 
         # The provenance line, all three forms.
         with _fake_xtb_on_path(binaries, values):
-            code, computed, err = _orcamon([*_sites_cli(root), "sites",
+            code, computed, err = run_orcamon([*sites_cli(root), "sites",
                                             "partners/A"])
-        code2, skipped, err2 = _orcamon([*_sites_cli(root), "sites", "partners/A",
+        code2, skipped, err2 = run_orcamon([*sites_cli(root), "sites", "partners/A",
                                          "--no-fukui"])
         geometry = root / "geom"
         geometry.mkdir()
@@ -48378,7 +47946,7 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
         (geometry / "job.inp").write_text(
             "# orcamon new: geom.xyz\n! XTB Opt\n* xyzfile 0 1 job.xyz\n")
         with _fake_xtb_on_path(binaries, values):
-            code3, from_geometry, err3 = _orcamon([*_sites_cli(root), "sites",
+            code3, from_geometry, err3 = run_orcamon([*sites_cli(root), "sites",
                                                    "geom"])
         check("the provenance line names GFN2, gas phase, this geometry and the "
               "bond source; --no-fukui says not computed",
@@ -48412,13 +47980,13 @@ def test_sites_marks_the_symmetry_class_charge_and_no_site():
               "decides reachability"
             for name, atoms in sorted(shared.items()) if len(atoms) > 1]
         with _fake_xtb_on_path(binaries, values):
-            code, noted, err = _orcamon([*_sites_cli(root), "sites", "partners/A"])
+            code, noted, err = run_orcamon([*sites_cli(root), "sites", "partners/A"])
         notes = [line for line in noted.splitlines() if line.startswith("class ")]
         check("the text prints one note line per class with more than one "
               "listed atom", code == 0 and notes == expected,
               f"{code} {notes} expected {expected} {err!r}")
-        _new_smiles_job(root, "C=O", "formaldehyde")
-        code, plain, err = _orcamon([*_sites_cli(root), "sites", "formaldehyde",
+        new_smiles_job(root, "C=O", "formaldehyde")
+        code, plain, err = run_orcamon([*sites_cli(root), "sites", "formaldehyde",
                                      "--no-fukui"])
         check("no class note appears when no class repeats",
               code == 0 and not any(line.startswith("class ")
@@ -48453,11 +48021,11 @@ def test_sites_skips_the_class_search_when_no_row_needs_it():
             lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
                          f"{position.z!r}")
         (root / "big.xyz").write_text("\n".join(lines) + "\n")
-        code, out, err = _orcamon([*_sites_cli(root), "new", str(root / "big.xyz"),
+        code, out, err = run_orcamon([*sites_cli(root), "new", str(root / "big.xyz"),
                                    "--charge", "0", "--mult", "1",
                                    "--draft", str(root / "big"), "--no-focus"])
         start = time.monotonic()
-        code2, doc, err2 = _json([*_sites_cli(root), "sites", "big", "--no-fukui"])
+        code2, doc, err2 = run_json([*sites_cli(root), "sites", "big", "--no-fukui"])
         elapsed = time.monotonic() - start
         check("a 182-atom alkane's job is written and its sites arrive with no "
               "row and without the orbit search's cost",
@@ -48484,15 +48052,15 @@ def test_sites_pairs_lists_candidate_forming_pairs():
         # 3-hydroxypropanoate anion: O0 is the alkoxide, C3 the acyl carbon,
         # O5 the alcohol O. The bond graph has O0-C1-C2-C3, so forming O0-C3
         # closes a 4-membered ring. O5-C3 is already bonded.
-        code, out, err = _new_smiles_job(root, "[O-]CCC(=O)O", "chain")
+        code, out, err = new_smiles_job(root, "[O-]CCC(=O)O", "chain")
         check("the chain job is written", code == 0, f"{code} {(out + err)!r}")
         atoms = read_xyz(root / "chain" / "job.xyz")
         with _fake_xtb_on_path(binaries):
-            code, doc, err = _json([*_sites_cli(root), "sites", "chain",
+            code, doc, err = run_json([*sites_cli(root), "sites", "chain",
                                     "--no-fukui", "--pairs"])
-            code2, text, err2 = _orcamon([*_sites_cli(root), "sites", "chain",
+            code2, text, err2 = run_orcamon([*sites_cli(root), "sites", "chain",
                                           "--no-fukui", "--pairs"])
-            code3, plain, err3 = _orcamon([*_sites_cli(root), "sites", "chain",
+            code3, plain, err3 = run_orcamon([*sites_cli(root), "sites", "chain",
                                            "--no-fukui"])
         pairs = (doc or {}).get("pairs", [])
         by_pair = {(entry["first"][0], entry["second"][0]): entry
@@ -48534,17 +48102,17 @@ def test_sites_pairs_lists_candidate_forming_pairs():
                   if " -> " not in line
                   and "forming pairs" not in line],
               f"{code3} {plain!r} {err3!r}")
-        code4, plain_doc, err4 = _json([*_sites_cli(root), "sites", "chain",
+        code4, plain_doc, err4 = run_json([*sites_cli(root), "sites", "chain",
                                         "--no-fukui"])
         check("--json without --pairs carries an empty pairs list",
               code4 == 0 and plain_doc.get("pairs") == [],
               f"{code4} {plain_doc.get('pairs')} {err4!r}")
         # A pair beyond the cutoff is absent.
-        code, out, err = _new_smiles_job(root, "[O-]CCCCC(=O)O", "long")
+        code, out, err = new_smiles_job(root, "[O-]CCCCC(=O)O", "long")
         long_atoms = read_xyz(root / "long" / "job.xyz")
         far = math.dist(long_atoms[0][1:], long_atoms[5][1:])
         with _fake_xtb_on_path(binaries):
-            code2, far_doc, err2 = _json([*_sites_cli(root), "sites", "long",
+            code2, far_doc, err2 = run_json([*sites_cli(root), "sites", "long",
                                           "--no-fukui", "--pairs"])
         far_pairs = {(entry["first"][0], entry["second"][0])
                      for entry in (far_doc or {}).get("pairs", [])}
@@ -48569,9 +48137,9 @@ def test_sites_pairs_lists_candidate_forming_pairs():
         (fragments / "job.inp").write_text(
             "# orcamon new: fragments.xyz\n! XTB Opt\n* xyzfile -1 1 job.xyz\n")
         with _fake_xtb_on_path(binaries):
-            code, frag_doc, err = _json([*_sites_cli(root), "sites", "frag",
+            code, frag_doc, err = run_json([*sites_cli(root), "sites", "frag",
                                          "--no-fukui", "--pairs"])
-            code2, frag_text, err2 = _orcamon([*_sites_cli(root), "sites", "frag",
+            code2, frag_text, err2 = run_orcamon([*sites_cli(root), "sites", "frag",
                                                "--no-fukui", "--pairs"])
         frag_entry = next((entry for entry in frag_doc.get("pairs", [])
                            if entry["first"][0] == 4
@@ -48585,11 +48153,11 @@ def test_sites_pairs_lists_candidate_forming_pairs():
 
         # Glycerol's three OH give many H-donor/acceptor pairs: the cap and
         # the (distance, atom number) order hold.
-        code, out, err = _new_smiles_job(root, "OCC(O)CO", "glycerol")
+        code, out, err = new_smiles_job(root, "OCC(O)CO", "glycerol")
         with _fake_xtb_on_path(binaries):
-            code2, capped, err2 = _json([*_sites_cli(root), "sites", "glycerol",
+            code2, capped, err2 = run_json([*sites_cli(root), "sites", "glycerol",
                                          "--no-fukui", "--pairs"])
-            code3, capped_text, err3 = _orcamon([*_sites_cli(root), "sites",
+            code3, capped_text, err3 = run_orcamon([*sites_cli(root), "sites",
                                                  "glycerol", "--no-fukui",
                                                  "--pairs"])
         capped_pairs = (capped or {}).get("pairs", [])
@@ -48606,9 +48174,9 @@ def test_sites_pairs_lists_candidate_forming_pairs():
         # A crowded molecule: many geminal H-C-O pairs sit within the cutoff,
         # so the cap must be each group's. A shared cap would drop the one
         # nucleophile -> electrophile pair the block exists for.
-        code, out, err = _new_smiles_job(root, "[O-]CCC(=O)OCCOCCOC", "crowd")
+        code, out, err = new_smiles_job(root, "[O-]CCC(=O)OCCOCCOC", "crowd")
         with _fake_xtb_on_path(binaries):
-            code2, crowd, err2 = _json([*_sites_cli(root), "sites", "crowd",
+            code2, crowd, err2 = run_json([*sites_cli(root), "sites", "crowd",
                                         "--no-fukui", "--pairs"])
         crowd_pairs = (crowd or {}).get("pairs", [])
         groups: dict = {}
@@ -48734,200 +48302,32 @@ def test_the_docs_name_the_start_pool():
           "--starts N" in skill and "default 2" in skill, skill[:400])
 
 
-def _bench_xyz(atoms):
-    lines = [str(len(atoms)), ""]
-    lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
-    return "\n".join(lines) + "\n"
 
 
-def _bench_job(root, name, keywords, atoms, charge=0, mult=1):
-    job = root / name
-    job.mkdir(parents=True, exist_ok=True)
-    rows = "\n".join(f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms)
-    (job / "job.inp").write_text(f"{keywords}\n* xyz {charge} {mult}\n{rows}\n*\n")
-    return job
 
 
-def _bench_cycle(number, atoms):
-    rows = "\n".join(f"  {el:<2}  {x:12.6f}  {y:12.6f}  {z:12.6f}"
-                     for el, x, y, z in atoms)
-    return ("         *                GEOMETRY OPTIMIZATION CYCLE  "
-            f"{number:>2}            *\nCARTESIAN COORDINATES (ANGSTROEM)\n"
-            "---------------------------------\n" + rows + "\n")
 
 
-def _bench_freqs(values):
-    lines = ["VIBRATIONAL FREQUENCIES", "-----------------------", "",
-             "Scaling factor for frequencies =  1.000000000  (already applied!)", ""]
-    for index, value in enumerate(values):
-        marker = "  ***imaginary mode***" if value < 0 else ""
-        lines.append(f"{index:6d}:  {value:9.2f} cm**-1{marker}")
-    lines += ["", "------------"]
-    return "\n".join(lines) + "\n"
 
 
-def _bench_modes(amplitudes):
-    """The NORMAL MODES block: `amplitudes` maps a mode index to its per-
-    coordinate displacements, in ORCA's own row layout."""
-    head = ("NORMAL MODES\n------------\n\n"
-            "                   " + " ".join(str(index) for index in sorted(amplitudes))
-            + "\n")
-    length = max(len(values) for values in amplitudes.values())
-    rows = []
-    for coord in range(length):
-        values = " ".join(f"{amplitudes[index][coord]:12.6f}"
-                          for index in sorted(amplitudes))
-        rows.append(f"{coord:7d}  {values}")
-    return head + "\n".join(rows) + "\n\n"
 
 
-def _bench_out(atoms, energy=-75.0, cycles=2, values=None, modes=None,
-               terminated=True):
-    out = []
-    for cycle in range(1, cycles + 1):
-        out.append(_bench_cycle(cycle, atoms))
-        out.append(f"FINAL SINGLE POINT ENERGY     {energy + cycle * 1e-3:.9f}")
-    out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
-    if values is not None:
-        out.append(_bench_freqs(values))
-    if modes is not None:
-        out.append(_bench_modes(modes))
-    if terminated:
-        out.append("                             ****ORCA TERMINATED NORMALLY****")
-    return "\n".join(out) + "\n"
 
 
-def _bench_opt(root, name, atoms, energy=-75.0, values=None, modes=None):
-    job = _bench_job(root, name, "! XTB Opt Freq", atoms)
-    if values is None:
-        values = [0.0] * 6 + [30.0 + index for index in range(3 * len(atoms) - 6)]
-    (job / "job.out").write_text(_bench_out(atoms, energy=energy, values=values,
-                                            modes=modes))
-    return job
 
 
-def _bench_ts(root, name, atoms, imaginary=(-150.0,), amplitudes=None, block=True,
-              energy=-75.0):
-    job = _bench_job(root, name, "! XTB OptTS Freq", atoms)
-    values = [0.0] * 6 + list(imaginary)
-    values += [30.0 + index for index in range(3 * len(atoms) - len(values))]
-    (job / "job.out").write_text(_bench_out(atoms, energy=energy,
-                                            values=values if block else None,
-                                            modes=amplitudes))
-    return job
 
 
-def _bench_scan(root, ec, energies, pair=(0, 4), atoms=None, steps=16):
-    atoms = atoms or [("C", 0.0, 0.0, 0.0)]
-    keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " " + str(pair[1])
-                + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
-    job = _bench_job(root, f"{ec}/scan/coarse", keywords, atoms)
-    out = ["There is 1 parameter to be scanned.",
-           f"There will be   {steps} constrained geometry optimizations."]
-    for step, energy in enumerate(energies, 1):
-        value = 2.50 - (step - 1) * 0.09
-        out += ["         *************************************************************",
-                f"         *               RELAXED SURFACE SCAN STEP   {step}               *",
-                f"         *                 Bond ({pair[0]}, {pair[1]})  :   {value:.8f}           *",
-                "         *************************************************************"]
-        out.append(_bench_cycle(1, atoms))
-        out.append(f"FINAL SINGLE POINT ENERGY     {energy:.9f}")
-        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
-    out.append("                             ****ORCA TERMINATED NORMALLY****")
-    (job / "job.out").write_text("\n".join(out) + "\n")
-    return job
 
 
-def _bench_entry(entry_id, atoms, bonds, smiles=("[C]", "[O]"), forming=(),
-                 scope="in", reason=None, charge=0, multiplicity=1):
-    """An entry whose atoms are (map, element, partner) triples and whose
-    bonds are (map_i, map_j, state) triples."""
-    return {
-        "id": entry_id,
-        "scope": scope,
-        "reason": reason,
-        "smiles": list(smiles),
-        "pair_key": ".".join(sorted(smiles)),
-        "charge": charge,
-        "multiplicity": multiplicity,
-        "atoms": [{"map": number, "element": element, "partner": partner}
-                  for number, element, partner in atoms],
-        "bonds": [{"atoms": [one, other], "state": state}
-                  for one, other, state in bonds],
-        "forming_bonds": [list(pair) for pair in forming],
-    }
 
 
-def _bench_set(root, entries):
-    import json
-    path = root / "set.json"
-    path.write_text(json.dumps({"notice": "MIT License", "source": {
-        "commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc", "citations": []},
-        "entries": entries}))
-    return path
 
 
-def _bench_write_set(tree, ec, entry, resolved=None):
-    """The set `propose --resolve` would write for one EC: an entry's changes
-    in partner numbering, with `resolved` their EC numbering (default: the
-    entry's atom order, so map N is EC atom N-1)."""
-    import json
-    from pathlib import Path
-
-    partners = []
-    position = {}
-    for label, index in (("A", 0), ("B", 1)):
-        atoms = [atom for atom in sorted(entry["atoms"], key=lambda a: a["map"])
-                 if atom["partner"] == index]
-        for place, atom in enumerate(atoms):
-            position[atom["map"]] = (label, place)
-        partners.append({
-            "label": label, "job": f"partners/{label}",
-            "smiles": entry["smiles"][index],
-            "elements": [atom["element"] for atom in atoms],
-            "bonds": [[position[bond["atoms"][0]][1], position[bond["atoms"][1]][1]]
-                      for bond in entry["bonds"]
-                      if bond["state"] in ("kept", "broken")
-                      and all(atom in position and position[atom][0] == label
-                              for atom in bond["atoms"])]})
-    change_bonds = [bond for bond in entry["bonds"]
-                    if bond["state"] in ("formed", "broken")]
-    changes = [{"atoms": [list(position[bond["atoms"][0]]),
-                          list(position[bond["atoms"][1]])],
-                "classes": [0, 0], "kind": bond["state"]}
-               for bond in change_bonds]
-    if resolved is None:
-        resolved = [[bond["atoms"][0] - 1, bond["atoms"][1] - 1]
-                    for bond in change_bonds]
-    if entry.get("forming_bonds"):
-        reacting = next((index for index, bond in enumerate(change_bonds)
-                         if sorted(bond["atoms"])
-                         == sorted(entry["forming_bonds"][0])), 0)
-        changes = [changes[reacting]] + changes[:reacting] + changes[reacting + 1:]
-        if resolved is not False:
-            resolved = [resolved[reacting]] + resolved[:reacting] + resolved[reacting + 1:]
-    document = {
-        "schema": 2,
-        "partners": partners,
-        "changes": changes,
-        "source": {"kind": "mapped", "value": "a mapped reaction"},
-        "resolved": None if resolved is False else {
-            "job": f"{ec}/opt", "changes": [list(pair) for pair in resolved]},
-    }
-    job = Path(tree) / ec
-    job.mkdir(parents=True, exist_ok=True)
-    (job / "set.json").write_text(json.dumps(document, indent=1) + "\n")
-    return job / "set.json"
 
 
 # The plain-hit system: C0, O1, H2 on C, H3 on O, and H4 the incoming
 # hydrogen -- far in the reactant complex, bonded to C in the product.
-_BENCH_RC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
-             ("H", 2.26, 0.0, 0.0), ("H", -2.50, 0.0, 0.0)]
-_BENCH_PC = [("C", 0.0, 0.0, 0.0), ("O", 1.30, 0.0, 0.0), ("H", -0.90, 0.60, 0.0),
-             ("H", 2.26, 0.0, 0.0), ("H", 0.0, -1.09, 0.0)]
-_BENCH_ATOMS = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0), (5, "H", 1)]
-_BENCH_BONDS = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept"), (1, 5, "formed")]
 
 
 def test_the_glossary_defines_the_condensed_graph_and_miss_stage():
@@ -49011,7 +48411,7 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: _orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -49109,11 +48509,11 @@ def test_sites_reads_a_smiles_through_a_crest_jobs_lineage():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
         root.mkdir()
-        code, out, err = _new_smiles_job(root, "OCc1ccccc1", "ba")
-        code2, out2, err2 = _orcamon([*_sites_cli(root), "derive", "ba",
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "ba")
+        code2, out2, err2 = run_orcamon([*sites_cli(root), "derive", "ba",
                                       "--crest", "imtd-gc", "--method", "gfn2",
                                       "--draft", str(root / "ba-crest"), "--no-focus"])
-        code3, doc, err3 = _json([*_sites_cli(root), "sites", "ba-crest", "--no-fukui"])
+        code3, doc, err3 = run_json([*sites_cli(root), "sites", "ba-crest", "--no-fukui"])
         check("a CREST job of a new --smiles draft reads its parent's SMILES",
               code == 0 and code2 == 0 and code3 == 0 and doc is not None
               and doc["bonds_from"] == "smiles" and doc["warnings"] == [],
@@ -49121,7 +48521,7 @@ def test_sites_reads_a_smiles_through_a_crest_jobs_lineage():
               f"{doc and doc.get('warnings')} {(out + out2 + err3)[-200:]!r}")
 
         shutil.rmtree(root / "ba")
-        code4, doc4, err4 = _json([*_sites_cli(root), "sites", "ba-crest", "--no-fukui"])
+        code4, doc4, err4 = run_json([*sites_cli(root), "sites", "ba-crest", "--no-fukui"])
         check("with the parent gone the bonds come from the geometry, and a "
               "warning says why",
               code4 == 0 and doc4 is not None
@@ -49140,27 +48540,27 @@ def test_sites_follows_every_lineage_to_a_smiles_or_says_why_not():
     from pathlib import Path
 
     def sites(root, label):
-        code, doc, err = _json([*_sites_cli(root), "sites", label, "--no-fukui"])
+        code, doc, err = run_json([*sites_cli(root), "sites", label, "--no-fukui"])
         return (code, doc and doc.get("bonds_from"), doc and doc.get("warnings"),
                 err[-200:])
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
         root.mkdir()
-        made = [_new_smiles_job(root, "OCc1ccccc1", "ba"),
-                _new_smiles_job(root, "OCc1ccccc1", "tmpl", "--keywords", "! r2SCAN-3c Opt")]
+        made = [new_smiles_job(root, "OCc1ccccc1", "ba"),
+                new_smiles_job(root, "OCc1ccccc1", "tmpl", "--keywords", "! r2SCAN-3c Opt")]
         for args in (["derive", "ba", "--crest", "imtd-gc", "--method", "gfn2",
                       "--draft", str(root / "ba-crest"), "--no-focus"],
                      ["derive", "ba-crest", "--keywords", "r2SCAN-3c Opt",
                       "--draft", str(root / "ba-orca"), "--no-focus"],
                      ["derive", "ba", "--like", "tmpl",
                       "--draft", str(root / "ba-like"), "--no-focus"]):
-            made.append(_orcamon([*_sites_cli(root), *args]))
+            made.append(run_orcamon([*sites_cli(root), *args]))
         xyz = Path(tmp) / "plain.xyz"
         xyz.write_text((root / "ba" / "job.xyz").read_text())
-        made.append(_orcamon([*_sites_cli(root), "new", str(xyz), "--charge", "0",
+        made.append(run_orcamon([*sites_cli(root), "new", str(xyz), "--charge", "0",
                               "--mult", "1", "--draft", str(root / "plain"), "--no-focus"]))
-        made.append(_orcamon([*_sites_cli(root), "derive", "plain", "--keywords",
+        made.append(run_orcamon([*sites_cli(root), "derive", "plain", "--keywords",
                               "r2SCAN-3c Opt", "--draft", str(root / "plain-orca"),
                               "--no-focus"]))
         check("the lineage is written", all(code == 0 for code, _, _ in made),
@@ -49219,295 +48619,54 @@ def test_the_pair_layout_never_leaves_b_inside_a_hollow_host():
 # here, and every expected value is written out in the test.
 # --------------------------------------------------------------------------
 
-_BENCH_CREST_TOML = '''# orcamon crest job: partners/B \u00b7 input geometry, job.xyz
-input = "job.xyz"
-runtype = "imtd-gc"
-threads = 8
 
-[calculation]
-
-[[calculation.level]]
-method = "gfn2"
-chrg = 0
-uhf = 0
-'''
-
-_BENCH_CREST_LOG = '''       \u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557
-       \u2551    Conformer-Rotamer Ensemble Sampling Tool    \u2551
-       \u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d
-        Version 3.0.2
-
- Command line input:
- $ crest job.toml --mquick
-
- ------------------------------
- Meta-Dynamics Iteration 1
- ------------------------------
-  ::::::::::::: starting MTD    1 :::::::::::::
-*MTD   1 completed successfully ...        0 min, 41.000 sec
-
- --------------------------
- Final Ensemble Information
- --------------------------
-E lowest                              :   -12.51000
- number of unique conformers for further calc            COUNT
- list of relative energies saved as "crest.energies"
-
- -----------------
- Wall Time Summary
- -----------------
- CREST runtime (total)               0 d,  0 h, 28 min,  7.000 sec
-
- CREST terminated normally.
-'''
 
 # The synthetic pair the plan reads: a methane (C and four H) and another
 # molecule whose atom 5 is a carbon, so a pair distance is written as index 0
 # to index 5. The elements and positions are the test's own.
-_BENCH_PAIR_TEN = [("C", 0.0, 0.0, 0.0), ("H", 0.0, 1.09, 0.0),
-                   ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09),
-                   ("H", 0.0, 0.0, -1.09), ("C", 1.52, 0.0, 0.0),
-                   ("H", 1.52, 0.0, -1.09), ("H", 1.52, 0.0, 1.09),
-                   ("H", 1.52, 1.09, 0.0), ("H", 1.52, -1.09, 0.0)]
 
-_BENCH_METHANE = (["C", "H", "H", "H", "H"], [(0, 1), (0, 2), (0, 3), (0, 4)])
-_BENCH_HYDROGEN = (["H", "H"], [(0, 1)])
-_BENCH_BUTANE = (["C", "C", "C", "C"] + ["H"] * 10,
+BENCH_HYDROGEN = (["H", "H"], [(0, 1)])
+BENCH_BUTANE = (["C", "C", "C", "C"] + ["H"] * 10,
                  [(0, 1), (0, 4), (0, 5), (0, 6), (1, 2), (1, 7), (1, 8),
                   (2, 3), (2, 9), (2, 10), (3, 11), (3, 12), (3, 13)])
 
 # The TS's one imaginary mode moves atoms 0 and 5, the reacting pair: the
 # amplitudes are the test's own, and no other atom takes its place in the top
 # eight.
-_BENCH_TS_MODE = {6: [0.90, 0.10, 0.10, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
-                      0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.80, 0.10, 0.10,
-                      0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20,
-                      0.20, 0.20, 0.20]}
 
 
-def _bench_frame(atoms, comment):
-    """One XYZ record with a comment: the energy a CREST frame carries."""
-    lines = [str(len(atoms)), comment]
-    lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
-    return "\n".join(lines) + "\n"
 
 
-_BENCH_IRC_OUT = """Max. no of cycles        MaxIter    .... 20
-Storing full IRC trajectory in      .... job_IRC_Full_trj.xyz
-Storing forward trajectory in       .... job_IRC_F_trj.xyz
-Storing backward trajectory in      .... job_IRC_B_trj.xyz
-FINAL SINGLE POINT ENERGY      -100.000000000000
-
-         *************************************************************
-         *                          FORWARD IRC                      *
-         *************************************************************
-
-Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
-Convergence thresholds                0.002000  0.000500
-    0     -100.001594   -1.000000    0.010000  0.001000      0.97         0.96
-    1     -100.003187   -2.000000    0.008000  0.000800      0.98         0.95
-    2     -100.004781   -3.000000    0.006000  0.000600      0.99         0.94
-    3     -100.004900   -3.100000    0.000400  0.000300      0.99         0.94
-
-         *************************************************************
-         *                          BACKWARD IRC                     *
-         *************************************************************
-
-Iteration    E(Eh)      dE(kcal/mol)  max(|G|)   RMS(G)  B(O 0,H 1) B(O 0,H 2)
-Convergence thresholds                0.002000  0.000500
-    0     -100.000797   -0.500000    0.010000  0.001000      0.95         0.97
-    1     -100.002390   -1.500000    0.008000  0.000800      0.94         0.98
-    2     -100.003700   -2.400000    0.000500  0.000400      0.94         0.98
-
-                             ****ORCA TERMINATED NORMALLY****
-"""
 
 
-def _bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):
-    """A finished relaxed scan at `name`, each step's printed coordinate
-    2.50 - 0.09 (step - 1): the values the real scan prints."""
-
-    steps = steps or len(energies)
-    atoms = atoms or _bench_pair_atoms(2.00)
-    keywords = ("! XTB Opt\n%geom\n  Scan\n    B " + str(pair[0]) + " "
-                + str(pair[1]) + " = 2.50, 1.09, " + str(steps) + "\n  end\nend")
-    job = _bench_job(root, name, keywords, atoms)
-    out = ["There is 1 parameter to be scanned.",
-           f"There will be   {steps} constrained geometry optimizations."]
-    for step, energy in enumerate(energies, 1):
-        value = 2.50 - (step - 1) * 0.09
-        out += ["         *********************************************************"
-                "****",
-                f"         *               RELAXED SURFACE SCAN STEP   {step}"
-                "               *",
-                f"         *                 Bond ({pair[0]}, {pair[1]})  :   "
-                f"{value:.8f}           *",
-                "         *********************************************************"
-                "****"]
-        out.append(_bench_cycle(1, atoms))
-        out.append(f"FINAL SINGLE POINT ENERGY     {energy:.9f}")
-        out.append("                  ***        THE OPTIMIZATION HAS CONVERGED     ***")
-    out.append("                             ****ORCA TERMINATED NORMALLY****")
-    (job / "job.out").write_text("\n".join(out) + "\n")
-    return job
 
 
-@contextlib.contextmanager
-def _bench_orcamon_on_path(repo, tree):
-    """A PATH whose `orcamon` is this branch's CLI and whose ORCA, xtb and
-    CREST are stand-ins that start nothing, so a printed line can be run as
-    printed (and the wrong line the test adds is refused by argparse)."""
-    import os
-    import sys
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        bin_dir = Path(tmp) / "bin"
-        bin_dir.mkdir()
-        shim = bin_dir / "orcamon"
-        shim.write_text(f"#!{sys.executable}\nimport sys\n"
-                        "from orcamon.cli import main\n"
-                        "raise SystemExit(main(sys.argv[1:]))\n")
-        shim.chmod(0o755)
-        orca = bin_dir / "orca"
-        orca.write_text("#!/bin/sh\nexit 0\n")
-        orca.chmod(0o755)
-        for n in range(10):
-            (bin_dir / f"orca_{n}").write_text("")
-        for name in ("xtb", "crest"):
-            script = bin_dir / name
-            script.write_text("#!/bin/sh\n"
-                              'if [ "$1" = "--version" ]; then\n'
-                              f'  echo "{name} version 1.0 (fake)"\n'
-                              "  exit 0\nfi\nexit 0\n")
-            script.chmod(0o755)
-        env = dict(os.environ)
-        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-        env["PYTHONPATH"] = str(repo / "src") + (
-            os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-        for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
-                    "XDG_DATA_HOME"):
-            env[key] = str(Path(tmp) / key.lower())
-        env["HERDR_ENV"] = "0"
-        env.pop("ORCAMON_ROOT", None)
-        yield env
 
 
-def _bench_pair_entry(entry_id, first, second, forming, smiles):
-    """An entry from two partners written as (elements, bonds): the maps run
-    1..n over the first partner then the second, and `forming` is in maps."""
-    atoms, bonds, offset = [], [], 0
-    for partner, (elements, edges) in enumerate((first, second)):
-        for index, element in enumerate(elements):
-            atoms.append((offset + index + 1, element, partner))
-        for one, other in edges:
-            bonds.append((offset + one + 1, offset + other + 1, "kept"))
-        offset += len(elements)
-    for one, other in forming:
-        bonds.append((one, other, "formed"))
-    return _bench_entry(entry_id, atoms, bonds, smiles=smiles, forming=forming)
 
 
-def _bench_pair_atoms(distance=1.52):
-    atoms = list(_BENCH_PAIR_TEN)
-    atoms[5] = ("C", distance, 0.0, 0.0)
-    return atoms
 
 
-def _bench_pair_at(distance=1.52):
-    """The pair with the WHOLE second molecule moved to `distance` from the
-    first's carbon, so each partner keeps its own bonds."""
-    shift = distance - 1.52
-    return [(element, x + shift, y, z) if index >= 5 else (element, x, y, z)
-            for index, (element, x, y, z) in enumerate(_BENCH_PAIR_TEN)]
 
 
-def _bench_ec_job(tree, pair=(0, 5), distance=1.52):
+def bench_ec_job(tree, pair=(0, 5), distance=1.52):
     """The docking result: its input carries the EC atoms the plan reads, and
     its output makes the job finished."""
 
-    atoms = _bench_pair_atoms(distance)
-    job = _bench_job(tree, "ec", "! XTB", atoms)
+    atoms = bench_pair_atoms(distance)
+    job = bench_job(tree, "ec", "! XTB", atoms)
     (job / "job.inp").write_text(f"# EC atoms: {pair[0]} {pair[1]}\n"
                                  + (job / "job.inp").read_text())
-    (job / "job.out").write_text(_bench_out(atoms))
+    (job / "job.out").write_text(bench_out(atoms))
     return job
 
 
-def _bench_pool_dock(tree, atoms=None, energy=-75.0):
-    """A finished one-pose Start pool at `tree/dock`, its pose the pair's."""
-    from pathlib import Path
-
-    _pool_docker_job(Path(tree) / "dock",
-                     [(atoms or _bench_pair_atoms(2.00), energy)])
 
 
-def _bench_candidates_document(tree, entry, rank=1, starts=3, source=None):
-    """A Reaction folder's candidates.json and Candidate `rank`'s partner set,
-    with the mapped reaction's changes and a filled screen, so an exploration
-    tier reads it instead of running `propose` and `--screen`."""
-    import json
-    from pathlib import Path
-
-    tree = Path(tree)
-    document = json.loads(_bench_write_set(tree, f"c{rank}", entry,
-                                           resolved=False).read_text())
-    for partner in document["partners"]:
-        partner["energy_kj"] = 0.0
-    payload = {
-        "schema": 2,
-        "partners": document["partners"],
-        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
-        "region": None,
-        "source": source or {"kind": "mapped", "value": "a mapped reaction"},
-        "solvent": None,
-        "open_shell": False,
-        "ceiling": None,
-        "starts": starts,
-        "candidates": [{
-            "rank": rank,
-            "changes": document["changes"],
-            "products": [{"smiles": "CC", "charge": 0, "unpaired": 0}],
-            "screen": {"stable": True, "product_energy_kj": -100.0,
-                       "above_ceiling": None, "open_shell": False},
-        }],
-    }
-    (tree / "candidates.json").write_text(json.dumps(payload, indent=1) + "\n")
-    return payload
 
 
-def _bench_chain_ready(tree, entry, aligned=2.00, target=None,
-                       ec="c1/ec-1", starts=3):
-    """A pool-based tree ready for an EC's Target stage, read as the
-    benchmark's `--tree` mode reads a Reaction folder: the one unbiased
-    docking, the Candidate's partner set and candidates.json, the optimised
-    EC, its resolved set, and the Aligned EC's constrained and free jobs.
-    `target` adds the Target complex's two jobs at that pair distance."""
-    from pathlib import Path
-
-    tree = Path(tree)
-    _bench_pool_dock(tree)
-    for name, atoms in (("A", _bench_pair_atoms(2.00)[:5]),
-                        ("B", _bench_pair_atoms(2.00)[5:])):
-        _bench_opt(tree, f"partners/{name}", atoms)
-        (tree / "partners" / name / "job.xyz").write_text(_bench_xyz(atoms))
-    _bench_candidates_document(tree, entry, starts=starts)
-    _bench_opt(tree, f"{ec}/opt", _bench_pair_atoms(2.00))
-    _bench_write_set(tree, ec, entry)
-    _bench_opt(tree, f"{ec}/aligned-constrained", _bench_pair_atoms(2.00))
-    _bench_opt(tree, f"{ec}/aligned", _bench_pair_atoms(aligned))
-    if target is not None:
-        _bench_opt(tree, f"{ec}/target-constrained", _bench_pair_atoms(aligned))
-        _bench_opt(tree, f"{ec}/target", _bench_pair_atoms(target))
-    return tree
 
 
-def _bench_option(line, flag):
-    import shlex
-
-    argv = shlex.split(line)
-    return argv[argv.index(flag) + 1] if flag in argv else None
 
 
 # --------------------------------------------------------------------------
@@ -49516,248 +48675,17 @@ def _bench_option(line, flag):
 # starts a real ORCA, xtb or CREST.
 # --------------------------------------------------------------------------
 
-_BENCH_ARM_STANDIN = '''#!/usr/bin/env python3
-"""The procedure arm's stand-in ORCA: it renames itself, answers --version,
-records its own path and XTBEXE, and either sleeps, fails one job, or copies
-the outputs the test prepared for the job it is in."""
-import ctypes, os, shutil, sys, time
-ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
-if "--version" in sys.argv[1:]:
-    print("Program Version 6.1.1 (fake)", flush=True)
-    sys.exit(0)
-log = os.environ.get("ORCAMON_TEST_CALLS")
-if log:
-    with open(log, "a") as handle:
-        handle.write(f"{sys.argv[0]}|{os.getcwd()}|{os.environ.get('XTBEXE')}\\n")
-if os.environ.get("ORCAMON_TEST_PIDFILE"):
-    with open(os.environ["ORCAMON_TEST_PIDFILE"], "w") as handle:
-        handle.write(str(os.getpid()))
-if os.environ.get("ORCAMON_TEST_SLEEP"):
-    marker = os.environ.get("ORCAMON_TEST_SLEEP_MARKER")
-    if marker:
-        with open(marker, "w") as handle:
-            handle.write("sleeping\\n")
-    time.sleep(3600)
-    sys.exit(0)
-tree = os.environ.get("ORCAMON_TEST_TREE")
-prepared = os.environ.get("ORCAMON_TEST_PREPARED")
-relative = os.path.relpath(os.getcwd(), tree) if tree else ""
-def fail_output():
-    kind = os.environ.get("ORCAMON_TEST_FAIL_KIND")
-    if kind == "maxiter":
-        return ("       The optimization did not converge but reached the maximum number of\\n"
-                "       optimization cycles.\\n\\n"
-                "ERROR !!!\\n"
-                "The optimization did not converge but reached the maximum number of optimization cycles.\\n")
-    if kind == "lost_image":
-        with open("job_im4.xtberr", "w") as handle:
-            handle.write("Self consistent charge iterator did not converge\\n")
-        return ("ERROR: GBW-File job_im4.gbw not found\\n"
-                "[file orca_main/run.cpp, line 1557]: ORCA finished with error return - aborting the run\\n")
-    if kind == "gstep":
-        return "GSTEP: could not impose initial constraints\\n"
-    return "ORCA finished by error termination in SCF\\n"
-if relative in (os.environ.get("ORCAMON_TEST_LATE_FAIL") or "").split(","):
-    time.sleep(5)
-    with open("job.out", "w") as handle:
-        handle.write(fail_output())
-    sys.exit(1)
-if os.environ.get("ORCAMON_TEST_FAIL") == relative:
-    with open("job.out", "w") as handle:
-        handle.write(fail_output())
-    sys.exit(1)
-if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
-        and "TOPOCHECK FALSE" not in open("job.inp").read()):
-    # DOCKER's topology check rejected every pose, as for a pair that reacts.
-    with open("job.out", "w") as handle:
-        handle.write("    1      topology broken                      0.01\\n"
-                     "DOCKER: All geometry optimizations failed,\\n"
-                     "        It seems like the topology was considered broken\\n"
-                     "ORCA finished with error return - aborting the run\\n")
-    sys.exit(1)
-fail_if = os.environ.get("ORCAMON_TEST_FAIL_IF")
-if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
-    with open("job.out", "w") as handle:
-        handle.write(fail_output())
-    sys.exit(1)
-source = os.path.join(prepared, relative) if prepared else ""
-if source and os.path.isdir(source):
-    for name in os.listdir(source):
-        path = os.path.join(source, name)
-        if name in ("job.inp", "job.xyz") or not os.path.isfile(path):
-            continue
-        shutil.copy2(path, name)
-sys.exit(0)
-'''
 
 
-_BENCH_ROUTE_XTB = '''#!/usr/bin/env python3
-"""The route's stand-in xtb: it answers --version, writes an xtb docking's
-one pose, serves a 19-point $scan, and writes an --opt result."""
-import json, os, shutil, sys
-args = sys.argv[1:]
-if "--version" in args:
-    print("   * xtb version 6.7.1 (fake)")
-    sys.exit(0)
-if "dock" in args:
-    print("   * xtb-docking algorithm 6.7.1 (fake)")
-    host = open("host.xyz").read().splitlines()
-    guest = open("guest.xyz").read().splitlines()
-    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
-    open("final_structures.xyz", "w").write(
-        f"{len(atoms)}\\n-41.0000000000\\n" + "\\n".join(atoms) + "\\n")
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-if "--input" in args:
-    here = os.path.basename(os.path.dirname(os.getcwd()))
-    modes = {}
-    if os.environ.get("BENCH_SCAN_PEAKS"):
-        modes = json.load(open(os.environ["BENCH_SCAN_PEAKS"]))
-    mode = modes.get(here, "last")
-    lines = open("pose.xyz").read().splitlines()
-    count = int(lines[0])
-    atoms = lines[2:2 + count]
-    points = 19
-    energies = []
-    for index in range(points):
-        if mode == "interior":
-            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
-        elif mode == "first":
-            energies.append(-20.0 - 0.001 * index)
-        else:
-            energies.append(-20.0 - 0.001 * (points - 1 - index))
-    open("xtbscan.log", "w").write("".join(
-        f"{count}\\nenergy: {energy:.10f}\\n" + "\\n".join(atoms) + "\\n"
-        for energy in energies))
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-if "--opt" in args:
-    geometry = args[0]
-    namespace = "xtbopt"
-    if "--namespace" in args:
-        namespace = args[args.index("--namespace") + 1]
-    lines = open(geometry).read().splitlines()
-    count = int(lines[0])
-    atoms = lines[2:2 + count]
-    open(f"{namespace}.xtbopt.xyz", "w").write(
-        f"{count}\\nenergy: -20.0000000000 gnorm: 0.001\\n"
-        + "\\n".join(atoms) + "\\n")
-    print("normal termination of xtb", flush=True)
-    sys.exit(0)
-print("normal termination of xtb", flush=True)
-sys.exit(0)
-'''
 
 
-def _bench_arm_standins(base):
-    """The stand-in ORCA, xtb and CREST the arm is given, and a PATH ORCA
-    that records any call to itself. Returns the paths."""
-    from pathlib import Path
-
-    bin_dir = Path(base) / "arm-bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    orca = bin_dir / "orca"
-    orca.write_text(_BENCH_ARM_STANDIN)
-    orca.chmod(0o755)
-    for number in range(10):
-        (bin_dir / f"orca_{number}").write_text("")
-    xtb = bin_dir / "xtb"
-    xtb.write_text(_BENCH_ROUTE_XTB)
-    xtb.chmod(0o755)
-    crest = bin_dir / "crest"
-    crest.write_text("#!/bin/sh\n"
-                     'if [ "$1" = "--version" ]; then\n'
-                     "  echo 'Conformer-Rotamer Ensemble Sampling Tool'\n"
-                     "  echo '        Version 3.0.2, Tue, 16 June 10:18:10, 06/16/2026'\n"
-                     "  exit 0\nfi\nexit 0\n")
-    crest.chmod(0o755)
-    path_dir = Path(base) / "path-bin"
-    path_dir.mkdir(parents=True, exist_ok=True)
-    path_orca = path_dir / "orca"
-    path_orca.write_text("#!/bin/sh\n"
-                         'echo "path-orca $@" >> "$ORCAMON_TEST_PATH_CALLS"\n'
-                         "exit 0\n")
-    path_orca.chmod(0o755)
-    for number in range(10):
-        (path_dir / f"orca_{number}").write_text("")
-    return {"orca": orca, "xtb": xtb, "crest": crest, "path_orca": path_orca}
 
 
-def _bench_arm_entry():
-    """The synthetic pair the run tests play: two methanes, whose carbons'
-    distance closes as the Reacting pair forms, and whose A-side H1 and H2
-    come together as the set's second formed bond."""
-    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
-             (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
-             (9, "H", 1), (10, "H", 1)]
-    bonds = [(1, 2, "kept"), (1, 3, "kept"), (1, 4, "kept"),
-             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
-             (6, 9, "kept"), (6, 10, "kept"),
-             (1, 6, "formed"), (2, 3, "formed")]
-    return _bench_entry("S2", atoms, bonds, smiles=("C", "C"),
-                        forming=[[1, 6]])
 
 
-def _bench_arm_prepare(root, entry_id="S2", entry=None):
-    """The route's prepared outputs for an exploration tree: the partner jobs,
-    a filled candidates.json, a finished xtb pool, a reference, and the ORCA
-    and xtb outputs one interior scan needs for both OptTS stages, the gate,
-    its IRC and both minimised ends."""
-    import json
-
-    from pathlib import Path
-
-    from orcamon.core import bondset, explore
-
-    tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
-    tree.mkdir(parents=True, exist_ok=True)
-    entry = entry or _bench_arm_entry()
-    document = _bench_candidates_document(tree, entry)
-    halves = _bench_pair_atoms(2.00)
-    for name, atoms in (("A", halves[:5]), ("B", halves[5:])):
-        _bench_opt(tree, f"partners/{name}", atoms)
-        (tree / "partners" / name / "job.xyz").write_text(_bench_xyz(atoms))
-    (tree / "reference.json").write_text(json.dumps({
-        "schema": 1, "energy_eh": -150.0, "partners": []}))
-    _xtb_dock_job(tree / "dock", 1, [(-41.0, _bench_pair_atoms(2.00))])
-    setdoc = bondset.read(tree / "c1" / "set.json")
-    poses = explore.dock_pool(tree / "dock")
-    scans, _skipped = explore.plan_scans(document, {1: setdoc}, poses, 3, False)
-    modes = {explore.scan_folder_name(scan): "last" for scan in scans}
-    chosen = next((scan for scan in scans
-                   if scan["kind"] == "one-bond"
-                   and sorted(scan["bonds"][0]) == [0, 5]), scans[0])
-    name = explore.scan_folder_name(chosen)
-    modes[name] = "interior"
-    prepared = Path(root) / "prepared"
-    prepared.mkdir(parents=True, exist_ok=True)
-    _bench_ts(prepared, f"scans/{name}/ts-active", _bench_pair_at(1.60),
-              imaginary=(-150.0,), amplitudes=_BENCH_TS_MODE)
-    (prepared / "scans" / name / "ts-active" / "job.hess").write_text(
-        "$hessian\n$end\n")
-    _bench_ts(prepared, f"scans/{name}/full", _bench_pair_at(1.55),
-              imaginary=(-460.0,), amplitudes=_BENCH_TS_MODE, energy=-75.0)
-    (prepared / "scans" / name / "full" / "job.hess").write_text(
-        "$hessian\n$end\n")
-    rc = _bench_pair_atoms(2.00)
-    pc = list(_bench_pair_atoms(1.40))
-    pc[1], pc[2] = ("H", 0.0, 0.45, 0.0), ("H", 0.0, -0.5, 0.0)
-    middle = _bench_pair_at(1.70)
-    irc = prepared / "scans" / name / "irc"
-    irc.mkdir(parents=True, exist_ok=True)
-    (irc / "job.out").write_text(_BENCH_IRC_OUT)
-    # The route reads F as RC and B as PC.
-    (irc / "job_IRC_F_trj.xyz").write_text(
-        _bench_frame(pc, "IRC forward") + _bench_frame(middle, "IRC forward")
-        + _bench_frame(rc, "IRC forward"))
-    (irc / "job_IRC_B_trj.xyz").write_text(
-        _bench_frame(rc, "IRC backward") + _bench_frame(middle, "IRC backward")
-        + _bench_frame(pc, "IRC backward"))
-    (Path(root) / "scan-peaks.json").write_text(json.dumps(modes))
-    return prepared
 
 
-def _bench_irc10(root, name, distances, pair=(0, 5)):
+def bench_irc10(root, name, distances, pair=(0, 5)):
     """A finished IRC over the ten-atom pair system: the pair's distance at
     the trajectory's ends is the test's (atom `pair[1]` moves)."""
     from pathlib import Path
@@ -49767,19 +48695,19 @@ def _bench_irc10(root, name, distances, pair=(0, 5)):
     (job / "job.inp").write_text(
         "# orcamon draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
         "%irc MaxIter 20\n  Direction both\nend\n* xyzfile 0 1 start.xyz\n")
-    (job / "job.out").write_text(_BENCH_IRC_OUT)
+    (job / "job.out").write_text(BENCH_IRC_OUT)
     frames = []
     for distance in distances:
-        atoms = _bench_pair_atoms(2.00)
+        atoms = bench_pair_atoms(2.00)
         atoms[pair[1]] = ("C", distance, 0.0, 0.0)
         frames.append(atoms)
-    (job / "start.xyz").write_text(_bench_frame(frames[3], "the TS geometry"))
+    (job / "start.xyz").write_text(bench_frame(frames[3], "the TS geometry"))
     (job / "job_IRC_Full_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC frame") for atoms in frames))
+        bench_frame(atoms, "IRC frame") for atoms in frames))
     (job / "job_IRC_F_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC forward") for atoms in frames[3:]))
+        bench_frame(atoms, "IRC forward") for atoms in frames[3:]))
     (job / "job_IRC_B_trj.xyz").write_text("".join(
-        _bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
+        bench_frame(atoms, "IRC backward") for atoms in frames[:3]))
     return job
 
 
@@ -49788,53 +48716,6 @@ def _bench_irc10(root, name, distances, pair=(0, 5)):
 # the events the runner reads; no test starts an agent or a model.
 # --------------------------------------------------------------------------
 
-_BENCH_AGENT_DRIVER = '''#!/usr/bin/env python3
-"""The agent arm's stand-in driver: it records its arguments, counts its
-turns, dumps its environment when asked, and prints Claude Code's event
-stream with a question on the turns the mode names."""
-import json, os, shutil, sys
-
-args = sys.argv[1:]
-calls = os.environ.get("ORCAMON_TEST_DRIVER_CALLS")
-if calls:
-    with open(calls, "a") as handle:
-        handle.write(json.dumps(args) + "\\n")
-statefile = os.environ.get("ORCAMON_TEST_DRIVER_STATE")
-turn = 0
-if statefile and os.path.exists(statefile):
-    turn = int(open(statefile).read().strip() or "0")
-turn += 1
-if statefile:
-    with open(statefile, "w") as handle:
-        handle.write(str(turn))
-dump = os.environ.get("ORCAMON_TEST_DRIVER_ENV")
-if dump:
-    with open(dump, "w") as handle:
-        for key in sorted(os.environ):
-            handle.write(f"{key}={os.environ[key]}\\n")
-
-copy_from = os.environ.get("ORCAMON_TEST_DRIVER_COPY")
-if copy_from and turn == 1:
-    for name in os.listdir(copy_from):
-        source = os.path.join(copy_from, name)
-        target = os.path.join(os.getcwd(), name)
-        if os.path.isdir(source):
-            shutil.copytree(source, target, dirs_exist_ok=True)
-
-mode = os.environ.get("ORCAMON_TEST_DRIVER_MODE", "ask-once")
-if mode == "ask-once":
-    text = ("Shall I use the recommended pair (option A is recommended)?"
-            if turn == 1 else "I explored the reaction and left the tree.")
-elif mode == "always-ask":
-    text = f"Shall I continue with the next step (question {turn})?"
-else:
-    text = "I explored the reaction and left the tree."
-print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
-print(json.dumps({"type": "assistant",
-                  "message": {"content": [{"type": "text", "text": text}]}}))
-print(json.dumps({"type": "result", "subtype": "success", "result": text,
-                  "session_id": "ses-1"}))
-'''
 
 
 # --------------------------------------------------------------------------
@@ -49842,8 +48723,6 @@ print(json.dumps({"type": "result", "subtype": "success", "result": text,
 # asserts the answer the fix gives; every expected value is written here.
 # --------------------------------------------------------------------------
 
-_BENCH_METHANOL = (["C", "H", "H", "H", "O", "H"],
-                   [(0, 1), (0, 2), (0, 3), (0, 4), (4, 5)])
 
 
 # How a Candidate's line reads when a chain job has not ended, whatever the
@@ -49879,9 +48758,9 @@ def _end_retry_setup(root):
     aside, as the skill says, to retry it."""
     folder, prepared, _ = _explore_three_ec_folder(root, numbers=(1,))
     _legacy_crashed_neb(folder)
-    standins = _bench_arm_standins(root)
+    standins = bench_arm_standins(root)
     with _explore_chain_env(root, folder, prepared):
-        code, out, err = _explore(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
+        code, out, err = explore_route(root, folder, "--ts", *_explore_binaries(root, standins), "--cores", "1")
     (folder / "c1/ec-1/ts").rename(folder / "c1/ec-1/ts.crashed")
     return folder, prepared, standins
 
@@ -49913,14 +48792,14 @@ def test_moved_aside_neb_with_an_old_fallback_before_the_rerun_is_not_built_fail
 
 
 def _end_killed(folder, name, keywords):
-    job = _bench_job(folder, name, keywords, _bench_pair_atoms(2.00))
+    job = bench_job(folder, name, keywords, bench_pair_atoms(2.00))
     (job / "job.out").write_text("partial output\n")
     _age_job(job)
     return job
 
 
 def _end_edge(job):
-    atoms = _bench_pair_atoms(1.52)
+    atoms = bench_pair_atoms(1.52)
     body = "".join(f"{e} {x:.6f} {y:.6f} {z:.6f}\n" for e, x, y, z in atoms)
     (job / "job_MEP_trj.xyz").write_text("".join(
         f"{len(atoms)}\nE {-75.00 - 0.01 * i:.2f} frame\n{body}" for i in range(3)))
@@ -49973,14 +48852,14 @@ def _read_helper_tree(root):
                           80.0, 90.0, 100.0]
     modes = {6: [0.01 * (index + 1)
                  for index in range(3 * len(_READ_HELPER_ATOMS))]}
-    _bench_opt(tree, "opt", _READ_HELPER_ATOMS, values=values, modes=modes)
-    _bench_opt(tree, "target", [(element, x + 0.15, y, z)
+    bench_opt(tree, "opt", _READ_HELPER_ATOMS, values=values, modes=modes)
+    bench_opt(tree, "target", [(element, x + 0.15, y, z)
                                 for element, x, y, z in _READ_HELPER_ATOMS],
                energy=-74.9)
-    _bench_scan(tree, "scan", [-75.0, -74.99, -74.98],
+    bench_scan(tree, "scan", [-75.0, -74.99, -74.98],
                 atoms=_READ_HELPER_ATOMS, steps=3)
     for name, energy in (("ts", -74.95), ("rc", -75.0), ("pc", -75.05)):
-        _bench_opt(tree, name, _READ_HELPER_ATOMS, energy=energy)
+        bench_opt(tree, name, _READ_HELPER_ATOMS, energy=energy)
     document = {
         "schema": 2,
         "partners": [{
@@ -50169,7 +49048,7 @@ def test_a_read_helper_request_takes_its_own_environment_and_folder():
         def tree(name, energy):
             folder = root / name
             folder.mkdir()
-            _bench_opt(folder, "opt", _READ_HELPER_ATOMS, energy=energy)
+            bench_opt(folder, "opt", _READ_HELPER_ATOMS, energy=energy)
             _age_into_the_future(folder)
             return folder
 
@@ -50252,23 +49131,11 @@ def _read_helper_shim(root, src):
     return bin_dir
 
 
-class _ReadHelperArm:
-    """The arm `core.chain` needs: a folder with an `orcamon`, and the
-    environment a read runs in."""
-
-    def __init__(self, bin_dir, environment):
-        from pathlib import Path
-        self.bin = Path(bin_dir)
-        self.environment = dict(environment)
-
-    def check_env(self, tree):
-        return dict(self.environment, PWD=str(tree))
 
 
 def test_a_helper_that_cannot_start_reads_as_a_real_process():
     print("\n#326: a revision without the helper module still reads, through "
           "a real process and with the same reply")
-    import os
     import subprocess
     import tempfile
     from pathlib import Path
@@ -50281,11 +49148,11 @@ def test_a_helper_that_cannot_start_reads_as_a_real_process():
         bin_dir = _read_helper_shim(root, src)
         tree = root / "tree"
         tree.mkdir()
-        _bench_opt(tree, "opt", _READ_HELPER_ATOMS, energy=-75.25)
+        bench_opt(tree, "opt", _READ_HELPER_ATOMS, energy=-75.25)
         _age_into_the_future(tree)
-        env = {**os.environ, "HERDR_ENV": "0", "PYTHONPATH": str(src),
-               "ORCAMON_READ_HELPER_PID": str(root / "pid")}
-        reader = chain.Reader(_ReadHelperArm(bin_dir, env), tree)
+        env = child_environment(pythonpath=[src],
+                                ORCAMON_READ_HELPER_PID=str(root / "pid"))
+        reader = chain.Reader(ReadHelperArm(bin_dir, env), tree)
         helper = reader.command("show", "opt", "--json")
         real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt", "--json"],
                               cwd=tree, env=env, capture_output=True, text=True)
@@ -50399,7 +49266,6 @@ def _read_helper_script(root):
 def test_a_timed_out_read_leaves_no_helper_and_no_child():
     print("\n#326: a read slower than Reader's timeout raises the same failure "
           "a process does, and leaves nothing running")
-    import os
     import subprocess
     import sys
     import tempfile
@@ -50416,9 +49282,8 @@ def test_a_timed_out_read_leaves_no_helper_and_no_child():
         (tree / "opt").mkdir()
         helper_pid = root / "helper.pid"
         child_pid = root / "child.pid"
-        env = {**os.environ, "HERDR_ENV": "0",
-               "PYTHONPATH": os.pathsep.join([str(fake), str(real)]),
-               "ORCAMON_READ_HELPER_PID": str(helper_pid)}
+        env = child_environment(pythonpath=[fake, real],
+                                ORCAMON_READ_HELPER_PID=str(helper_pid))
         # An `orcamon` as slow as the helper's child: from the parent a slow read
         # and a stopped helper look the same, so the read is retried as a process
         # and the process's timeout is the one the caller sees.
@@ -50427,7 +49292,7 @@ def test_a_timed_out_read_leaves_no_helper_and_no_child():
         (bin_dir / "orcamon").write_text(
             f"#!{sys.executable}\nfrom orcamon.cli import main\nmain()\n")
         (bin_dir / "orcamon").chmod(0o755)
-        reader = chain.Reader(_ReadHelperArm(bin_dir, env), tree, timeout=1)
+        reader = chain.Reader(ReadHelperArm(bin_dir, env), tree, timeout=1)
         try:
             reader.command("show", "opt", "--json",
                            env={**env, "ORCAMON_SLOW_PID": str(child_pid)})
@@ -50465,7 +49330,6 @@ def _wait_for_no_process(*pids, timeout=5):
 def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
     print("\n#326: the helper goes when its parent ends, is stopped or is "
           "killed with SIGKILL")
-    import os
     import signal
     import subprocess
     import sys
@@ -50492,10 +49356,10 @@ def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
         case = root / "normal"
         case.mkdir()
         pidfile = case / "helper.pid"
-        environment = {**os.environ, "HERDR_ENV": "0",
-                       "READ_HELPER_SRC": str(src), "READ_HELPER_TREE": str(tree),
-                       "READ_HELPER_BIN": str(src), "PYTHONPATH": str(src),
-                       "ORCAMON_READ_HELPER_PID": str(pidfile)}
+        environment = child_environment(
+            pythonpath=[src], READ_HELPER_SRC=str(src),
+            READ_HELPER_TREE=str(tree), READ_HELPER_BIN=str(src),
+            ORCAMON_READ_HELPER_PID=str(pidfile))
         done = start(case, environment)
         done.wait(timeout=30)
         check("a normal end leaves no helper", _wait_for_no_process(pidfile),
@@ -50508,13 +49372,11 @@ def test_no_helper_is_left_after_a_normal_end_a_stop_or_a_kill():
             case.mkdir()
             helper = case / "helper.pid"
             child = case / "child.pid"
-            environment = {**os.environ, "HERDR_ENV": "0",
-                           "READ_HELPER_SRC": str(src),
-                           "READ_HELPER_TREE": str(tree),
-                           "READ_HELPER_HOLD": "1",
-                           "PYTHONPATH": os.pathsep.join([str(fake), str(src)]),
-                           "ORCAMON_READ_HELPER_PID": str(helper),
-                           "ORCAMON_SLOW_PID": str(child)}
+            environment = child_environment(
+                pythonpath=[fake, src], READ_HELPER_SRC=str(src),
+                READ_HELPER_TREE=str(tree), READ_HELPER_HOLD="1",
+                ORCAMON_READ_HELPER_PID=str(helper),
+                ORCAMON_SLOW_PID=str(child))
             running = start(case, environment)
             until = time.monotonic() + 15
             while not (helper.is_file() and child.is_file()) \
@@ -50849,7 +49711,6 @@ def test_an_exception_during_a_read_never_shifts_the_next_reply():
 
 def test_run_wait_stop_and_derive_keep_real_processes():
     print("\n#326: run, wait, stop and derive are real processes; a read is not")
-    import os
     import tempfile
     from pathlib import Path
 
@@ -50868,10 +49729,9 @@ def test_run_wait_stop_and_derive_keep_real_processes():
                         "exit 0\n")
         shim.chmod(0o755)
         pidfile = root / "helper.pid"
-        environment = {**os.environ, "HERDR_ENV": "0",
-                       "ORCAMON_READ_HELPER_PID": str(pidfile)}
         with explore.launcher() as (_real_bin, launcher_env):
-            environment["PYTHONPATH"] = launcher_env["PYTHONPATH"]
+            environment = {**child_environment(), **launcher_env,
+                           "ORCAMON_READ_HELPER_PID": str(pidfile)}
             arm = explore.Arm(bin_dir, environment)
         reader = chain.Reader(arm, tree)
         for name in ("run", "wait", "stop", "derive"):
@@ -51752,32 +50612,16 @@ TESTS = [
 ]
 
 
-@contextlib.contextmanager
-def _suite_tmpdir():
-    """A TMPDIR of the suite's own for itself and everything it starts, so
-    the skill-eval runner's scratch root (under the system temp folder) is
-    never another suite's or a benchmark run's (#266)."""
-    import shutil
-
-    private = tempfile.mkdtemp(prefix="orcamon-suite-")
-    os.environ["TMPDIR"] = private
-    os.environ["ORCAMON_SUITE_TMPDIR"] = private
-    tempfile.tempdir = None
-    try:
-        yield private
-    finally:
-        shutil.rmtree(private, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    from test_monitor import run_script
 
     # A worker keeps the suite's shared temporary folder it was handed: a
     # second private one here would hide every fixture another worker built.
     if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
-        with _suite_tmpdir():
+        with suite_tmpdir():
             code = run_script(TESTS, sys.argv[1:], globals(), FAILURES,
                               SLOW_TESTS)
     raise SystemExit(code)
