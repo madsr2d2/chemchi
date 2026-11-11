@@ -178,14 +178,14 @@ def route_records(tree, document: dict) -> list:
     """The route's finished saddles with the reaction their IRC ends show, as
     the scoring reads them. A saddle whose ends could not be read has no
     reaction and is not here."""
-    from orcamon.core import explore
+    from orcamon.core import explore_records, explore_status
 
     tree = Path(tree)
     found = []
-    for record in explore.read_saddles(tree):
+    for record in explore_records.read_saddles(tree):
         if record.get("reaction") is None:
             continue
-        marks = explore.route_marks(tree, document, record)
+        marks = explore_status.route_marks(tree, document, record)
         if marks.get("reaction") is not None:
             found.append({**record, "reaction": marks["reaction"]})
     return found
@@ -271,7 +271,7 @@ def built_failed(entry: dict, reader: Reader) -> dict | None:
 
 
 # The encounter complex's stage classification and the helpers it reads
-# are `orcamon.core.explore`'s: `score_entry` calls `ec_stage` there.
+# are the exploration core's: `score_entry` calls `ec_stage` there.
 
 
 def run_record(tree) -> tuple | None:

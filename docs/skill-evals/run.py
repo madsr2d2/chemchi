@@ -2923,7 +2923,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
     from orcamon.core import candidates as candidates_module
-    from orcamon.core import explore as exploration
+    from orcamon.core import explore_planning, explore_records, explore_status
 
     if not wanted:
         raise SystemExit("--benchmark --arm procedure --dry --tree needs --entries")
@@ -2942,18 +2942,18 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     print(f"# reaction {reaction['candidates'][0]['rank']}: "
           f"{' + '.join(entry['smiles'])}")
     print(f"#   serves {entry['id']}")
-    plan = exploration.read_plan(tree)
+    plan = explore_records.read_plan(tree)
     if plan is None:
         print("# no plan.json: run orcamon explore --plan first")
         return 0
     source = (plan.get("pool") or {}).get("source")
     if source in ("conf", "supplied"):
-        print(exploration.pool_line(exploration.pool_record(tree, source)))
+        print(explore_planning.pool_line(explore_records.pool_record(tree, source)))
     elif source == "crest/A":
         for name, record in (plan.get("crest") or {}).items():
-            print(exploration.crest_line(name, record))
+            print(explore_status.crest_line(name, record))
     for scan in plan.get("scans") or []:
-        print(f"scan {exploration.scan_folder_name(scan)}: {scan['kind']} "
+        print(f"scan {explore_planning.scan_folder_name(scan)}: {scan['kind']} "
               f"pose {scan['pose']} bonds {scan['bonds']}")
     return 0
 

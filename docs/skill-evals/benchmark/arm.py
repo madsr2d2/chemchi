@@ -304,7 +304,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
     import time
 
     from . import record, scorer, store
-    from orcamon.core import explore as exploration
+    from orcamon.core.explore_status import read_status
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -449,7 +449,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                 log(f"# {given} {run['number']} · {entry_id}: "
                     f"{result['verdict']} · {wall_s} s")
             continue
-        counts = exploration.read_status(tree, candidates, arm)
+        counts = read_status(tree, candidates, arm)
         try:
             records = scorer.route_records(tree, candidates)
         except Exception:  # a tree that cannot answer scores no hit
