@@ -10,7 +10,7 @@ from . import graph as cgr
 from .geometry import read_xyz
 
 from .explore_planning import _partner_offsets, plan_for, pool_poses
-from .explore_records import saddle_members
+from .explore_records import as_candidates, as_set, read_set, saddle_members
 
 def _saddle_end(tree, record: dict, side: str):
     """One IRC end of a saddle: its elements, bond graph and species."""
@@ -47,13 +47,14 @@ def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PL
     """Whether a reaction is the set of any Candidate whose guess is this
     saddle: a hit reads every Candidate the merge gave the saddle, not any
     Candidate in the document."""
+    document = as_candidates(document)
     if reaction is None:
         return False
     if members is None:
         members = saddle_members(tree, document, [record], answers).get(
             record.get("scan")) or set()
     for rank in members:
-        candidate = next((candidate for candidate in document["candidates"]
+        candidate = next((candidate for candidate in document.candidates
                           if candidate.get("rank") == rank), None)
         if candidate is None:
             continue
@@ -75,19 +76,21 @@ def _reverse_reaction(reaction: dict) -> dict:
 
 def _partner_bonds(document: dict) -> list:
     """Every partner's kept bond in the partners' one numbering."""
+    document = as_candidates(document)
     index, _labels = bondset.numbering(document)
     return [tuple(sorted((index[(item["label"], first)],
                           index[(item["label"], second)])))
-            for item in document["partners"] for first, second in item["bonds"]]
+            for item in document.partners for first, second in item["bonds"]]
 
 def candidate_product(document: dict):
     """A Candidate set's planned product as a graph: every partner bond kept
     unless the set breaks it, plus every formed bond."""
+    document = as_candidates(document)
     clusters = cgr
     index, labels = bondset.numbering(document)
     before = set(_partner_bonds(document))
     after = set(before)
-    for change in document["changes"]:
+    for change in document.changes:
         pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
         (after.add if change["kind"] == cgr.FORMED else after.discard)(pair)
     return clusters.product(labels, sorted(after))
@@ -97,13 +100,14 @@ def pose_reaction(document: dict, atoms, bonds=None):
     when its bond graph is the partners' own. The pose's atoms may be in
     either partner's order; the order that differs least is taken, as
     `propose --resolve` reads one."""
+    document = as_set(document)
     from .edit import bonded_pairs
 
     observed = {tuple(sorted(pair)) for pair in
                 (bonds if bonds is not None else bonded_pairs(atoms))}
     elements = [atom[0] for atom in atoms]
     best = None
-    for order in (document["partners"], document["partners"][::-1]):
+    for order in (document.partners, document.partners[::-1]):
         if [element for item in order for element in item["elements"]] != elements:
             continue
         start, before = 0, set()
@@ -142,7 +146,7 @@ def docking_answer(plan: chain.Plan, document: dict | None = None,
         return None
     if document is None:
         try:
-            document = bondset.read(plan.tree / plan.set_path)
+            document = read_set(plan.tree / plan.set_path)
         except (OSError, bondset.SetFileError):
             return None
     product = candidate_product(document)
@@ -160,8 +164,9 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:  # noqa: C9
     matches, one entry per distinct reaction however many poses show it.
     Each entry holds the pose numbers and the element pairs formed
     and broken."""
+    document = as_candidates(document)
     if plan is None:
-        candidates_list = document["candidates"]
+        candidates_list = document.candidates
         if not candidates_list:
             return []
         try:
@@ -171,9 +176,9 @@ def docking_reactions(arm, tree, document: dict, plan=None) -> list:  # noqa: C9
     if plan.tree is None:
         return []
     document_set = None
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         try:
-            document_set = bondset.read(plan.tree / f"c{candidate['rank']}/set.json")
+            document_set = read_set(plan.tree / f"c{candidate['rank']}/set.json")
             break
         except (OSError, bondset.SetFileError):
             continue
@@ -340,8 +345,9 @@ def species_of(elements, bonds) -> Species | None:
 def reactant_species(document: dict) -> Species:
     """The reactants' species from the partners' own `elements` and `bonds`,
     as `candidate_graph` reads them."""
+    document = as_candidates(document)
     molecules = []
-    for partner in document["partners"]:
+    for partner in document.partners:
         molecules.append((tuple(partner["elements"]),
                           tuple(sorted(tuple(sorted(pair))
                                        for pair in partner["bonds"]))))
@@ -355,11 +361,12 @@ def graph_mapping(one, other):
 def candidate_graph(document: dict, candidate: dict):
     """A Candidate's own condensed graph of reaction, in the partners' one
     numbering, to compare with an observed reaction's."""
+    document = as_candidates(document)
     from . import graph as cgr
 
     offsets = _partner_offsets(document)
     elements, before = [], set()
-    for partner in document["partners"]:
+    for partner in document.partners:
         offset = offsets[partner["label"]]
         elements.extend(partner["elements"])
         before |= {tuple(sorted((offset + one, offset + two)))

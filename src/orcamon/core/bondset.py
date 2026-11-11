@@ -17,8 +17,6 @@ The document's keys are the contract:
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 SCHEMA = 2
 
@@ -52,38 +50,6 @@ SOURCE_WORDS = {
 class SetFileError(ValueError):
     """A set file that cannot be read: a schema or a JSON document the reader
     does not know."""
-
-
-def read(path) -> dict:
-    """The set document `path` holds. A schema this orcamon does not know is
-    refused, naming it, before any of the document is used."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise SetFileError(f"{path}: the set cannot be read ({exc})") from None
-    try:
-        document = json.loads(text)
-    except ValueError as exc:
-        raise SetFileError(f"{path}: the set is not JSON ({exc})") from None
-    if not isinstance(document, dict):
-        raise SetFileError(f"{path}: the set is not a JSON document")
-    schema = document.get("schema")
-    if schema != SCHEMA:
-        raise SetFileError(f"{path}: set schema {schema!r} is unknown: "
-                           f"this orcamon reads schema {SCHEMA}")
-    return document
-
-
-def write(path, document: dict) -> bool:
-    """Write `document` as `path`, returning whether it replaced a file that
-    was there. A set is written whole and never merged."""
-    target = Path(path)
-    replaced = target.exists()
-    try:
-        target.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
-    except OSError as exc:
-        raise SetFileError(f"{path}: the set cannot be written ({exc})") from None
-    return replaced
 
 
 def partner(document: dict, label: str) -> dict:

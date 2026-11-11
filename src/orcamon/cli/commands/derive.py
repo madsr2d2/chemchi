@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, cresttoml, draft, paths, runner, selection
+from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
 from ...core import commandjob
 from ...core.geometry import measure, read_xyz, read_xyz_frames
 from ...core.report import describe_point
@@ -609,7 +609,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C
     if args.stage is None:
         raise UsageError("--from-set needs --stage: aligned or target")
     try:
-        document = bondset.read(args.from_set)
+        document = explore_records.read_set(args.from_set)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     if document["resolved"] is None:

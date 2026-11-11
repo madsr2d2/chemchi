@@ -151,12 +151,12 @@ def _read(args) -> exsession.Options:
 
 
 def _screen_lines(document: dict, reference: dict | None = None) -> list:
-    results = [candidate["screen"] for candidate in document["candidates"]
+    results = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
     stable = sum(1 for result in results if result["stable"])
     unstable = len(results) - stable
     open_shell = sum(1 for result in results if result["open_shell"])
-    lines = [f"candidates: {len(document['candidates'])} \u00b7 stable: {stable} \u00b7 "
+    lines = [f"candidates: {len(document.candidates)} \u00b7 stable: {stable} \u00b7 "
              f"unstable: {unstable} \u00b7 open-shell: {open_shell}"]
     if explanning.one_consent(document):
         lines.append("ceiling: none (the mapped reaction's Candidate)")
@@ -165,7 +165,7 @@ def _screen_lines(document: dict, reference: dict | None = None) -> list:
             f"+{ceiling}: {len(explanning.kept(document, ceiling, True, reference))}"
             for ceiling in CEILINGS)
         lines.append(f"ceiling {counts}")
-    stage = ("the pool" if len(document["partners"]) == 1
+    stage = ("the pool" if len(document.partners) == 1
              else "the docking")
     lines.append(f"plan: run --plan for {stage}, poses and scan counts")
     return lines
@@ -197,7 +197,7 @@ def _status_is_finding(row: dict) -> bool:
 def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:  # noqa: C901
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
-    if len(document.get("partners") or []) == 1:
+    if len(document.partners or []) == 1:
         from ...build import enumeration
         images = enumeration.symmetry_images(document)
 
@@ -257,10 +257,10 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
                      f"{counts['open_shell']} open-shell")
         if explanning.one_consent(document):
             lines.append("ceiling: none (the mapped reaction's Candidate)")
-        elif document["ceiling"] is None:
+        elif document.ceiling is None:
             lines.append("ceiling: not chosen")
         else:
-            lines.append(f"ceiling: {document['ceiling']:g} kJ/mol")
+            lines.append(f"ceiling: {document.ceiling:g} kJ/mol")
     lines.append("plan: not run: run --plan for the docking, poses and scan "
                  "counts")
     append_rows()
@@ -269,7 +269,7 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
 
 def _ceiling_kj(document: dict):
     """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None."""
-    value = document.get("ceiling")
+    value = document.ceiling
     return None if value is None else round(value, 1)
 
 
@@ -319,7 +319,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         if flags.plan:
             lines, extra = explantier.run_plan(flags, document, path)
             return Result(doc={"folder": str(Path(flags.folder)), "tier": "plan",
-                               "candidates": len(document["candidates"]),
+                               "candidates": len(document.candidates),
                                "ceiling": _ceiling_kj(document), **extra},
                           lines=lines, code=EXIT_OK, capped=False)
         if flags.status:
@@ -343,15 +343,15 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         if flags.ts:
             lines, extra = exrun.run_ts(flags, document, path)
             return Result(doc={"folder": str(Path(flags.folder)), "tier": "ts",
-                               "candidates": len(document["candidates"]),
+                               "candidates": len(document.candidates),
                                "ceiling": _ceiling_kj(document), **extra},
                           lines=lines, code=EXIT_OK, capped=False)
         reference = exscreen.run_screen(flags, document, path)
         lines = _screen_lines(document, reference)
         return Result(doc={"folder": str(Path(flags.folder)),
                            "tier": "screen",
-                           "candidates": len(document["candidates"]),
-                           "stable": sum(1 for candidate in document["candidates"]
+                           "candidates": len(document.candidates),
+                           "stable": sum(1 for candidate in document.candidates
                                          if candidate["screen"]
                                          and candidate["screen"]["stable"]),
                            "ceiling": _ceiling_kj(document)},

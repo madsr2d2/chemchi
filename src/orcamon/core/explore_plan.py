@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bondset, candidates, chain, crestsearch, cresttoml, liveness
+from . import bondset, chain, crestsearch, cresttoml, liveness
 from . import explore_planning as explanning
 from . import explore_records as exrecords
 from . import explore_route as exroute
@@ -26,6 +26,8 @@ from . import explore_status as exstatus
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
 from .explore_screen import SCREEN_TIMEOUT_S, _optimise, _partner_forms
+from .explore_records import (as_candidates, as_plan, read_set,
+                              write_candidates)
 from .explore_session import Options, cores, environment
 from .explore_shared import DEFAULT_CEILING, ExploreError
 from .explore_summary import render_summary
@@ -103,7 +105,8 @@ def _plan_crew(document: dict, view, cores: int,
     """A chain plan for the folder's partner steps, dock and CREST: the CREST
     lines and the docking's host, guest and their chosen conformers need no
     Candidate, only the partners and the run."""
-    candidate = (document["candidates"][0] if document["candidates"]
+    document = as_candidates(document)
+    candidate = (document.candidates[0] if document.candidates
                  else {"rank": 0, "changes": []})
     return chain.Plan(
         explanning.run_for(document, candidate),
@@ -227,9 +230,10 @@ def _crest_flag_names(values, flag: str,
 def _crest_floor(old_plan: dict, name: str, flag: int | None) -> int | None:
     """The floor a search is held to now: the flag when given, else the floor
     its `plan.json` entry recorded, so a resume applies the same standard."""
+    old_plan = as_plan(old_plan)
     if flag is not None:
         return flag
-    entry = (old_plan.get("crest") or {}).get(name)
+    entry = ((old_plan.crest if old_plan else {}) or {}).get(name)
     floor = entry.get("floor") if isinstance(entry, dict) else None
     return floor if isinstance(floor, int) else None
 
@@ -419,10 +423,11 @@ def _docked_nfinal(base: Path) -> int | None:
 
 
 def _above_ranks(document: dict, ceiling, reference) -> set:
+    document = as_candidates(document)
     if ceiling is None:
         return set()
     found = set()
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         value = explanning.candidate_reaction_energy(document, candidate,
                                                   reference)
         if value is not None and value > ceiling:
@@ -431,7 +436,7 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
 
 
 def _plan_pose_count(held: dict, poses) -> int:
-    return len(held.get("poses") or []) if held else len(poses)
+    return len(held.poses if held else poses)
 
 
 def _nested_line(bound: int) -> str:
@@ -618,9 +623,10 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
     one `crest/A` search, read directly; a run given `--pool` uses the
     finished search it names, copied in as a supplied pool. The reference is
     that pool's lowest member, and no docking runs (ADR 0027)."""
+    document = as_candidates(document)
     folder = path.parent
     if not any(candidate["screen"] is not None
-               for candidate in document["candidates"]):
+               for candidate in document.candidates):
         raise ExploreError("explore --plan needs the product screen: run "
                          "--screen --solvent NAME first")
     _one_crest_flags(options)
@@ -628,12 +634,12 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
     # The starts are the ones stored by an earlier plan when this call names
     # none, as the two-partner plan keeps them.
     starts = pool.starts(document, options.starts)
-    old_plan = exrecords.read_plan(folder) or {}
+    old_plan = exrecords.read_plan(folder)
     # A supplied pool is this call's when it names one, and the folder's when
     # an earlier plan copied one in.
     supplied = bool(
         options.pool is not None
-        or ((old_plan.get("pool") or {}).get("source") == "supplied"
+        or (((old_plan.pool if old_plan else {}) or {}).get("source") == "supplied"
             and (folder / "pool" / "conformers.xyz").is_file()))
     if supplied and (options.crest_ok or options.refresh_crest
                      or options.crest_floor is not None):
@@ -644,8 +650,8 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
     # stopped one stored, as the two-partner plan does.
     request = exrecords.read_request(folder)
     charged_concerted = bool(options.charged_concerted
-                             or (request or {}).get("charged_concerted")
-                             or old_plan.get("charged_concerted"))
+                             or (request.charged_concerted if request else False)
+                             or (old_plan.charged_concerted if old_plan else False))
     notes: list = []
     kept: list = []
     skipped: list = []
@@ -688,7 +694,7 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
                                  "frame that states an energy")
         elif draft.rigid:
             _build_conf_pool(folder, draft, state.binaries, job_env,
-                             document.get("solvent"), state.started)
+                             document.solvent, state.started)
             poses = explanning.conf_pool(folder / "conf")
             if not poses:
                 raise ExploreError("explore --plan: the conf ensemble holds no "
@@ -705,8 +711,8 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
             # rewritten from it, as a first plan writes it.
             old_reference = None
         ceiling = (options.ceiling if options.ceiling is not None
-                   else (document["ceiling"]
-                         if document["ceiling"] is not None
+                   else (document.ceiling
+                         if document.ceiling is not None
                          else DEFAULT_CEILING))
         before = _above_ranks(document, ceiling, old_reference)
         reference = old_reference
@@ -718,15 +724,16 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
                 job, source = "conf", "conf"
             else:
                 job, source = "crest/A", "crest"
-            reference = exrecords.write_reference(folder, document, [{
-                "label": "A", "job": job, "source": source,
-                "energy_eh": lowest.energy_eh}])
+            reference = exrecords.write_reference(
+                folder, exrecords.reference_record(document, [{
+                    "label": "A", "job": job, "source": source,
+                    "energy_eh": lowest.energy_eh}]))
         state.reference = reference
         explanning.mark(document, ceiling, reference)
-        candidates.write(path, document)
+        write_candidates(path, document)
         crossed = sorted(_above_ranks(document, ceiling, reference) - before)
         kept = explanning.chosen(document, ceiling,
-                              bool(document["open_shell"]), reference)
+                              bool(document.open_shell), reference)
         state.kept = kept
         sets = {}
         for candidate in kept:
@@ -736,18 +743,19 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
                 notes.append(f"c{candidate['rank']}: {failure}")
                 continue
             try:
-                sets[candidate["rank"]] = bondset.read(
+                sets[candidate["rank"]] = read_set(
                     folder / f"c{candidate['rank']}" / "set.json")
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
         scans, skipped = explanning.plan_scans(
             document, sets, poses, starts, charged_concerted, tree=folder)
         bound = explanning.nested_bound(document, sets, poses, starts)
-        old = exrecords.read_plan(folder) or {"scans": []}
-        merged, fresh = explanning.merged_scans(old["scans"], scans)
+        old = exrecords.read_plan(folder)
+        merged, fresh = explanning.merged_scans(
+            old.scans if old else [], scans)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
-            "solvent": document["solvent"],
+            "solvent": document.solvent,
             "ceiling": ceiling,
             "starts": starts,
             "pool": {"source": pool_source},
@@ -762,13 +770,13 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
         render_summary(arm, folder, document, core_count, chosen=kept,
                         reference=reference)
     stopped = state.stopped
-    kept_plan = exrecords.read_plan(folder) or {}
+    kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
-        merged = kept_plan.get("scans") or merged
+        merged = (kept_plan.scans if kept_plan else []) or merged
         fresh = 0
-        poses = kept_plan.get("poses") or poses
+        poses = (kept_plan.poses if kept_plan else []) or poses
     record = exrecords.pool_record(folder, pool_source)
-    bound = kept_plan.get("nested_bound", bound)
+    bound = (kept_plan.nested_bound if kept_plan else bound)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
     proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
@@ -792,7 +800,7 @@ def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
              "pose_labels": [entry.get("label") for entry in
-                             (kept_plan.get("poses") or [])],
+                             ((kept_plan.poses if kept_plan else []))],
              "scans": merged, "new_scans": fresh,
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
@@ -909,7 +917,8 @@ def _write_supplied_pool(options: Options, folder: Path, draft) -> bool:  # noqa
     copied_text = "".join(written)
     copied = folder / "pool" / "conformers.xyz"
     digest = hashlib.sha256(copied_text.encode()).hexdigest()
-    previous = exrecords.pool_provenance(folder / "pool").get("sha256")
+    previous = exrecords.read_provenance(folder / "pool")
+    previous = previous.sha256 if previous is not None else None
     copied.parent.mkdir(parents=True, exist_ok=True)
     copied.write_text(copied_text)
     identity, reason = crestsearch.recorded(source)
@@ -917,28 +926,25 @@ def _write_supplied_pool(options: Options, folder: Path, draft) -> bool:  # noqa
     # names for its runtype and constraints: the line claims that much, and
     # the record says the identity itself was unreadable.
     document = cresttoml.read(source / "job.toml") or {}
-    record = {
-        "schema": 1,
-        "source": str(source),
-        "given": str(options.pool),
-        "conformers": len(energies),
-        "lowest_eh": min(energies),
-        "sha256": digest,
-        "renumbered": mapping != list(range(len(mapping))),
-        "identity": "read" if identity is not None else "unreadable",
-        "identity_reason": reason,
-        "runtype": (identity or {}).get("runtype") or (
+    exrecords.write_provenance(folder / "pool", exrecords.Provenance(
+        schema=1,
+        source=str(source),
+        given=str(options.pool),
+        conformers=len(energies),
+        lowest_eh=min(energies),
+        sha256=digest,
+        renumbered=mapping != list(range(len(mapping))),
+        identity="read" if identity is not None else "unreadable",
+        identity_reason=reason,
+        runtype=(identity or {}).get("runtype") or (
             cresttoml.runtype(document) if document else None),
-        "levels": (identity or {}).get("levels") or (
+        levels=(identity or {}).get("levels") or (
             cresttoml.levels(document) or None),
-        "quick": (identity or {}).get("quick"),
-        "constraints": (identity or {}).get("constraints") or (
+        quick=(identity or {}).get("quick"),
+        constraints=(identity or {}).get("constraints") or (
             document.get("constraints") if document else None),
-        "crest_version": crestsearch.version(source),
-        "note": "supplied; not the plan's own search",
-    }
-    (folder / "pool" / "provenance.json").write_text(
-        json.dumps(record, indent=1) + "\n")
+        crest_version=crestsearch.version(source),
+        note="supplied; not the plan's own search"))
     return previous != digest
 
 
@@ -949,9 +955,10 @@ def _one_crest_pool(options: Options, document: dict, folder: Path, view, arm,  
     through's identity, consent and floor, then read its conformers
     directly. The jobs it starts go into `started`, so the shared plan
     wrapper can stop them on a timeout or an interrupt."""
-    one_plan = _OneCrestPlan(draft, document.get("solvent"), cores)
+    document = as_candidates(document)
+    one_plan = _OneCrestPlan(draft, document.solvent, cores)
     preexisting = exroute._preexisting(folder)
-    old_plan = exrecords.read_plan(folder) or {}
+    old_plan = exrecords.read_plan(folder)
     (crest_lines, found_reports, found_records, pending,
      consents) = _plan_crest(options, one_plan, folder, view, preexisting,
                              old_plan)
@@ -997,33 +1004,34 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
     stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A
     person's stop still exits as a stop and rewrites
     `explore.md` from what finished."""
+    document = as_candidates(document)
     folder = path.parent
-    if len(document["partners"]) == 1:
+    if len(document.partners) == 1:
         return _plan_one(options, document, path)
     if options.pool is not None:
         raise ExploreError("explore --plan: --pool supplies one molecule's Start "
                          "pool; a two-partner run starts from its docking")
     if not any(candidate["screen"] is not None
-               for candidate in document["candidates"]):
+               for candidate in document.candidates):
         raise ExploreError("explore --plan needs the product screen: run "
                          "--screen --solvent NAME first")
     binaries = _plan_binaries(options)
     core_count = cores(options)
     notes: list = []
     starts = options.starts if options.starts is not None else int(
-        document.get("starts") or 2)
+        document.starts or 2)
     starts = max(1, starts)
-    old_plan = exrecords.read_plan(folder) or {}
-    dock = (explanning.docking_name(document, document["candidates"][0])
-            if document["candidates"] else "dock")
+    old_plan = exrecords.read_plan(folder)
+    dock = (explanning.docking_name(document, document.candidates[0])
+            if document.candidates else "dock")
     request = exrecords.read_request(folder / dock)
-    stored_conformers = ((request or {}).get("conformers")
-                         or old_plan.get("conformers"))
+    stored_conformers = ((request.conformers if request else None)
+                         or (old_plan.conformers if old_plan else None))
     conformers = (options.conformers if options.conformers is not None
                   else stored_conformers or chain.DEFAULT_CONFORMERS)
     charged_concerted = bool(options.charged_concerted
-                             or (request or {}).get("charged_concerted")
-                             or old_plan.get("charged_concerted"))
+                             or (request.charged_concerted if request else False)
+                             or (old_plan.charged_concerted if old_plan else False))
     dock_jobs = _dock_jobs(folder, dock)
     any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
     docked = _docked_nfinal(folder / dock)
@@ -1032,7 +1040,7 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
                          f"the finished docking's --nfinal {docked}; the "
                          "docking is not redone")
     dock_poses = (options.poses if options.poses is not None
-                  else (request or {}).get("poses") or docked or 15)
+                  else (request.poses if request else None) or docked or 15)
     lower_cap = (options.conformers is not None and stored_conformers is not None
                  and options.conformers < stored_conformers)
     if lower_cap and any_dock_finished:
@@ -1124,14 +1132,14 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
         mapped = explanning.one_consent(document)
         ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
-            else (document["ceiling"]
-                  if document["ceiling"] is not None
+            else (document.ceiling
+                  if document.ceiling is not None
                   else DEFAULT_CEILING))
         before = _above_ranks(document, ceiling,
                               old_reference)
         if ceiling is not None:
             explanning.mark(document, ceiling, reference)
-            candidates.write(path, document)
+            write_candidates(path, document)
         crossed = sorted(_above_ranks(
             document, ceiling, reference) - before)
         dock_failures = []
@@ -1162,7 +1170,7 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
                 f"({names})" + (f": {detail}" if detail
                                 else ""))
         kept = state.kept = explanning.chosen(
-            document, ceiling, bool(document["open_shell"]),
+            document, ceiling, bool(document.open_shell),
             reference)
         sets = {}
         for candidate in kept:
@@ -1173,7 +1181,7 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
                              f"{failure}")
                 continue
             try:
-                sets[candidate["rank"]] = bondset.read(
+                sets[candidate["rank"]] = read_set(
                     folder / f"c{candidate['rank']}"
                     / "set.json")
             except (OSError, bondset.SetFileError) as exc:
@@ -1182,12 +1190,12 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
         scans, skipped = explanning.plan_scans(
             document, sets, poses, starts, charged_concerted)
         bound = explanning.nested_bound(document, sets, poses, starts)
-        old = exrecords.read_plan(folder) or {"scans": []}
-        merged, fresh = explanning.merged_scans(old["scans"],
-                                            scans)
+        old = exrecords.read_plan(folder)
+        merged, fresh = explanning.merged_scans(
+            old.scans if old else [], scans)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
-            "solvent": document["solvent"],
+            "solvent": document.solvent,
             "ceiling": ceiling,
             "starts": starts,
             "pool": {"source": "dock"},
@@ -1202,12 +1210,12 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
         render_summary(arm, folder, document, core_count,
                         chosen=kept, reference=reference)
     stopped = state.stopped
-    kept_plan = exrecords.read_plan(folder) or {}
+    kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
-        merged = kept_plan.get("scans") or merged
+        merged = (kept_plan.scans if kept_plan else []) or merged
         fresh = 0
-        poses = kept_plan.get("poses") or poses
-    bound = kept_plan.get("nested_bound", bound)
+        poses = (kept_plan.poses if kept_plan else []) or poses
+    bound = (kept_plan.nested_bound if kept_plan else bound)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
     proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
@@ -1229,7 +1237,7 @@ def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa:
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
              "pose_labels": [entry.get("label") for entry in
-                             (kept_plan.get("poses") or [])],
+                             ((kept_plan.poses if kept_plan else []))],
              "scans": merged, "new_scans": fresh,
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
@@ -1253,12 +1261,13 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
     internal xtb optimisation in a temporary folder, as the screen does."""
     from ..build import screen as chemistry
 
+    document = as_candidates(document)
     reader = chain.Reader(arm, folder)
     try:
         drafts = explanning.drafts_for(arm, folder, document)
         jobs = explanning.partner_jobs(document)
         partners = []
-        for position, item in enumerate(document["partners"]):
+        for position, item in enumerate(document.partners):
             name = "A" if position == 0 else "B"
             if drafts[name].rigid:
                 try:
@@ -1266,7 +1275,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                 except ExploreError as exc:
                     raise _ReferenceNotReady(str(exc)) from None
                 results = [_optimise(binaries["xtb"], found,
-                                     document.get("solvent"), env)
+                                     document.solvent, env)
                            for found in forms]
                 kept = [result for result in results
                         if result is not None and result["converged"]
@@ -1295,6 +1304,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                     raise _ReferenceNotReady(f"{crest} has no lowest conformer")
                 partners.append({"label": item["label"], "job": crest,
                                  "source": "crest", "energy_eh": energy})
-        return exrecords.write_reference(folder, document, partners)
+        return exrecords.write_reference(
+            folder, exrecords.reference_record(document, partners))
     finally:
         reader.close()

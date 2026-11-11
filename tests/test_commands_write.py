@@ -99,6 +99,7 @@ import subprocess
 import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_route as exroute
+from orcamon.core import explore_records
 
 def _docker_input_without_a_result(root):
     """A hand-written `%DOCKER` input of the kind `orcamon dock` drafts, with
@@ -2270,7 +2271,7 @@ def test_changes_refuses_two_different_systems():
         check("a set of schema 1 exits 2 with the reader's refusal naming it",
               code == 2 and "schema 1" in (out + err), f"{code} {(out + err).strip()[:200]}")
         try:
-            bondset.read(bad)
+            explore_records.read_set(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:

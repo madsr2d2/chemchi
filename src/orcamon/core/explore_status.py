@@ -12,9 +12,10 @@ from .geometry import read_xyz_frames
 from .parser import new_parser, update_job
 from .units import EH_TO_KJ_PER_MOL
 
+from . import explore_records as exrecords
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
 from .explore_planning import _scan_shared_with, chosen, one_consent, scan_folder_name, source_poses
-from .explore_records import _pass_records, _record_name, _recorded_answer, _same_saddle, answer_ranks, plan_path, pool_record, read_answers, read_nested, read_plan, read_reference, read_saddles, saddle_members
+from .explore_records import as_candidates, as_plan, _pass_records, _record_name, _recorded_answer, _same_saddle, answer_ranks, plan_path, pool_record, read_answers, read_nested, read_plan, read_reference, read_saddles, saddle_members
 from .explore_route import _comment_energy, _normal_termination, _route_owner
 from .explore_species import _lone_h, _matches_answering_candidate, _record_reaction, _reverse_reaction, docking_answer, reactant_species, same_species
 
@@ -132,23 +133,25 @@ def route_funnel(tree, document: dict, plan: dict,
                  saddles: list | None = None) -> dict:
     """The route's funnel: Candidates, stable, under the ceiling, poses,
     scans, TS guesses, gate passes, distinct saddles and verified saddles."""
+    document = as_candidates(document)
+    plan = as_plan(plan)
     reference = read_reference(tree)
-    screens = [candidate["screen"] for candidate in document["candidates"]
+    screens = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
     stable = sum(1 for screen in screens if screen["stable"])
-    ceiling = plan.get("ceiling")
-    under = len(chosen(document, ceiling, bool(document["open_shell"]),
+    ceiling = plan.ceiling
+    under = len(chosen(document, ceiling, bool(document.open_shell),
                        reference))
-    scans = len(plan.get("scans") or [])
+    scans = len(plan.scans or [])
     guesses = len(list(Path(tree).glob("scans/*/ts-active")))
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
     if saddles is None:
         saddles = read_saddles(tree)
     return {
-        "candidates": len(document["candidates"]),
+        "candidates": len(document.candidates),
         "stable": stable,
         "under_ceiling": under,
-        "poses": len(plan.get("poses") or []),
+        "poses": len(plan.poses or []),
         "scans": scans,
         "guesses": guesses,
         "gate_passed": gates,
@@ -253,17 +256,18 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
 def render_screen_table(document: dict, reference: dict | None = None) -> str:
     """`explore.md` after the screen and before a plan: the screen's funnel
     and the route's limits."""
-    screens = [candidate["screen"] for candidate in document["candidates"]
+    document = as_candidates(document)
+    screens = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
     stable = sum(1 for screen in screens if screen["stable"])
-    ceiling = document.get("ceiling")
+    ceiling = document.ceiling
     if ceiling is not None or one_consent(document):
-        under = len(chosen(document, ceiling, bool(document["open_shell"]),
+        under = len(chosen(document, ceiling, bool(document.open_shell),
                            reference))
     else:
         under = 0
     lines = ["# The exploration route", "",
-             f"Candidates {len(document['candidates'])} \u2192 stable {stable} "
+             f"Candidates {len(document.candidates)} \u2192 stable {stable} "
              f"\u2192 under the ceiling {under}", "",
              "The product screen has run; no scan plan exists yet. Run "
              "`orcamon explore FOLDER --plan` for the docking, poses and scan "
@@ -278,12 +282,14 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits."""
+    document = as_candidates(document)
+    plan = as_plan(plan)
     tree = Path(tree or ".")
     images: dict = {}
-    if len(document.get("partners") or []) == 1:
+    if len(document.partners or []) == 1:
         from ..build import enumeration
         images = enumeration.symmetry_images(document)
-    scans = (plan or {}).get("scans") or []
+    scans = (plan.scans if plan else []) or []
     names = {scan_folder_name(scan) for scan in scans}
     names |= {record.get("scan") for record in saddles if record.get("scan")}
     answers = {name: _recorded_answer(tree, name) for name in names}
@@ -497,7 +503,7 @@ def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
     `--status` audits what is there now, not a stored summary, and starts no
     process. `strict` makes an output that exists but cannot be read a
     named record error."""
-    records = plan.get("crest") or {}
+    records = plan.crest or {}
     fresh = {}
     for name, record in records.items():
         identity = {
@@ -538,17 +544,19 @@ def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
     """The route's plan, scans, saddles, funnel and reactions on a status
     document. A folder with no `plan.json` has had no scan tier planned and
     gains nothing. `plan` is the reader's one read."""
+    document = as_candidates(document)
+    plan = as_plan(plan)
     if plan is None:
         plan = read_plan(tree)
     if plan is None:
         return
     counts["plan"] = {
-        "scans": len(plan.get("scans") or []),
-        "poses": len(plan.get("poses") or []),
-        "starts": plan.get("starts"),
-        "ceiling": plan.get("ceiling"),
-        "solvent": plan.get("solvent"),
-        "charged_skipped": list(plan.get("charged_skipped") or []),
+        "scans": len(plan.scans or []),
+        "poses": len(plan.poses or []),
+        "starts": plan.starts,
+        "ceiling": plan.ceiling,
+        "solvent": plan.solvent,
+        "charged_skipped": list(plan.charged_skipped or []),
     }
     counts["scans"] = counts["plan"]["scans"]
     if saddles is None:
@@ -559,7 +567,7 @@ def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
                                            precomputed=marks)["reactions"])
     counts["ts"] = len(saddles)
     counts["searched"] = len({
-        scan["answer"] for scan in plan.get("scans") or []
+        scan["answer"] for scan in plan.scans or []
         if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
 
 def route_reacted_candidate(tree, document: dict, candidate: dict,
@@ -573,11 +581,11 @@ def route_reacted_candidate(tree, document: dict, candidate: dict,
 
     if setdoc is None:
         try:
-            setdoc = bondset.read(
+            setdoc = exrecords.read_set(
                 Path(tree) / f"c{candidate['rank']}/set.json")
         except (OSError, bondset.SetFileError):
             return None
-    if setdoc.get("changes") != candidate.get("changes"):
+    if setdoc.changes != candidate.get("changes"):
         return None
     plan = SimpleNamespace(
         tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
@@ -687,8 +695,10 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     of its guesses' jobs dead -- a job still running reads `running`, and one
     the run stopped reads `stopped` (40, 41, 42 and 52). `sets`, `poses` and `bonds` are one
     render's read of each `set.json` and the pool."""
+    document = as_candidates(document)
+    plan = as_plan(plan)
     rank = candidate["rank"]
-    all_scans = plan.get("scans") or []
+    all_scans = plan.scans or []
     if ranks is None:
         ranks = answer_ranks(tree, document, all_scans)
     if saddles is None:
@@ -830,11 +840,12 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     `arm`, `cores`, `records` and `reader` are accepted for callers
     that still pass them and are unused: the status path builds no launcher
     and no `Arm`."""
+    document = as_candidates(document)
     tree = Path(tree)
-    results = [candidate["screen"] for candidate in document["candidates"]
+    results = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
     counts = {
-        "candidate_count": len(document["candidates"]),
+        "candidate_count": len(document.candidates),
         "stable": sum(1 for result in results if result["stable"]),
         "unstable": sum(1 for result in results if not result["stable"]),
         "open_shell": sum(1 for result in results if result["open_shell"]),
@@ -842,11 +853,11 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         "kept": 0, "pushed": 0, "reached": 0, "searched": 0, "ts": 0,
         "reactions": 0, "neb": 0,
     }
-    ceiling = document.get("ceiling")
+    ceiling = document.ceiling
     kept_ranks = None
     reference = read_reference(tree, strict=strict)
     if ceiling is not None or one_consent(document):
-        kept = chosen(document, ceiling, bool(document["open_shell"]),
+        kept = chosen(document, ceiling, bool(document.open_shell),
                       reference)
         counts["kept"] = len(kept)
         kept_ranks = {candidate["rank"] for candidate in kept}
@@ -859,25 +870,25 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         counts["candidates"] = [
             {"rank": candidate["rank"], "stage": "no plan", "scans": 0,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
-            for candidate in document["candidates"]]
+            for candidate in document.candidates]
         return counts
-    all_scans = plan.get("scans") or []
+    all_scans = plan.scans or []
     ranks = answer_ranks(tree, document, all_scans, answers)
     sets: dict = {}
     set_keys: dict = {}
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         changes = candidate.get("changes") or []
         if changes and "bond" in changes[0]:
             continue
         try:
-            setdoc = bondset.read(
+            setdoc = exrecords.read_set(
                 tree / f"c{candidate['rank']}" / "set.json")
         except (OSError, bondset.SetFileError):
             setdoc = None
         sets[candidate["rank"]] = setdoc
-        if setdoc is not None and setdoc.get("changes") == changes:
+        if setdoc is not None and setdoc.changes == changes:
             set_keys[candidate["rank"]] = json.dumps(changes, sort_keys=True)
-    source = ((plan.get("pool") or {}).get("source")) or "dock"
+    source = ((plan.pool or {}).get("source")) or "dock"
     pool_poses_list = source_poses(tree, source)
     poses = {pose.index: pose for pose in pool_poses_list}
     bonds: dict = {}
@@ -896,5 +907,5 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
                          members=members, sets=sets, poses=poses, bonds=bonds,
                          set_keys=set_keys, kept=kept_ranks,
                          nested=nested or [])
-        for candidate in document["candidates"]]
+        for candidate in document.candidates]
     return counts

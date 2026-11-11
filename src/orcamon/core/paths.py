@@ -14,7 +14,6 @@ reading only results.
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +22,7 @@ from . import cresttoml
 from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
+from .explore_records import DockingPool, read_pool, write_pool
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .parser import Program
 
@@ -120,19 +120,11 @@ def _xtb_dock_done(job_dir: Path) -> bool:
 POOL_SCHEMA = 1
 POOL_FILE = "pool.json"
 
-
-def _read_pose_numbers(directory) -> dict:
-    """The pose numbers a docking folder has already pinned, as
-    `(side, number, structure) -> point`, or an empty mapping when it holds
-    none."""
-    try:
-        document = json.loads((Path(directory) / POOL_FILE).read_text())
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(document, dict) or document.get("schema") != POOL_SCHEMA:
-        return {}
+def _pose_numbers(pool) -> dict:
+    """The pose numbers a docking folder's pool record has pinned, as
+    `(side, number, structure) -> point`."""
     numbers = {}
-    for row in document.get("poses") or []:
+    for row in pool.poses:
         try:
             side = row.get("side") or "guest"
             number = int(row.get("number", row.get("guest")))
@@ -145,13 +137,13 @@ def _read_pose_numbers(directory) -> dict:
     return numbers
 
 
-def _write_pose_numbers(directory, numbers: dict) -> None:
-    rows = [{"point": point, "side": side, "number": number,
+def _pose_rows(numbers: dict) -> list:
+    return [{"point": point, "side": side, "number": number,
              "structure": structure}
             for (side, number, structure), point in sorted(
                 numbers.items(), key=lambda item: item[1])]
-    (Path(directory) / POOL_FILE).write_text(json.dumps(
-        {"schema": POOL_SCHEMA, "poses": rows}, indent=1) + "\n")
+
+
 
 
 def _dock_jobs(directory) -> list:
@@ -212,7 +204,8 @@ def pinned_dock_poses(directory, pin: bool = False) -> list:
     A read never writes: without `pin`, a pose the file does not hold
     takes the next number in this answer only."""
     found = xtb_dock_poses(directory)
-    pinned = _read_pose_numbers(directory)
+    pool = read_pool(directory)
+    pinned = _pose_numbers(pool)
     next_number = max(pinned.values(), default=0) + 1
     changed = False
     rows = []
@@ -226,7 +219,8 @@ def pinned_dock_poses(directory, pin: bool = False) -> list:
             changed = True
         rows.append((point, side, number, structure, energy, atoms, source))
     if changed and pin:
-        _write_pose_numbers(directory, pinned)
+        write_pool(directory, DockingPool(schema=POOL_SCHEMA,
+                                          poses=_pose_rows(pinned)))
     rows.sort(key=lambda row: row[0])
     return rows
 

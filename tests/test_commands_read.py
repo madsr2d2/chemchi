@@ -105,6 +105,7 @@ import json
 import os
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from orcamon.core import explore_records
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -2493,9 +2494,8 @@ def test_status_reads_each_file_once():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        from orcamon.core import bondset
         folder, document = _status_cost_folder(root, 5, 10)
-        real_read = bondset.read
+        real_read = explore_records.read_set
         real_pool = explanning.dock_pool
         reads = {}
         pool_calls = []
@@ -2508,12 +2508,12 @@ def test_status_reads_each_file_once():
             pool_calls.append(str(directory))
             return real_pool(directory, *args, **kwargs)
 
-        bondset.read = counted_read
+        explore_records.read_set = counted_read
         explanning.dock_pool = counted_pool
         try:
             exstatus.read_status(folder, document)
         finally:
-            bondset.read = real_read
+            explore_records.read_set = real_read
             explanning.dock_pool = real_pool
         # Only the set files are named; a private sees the reads, since a
         # public command would only show that --status finished (#380).

@@ -30,7 +30,6 @@ The document is versioned like the report and the set: a changed key set bumps
 """
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -179,42 +178,6 @@ def charge_free(document: dict, candidate: dict, tree=None) -> bool:
         charge = charge_separation(smiles) if smiles else _job_charge(tree, partner)
         partners += abs(charge or 0)
     return products <= partners
-
-
-def read(path) -> dict:
-    """The Candidates document `path` holds. A schema this orcamon does not
-    know is refused, naming it, before any of the document is used."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise CandidatesFileError(f"{path}: the Candidates cannot be read "
-                                  f"({exc})") from None
-    try:
-        document = json.loads(text)
-    except ValueError as exc:
-        raise CandidatesFileError(f"{path}: the Candidates are not JSON "
-                                  f"({exc})") from None
-    if not isinstance(document, dict):
-        raise CandidatesFileError(f"{path}: the Candidates are not a JSON document")
-    schema = document.get("schema")
-    if schema != SCHEMA:
-        raise CandidatesFileError(
-            f"{path}: Candidates schema {schema!r} is unknown: this orcamon "
-            f"reads schema {SCHEMA}")
-    return document
-
-
-def write(path, document: dict) -> bool:
-    """Write `document` as `path`, returning whether it replaced a file that
-    was there. The document is written whole and never merged."""
-    target = Path(path)
-    replaced = target.exists()
-    try:
-        target.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
-    except OSError as exc:
-        raise CandidatesFileError(f"{path}: the Candidates cannot be written "
-                                  f"({exc})") from None
-    return replaced
 
 
 def candidate(document: dict, rank: int) -> dict:

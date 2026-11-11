@@ -34,7 +34,7 @@ def write_route_table(folder: Path, document: dict, plan: dict,
     A table is always written from finished saddle records, never from a
     job that had not finished."""
     saddles = exrecords.read_saddles(folder)
-    if len(document["partners"]) == 1:
+    if len(document.partners) == 1:
         # A one-molecule pool is not an xtb docking: there is no docking
         # reaction to report.
         docking = []

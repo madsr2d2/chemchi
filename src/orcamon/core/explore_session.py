@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import cache, candidates, envfile, liveness, resolve, runner
 from .explore_shared import ExploreError
+from .explore_records import read_candidates, write_candidates
 from .job import Job
 from .report import describe_point
 
@@ -68,7 +69,7 @@ def read_document(options: Options) -> dict:
     """The folder's Candidates document, or an error naming the file."""
     path = Path(options.folder) / "candidates.json"
     try:
-        return candidates.read(path)
+        return read_candidates(path)
     except candidates.CandidatesFileError as exc:
         raise ExploreError(str(exc)) from None
 
@@ -96,17 +97,17 @@ def solvent(options: Options, document: dict) -> str | None:
         return None if name.lower() in ("none", "gas", "gas-phase",
                                         "gasphase") else name
 
-    screened = document["solvent"] is not None or document["open_shell"] is not None
+    screened = document.solvent is not None or document.open_shell is not None
     if not screened:
         if options.solvent is None:
             raise ExploreError("explore --screen needs the solvent: --solvent NAME "
                                "(ALPB) or --solvent none (gas phase)")
         return named(options.solvent)
-    if options.solvent is not None and named(options.solvent) != document["solvent"]:
+    if options.solvent is not None and named(options.solvent) != document.solvent:
         raise ExploreError(f"explore --screen: this folder's solvent is "
-                           f"{document['solvent'] or 'none'}: later tiers read it "
+                           f"{document.solvent or 'none'}: later tiers read it "
                            "from candidates.json")
-    return document["solvent"]
+    return document.solvent
 
 
 def xtb_binary(options: Options):
@@ -166,5 +167,5 @@ def record_starts(options: Options, document: dict, path: Path) -> None:
         return
     if options.starts < 1:
         raise ExploreError("--starts takes at least 1")
-    document["starts"] = options.starts
-    candidates.write(path, document)
+    document.starts = options.starts
+    write_candidates(path, document)

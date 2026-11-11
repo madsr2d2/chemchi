@@ -30,7 +30,7 @@ def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tupl
         who = "a --plan" if owner == "plan" else "another --ts"
         raise ExploreError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
-    binaries = _binaries(options, crest=len(document["partners"]) > 1)
+    binaries = _binaries(options, crest=len(document.partners) > 1)
     core_count = cores(options)
     notes: list = []
     interrupted = False
@@ -49,7 +49,7 @@ def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tupl
             notes = ["interrupted: the run was stopped"]
         saddles = write_route_table(folder, document, plan, notes, arm=arm)
         guesses = (0 if interrupted else result["guesses"])
-        scans = (len(plan.get("scans") or []) if interrupted
+        scans = (len(plan.scans or []) if interrupted
                  else result["scans"])
         if interrupted:
             # The table is written; the interrupt still ends the command the

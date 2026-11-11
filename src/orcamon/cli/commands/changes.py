@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...core import bondset, graph
+from ...core import bondset, explore_records, graph
 from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point, output, read_common,
 )
@@ -101,7 +101,7 @@ def handler(args) -> Result:
     against = None
     if flags.against is not None:
         try:
-            document = bondset.read(flags.against)
+            document = explore_records.read_set(flags.against)
         except bondset.SetFileError as exc:
             raise UsageError(str(exc)) from None
         observed = graph.cgr([atom[0] for atom in a_atoms], before, after)

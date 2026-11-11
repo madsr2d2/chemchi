@@ -1,0 +1,134 @@
+{
+ "schema": 2,
+ "partners": [
+  {
+   "label": "A",
+   "job": "partners/A",
+   "smiles": "C",
+   "elements": [
+    "C",
+    "H",
+    "H",
+    "H",
+    "H"
+   ],
+   "bonds": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "energy_kj": -52509.992789598
+  },
+  {
+   "label": "B",
+   "job": "partners/B",
+   "smiles": "C",
+   "elements": [
+    "C",
+    "H",
+    "H",
+    "H",
+    "H"
+   ],
+   "bonds": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     0,
+     3
+    ],
+    [
+     0,
+     4
+    ]
+   ],
+   "energy_kj": -52509.992789598
+  }
+ ],
+ "bounds": {
+  "max_form": 2,
+  "max_break": 2,
+  "max_changes": 5
+ },
+ "region": null,
+ "source": {
+  "kind": "enumerated"
+ },
+ "solvent": null,
+ "open_shell": false,
+ "ceiling": 250.0,
+ "starts": 2,
+ "candidates": [
+  {
+   "rank": 1,
+   "changes": [
+    {
+     "atoms": [
+      [
+       "A",
+       0
+      ],
+      [
+       "B",
+       0
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    },
+    {
+     "atoms": [
+      [
+       "A",
+       1
+      ],
+      [
+       "A",
+       2
+      ]
+     ],
+     "classes": [
+      0,
+      0
+     ],
+     "kind": "formed"
+    }
+   ],
+   "products": [
+    {
+     "smiles": "CC",
+     "charge": 0,
+     "unpaired": 0
+    }
+   ],
+   "screen": {
+    "stable": true,
+    "product_energy_kj": -105019.985579196,
+    "above_ceiling": false,
+    "open_shell": false
+   }
+  }
+ ]
+}

@@ -114,6 +114,7 @@ import subprocess
 import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from orcamon.core import explore_records
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -775,7 +776,7 @@ def test_propose_refuses_what_is_not_a_reaction_of_two_partners():
         bad = root / "schema1.json"
         bad.write_text('{"schema": 1, "partners": [], "changes": []}')
         try:
-            bondset.read(bad)
+            explore_records.read_set(bad)
         except bondset.SetFileError as exc:
             message = str(exc)
         else:
@@ -1142,7 +1143,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
             "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
             "--out", str(picked)])
         try:
-            set_document = bondset.read(picked)
+            set_document = explore_records.read_set(picked)
         except bondset.SetFileError as exc:
             set_document = None
             message = str(exc)
@@ -2506,7 +2507,6 @@ def test_a_late_guest_does_not_renumber_planned_poses():
     import math
     import tempfile
     from pathlib import Path
-    from orcamon.core import bondset
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2522,7 +2522,7 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         before = {pose.index: pose.atoms
                   for pose in explanning.dock_pool(folder / "dock")}
         document = json.loads((folder / "candidates.json").read_text())
-        sets = {1: bondset.read(folder / "c1" / "set.json")}
+        sets = {1: explore_records.read_set(folder / "c1" / "set.json")}
         scans, _skip = explanning.plan_scans(document, sets,
                                        explanning.dock_pool(folder / "dock"), 2)
         exrecords.write_plan(folder, {"schema": exshared.PLAN_SCHEMA, "solvent": None,
@@ -3076,13 +3076,13 @@ def test_a_candidates_poses_come_from_different_conformers():
           "another has one left")
     import tempfile
     from pathlib import Path
-    from orcamon.core import bondset, pool
+    from orcamon.core import pool
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, _entries = _explore_folder(
             root, [{"rank": 1, "entry": _explore_entry(False)}], None)
-        document = bondset.read(folder / "c1" / "set.json")
+        document = explore_records.read_set(folder / "c1" / "set.json")
         poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, guest=1,
                            structure=1),
                  pool.Pose(2, bench_pair_at(2.01), -41.1, guest=1,
@@ -3878,7 +3878,7 @@ def test_explore_screen_writes_at_intervals_not_per_candidate():
     from pathlib import Path
     from unittest import mock
 
-    from orcamon.core import candidates as candidates_file
+    from orcamon.core import explore_screen as screen_module
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3887,14 +3887,14 @@ def test_explore_screen_writes_at_intervals_not_per_candidate():
         folder = _screen_folder(root, products)
         binary = screen_standin(root, _screen_results(
             products, [{"energy": -30.0} for _ in products]))
-        real = candidates_file.write
+        real = screen_module.write_candidates
         writes = []
 
         def counted(path, document):
             writes.append(1)
             return real(path, document)
 
-        with screen_env(root), mock.patch.object(candidates_file, "write",
+        with screen_env(root), mock.patch.object(screen_module, "write_candidates",
                                                   counted):
             code, out, err = explore_route(root, folder, "--screen", "--solvent",
                                       "none", "--xtb", str(binary),
@@ -4381,8 +4381,8 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               document is not None
               and list(document) == SET_TOP_KEYS and document["schema"] == 2
               and document["resolved"]["job"] == "ec"
-              and document["partners"] == bondset.read(root / "set.json")["partners"]
-              and document["changes"] == bondset.read(root / "set.json")["changes"],
+              and document["partners"] == explore_records.read_set(root / "set.json")["partners"]
+              and document["changes"] == explore_records.read_set(root / "set.json")["changes"],
               f"{document and list(document)}")
         check("the printed set shows each change's EC numbers beside the partners'",
               code == 0 and "[EC 2–6]" in out and "[EC 0–3]" in out
@@ -4391,7 +4391,7 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
 
         # The resolved copy plans the same reaction as the partner set: the
         # package's graph module and `changes`'s own comparison both say so.
-        original = bondset.read(root / "set.json")
+        original = explore_records.read_set(root / "set.json")
         check("the copy's planned CGR is isomorphic to the partner set's",
               document is not None
               and graph.mapping(bondset.planned_graph(original),
@@ -4454,7 +4454,6 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import bondset
 
     water = {"elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]], "smiles": "O"}
     # A's O takes B's first H, which leaves B's O: a proton transfer between
@@ -4473,7 +4472,7 @@ def test_propose_resolve_keeps_each_partner_in_one_molecule():
              ("O", 2.90, 0.0, 0.0), ("H", 1.95, 0.0, 0.0), ("H", 3.14, 0.93, 0.0)]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        bondset.write(root / "set.json", document)
+        explore_records.write_set(root / "set.json", document)
         failed = _rc_geometry(root, "ec", atoms)
         code, out, err = _resolve(root, "ec")
         path = root / "ec.json"
@@ -4498,7 +4497,6 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import bondset
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -4511,7 +4509,7 @@ def test_propose_resolve_counts_a_bond_formed_inside_a_partner():
                                  "kind": "formed"}],
                     "source": {"kind": "given"},
                     "resolved": None}
-        bondset.write(root / "set.json", document)
+        explore_records.write_set(root / "set.json", document)
         # Two waters. Their hydrogens are 1.852 A apart in the first and 1.92 A
         # in the second: the mapping that puts B's formed H-H on the first is
         # the closer one, and the one the base branch's zero-total tie breaks

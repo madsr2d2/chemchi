@@ -13,9 +13,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import candidates
 from . import explore_planning as explanning
-from .explore_records import read_reference
+from .explore_records import read_reference, write_candidates
 from .explore_route import Arm, launcher
 from .explore_session import (
     Options, cores, environment, latest_atoms, load_job, solvent, xtb_binary,
@@ -152,27 +151,27 @@ def _screen(options: Options, document: dict, path: Path) -> None:  # noqa: C901
     from ..build import screen as chemistry
 
     solvent_name = solvent(options, document)
-    if document["open_shell"] is None:
-        document["open_shell"] = bool(options.open_shell)
+    if document.open_shell is None:
+        document.open_shell = bool(options.open_shell)
     elif options.open_shell:
-        document["open_shell"] = True
-    document["solvent"] = solvent_name
-    pending = [candidate for candidate in document["candidates"]
+        document.open_shell = True
+    document.solvent = solvent_name
+    pending = [candidate for candidate in document.candidates
                if candidate["screen"] is None]
     if not pending:
-        candidates.write(path, document)
+        write_candidates(path, document)
         return
 
     binary = xtb_binary(options)
     _env_path, env = environment(options)
-    if len(document["partners"]) == 1:
+    if len(document.partners) == 1:
         # One molecule's base is its own geometry: there is no partner SMILES
         # to embed, and before `reference.json` exists this optimisation is
         # what every reaction energy is measured from.
-        partners = [[_molecule_form(options, document["partners"][0],
+        partners = [[_molecule_form(options, document.partners[0],
                                     chemistry, path.parent)]]
     else:
-        partners = [_partner_forms(item, chemistry) for item in document["partners"]]
+        partners = [_partner_forms(item, chemistry) for item in document.partners]
     built: dict[str, list] = {}
     wanted: dict[str, list] = {}
     for candidate in pending:
@@ -210,7 +209,7 @@ def _screen(options: Options, document: dict, path: Path) -> None:  # noqa: C901
     # The screen saves the partner energies and every Candidate's product
     # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
     # them at read time.
-    for partner, energy in zip(document["partners"], partner_energies):
+    for partner, energy in zip(document.partners, partner_energies):
         partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
     step = max(1, len(pending) // SCREEN_WRITE_CHUNKS)
@@ -228,8 +227,8 @@ def _screen(options: Options, document: dict, path: Path) -> None:  # noqa: C901
                               for product in candidate["products"]),
         }
         if number % step == 0:
-            candidates.write(path, document)
-    candidates.write(path, document)
+            write_candidates(path, document)
+    write_candidates(path, document)
 
 
 def run_screen(options: Options, document: dict, path: Path) -> dict | None:

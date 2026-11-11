@@ -64,6 +64,7 @@ import os
 import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
+from orcamon.core import explore_records
 
 def _write_one_bond_profile(folder, plan, bond, distances):
     """A finished One-bond scan's frames, at the test's own separations."""
@@ -121,10 +122,9 @@ def _nested_attempts(folder, plan):
     package's own helper."""
     import json
 
-    from orcamon.core import bondset
 
     document = json.loads((folder / "candidates.json").read_text())
-    sets = {candidate["rank"]: bondset.read(
+    sets = {candidate["rank"]: explore_records.read_set(
         folder / f"c{candidate['rank']}" / "set.json")
         for candidate in document["candidates"]}
     poses = {pose.index: pose for pose in explanning.source_poses(

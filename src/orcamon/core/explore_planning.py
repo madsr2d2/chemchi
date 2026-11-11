@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 from . import bondset, candidates, chain, paths, pool
+from .explore_records import as_candidates, as_reference, as_set, read_set
 from . import graph as cgr
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
@@ -26,7 +27,8 @@ from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, _scan_targ
 def partner_energy_kj(document: dict) -> float | None:
     """The screen's summed partner energy in kJ/mol, or None until it saved
     every partner's."""
-    values = [partner.get("energy_kj") for partner in document["partners"]]
+    document = as_candidates(document)
+    values = [partner.get("energy_kj") for partner in document.partners]
     if not values or any(value is None for value in values):
         return None
     return sum(values)
@@ -37,10 +39,12 @@ def candidate_reaction_energy(document: dict, candidate: dict,
     less the partners' -- the screen's own sum until `reference.json` exists,
     the reference's from then on. None when the screen
     saved no product energy or there is no base to take it from."""
+    document = as_candidates(document)
+    reference = as_reference(reference)
     product = (candidate.get("screen") or {}).get("product_energy_kj")
     if product is None:
         return None
-    base = (reference["energy_eh"] * EH_TO_KJ_PER_MOL if reference is not None
+    base = (reference.energy_eh * EH_TO_KJ_PER_MOL if reference is not None
             else partner_energy_kj(document))
     return None if base is None else product - base
 
@@ -51,8 +55,10 @@ def kept(document: dict, ceiling: float | None, allow_open_shell: bool,
     null ceiling keeps every stable Candidate, which is a mapped reaction's
     one consent point. The reaction energy is `candidate_reaction_energy`'s:
     against the screen's partner sum, or `reference.json` once it exists."""
+    document = as_candidates(document)
+    reference = as_reference(reference)
     found = []
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         result = candidate["screen"]
         if not result or not result["stable"]:
             continue
@@ -70,7 +76,7 @@ def one_consent(document: dict) -> bool:
     """Whether a given mapped reaction made this document. Its one Candidate
     has no Energy ceiling and no top-K: the screen alone decides whether it
     runs."""
-    return candidates.is_mapped(document)
+    return candidates.is_mapped(as_candidates(document))
 
 def chosen(document: dict, ceiling: float | None, allow_open_shell: bool,
            reference: dict | None = None) -> list:
@@ -83,8 +89,10 @@ def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
     """Record a ceiling given in kJ/mol, and each screened Candidate's place
     against it. A Candidate above it stays in the document, marked, never
     deleted; with `reference.json` present the verdict is taken against it."""
-    document["ceiling"] = ceiling
-    for candidate in document["candidates"]:
+    document = as_candidates(document)
+    reference = as_reference(reference)
+    document.ceiling = ceiling
+    for candidate in document.candidates:
         result = candidate["screen"]
         energy = candidate_reaction_energy(document, candidate, reference)
         if result is None or energy is None:
@@ -97,8 +105,9 @@ def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
 # The Candidates document as the chain reads it
 # --------------------------------------------------------------------------
 def _partner_offsets(document: dict) -> dict:
+    document = as_candidates(document)
     offsets, offset = {}, 0
-    for partner in document["partners"]:
+    for partner in document.partners:
         offsets[partner["label"]] = offset
         offset += len(partner["elements"])
     return offsets
@@ -106,9 +115,10 @@ def _partner_offsets(document: dict) -> dict:
 def entry_for(document: dict, candidate: dict) -> dict:
     """One Candidate's set as the chain's `entry`: the partners' atoms in one
     numbering, and their kept bonds."""
+    document = as_candidates(document)
     offsets = _partner_offsets(document)
     atoms, bonds = [], []
-    for position, partner in enumerate(document["partners"]):
+    for position, partner in enumerate(document.partners):
         for index, element in enumerate(partner["elements"]):
             atoms.append({"map": offsets[partner["label"]] + index + 1,
                           "element": element, "partner": position})
@@ -117,7 +127,7 @@ def entry_for(document: dict, candidate: dict) -> dict:
                                     offsets[partner["label"]] + second + 1],
                           "state": "kept"})
     return {"id": f"c{candidate['rank']}", "atoms": atoms, "bonds": bonds,
-            "smiles": [partner.get("smiles") or "" for partner in document["partners"]],
+            "smiles": [partner.get("smiles") or "" for partner in document.partners],
             "multiplicity": 1, "charge": 0, "forming_bonds": [], "pair_key": "",
             "scope": "in", "mapped": None}
 
@@ -129,32 +139,35 @@ def docking_name(document: dict, candidate: dict) -> str:
 def run_for(document: dict, candidate: dict) -> dict:
     """One Candidate's run as the chain reads it: the partners' SMILES, the
     run's solvent, the Start pool's one docking and the Candidate's rank."""
+    document = as_candidates(document)
     return {
-        "smiles": [partner.get("smiles") or "" for partner in document["partners"]],
-        "solvent": document["solvent"],
+        "smiles": [partner.get("smiles") or "" for partner in document.partners],
+        "solvent": document.solvent,
         "given": None,
         "product": None,
         "mapped": None,
         # The chain writes one unbiased docking and reads its poses as the
         # Candidate's shortlisted starts.
-        "starts": document.get("starts") or 1,
+        "starts": document.starts or 1,
         "rank": candidate["rank"],
     }
 
 def partner_jobs(document: dict) -> dict:
     """Each partner's job as the document names it, defaulting to the names
     the chain's own plan uses for the benchmark arm's trees."""
+    document = as_candidates(document)
     return {name: partner.get("job") or f"partners/{name}"
-            for name, partner in zip(("A", "B"), document["partners"])}
+            for name, partner in zip(("A", "B"), document.partners)}
 
 def drafts_for(arm, tree, document: dict) -> dict:
     """The partner drafts the chain's docking and mapping read, taken from
     the jobs the Reaction folder already holds: A and B for two partners, A
     alone for one molecule."""
+    document = as_candidates(document)
     reader = chain.Reader(arm, tree)
     jobs = partner_jobs(document)
     found = {}
-    for name, partner in zip(("A", "B"), document["partners"]):
+    for name, partner in zip(("A", "B"), document.partners):
         job = jobs[name]
         shown = reader.json("geom", job, "--json") or {}
         atoms = [(atom[0], atom[1], atom[2], atom[3])
@@ -472,15 +485,17 @@ def _proton_scans(changes: list, atoms, pose, rank: int, candidate: dict):
 
 def _set_heavy_changes(setdoc: dict) -> list:
     """A set's changed bonds with a heavy atom at each end."""
-    return [change for change in setdoc["changes"]
+    setdoc = as_set(setdoc)
+    return [change for change in setdoc.changes
             if all(not _is_hydrogen(bondset.element(setdoc, atom))
                    for atom in change["atoms"])]
 
 def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
     """The Nested fallback's worst case: three holds for every shortlisted
     pose of a Candidate with at least two changed heavy-atom bonds."""
+    document = as_candidates(document)
     count = 0
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         setdoc = sets.get(candidate["rank"])
         if setdoc is None:
             continue
@@ -504,8 +519,10 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,  # noqa: C9
     `bonds` are the scanned bonds; its `atoms` and `changes` are that
     Candidate's whole resolved set, so the TS-active OptTS and the gate read
     one Candidate's set."""
+    document = as_candidates(document)
+    sets = {rank: as_set(setdoc) for rank, setdoc in sets.items()}
     scans, seen, skipped = [], set(), []
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         rank = candidate["rank"]
         setdoc = sets.get(rank)
         if setdoc is None:
@@ -520,7 +537,7 @@ def plan_scans(document: dict, sets: dict, poses: list, starts: int,  # noqa: C9
                 continue
             pairs = [tuple(sorted(pair)) for pair in found.changes]
             changes = [{"bond": list(pair), "kind": change["kind"]}
-                       for pair, change in zip(pairs, setdoc["changes"])]
+                       for pair, change in zip(pairs, setdoc.changes)]
             atoms = sorted({atom for pair in pairs for atom in pair})
             for change in changes:
                 first, second = change["bond"]
@@ -607,7 +624,7 @@ def shortlist_numbers(plan, count: int | None = None) -> list:
     if plan.tree is None:
         return []
     try:
-        document = bondset.read(plan.tree / plan.set_path)
+        document = read_set(plan.tree / plan.set_path)
     except (OSError, bondset.SetFileError):
         return []
     poses = pool_poses(plan)
@@ -627,7 +644,7 @@ def refuse_unknown_sets(tree) -> None:
     paths = [*sorted(tree.glob("c*/set.json")),
              *sorted(tree.glob("c*/ec-*/set.json"))]
     for path in paths:
-        bondset.read(path)
+        read_set(path)
 
 def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0912, PLR0913
                      sets: dict | None = None, poses: dict | None = None,
@@ -655,10 +672,10 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
         setdoc = sets.get(rank)
     else:
         try:
-            setdoc = bondset.read(Path(tree) / f"c{rank}" / "set.json")
+            setdoc = read_set(Path(tree) / f"c{rank}" / "set.json")
         except (OSError, bondset.SetFileError):
             setdoc = None
-    if setdoc is None or setdoc.get("changes") != changes:
+    if setdoc is None or setdoc.changes != changes:
         found = set()
     else:
         if poses is not None:

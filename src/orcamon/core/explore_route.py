@@ -27,7 +27,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import explore_shared as shared
 from .explore_shared import BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
 from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
-from .explore_records import _same_saddle, _write_saddle, read_reference, read_saddles, route_scan_entries, saddle_members, saddle_path, write_nested
+from .explore_records import as_candidates, as_plan, _same_saddle, _write_saddle, read_reference, read_saddles, read_set, route_scan_entries, saddle_members, saddle_path, write_nested
 from .explore_species import _record_reaction, candidate_graph, graph_mapping, reaction_between
 
 def route_pid_path(tree) -> Path:
@@ -358,6 +358,7 @@ def _held_geometry(tree, entries: list, scan: dict, pose):
 
 def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
     """Whether a reaction is the Candidate's own set or its reverse."""
+    document = as_candidates(document)
     if reaction is None:
         return False
     graph = candidate_graph(document, candidate)
@@ -373,6 +374,7 @@ def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # 
     """The existing hit for one Candidate: a verified saddle of its own set
     whose guess is that saddle through the merge, including a scan shared
     with another Candidate."""
+    document = as_candidates(document)
     rank = candidate["rank"]
     for record in saddles:
         if not record.get("verified"):
@@ -410,8 +412,10 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PL
     and the rest relaxed, for each Candidate with at least two changed
     heavy-atom bonds and no hit after the first pass. At most the plan's
     `nested_bound` attempts are returned."""
+    document = as_candidates(document)
+    plan = as_plan(plan)
     attempts = []
-    for candidate in document["candidates"]:
+    for candidate in document.candidates:
         setdoc = sets.get(candidate["rank"])
         if setdoc is None or len(_set_heavy_changes(setdoc)) < 2:
             continue
@@ -419,16 +423,16 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PL
                               entries, sets, poses):
             continue
         if not candidates.charge_free(document, candidate, tree) \
-                and not plan.get("charged_concerted"):
+                and not plan.charged_concerted:
             continue
         for pose in pool.shortlist(setdoc, list(poses.values()),
-                                   plan.get("starts") or 1):
+                                   plan.starts or 1):
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
                 continue
             pairs = [tuple(sorted(pair)) for pair in found.changes]
             changes = [{"bond": list(pair), "kind": change["kind"]}
-                       for pair, change in zip(pairs, setdoc["changes"])]
+                       for pair, change in zip(pairs, setdoc.changes)]
             heavy = _heavy_changes(changes, pose.atoms)
             if len(heavy) < 2:
                 continue
@@ -456,7 +460,7 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PL
                     "held_separation": separation, "answer": candidate["rank"],
                     "atoms": atoms, "changes": changes,
                     "set": candidate["changes"]})
-    return attempts[:max(0, int(plan.get("nested_bound") or 0))]
+    return attempts[:max(0, int(plan.nested_bound or 0))]
 
 @dataclass(frozen=True)
 class RouteInputs:
@@ -514,8 +518,8 @@ class RouteRun:
         self.arm = inputs.arm
         self.tree = Path(inputs.tree)
         self.env = inputs.env
-        self.document = inputs.document
-        self.plan = inputs.plan
+        self.document = as_candidates(inputs.document)
+        self.plan = as_plan(inputs.plan)
         self.binaries = inputs.binaries
         self.cores = inputs.cores
         self.progress = inputs.progress
@@ -566,7 +570,7 @@ class RouteRun:
                 self._finish()
 
     def _prepare(self) -> None:
-        source = ((self.plan.get("pool") or {}).get("source")) or "dock"
+        source = ((self.plan.pool or {}).get("source")) or "dock"
         self.poses = {pose.index: pose for pose in source_poses(self.tree, source)}
         self.entries = route_scan_entries(self.tree)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
@@ -598,14 +602,14 @@ class RouteRun:
         # for a concerted Candidate with no hit of its own. One held bond,
         # one scanned bond and the rest relaxed, never a grid, and never
         # under --no-irc (which returned above).
-        if self.stop.is_set() or (self.plan.get("nested_bound") or 0) <= 0:
+        if self.stop.is_set() or (self.plan.nested_bound or 0) <= 0:
             return
         # Only a Candidate the plan kept may spend the bound: a folder
         # replanned to a lower ceiling leaves the dropped Candidate's
         # `set.json` behind, and its work is work the plan never showed.
         kept_ranks = {candidate["rank"] for candidate in chosen(
-            self.document, self.plan.get("ceiling"),
-            bool(self.document.get("open_shell")), read_reference(self.tree))}
+            self.document, self.plan.ceiling,
+            bool(self.document.open_shell), read_reference(self.tree))}
         sets = self._nested_sets(kept_ranks)
         saddles = read_saddles(self.tree)
         members = saddle_members(self.tree, self.document, saddles)
@@ -634,15 +638,15 @@ class RouteRun:
 
     def _nested_sets(self, kept_ranks: set) -> dict:
         sets = {}
-        for candidate in self.document["candidates"]:
+        for candidate in self.document.candidates:
             if candidate["rank"] not in kept_ranks:
                 continue
             try:
-                setdoc = bondset.read(
+                setdoc = read_set(
                     self.tree / f"c{candidate['rank']}" / "set.json")
             except (OSError, bondset.SetFileError):
                 continue
-            if setdoc.get("changes") == candidate.get("changes"):
+            if setdoc.changes == candidate.get("changes"):
                 sets[candidate["rank"]] = setdoc
         return sets
 
@@ -670,7 +674,7 @@ class RouteRun:
         job.mkdir(parents=True, exist_ok=True)
         answer = folder / "answer.json"
         if not answer.is_file():
-            recorded = next((candidate for candidate in self.document["candidates"]
+            recorded = next((candidate for candidate in self.document.candidates
                              if candidate["rank"] == scan["answer"]), None)
             answer.write_text(json.dumps({
                 "answer": scan["answer"], "atoms": scan["atoms"],
@@ -695,7 +699,7 @@ class RouteRun:
             (job / "scan.inp").write_text(scan_input(
                 scan, geometry, held_value, held_auto))
         command = scan_command(self.binaries["xtb"],
-                               self.plan.get("solvent") or None,
+                               self.plan.solvent or None,
                                self.charge, self.mult)
         (job / "job.xtb").write_text(" ".join(command) + "\n")
         finished = ((job / "job.out").is_file()
@@ -734,7 +738,7 @@ class RouteRun:
         return next(entry for entry in self.entries if entry["folder"] == name)
 
     def _active_stage(self, name: str, scan: dict, folder: Path):
-        solvent = self.plan.get("solvent") or None
+        solvent = self.plan.solvent or None
         guess = self.guesses[name]
         active = folder / "ts-active"
         active.mkdir(parents=True, exist_ok=True)
@@ -772,7 +776,7 @@ class RouteRun:
 
     def _full_stage(self, name: str, scan: dict, folder: Path, prior):
         view, converged, final, guess = prior
-        solvent = self.plan.get("solvent") or None
+        solvent = self.plan.solvent or None
         full = folder / "full"
         full.mkdir(parents=True, exist_ok=True)
         atoms = final.get("atoms") or []
@@ -887,7 +891,7 @@ class RouteRun:
                 "imaginary": pass_record["imaginary"],
                 "imaginary_modes": pass_record["imaginary_modes"],
                 "height_kj": (None if self.reference is None else
-                              (pass_record["energy_eh"] - self.reference["energy_eh"])
+                              (pass_record["energy_eh"] - self.reference.energy_eh)
                               * EH_TO_KJ_PER_MOL),
                 "verified": False, "no_irc": True, "reaction": None,
                 "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
@@ -920,7 +924,7 @@ class RouteRun:
         if self._already_verified(scan):
             return
         folder = route_scan_paths(self.tree, scan)
-        solvent = self.plan.get("solvent") or None
+        solvent = self.plan.solvent or None
         irc = folder / "irc"
         self._write_irc_input(irc, solvent)
         hess = folder / "full" / "job.hess"
@@ -988,7 +992,7 @@ class RouteRun:
             "imaginary": pass_record["imaginary"],
             "imaginary_modes": pass_record["imaginary_modes"],
             "height_kj": (None if reference is None else
-                          (pass_record["energy_eh"] - reference["energy_eh"])
+                          (pass_record["energy_eh"] - reference.energy_eh)
                           * EH_TO_KJ_PER_MOL),
             "verified": reaction is not None,
             "no_irc": False,
@@ -1079,6 +1083,7 @@ def pair_charge_mult(arm, tree, document: dict) -> tuple:
     """The system's charge and multiplicity, from each partner job's own
     input: two partners' combined as the docking combines them, one
     molecule's own."""
+    document = as_candidates(document)
     reader = chain.Reader(arm, tree)
     try:
         if len(document["partners"]) == 1:
@@ -1441,13 +1446,14 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
     A wider region renumbers the Candidates, so a rank's set may now be a
     different one: a set whose changes are not this Candidate's is written
     again."""
+    document = as_candidates(document)
     path = Path(tree) / f"c{candidate['rank']}" / "set.json"
     if path.is_file():
         try:
-            held = bondset.read(path)
+            held = read_set(path)
         except (OSError, bondset.SetFileError):
             held = None
-        if held is not None and held.get("changes") == candidate.get("changes"):
+        if held is not None and held.changes == candidate.get("changes"):
             return None
     path.parent.mkdir(parents=True, exist_ok=True)
     line = (f"orcamon propose --pick {candidate['rank']} --candidates "

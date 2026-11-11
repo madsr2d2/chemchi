@@ -20,7 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, graph
+from ...core import bondset, candidates, explore_records, graph
 from ._shared import (
     Address, Command, Result, UsageError, _load, _requested_point, output,
     read_common,
@@ -819,7 +819,7 @@ def _enumerate_lines(document: dict, without_region: int | None,
 def _picked(flags: _Flags) -> dict:
     """Candidate N of the Candidates file as an ordinary set."""
     try:
-        document = candidates.read(flags.candidates)
+        document = explore_records.read_candidates(flags.candidates)
     except candidates.CandidatesFileError as exc:
         raise UsageError(str(exc)) from None
     try:
@@ -841,7 +841,7 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
     from ...core.edit import bonded_pairs
 
     try:
-        document = bondset.read(set_path)
+        document = explore_records.read_set(set_path)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
     if document["resolved"] is not None:
@@ -961,7 +961,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                 f"--pick: --out and --candidates both name {out}: the picked set "
                 "would overwrite the Candidates file; pass --out")
         document = _picked(flags)
-        replaced = bondset.write(out, document)
+        replaced = explore_records.write_set(out, document)
         lines = bondset.lines(document)
         lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
         return Result(doc={"path": out, "replaced": replaced, "set": document},
@@ -1025,7 +1025,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                 document, without_region, pruned = _enumerated(
                     partners, flags, progress, charge=charge)
             document["starts"] = 3 if single else 2
-            replaced = candidates.write(out, document)
+            replaced = explore_records.write_candidates(out, document)
             lines = _enumerate_lines(document, without_region, pruned)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return Result(doc={"path": out, "replaced": replaced,
@@ -1043,7 +1043,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             raise UsageError("propose needs one source for the set: --mapped "
                              "REACTION, --product SMILES, --resolve EC_JOB or "
                              "--enumerate")
-    replaced = bondset.write(out, document)
+    replaced = explore_records.write_set(out, document)
     lines = bondset.lines(document)
     if flags.resolve is None:
         lines += [f"warning: {warning}" for warning in warnings]

@@ -1629,7 +1629,6 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
 
     from pathlib import Path
 
-    from orcamon.core import bondset
 
     tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
@@ -1642,7 +1641,7 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     (tree / "reference.json").write_text(json.dumps({
         "schema": 1, "energy_eh": -150.0, "partners": []}))
     xtb_dock_job(tree / "dock", 1, [(-41.0, bench_pair_atoms(2.00))])
-    setdoc = bondset.read(tree / "c1" / "set.json")
+    setdoc = explore_records.read_set(tree / "c1" / "set.json")
     poses = explanning.dock_pool(tree / "dock")
     scans, _skipped = explanning.plan_scans(document, {1: setdoc}, poses, 3, False)
     modes = {explanning.scan_folder_name(scan): "last" for scan in scans}
@@ -1785,6 +1784,7 @@ import tempfile
 import textwrap
 from support.runner import HERE
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
+from orcamon.core import explore_records
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil", "rdkit")

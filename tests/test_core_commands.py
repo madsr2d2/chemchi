@@ -143,6 +143,7 @@ import os
 import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_shared as exshared, explore_species as exspecies, explore_status as exstatus
+from orcamon.core import explore_records
 
 _JOBS_LIST_MODULES = ("orcamon.tui.jobslist", "orcamon.tui.jobtree")
 
@@ -316,7 +317,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
     import tempfile
     from pathlib import Path
     from types import SimpleNamespace
-    from orcamon.core import bondset, pool
+    from orcamon.core import pool
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -331,7 +332,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
                                 (-40.9, bench_pair_atoms(1.20)),
                                 (-40.8, bench_pair_at(2.0))])
         document = json.loads((tree / "candidates.json").read_text())
-        setdoc = bondset.read(tree / "c1" / "set.json")
+        setdoc = explore_records.read_set(tree / "c1" / "set.json")
         poses = explanning.dock_pool(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
@@ -2010,14 +2011,13 @@ def test_the_set_file_keys_are_stable():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import bondset
 
     reaction = "[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, reaction)
-        document = bondset.read(root / "set.json")
+        document = explore_records.read_set(root / "set.json")
         check("the two partner drafts were written", failed is None, f"{failed}")
         check("the set's top-level keys are exactly these",
               list(document) == SET_TOP_KEYS and document["schema"] == 2,
@@ -2044,7 +2044,8 @@ def test_the_set_file_keys_are_stable():
               and list(doc) == ["schema", "path", "replaced", "set"],
               f"{code} {list(doc) if doc else None} {(out + err).strip()[:200]}")
         check("its `set` is the file's document and `replaced` says it replaced one",
-              doc is not None and doc["set"] == document and doc["replaced"] is True
+              doc is not None and dict(doc["set"]) == dict(document)
+              and doc["replaced"] is True
               and doc["path"] == str(root / "set.json"),
               f"{doc and (doc.get('replaced'), doc.get('path'))}")
 
