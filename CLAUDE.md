@@ -73,14 +73,18 @@ change.
 
 Every test is black-box or internal. A black-box test sends argv in and checks
 the exit code, standard output, standard error and the files on disk; a test
-that touches a package object or function in this process is internal. Each
+that touches a package object or function in this process, or starts the
+package from its source in a child process, is internal. Each
 file declares `BLACK_BOX_TESTS` beside `TESTS`, holding its black-box tests;
 every other listed test is internal. `tests/run_all.py --conformance` (passed
 through to each file) runs only those tests, against the executable
 `ORCAMON_TEST_EXECUTABLE` names, and refuses to start without that variable.
 In that mode the runner fails a black-box test in which any frame under
 `src/orcamon` executes in the test process, naming the test and the package
-function, and the 100-process check does not apply. A test that only qualifies
+function, and fails one that starts `-m orcamon`, `orcamon.cli` or an
+`import orcamon` itself instead of the executable; the 100-process check does
+not apply. Neither check sees a read of a package constant, so the list is
+kept to tests that read none. A test that only qualifies
 because a module constant is patched around its command stays internal.
 
 During a ticket, run the fast tier and the tests named for what the ticket

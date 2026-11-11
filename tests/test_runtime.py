@@ -3718,7 +3718,6 @@ def test_run_wait_stop_and_derive_keep_real_processes():
 
 BLACK_BOX_TESTS = [
     'test_a_job_argument_names_one_job',
-    'test_a_finished_freq_job_with_no_frequencies_is_flagged',
     'test_a_docker_job_shows_the_docked_complex',
     'test_a_docker_job_is_a_path_of_poses',
     'test_a_one_guest_docker_job_numbers_poses_by_energy',
@@ -3742,8 +3741,6 @@ BLACK_BOX_TESTS = [
     'test_a_one_molecule_run_reads_a_multilayer_jobs_total_charge',
     'test_a_first_crest_search_without_consent_stops',
     'test_the_run_cores_reach_docking_and_crest',
-    'test_ctrl_c_stops_the_queue',
-    'test_a_stop_leaves_a_docking_it_did_not_start',
     'test_a_restarted_job_is_not_read_as_stopped',
     'test_check_reads_a_renamed_runs_job_file',
     'test_check_warns_about_crest_run_state',

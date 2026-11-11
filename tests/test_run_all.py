@@ -55,9 +55,10 @@ def _run(directory, *arguments, env=None):
     return done.returncode, done.stdout + done.stderr
 
 
-def _conformance_suite(tmp):
+def _conformance_suite(tmp, offender=None):
     """A copied tests directory with one file that declares two black-box
-    tests: one that only uses the seam, and one that calls package code."""
+    tests: one that only uses the seam, and one that reaches the package some
+    other way, by default by calling package code in the test process."""
     base = Path(tmp)
     shutil.copy2(Path(HERE) / "run_all.py", base / "run_all.py")
     shutil.copytree(Path(HERE) / "support", base / "support",
@@ -71,10 +72,11 @@ def _conformance_suite(tmp):
         "def test_uses_the_seam():\n"
         "    code, out, err = run_orcamon(['--root', '.', 'ls'])\n"
         "    print('seam ran', code)\n"
-        "def test_calls_the_package():\n"
-        "    from orcamon.core.inputcheck import _machine_cpus\n"
-        "    _machine_cpus()\n"
-        "TESTS = ['test_uses_the_seam', 'test_calls_the_package']\n"
+        + (offender or
+           "def test_calls_the_package():\n"
+           "    from orcamon.core.inputcheck import _machine_cpus\n"
+           "    _machine_cpus()\n")
+        + "TESTS = ['test_uses_the_seam', 'test_calls_the_package']\n"
         "BLACK_BOX_TESTS = list(TESTS)\n"
         "if __name__ == '__main__':\n"
         "    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(),"
@@ -214,6 +216,29 @@ def test_conformance_fails_a_black_box_test_that_runs_package_code():
               "conformance: 2 black-box test(s)" in out, out[-600:])
 
 
+def test_conformance_fails_a_black_box_test_that_starts_the_package_itself():
+    print("\n--conformance: a black-box test that starts the package in a child "
+          "process of its own, not the named executable, fails")
+    import tempfile
+
+    offender = ("def test_calls_the_package():\n"
+                "    import subprocess\n"
+                "    subprocess.run([sys.executable, '-m', 'orcamon', '--help'],\n"
+                "                   capture_output=True)\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        base, executable = _conformance_suite(tmp, offender)
+        env = {**child_environment(), "ORCAMON_TEST_EXECUTABLE": str(executable)}
+        code, out = _run(base, "--conformance", env=env)
+        failure_line = next((line for line in out.splitlines()
+                             if line.startswith("1 failure(s):")), "")
+        check("the run fails on the test that started the package itself",
+              code != 0
+              and failure_line.startswith("1 failure(s): test_calls_the_package: "
+                                          "black-box test started the package "
+                                          "itself:"),
+              out[-600:])
+
+
 def test_conformance_without_an_executable_is_refused():
     print("\n--conformance without ORCAMON_TEST_EXECUTABLE is refused with the "
           "reason")
@@ -255,6 +280,7 @@ TESTS = [
     "test_a_failing_file_does_not_stop_the_files_after_it_and_the_total_adds_up",
     "test_conformance_fails_a_black_box_test_that_runs_package_code",
     "test_conformance_without_an_executable_is_refused",
+    "test_conformance_fails_a_black_box_test_that_starts_the_package_itself",
     "test_a_black_box_name_must_be_a_listed_test",
 ]
 

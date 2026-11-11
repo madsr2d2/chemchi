@@ -3265,7 +3265,6 @@ def test_a_shebang_only_the_kernel_reads_still_starts_the_helper():
             reader.close()
 
 BLACK_BOX_TESTS = [
-    'test_skill_install_and_check',
 ]
 
 SLOW_TESTS = [

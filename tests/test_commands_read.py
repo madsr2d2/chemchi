@@ -1407,8 +1407,8 @@ def test_check_finds_what_would_fail():
 
 def test_check_reads_physical_cores():
     print("\ncheck: physical cores come from cpuinfo's pairs, then lscpu, then cpu_count")
-    # The sources cannot be supplied through `check`: its declared-machine
-    # helper patches `_machine_cpus` itself. A test that read the host's real
+    # The sources cannot be supplied through `check`: the declared machine
+    # (`ORCAMON_MACHINE_CPUS`) replaces the detection these parsers feed. A test that read the host's real
     # `/proc/cpuinfo` or lscpu would pass or fail on the machine, so the
     # parsers are pinned directly and the fallback order is pinned with them.
     from orcamon.core import inputcheck
@@ -2580,10 +2580,11 @@ def test_read_commands_write_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         xtb_dock_job(root / "dock", 1, [(-41.0, bench_pair_at(2.0))])
-        run_orcamon(["--root", str(root), "--no-cache", "geom",
-                  str(root / "dock"), "--point", "1"])
-        run_orcamon(["--root", str(root), "--no-cache", "energies",
-                  str(root / "dock")])
+        codes = [run_orcamon(["--root", str(root), "--no-cache", "geom",
+                              str(root / "dock"), "--point", "1"])[0],
+                 run_orcamon(["--root", str(root), "--no-cache", "energies",
+                              str(root / "dock")])[0]]
+        check("both reads succeed", codes == [0, 0], f"{codes}")
         check("the reads wrote no pool.json",
               not (root / "dock" / "pool.json").exists(),
               f"{sorted(path.name for path in (root / 'dock').iterdir())}")
@@ -3889,8 +3890,6 @@ BLACK_BOX_TESTS = [
     'test_check_reads_the_neb_end_file',
     'test_irc_leaves_no_empty_geom',
     'test_check_finds_what_would_fail',
-    'test_the_declared_machine_reaches_a_child_process',
-    'test_the_test_liveness_file_reaches_a_child_process',
     'test_check_names_a_missing_hessian_and_the_freq_cost',
     'test_check_reads_the_qm_boundary',
     'test_barrier_chooses_or_refuses_the_temperature',

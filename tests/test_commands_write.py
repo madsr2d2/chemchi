@@ -4449,7 +4449,6 @@ def test_sites_follows_every_lineage_to_a_smiles_or_says_why_not():
                           for warning in got[2] or []), f"{got}")
 
 BLACK_BOX_TESTS = [
-    'test_a_docker_pool_reads_every_pose_by_energy',
     'test_show_and_ls_name_the_docked_guest_of_a_multi_guest_job',
     'test_derive_from_a_docker_result_without_a_final_charge_line',
     'test_derive_every_mode_carries_the_docker_complex_charge',
@@ -4488,8 +4487,6 @@ BLACK_BOX_TESTS = [
     'test_a_docking_that_dies_after_the_settle_names_the_build',
     'test_a_dead_crest_does_not_blame_the_xtb_build',
     'test_poses_over_an_unfinished_docking',
-    'test_a_timeout_leaves_a_docking_it_did_not_start',
-    'test_poses_over_a_running_docking',
     'test_added_jobs_keep_the_dockings_poses',
     'test_derive_writes_a_crest_job',
     'test_derive_crest_dynamics_level_and_bounded_search',

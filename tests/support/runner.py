@@ -7,6 +7,7 @@ child Python process starts from.
 import atexit
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,16 @@ _CONFORMANCE_VARIABLE = "ORCAMON_TEST_CONFORMANCE"
 _NO_EXECUTABLE = ("conformance mode needs ORCAMON_TEST_EXECUTABLE to name the "
                   "executable under test")
 
+# The environment variables through which a test declares the machine and the
+# job liveness to the package.
+_TEST_CONDITIONS = ("ORCAMON_MACHINE_CPUS", "ORCAMON_MACHINE_MEMORY_MB",
+                    "ORCAMON_TEST_LIVENESS")
+
+# A command line that starts the package from its source rather than through
+# the executable under test.
+_PACKAGE_START = re.compile(r"(?:^|\s)-m orcamon(?:\s|$)|orcamon\.cli|"
+                            r"(?:from|import) orcamon\b")
+
 # The scratch root this run's cache, state, config and temp folders live in.
 _SCRATCH_ROOT = None
 
@@ -41,6 +52,11 @@ def isolate_environment():
     test runs, whatever the caller's environment says. A worker process is
     handed its own four folders by its parent, so it keeps those."""
     global _SCRATCH_ROOT
+    # The test conditions the package reads are set by the tests that need
+    # them; one the caller exported would change every other test's machine
+    # or liveness choices.
+    for name in _TEST_CONDITIONS:
+        os.environ.pop(name, None)
     if os.environ.get(_WORKER_CHANNEL):
         return os.environ.get("TMPDIR")
     if _SCRATCH_ROOT is None:
@@ -284,6 +300,16 @@ class _BlackBoxGuard:
         return False
 
 
+def _package_start(commands):
+    """The first command line a black-box test started that runs the package
+    from its source instead of the named executable, as a violation, or None:
+    such a child passes whatever the executable does."""
+    for line in commands:
+        if _PACKAGE_START.search(line):
+            return f"black-box test started the package itself: {line[:200]}"
+    return None
+
+
 def _timed_test(name, namespace, started, conformance=False):
     """Run one test and return (its row for the time record, the conformance
     violation or None). `started` is the list `_counting_processes` appends
@@ -300,7 +326,9 @@ def _timed_test(name, namespace, started, conformance=False):
                 namespace[name]()
         except _PackageRan:
             pass
-        violation = guard.violation
+        violation = (guard.violation
+                     and f"black-box test ran package code: {guard.violation}"
+                     or _package_start(started[before:]))
     else:
         namespace[name]()
     seconds = time.perf_counter() - begun
@@ -360,7 +388,7 @@ def _run_these(runnable, namespace, failures, slow, mode):
             row, violation = _timed_test(name, namespace, started, mode.conformance)
             rows.append(row)
             if violation is not None:
-                failures.append(f"{name}: black-box test ran package code: {violation}")
+                failures.append(f"{name}: {violation}")
     if mode.process_check:
         failures.extend(_process_failures(rows, slow))
     return _finish_run(rows, failures)
@@ -548,7 +576,7 @@ def _serve_tests(channel, namespace, failures):
         with _counting_processes() as started:
             row, violation = _timed_test(name, namespace, started, conformance)
         if violation is not None:
-            failures.append(f"{name}: black-box test ran package code: {violation}")
+            failures.append(f"{name}: {violation}")
         sys.stdout.flush()
         sys.stderr.flush()
         answer = {"row": row, "failures": failures[before:],
