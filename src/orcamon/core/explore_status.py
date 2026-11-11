@@ -818,7 +818,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         attempts = []
     else:
         if nested is None:
-            nested = read_nested(tree)
+            nested = read_nested(tree, standing)
         attempts = [attempt for attempt in (nested or [])
                     if attempt.get("answer") == rank]
     if attempts and stage != "hit":
