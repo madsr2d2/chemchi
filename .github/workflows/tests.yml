@@ -21,12 +21,7 @@ jobs:
           .venv/bin/pip install -e '.[tui,images,procs,build,dev]'
       - name: The lint gate
         run: .venv/bin/ruff check .
-      - name: The parser, renderer and edits
-        run: HERDR_ENV=0 .venv/bin/python tests/test_monitor.py
-      - name: The CLI, TUI and skill
-        run: HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py
-      - name: The skill-eval runner and benchmark
-        # Runs even when an earlier suite failed, so a flaky TUI check
-        # cannot hide the harness's result.
-        if: success() || failure()
-        run: HERDR_ENV=0 .venv/bin/python tests/test_harness.py
+      - name: Every suite
+        # One command, one total. A failed file does not stop the files after
+        # it, so a flaky TUI check cannot hide the harness's result.
+        run: HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness

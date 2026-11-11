@@ -11,51 +11,52 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ## Tests
 
 ```bash
-HERDR_ENV=0 .venv/bin/python tests/test_monitor.py   # parser, renderer, edits: last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py   # CLI, TUI, skill: last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_harness.py   # docs/skill-evals runner and benchmark: last line "0 failure(s)"
-.venv/bin/ruff check .                               # CI's first gate: "All checks passed!"
+HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
+.venv/bin/ruff check .                                    # CI's first gate: "All checks passed!"
 ```
 
-Each script runs its tests over worker processes by default: the smaller of 8
-and the machine's CPU count, each worker with its own cache, state, config and
-temporary folders. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count: lower it
-while a real ORCA job needs the cores, and use `--jobs 1` to rule parallelism in
-or out. A failed test is never retried, and a dead worker fails its test by
-name.
+`tests/run_all.py` discovers `tests/test_*.py` by name, so a new test file
+needs no registration, and runs each as its own process in a fixed order. It
+ends with one total `N failure(s)` line and a matching exit status; a file
+that fails does not stop the files after it. `--harness` adds
+`tests/test_harness.py` last; without it the harness suite is left out. Name
+patterns, `--fast` and `--jobs N` pass through to each file. A pattern runs
+only in the files where it matches, and a pattern that matches nothing fails
+the run. A pattern that only the harness holds, given without `--harness`,
+fails and says to pass it.
 
-`--fast` runs a script's fast tier: every test except the ones on the script's
+Each test file runs its tests over worker processes by default: the smaller of
+8 and the machine's CPU count, each worker with its own cache, state, config
+and temporary folders. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count:
+lower it while a real ORCA job needs the cores, and use `--jobs 1` to rule
+parallelism in or out. A failed test is never retried, and a dead worker fails
+its test by name.
+
+`--fast` runs a file's fast tier: every test except the ones on the file's
 slow list, `SLOW_TESTS` beside the test list at its bottom, plus every test a
 name on the command line selects (`--fast NAME`). A full run fails any test
 over the 100-process line that is not on that list; `--fast` and a named
 selection do not apply that check. The line counts the processes a test starts
 itself, not its children's, so a test that drives many processes through one
 child goes on the slow list by hand.
-`test_harness.py` declares no slow list and refuses `--fast` with the reason.
+`tests/test_harness.py` declares no slow list and refuses `--fast` with the
+reason; `tests/run_all.py --fast --harness` refuses the same way.
 
-`test_harness.py` is not run for every change. Run it before landing a change
-to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command accepts or
-prints, which the harness drives). The other two run for every change.
+`tests/test_harness.py` is not run for every change. Run it before landing a
+change to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command
+accepts or prints, which the harness drives). The other files run for every
+change.
 
 During a ticket, run the fast tier and the tests named for what the ticket
-touches; on a ticket set's final commit, run the full suites.
+touches; on a ticket set's final commit, run `tests/run_all.py --harness`.
 
 Each file runs its tests from the explicit list at its bottom; a test not in
 that list never runs. Each run prints its slowest tests and their total before
-the summary line, which is where to read what a suite costs. The only top-level names `test_monitor.py` and `test_orcamon.py` may
-share are the runner scaffolding each standalone script needs: `check`,
-`FAILURES`, `TESTS`, `HERE` and `SLOW_TESTS`
-(`test_the_suites_share_only_the_runner_scaffolding`). A fixture both need
-lives in `test_monitor.py`, and `test_orcamon.py` imports it.
-`test_harness.py` imports its `check`, its `FAILURES` and the fixtures it
-shares from `test_orcamon.py`.
-
-Textual's `Pilot` mouse helpers hand events to the screen directly and skip
-`App.on_event`, so a test of App-level mouse handling delivers its events
-through `app._driver.process_message(...)`, as `from_the_terminal` in
-`test_a_scroll_of_the_jobs_list_stands_against_the_opening` does. A wheel
-scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
-`MouseScrollLeft`, `MouseScrollRight`.
+the summary line, which is where to read what a suite costs. Across the test
+files, the only top-level name defined in more than one is `TESTS` or
+`SLOW_TESTS`. The runner scaffolding, the environment and the fixtures a
+second file needs live in `tests/support/` (`runner.py` and `fixtures.py`), so
+no test file is also a library.
 
 ## Rules
 

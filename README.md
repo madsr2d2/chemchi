@@ -623,39 +623,40 @@ terminal or multiplexer pane can go away without a clean exit).
 ```
 python3 -m venv .venv
 .venv/bin/pip install -e '.[tui,procs,build]'
-HERDR_ENV=0 .venv/bin/python tests/test_monitor.py    # last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_orcamon.py    # last line "0 failure(s)"
-HERDR_ENV=0 .venv/bin/python tests/test_harness.py    # last line "0 failure(s)"
+HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # last line "0 failure(s)"
 ```
 
-Each script runs its tests over worker processes: by default the smaller of 8
-and the machine's CPU count. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count,
-and `--jobs 1` runs one test after another. Name patterns after the script run
-only the tests whose names contain them. `--fast` runs the fast tier: every
-test except the script's slow list, plus every test a pattern names. A full run
-fails any test that itself starts 100 or more processes without being on that
-list (its children's processes are not counted); `test_harness.py` has no fast
-tier and says so when asked for one.
+`tests/run_all.py` discovers `tests/test_*.py` and runs each as its own
+process, one after another, ending with one total `N failure(s)` line and a
+matching exit status. A file that fails does not stop the files after it.
+`--harness` adds the skill-eval harness suite last; without it that slow suite
+is left out. Name patterns, `--fast` and `--jobs N` pass through to each file;
+a pattern runs only where it matches.
+
+Each test file runs its tests over worker processes: by default the smaller of
+8 and the machine's CPU count. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the
+count, and `--jobs 1` runs one test after another. `--fast` runs the fast
+tier: every test except the file's slow list, plus every test a pattern names.
+A full run fails any test that itself starts 100 or more processes without
+being on that list (its children's processes are not counted); the harness
+file has no fast tier and says so when asked for one.
 
 orcamon is a general ORCA tool, not a reader for any one project's jobs, so
 its tests never read real jobs, and never start ORCA (a stand-in plays it).
 Each file runs its tests from the list at its bottom: a new test must be added
 there. They point the state cache and the TUI's state files at temporary
-directories, so a run never touches your own TUI.
+directories, so a run never touches your own TUI. The files are grouped by
+area, each opening with the contract it holds: parsing, geometry, core facts,
+the read commands, the writing commands, the explore plan, scans, the route,
+the TUI and its parts, view and focus, running jobs, remote roots, the docs
+and repository guards, and the runner and run-all command themselves. A
+fixture or runner helper two files need lives in `tests/support/`.
 
-- **`test_monitor.py`** feeds the parser snippets of ORCA's own output. It
-  holds the multilayer energy (the QM/QM2 total, not the QM1 region), scans
-  keyed by step and cycle, the chunk parser against the line-by-line one,
-  status and attention flags, and the text renderer (dots, cells, shading).
-- **`test_orcamon.py`** runs every command, the report contract, the cache,
-  the SLURM probe, a headless TUI and the shipped skill against a synthetic
-  tree. After changing a command or a flag, reinstall the skill wherever it
-  is installed (`orcamon skill --check --project DIR` says whether it is
-  stale).
-- **`test_harness.py`** runs the skill-eval runner and the benchmark in
-  `docs/skill-evals` through their own processes. It is the slowest of the
-  three, so run it after changing that code, or what a command accepts or
-  prints.
+After changing a command or a flag, reinstall the skill wherever it is
+installed (`orcamon skill --check --project DIR` says whether it is stale).
+The harness suite runs the skill-eval runner and the benchmark in
+`docs/skill-evals` through their own processes; run it (`--harness`) after
+changing that code, or what a command accepts or prints.
 
 Each run prints its slowest tests just before the summary line.
 `ORCAMON_TEST_TIMES=PATH` also writes every test's time to that file as JSON.
