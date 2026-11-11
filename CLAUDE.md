@@ -51,6 +51,16 @@ child goes on the slow list by hand.
 `tests/test_harness.py` declares no slow list and refuses `--fast` with the
 reason; `tests/run_all.py --fast --harness` refuses the same way.
 
+Three test conditions are environment variables the package reads, so they
+reach a child process as they reach this one. `ORCAMON_MACHINE_CPUS` and
+`ORCAMON_MACHINE_MEMORY_MB` replace the machine the input check detects (an
+unset or unparseable value detects as it does without them).
+`ORCAMON_TEST_LIVENESS` names a JSON file holding `{"alive": [directory, ...],
+"starts": {directory: epoch_seconds_or_null}}`; while it is set, that file is
+the `test` liveness probe, and with it unset there is no `test` mode. Tests
+use them through `declared_machine()` and `liveness_file()` in
+`tests/support/fixtures.py`; nothing patches the package to set them.
+
 `tests/test_harness.py` is not run for every change. Run it before landing a
 change to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command
 accepts or prints, which the harness drives). The other files run for every

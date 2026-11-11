@@ -24,12 +24,12 @@ from support.fixtures import (
     MOVE_ATOMS,
     SELECT_ATOMS,
     WATER_XYZ,
-    _AliveProbe,
     _CONVERGED,
     _ERROR_OUT,
     _OPT_FREQ,
     _Tree,
     _age_tree,
+    liveness_file,
     _cursor_row_key,
     _displace_job,
     _freqs,
@@ -357,7 +357,7 @@ def test_the_tui_runs_headless():  # noqa: PLR0915
             (new / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\n*\n")
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
                 f.write(DONE + "\n")
-            _AliveProbe.ALIVE = set()
+            t.live(set())
             await pilot.press("r")
             deadline = _time.monotonic() + 5
             while _time.monotonic() < deadline and not (
@@ -1447,7 +1447,6 @@ def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
 
     from textual.widgets import Static
 
-    from orcamon.core import liveness
     from orcamon.tui.app import DeletePrompt, MonitorApp
 
     def job(root, name):
@@ -1526,8 +1525,7 @@ def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
                   not idle.exists(), f"{idle.exists()}")
 
     saved = os.environ.get("XDG_STATE_HOME")
-    previous = liveness.PROBES.get("test")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, liveness_file() as live:
         os.environ["XDG_STATE_HOME"] = tmp
         try:
             root = Path(tmp) / "tree"
@@ -1535,15 +1533,9 @@ def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
             for name in ("busy", "idle", "grp/a", "grp/b"):
                 job(root, name)
             (root / "grp" / "keep.txt").write_text("do not touch\n")
-            liveness.PROBES["test"] = _AliveProbe
-            _AliveProbe.ALIVE = {(root / "busy").resolve(), (root / "grp" / "a").resolve()}
+            live({(root / "busy").resolve(), (root / "grp" / "a").resolve()})
             asyncio.run(drive(root))
         finally:
-            if previous is None:
-                liveness.PROBES.pop("test", None)
-            else:
-                liveness.PROBES["test"] = previous
-            _AliveProbe.ALIVE = set()
             if saved is None:
                 os.environ.pop("XDG_STATE_HOME", None)
             else:
@@ -4039,13 +4031,13 @@ def test_the_tui_opens_on_the_newest_file_job():
                   f"parsed={None if job is None else job.parsed} summary={summary!r}")
 
     with _Tree() as t:
-        _AliveProbe.ALIVE = set()
+        t.live(set())
         _age_tree(t.root, 3600)
         _stamp(t.dirs["ts/final"] / "job.out", 10)
         asyncio.run(drive(t, "ts/final"))
 
     with _Tree() as t:
-        _AliveProbe.ALIVE = set()
+        t.live(set())
         _age_tree(t.root, 3600)
         _stamp(t.dirs["not_yet"] / "job.inp", 10)
         asyncio.run(drive(t, "not_yet"))

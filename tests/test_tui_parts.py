@@ -21,7 +21,6 @@ from support.fixtures import (
     IRC_OUT,
     SYNTHETIC_OUTPUT,
     WATER_XYZ,
-    _AliveProbe,
     _CONVERGED,
     _CYCLE,
     _ERROR_OUT,
@@ -4100,13 +4099,11 @@ def test_the_opening_follows_the_latest_start():
         (t.dirs["scan_profile"] / "job.out").write_text(running_log)
         _age_tree(t.root, 3600)
         _stamp(t.dirs["opt_maxiter"] / "job.out", 10)
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["scan_profile"],
-                             t.dirs["opt_maxiter"]}
-        _AliveProbe.STARTS = {
-            t.dirs["scan_running"].resolve(): now - 300,
-            t.dirs["scan_profile"].resolve(): now - 100,
-            t.dirs["opt_maxiter"].resolve(): None,
-        }
+        t.live({t.dirs["scan_running"], t.dirs["scan_profile"],
+                t.dirs["opt_maxiter"]},
+               {t.dirs["scan_running"]: now - 300,
+                t.dirs["scan_profile"]: now - 100,
+                t.dirs["opt_maxiter"]: None})
         asyncio.run(drive(t, "scan_profile"))
 
     with _Tree() as t:
@@ -4115,9 +4112,8 @@ def test_the_opening_follows_the_latest_start():
         _stamp(t.dirs["scan_running"] / "job.out", 40)
         _stamp(t.dirs["scan_profile"] / "job.out", 20)
         _stamp(t.dirs["opt_done"] / "job.out", 5)  # not live: must not win
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["scan_profile"]}
-        _AliveProbe.STARTS = {t.dirs["scan_running"].resolve(): None,
-                              t.dirs["scan_profile"].resolve(): None}
+        t.live({t.dirs["scan_running"], t.dirs["scan_profile"]},
+               {t.dirs["scan_running"]: None, t.dirs["scan_profile"]: None})
         asyncio.run(drive(t, "scan_profile"))
 
 

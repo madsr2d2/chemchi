@@ -291,9 +291,26 @@ def _docker_findings(job, blocks: list, atoms) -> list:
     return findings
 
 
+def _declared_machine(env: str) -> int | None:
+    """The machine a test declares through `env`, or None when the variable
+    is unset or is not a whole number, so detection runs as it does without
+    a declaration."""
+    text = os.environ.get(env)
+    if text is None:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def _machine_memory_mb() -> int | None:
     """This machine's physical memory in MB, or None where `sysconf` cannot
-    say (a platform without it, or a quantity it does not support)."""
+    say (a platform without it, or a quantity it does not support).
+    `ORCAMON_MACHINE_MEMORY_MB` replaces the detection."""
+    declared = _declared_machine("ORCAMON_MACHINE_MEMORY_MB")
+    if declared is not None:
+        return declared
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 ** 20
     except (ValueError, OSError):
@@ -362,7 +379,11 @@ def _machine_cpus() -> int | None:
     """This machine's physical core count, or None where no source can say:
     `/proc/cpuinfo`'s unique (physical id, core id) pairs first, then
     `lscpu`'s cores per socket times sockets, then `os.cpu_count` as the old
-    behaviour on a platform without either."""
+    behaviour on a platform without either. `ORCAMON_MACHINE_CPUS` replaces
+    the detection."""
+    declared = _declared_machine("ORCAMON_MACHINE_CPUS")
+    if declared is not None:
+        return declared
     text = _cpuinfo_text()
     if text is not None:
         cores = _physical_cores_from_cpuinfo(text)

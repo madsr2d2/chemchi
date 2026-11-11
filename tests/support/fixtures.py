@@ -698,29 +698,59 @@ MACHINE_CPUS = 16
 MACHINE_MEMORY_MB = 32_768
 
 
+MACHINE_VARIABLES = ("ORCAMON_MACHINE_CPUS", "ORCAMON_MACHINE_MEMORY_MB")
+
+
 @contextlib.contextmanager
 def declared_machine(cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
-    """Patch `check`'s machine probes to the tests' declared machine (#197)."""
-    from orcamon.core import inputcheck
-
-    real = (inputcheck._machine_cpus, inputcheck._machine_memory_mb)
-    inputcheck._machine_cpus = lambda: cpus
-    inputcheck._machine_memory_mb = lambda: memory_mb
+    """Declare the tests' machine through the package's environment variables,
+    so the input check reads it in this process and in a child alike."""
+    saved = {name: os.environ.get(name) for name in MACHINE_VARIABLES}
+    os.environ["ORCAMON_MACHINE_CPUS"] = str(cpus)
+    os.environ["ORCAMON_MACHINE_MEMORY_MB"] = str(memory_mb)
     try:
         yield
     finally:
-        inputcheck._machine_cpus, inputcheck._machine_memory_mb = real
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
-def run_orcamon(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
-    """`orcamon ARGV` in-process: (exit code, stdout, stderr)."""
+def _run_in_process(argv, cpus, memory_mb):
     import io
+
     from orcamon import cli
+
     out, err = io.StringIO(), io.StringIO()
     with declared_machine(cpus, memory_mb), contextlib.redirect_stdout(out), \
             contextlib.redirect_stderr(err):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
+
+
+def _run_executable(executable, argv, cpus, memory_mb):
+    """`orcamon ARGV` through the executable `ORCAMON_TEST_EXECUTABLE` names,
+    with the same environment and declared machine a child process gets."""
+    import subprocess
+
+    env = {**child_environment(),
+           "ORCAMON_MACHINE_CPUS": str(cpus),
+           "ORCAMON_MACHINE_MEMORY_MB": str(memory_mb)}
+    done = subprocess.run([executable, *argv], cwd=os.getcwd(), env=env,
+                          capture_output=True, text=True)
+    return done.returncode, done.stdout, done.stderr
+
+
+def run_orcamon(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
+    """`orcamon ARGV`: (exit code, stdout, stderr). In-process at today's cost
+    by default; through the executable `ORCAMON_TEST_EXECUTABLE` names when a
+    test sets it, so the same assertion checks either build."""
+    executable = os.environ.get("ORCAMON_TEST_EXECUTABLE")
+    if executable:
+        return _run_executable(executable, list(argv), cpus, memory_mb)
+    return _run_in_process(list(argv), cpus, memory_mb)
 
 
 def run_json(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
@@ -2192,40 +2222,51 @@ def _tree(base):
     return dirs
 
 
-class _AliveProbe:
-    """Test liveness: every directory in ALIVE has a running ORCA.
+def _write_liveness(path, alive=(), starts=None):
+    """Write the JSON the package's test liveness probe reads: the alive
+    directories and their start times (a null start is a live run whose start
+    the file cannot see)."""
+    import json
 
-    STARTS maps a directory to the epoch second its run started, or None for
-    a live run whose start the probe cannot see. A live directory missing from
-    the map keeps the old `now - 60 s` start."""
-    name = "test"
-    ALIVE: set = set()
-    STARTS: dict = {}
+    starts = starts or {}
+    data = {
+        "alive": [str(Path(job).resolve()) for job in alive],
+        "starts": {str(Path(job).resolve()): stamp for job, stamp in starts.items()},
+    }
+    Path(path).write_text(json.dumps(data), encoding="utf-8")
 
-    def snapshot(self, job_dirs=None):
-        from orcamon.core.liveness import Liveness
-        import time as _time
-        now = _time.time()
-        starts = {}
-        for d in self.ALIVE:
-            key = d.resolve()
-            starts[key] = Liveness(
-                True, self.name,
-                since=self.STARTS.get(key, self.STARTS.get(d, now - 60)))
-        return starts
 
-    def default(self, job_dir):
-        from orcamon.core.liveness import Liveness
-        return Liveness(False, self.name)
+@contextlib.contextmanager
+def liveness_file(alive=(), starts=None):
+    """The `test` liveness source: a JSON file named by
+    `ORCAMON_TEST_LIVENESS` for the block, so both this process and a child
+    process read the same answer. Yields a setter that rewrites the file."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="orcamon-liveness-") as tmp:
+        path = Path(tmp) / "liveness.json"
+        saved = os.environ.get("ORCAMON_TEST_LIVENESS")
+        os.environ["ORCAMON_TEST_LIVENESS"] = str(path)
+
+        def set_alive(jobs=(), start_times=None):
+            _write_liveness(path, jobs, start_times)
+
+        set_alive(alive, starts)
+        try:
+            yield set_alive
+        finally:
+            if saved is None:
+                os.environ.pop("ORCAMON_TEST_LIVENESS", None)
+            else:
+                os.environ["ORCAMON_TEST_LIVENESS"] = saved
 
 
 class _Tree:
-    """The synthetic tree, the test liveness registered, the cache isolated."""
+    """The synthetic tree, the test liveness file, the cache isolated."""
 
     def __enter__(self):
         import tempfile
         from pathlib import Path
-        from orcamon.core import liveness
         self._tmp = tempfile.TemporaryDirectory()
         base = Path(self._tmp.name)
         self._env = {k: os.environ.get(k) for k in ("XDG_CACHE_HOME", "ORCAMON_ROOT", "COLUMNS")}
@@ -2234,9 +2275,8 @@ class _Tree:
         os.environ["COLUMNS"] = "120"
         self.root = base / "tree"
         self.dirs = _tree(self.root)
-        liveness.PROBES["test"] = _AliveProbe
-        _AliveProbe.ALIVE = {self.dirs["scan_running"]}
-        _AliveProbe.STARTS = {}
+        self._liveness = liveness_file({self.dirs["scan_running"]})
+        self.live = self._liveness.__enter__()
         self.args = ["--root", str(self.root), "--liveness", "test"]
         return self
 
@@ -2247,8 +2287,7 @@ class _Tree:
         return run_json([*self.args, *argv])
 
     def __exit__(self, *exc):
-        from orcamon.core import liveness
-        liveness.PROBES.pop("test", None)
+        self._liveness.__exit__(None, None, None)
         for k, v in self._env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -2531,7 +2570,7 @@ class _Remote:
     def __enter__(self):
         from pathlib import Path
 
-        from orcamon.core import liveness, remote
+        from orcamon.core import remote
 
         self._tmp = tempfile.TemporaryDirectory(prefix="orcamon_remote_")
         base = Path(self._tmp.name)
@@ -2545,17 +2584,14 @@ class _Remote:
         os.environ["ORCAMON_REMOTE_PYTHON"] = sys.executable
         self.root = base / "tree"
         self.dirs = _tree(self.root)
-        liveness.PROBES["test"] = _AliveProbe
-        _AliveProbe.ALIVE = {self.dirs["scan_running"]}
-        _AliveProbe.STARTS = {}
+        self._liveness = liveness_file({self.dirs["scan_running"]})
+        self.live = self._liveness.__enter__()
         self.spec = f"fakehost:{self.root}"
         self.mirror = remote.Mirror(remote.parse_spec(self.spec))
         return self
 
     def __exit__(self, *exc):
-        from orcamon.core import liveness
-
-        liveness.PROBES.pop("test", None)
+        self._liveness.__exit__(None, None, None)
         for k, v in self._env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -4417,8 +4453,7 @@ def _cursor_row_key(app) -> str:
 def _follows_pass_tree(t):
     """The follows-the-pass fixture (#217): scan_running live with the
     default start, every file an hour old and only ts/final's log 10 s old."""
-    _AliveProbe.ALIVE = {t.dirs["scan_running"]}
-    _AliveProbe.STARTS = {}
+    t.live({t.dirs["scan_running"]})
     _age_tree(t.root, 3600)
     _stamp(t.dirs["ts/final"] / "job.out", 10)
 

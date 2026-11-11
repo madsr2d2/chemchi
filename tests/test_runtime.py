@@ -24,7 +24,6 @@ from support.fixtures import (
     XTB_ERROR_LOG,
     XTB_FAIL_LOG,
     XTB_OPT_LOG,
-    _AliveProbe,
     _CONVERGED,
     _CYCLE,
     _OPT_FREQ,
@@ -570,7 +569,7 @@ def test_wait_returns_when_the_job_is_done():
             _time.sleep(1.0)
             with open(out_file, "a") as f:
                 f.write(DONE + "\n")
-            _AliveProbe.ALIVE = set()
+            t.live(set())
 
         writer = threading.Thread(target=finish)
         import time as _time
@@ -583,7 +582,7 @@ def test_wait_returns_when_the_job_is_done():
               f"{code} {out} {err}")
         check("within 5 s", elapsed < 5, f"{elapsed:.1f} s")
 
-        _AliveProbe.ALIVE = {t.dirs["scan_running"]}
+        t.live({t.dirs["scan_running"]})
         code, out, err = t.run("wait", "scan_done", "scan_running", "--until", "done")
         check("with several jobs, any one done returns at once", code == 0 and "scan_done" in out, out + err)
         code, out, err = t.run("wait", "opt_done", "--until", "change", "--interval", "0.2", "--timeout", "1")
@@ -709,7 +708,7 @@ def test_show_and_wait_report_the_phase():
             "SCF SETTINGS\n"
             "Number of Triples that are to be computed   ...      1487\n"
             "\n  10% done  \n")
-        _AliveProbe.ALIVE = {job}
+        t.live({job})
 
         code, out, err = t.run("show", "phase_job")
         check("show prints the phase line",
@@ -3393,7 +3392,7 @@ def test_a_job_event_raises_no_notice():
 
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
                 f.write(DONE + "\n")
-            _AliveProbe.ALIVE = set()
+            t.live(set())
             await pilot.press("r")
             deadline = _time.monotonic() + 5
             while _time.monotonic() < deadline and not hook_file.exists():
@@ -3427,7 +3426,7 @@ def test_a_plateaued_live_job_reads_running_through_the_cli():
                     f"FINAL SINGLE POINT ENERGY     {-76.0 - n * 1e-6:.9f}",
                     _TABLE.format(g=4.5e-4, c="NO")]
         (plateau / "job.out").write_text("\n".join(out) + "\n")
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], plateau.resolve()}
+        t.live({t.dirs["scan_running"], plateau.resolve()})
 
         code, doc, err = t.json("show", "plateau")
         report = (doc or {}).get("job") or {}
@@ -3489,7 +3488,7 @@ def test_a_plateaued_live_job_reads_running():
             out.append(f"FINAL SINGLE POINT ENERGY     {-76.0 - n * 1e-6:.9f}")
             out.append(_TABLE.format(g=4.5e-4, c="NO"))
         (plateau / "job.out").write_text("\n".join(out) + "\n")
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], plateau.resolve()}
+        t.live({t.dirs["scan_running"], plateau.resolve()})
 
         async def drive():
             app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -3584,7 +3583,7 @@ def test_an_opened_finished_job_that_is_rerun_reads_running():
 
             # Re-run in place: its ORCA alive again, its log rewritten.
             (t.dirs["opt_done"] / "job.out").write_text(_opt(1, [-76.10]) + "\n")
-            _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["opt_done"].resolve()}
+            t.live({t.dirs["scan_running"], t.dirs["opt_done"].resolve()})
 
             def running() -> bool:
                 app.refresh_all()

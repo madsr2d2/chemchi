@@ -7,6 +7,7 @@ for platforms without /proc, and only when it happens to be installed
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -411,6 +412,47 @@ def _output_age(job_dir: Path) -> float | None:
     return min(ages) if ages else None
 
 
+class TestFileProbe(LivenessProbe):
+    """The test seam's liveness source: a JSON file named by
+    `ORCAMON_TEST_LIVENESS`, holding `alive` directories and their `starts`.
+    It is registered only while that variable names a file, so a run without
+    it has exactly the modes it had before. The file is read on every
+    snapshot, so a test can rewrite it between two reads."""
+
+    name = "test"
+
+    def snapshot(self, job_dirs=None):
+        path = os.environ.get(TEST_LIVENESS_VARIABLE)
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, TypeError, ValueError):
+            return {}
+        now = time.time()
+        starts = data.get("starts") or {}
+        found = {}
+        for entry in data.get("alive") or []:
+            key = _resolve(Path(entry))
+            start = starts.get(str(key), starts.get(entry, now - 60))
+            found[key] = Liveness(True, self.name, since=start)
+        return found
+
+    def default(self, job_dir):
+        return Liveness(False, self.name)
+
+
+TEST_LIVENESS_VARIABLE = "ORCAMON_TEST_LIVENESS"
+
+
+def probes() -> dict[str, type[LivenessProbe]]:
+    """The probes a command may ask for, with the test probe added while its
+    file variable is set. It is a function, not a constant, so a test that
+    sets the variable inside a running process sees the mode too."""
+    found = dict(PROBES)
+    if os.environ.get(TEST_LIVENESS_VARIABLE):
+        found["test"] = TestFileProbe
+    return found
+
+
 # The extension point for schedulers: a name on the command line -> a probe.
 # PBS/Torque (`qstat -f -F json`, matching on PBS_O_WORKDIR) would be one more
 # entry here.
@@ -427,10 +469,11 @@ def make_probe(mode: str = "auto", quiet_after: float | None = None) -> Liveness
     """`auto` is SLURM where `squeue` is on PATH, the process table elsewhere."""
     if mode == "auto":
         mode = "slurm" if shutil.which("squeue") else "process"
+    available = probes()
     try:
-        cls = PROBES[mode]
+        cls = available[mode]
     except KeyError:
-        raise ValueError(f"unknown liveness mode {mode!r}; one of {', '.join(('auto', *PROBES))}") from None
+        raise ValueError(f"unknown liveness mode {mode!r}; one of {', '.join(('auto', *available))}") from None
     return cls(quiet_after=quiet_after) if cls is SlurmProbe else cls()
 
 

@@ -30,7 +30,6 @@ from support.fixtures import (
     XTB_ERROR_LOG,
     XTB_FAIL_LOG,
     XTB_OPT_LOG,
-    _AliveProbe,
     _CH_COMPLEX,
     _CH_HYDRATE,
     _CONVERGED,
@@ -100,6 +99,7 @@ from support.fixtures import (
     state_fields,
     xtb_dock_job,
     xtbopt_frame,
+    liveness_file,
 )
 import json
 import os
@@ -3271,20 +3271,22 @@ def test_the_cheap_status_agrees_with_a_full_read():
     }
 
     def pairs(root, alive_dirs, tail_bytes, now):
-        probe = _AliveProbe()
-        _AliveProbe.ALIVE = {path.resolve() for path in alive_dirs}
-        snapshot = probe.snapshot()
-        cheap = CheapStatus()
-        out = []
-        for ref in discover(root):
-            job = Job.from_ref(ref, root)
-            liveness = lookup(snapshot, probe, ref.path, ref.stem, program=ref.program)
-            job.refresh(liveness, now=now, quiet_after=1800.0)
-            tail = cheap.status(ref.path, ref.stem, ref.program, ref.log,
-                                liveness, now=now, quiet_after=1800.0,
-                                tail_bytes=tail_bytes)
-            out.append((ref.label, job.status, tail, liveness))
-        return out
+        from orcamon.core.liveness import TestFileProbe
+
+        with liveness_file(alive_dirs):
+            probe = TestFileProbe()
+            snapshot = probe.snapshot()
+            cheap = CheapStatus()
+            out = []
+            for ref in discover(root):
+                job = Job.from_ref(ref, root)
+                liveness = lookup(snapshot, probe, ref.path, ref.stem, program=ref.program)
+                job.refresh(liveness, now=now, quiet_after=1800.0)
+                tail = cheap.status(ref.path, ref.stem, ref.program, ref.log,
+                                    liveness, now=now, quiet_after=1800.0,
+                                    tail_bytes=tail_bytes)
+                out.append((ref.label, job.status, tail, liveness))
+            return out
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -3702,6 +3704,97 @@ def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
                   _same_reply(helper, real), _read_helper_report("locale", helper, real))
             reader.close()
 
+def test_the_declared_machine_reaches_a_child_process():
+    print("\nthe environment's declared machine reaches a child: check's core "
+          "and memory verdicts")
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    from support.runner import child_environment
+
+    water = "O 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n"
+    cores, memory_mb, processes, maxcore_mb = 1, 1000, 3, 700
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        job = root / "big"
+        job.mkdir()
+        (job / "job.inp").write_text(
+            f"! XTB SP\n%pal nprocs {processes} end\n%maxcore {maxcore_mb}\n"
+            "* xyz 0 1\n" + water + "*\n")
+        done = subprocess.run(
+            [sys.executable, "-m", "orcamon", "--root", str(root),
+             "--liveness", "mtime", "--no-cache", "check", "big"],
+            cwd=root, capture_output=True, text=True,
+            env=child_environment(ORCAMON_MACHINE_CPUS=str(cores),
+                                  ORCAMON_MACHINE_MEMORY_MB=str(memory_mb)))
+        lines = done.stdout.splitlines()
+        check("a job with more processes than the declared cores is warned, "
+              "naming that core count",
+              done.returncode == 0
+              and f"warning: nprocs {processes} is more than this machine's "
+                  f"{cores} physical cores" in lines,
+              f"{done.returncode} {done.stdout!r} {done.stderr!r}")
+        total = processes * maxcore_mb
+        check("its processes times maxcore over the declared memory is warned, "
+              "naming that memory",
+              done.returncode == 0
+              and f"warning: {processes} processes x {maxcore_mb} MB maxcore = "
+                  f"{total} MB is more than this machine's {memory_mb} MB" in lines,
+              f"{done.returncode} {done.stdout!r} {done.stderr!r}")
+
+
+def test_the_test_liveness_file_reaches_a_child_process():
+    print("\nthe test liveness file reaches a child: a job reads running, "
+          "and then not once the file marks it dead")
+    import json
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    from support.runner import child_environment
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "tree"
+        dirs = _tree(root)
+        path = base / "liveness.json"
+
+        def mark(alive):
+            path.write_text(json.dumps(
+                {"alive": [str(Path(job).resolve()) for job in alive],
+                 "starts": {}}))
+
+        command = [sys.executable, "-m", "orcamon", "--root", str(root),
+                   "--liveness", "test", "--no-cache", "show", "scan_running",
+                   "--json"]
+        env = child_environment(ORCAMON_TEST_LIVENESS=str(path))
+
+        mark([dirs["scan_running"]])
+        first = subprocess.run(command, cwd=root, env=env,
+                               capture_output=True, text=True)
+        try:
+            live_doc = json.loads(first.stdout)["job"]
+        except (ValueError, KeyError):
+            live_doc = {}
+        check("the file's live job reads running in a child process",
+              first.returncode == 0 and live_doc.get("status") == "running",
+              f"{first.returncode} {first.stdout!r} {first.stderr!r}")
+
+        mark([])
+        second = subprocess.run(command, cwd=root, env=env,
+                                capture_output=True, text=True)
+        try:
+            dead_doc = json.loads(second.stdout)["job"]
+        except (ValueError, KeyError):
+            dead_doc = {}
+        check("after the file is rewritten, the next read does not show it running",
+              second.returncode in (0, 1) and dead_doc.get("status") != "running",
+              f"{second.returncode} {second.stdout!r} {second.stderr!r}")
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -3741,6 +3834,8 @@ TESTS = [
     "test_check_reads_the_neb_end_file",
     "test_irc_leaves_no_empty_geom",
     "test_check_finds_what_would_fail",
+    "test_the_declared_machine_reaches_a_child_process",
+    "test_the_test_liveness_file_reaches_a_child_process",
     "test_check_reads_physical_cores",
     "test_check_names_a_missing_hessian_and_the_freq_cost",
     "test_check_reads_the_qm_boundary",

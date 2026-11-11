@@ -31,7 +31,6 @@ from support.fixtures import (
     XTB_BANNER,
     XTB_FAIL_LOG,
     XTB_OPT_LOG,
-    _AliveProbe,
     _CHANGES_SHAPES,
     _CONVERGED,
     _CYCLE,
@@ -5740,7 +5739,7 @@ def test_a_finishing_running_job_raises_its_event():
                   f"{app.jobs_list.status_fact('scan_running')}")
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
                 f.write(DONE + "\n")
-            _AliveProbe.ALIVE = set()
+            t.live(set())
             deadline = _time.monotonic() + 8
             while _time.monotonic() < deadline and not (
                     app.jobs_list.status_fact("scan_running")[1] == "finished"
@@ -5779,7 +5778,7 @@ def test_a_running_job_is_never_released_and_still_raises_its_event():
 
             with open(t.dirs["scan_running"] / "job.out", "a") as f:
                 f.write(DONE + "\n")
-            _AliveProbe.ALIVE = set()
+            t.live(set())
             deadline = _time.monotonic() + 8
             while _time.monotonic() < deadline and not hook_file.exists():
                 await pilot.pause(0.1)
@@ -5858,9 +5857,9 @@ def test_a_job_that_starts_later_does_not_pull_the_cursor():
             out = t.dirs["opt_maxiter"] / "job.out"
             out.write_text(out.read_text().replace(DONE, ""))
             _stamp(out, 1)
-            _AliveProbe.ALIVE = {t.dirs["scan_running"], t.dirs["opt_maxiter"]}
-            _AliveProbe.STARTS = {t.dirs["scan_running"].resolve(): now - 600,
-                                  t.dirs["opt_maxiter"].resolve(): now - 10}
+            t.live({t.dirs["scan_running"], t.dirs["opt_maxiter"]},
+                    {t.dirs["scan_running"]: now - 600,
+                     t.dirs["opt_maxiter"]: now - 10})
             app.refresh_all()
             seen = await _until(
                 lambda: (app.jobs_list.status_fact("opt_maxiter") or ("", ""))[1]

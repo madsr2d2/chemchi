@@ -27,7 +27,6 @@ from support.fixtures import (
     SET_TOP_KEYS,
     WATER_XYZ,
     XTB_OPT_LOG,
-    _AliveProbe,
     _CH_COMPLEX,
     _CH_HYDRATE,
     _CONVERGED,
@@ -3625,7 +3624,7 @@ def test_a_flag_event_comes_only_from_the_opened_job():
         other.mkdir()
         (other / "job.inp").write_text(_OPT_FREQ)
         (other / "job.out").write_text(_opt(2, [-80.0, -80.1]))
-        _AliveProbe.ALIVE = {t.dirs["scan_running"], other.resolve()}
+        t.live({t.dirs["scan_running"], other.resolve()})
 
         app = MonitorApp(t.root, liveness="test", notify_mode="off",
                          on_event=f'echo "$ORCAMON_EVENT $ORCAMON_JOB $ORCAMON_STATUS" >> "{hook_file}"')

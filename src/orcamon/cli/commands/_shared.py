@@ -178,7 +178,7 @@ def common(parser: argparse.ArgumentParser, suppress: bool) -> None:
     d = (lambda v: argparse.SUPPRESS) if suppress else (lambda v: v)
     parser.add_argument("--root", default=d(os.environ.get("ORCAMON_ROOT", ".")), metavar="DIR",
                         help="where jobs are looked for (default: $ORCAMON_ROOT or .)")
-    parser.add_argument("--liveness", choices=("auto", *liveness.PROBES), default=d("auto"),
+    parser.add_argument("--liveness", choices=("auto", *liveness.probes()), default=d("auto"),
                         help="how a job is known to be running (default: auto)")
     parser.add_argument("--quiet-after", type=float, default=d(QUIET_AFTER_S), metavar="S",
                         help=f"seconds without output before a job of unknown liveness "
