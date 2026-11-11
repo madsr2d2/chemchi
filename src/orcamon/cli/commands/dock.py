@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import draft
+from ...core.chain import XTB_DOCK_BUILD
 from ...core.paths import PathPoint
 from ...core.report import describe_point
-from ..constants import XTB_DOCK_BUILD
 from ...core.parser import Program
 from ._shared import (
     Address, Command, Result, UsageError, _draft_exit, _draft_loader, _load, _point_doc,

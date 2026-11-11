@@ -3831,7 +3831,7 @@ def test_explore_reference_not_ready_says_why():
           "why, naming the job")
     import tempfile
     from pathlib import Path
-    from orcamon.cli.commands import explore as command
+    from orcamon.core.explore_plan import _ReferenceNotReady, _make_reference
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -3848,10 +3848,10 @@ def test_explore_reference_not_ready_says_why():
             arm = exroute.Arm(launcher[0], launcher[1])
             env = arm.check_env(folder)
             try:
-                command._make_reference(arm, folder, document,
+                _make_reference(arm, folder, document,
                                         {"xtb": "/bin/false"}, env)
                 message = None
-            except command._ReferenceNotReady as exc:
+            except _ReferenceNotReady as exc:
                 message = str(exc)
         check("an unfinished CREST job says which job is not there",
               message is not None and "crest/A" in message,

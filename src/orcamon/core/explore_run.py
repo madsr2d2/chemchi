@@ -1,0 +1,102 @@
+"""The exploration's tier runners: the TS tier, which runs the route and
+rewrites `explore.md` when it ends, and the `--ts` entry that replans first
+when a flag changes the plan.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from . import explore_records as exrecords
+from . import explore_shared as exshared
+from .explore_plan import _arm, _binaries, run_plan
+from .explore_session import Options, cores
+from .explore_shared import ExploreError
+from .explore_summary import write_route_table
+from . import explore_route as exroute
+
+
+def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tuple:
+    """The route's TS tier: every planned scan, each guess's two OptTS
+    stages, the gate, the merge and one IRC per distinct saddle.
+    A SIGTERM during the tier still writes `explore.md` from what finished,
+    then the command exits through the interrupt."""
+    folder = Path(options.folder)
+    owner = exroute.folder_owner(folder)
+    if owner is not None:
+        # One route owns a folder's jobs at a time: a second would rewrite
+        # the first's record and stop markers, and the line
+        # names the tier it found.
+        who = "a --plan" if owner == "plan" else "another --ts"
+        raise ExploreError(f"explore --ts: {who} is running on {folder}; "
+                         "wait for it, or stop it, before starting one")
+    binaries = _binaries(options, crest=len(document["partners"]) > 1)
+    core_count = cores(options)
+    notes: list = []
+    interrupted = False
+    with exroute.launcher() as launcher:
+        arm = _arm(options, binaries, launcher)
+        env = arm.check_env(folder)
+        try:
+            result = exroute.run_route(exroute.RouteInputs(
+                arm=arm, tree=folder, env=env, document=document,
+                plan=plan, binaries=binaries, cores=core_count,
+                no_irc=options.no_irc,
+                progress=lambda text: print(text, file=sys.stderr)))
+            notes = result["notes"]
+        except KeyboardInterrupt:
+            interrupted = True
+            notes = ["interrupted: the run was stopped"]
+        saddles = write_route_table(folder, document, plan, notes, arm=arm)
+        guesses = (0 if interrupted else result["guesses"])
+        scans = (len(plan.get("scans") or []) if interrupted
+                 else result["scans"])
+        if interrupted:
+            # The table is written; the interrupt still ends the command the
+            # way it began, so a caller sees 130 and resumes next time.
+            raise KeyboardInterrupt
+    verified = sum(1 for saddle in saddles if saddle.get("verified"))
+    lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
+             f"\u00b7 {scans} scans",
+             f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
+    lines += [f"note: {note}" for note in notes]
+    return lines, {"scans": scans, "guesses": guesses,
+                   "saddles": saddles, "verified": verified, "notes": notes}
+
+
+def run_ts(options: Options, document: dict, path: Path) -> tuple:
+    """The route's TS tier. A folder with no `plan.json` runs the planning
+    tier's steps first, so `--ts` on a screened folder needs no separate
+    `--plan` call. A flag that changes the plan replans first, and the
+    planning tier's lines are shown with the route's."""
+    folder = Path(options.folder)
+    plan = exrecords.read_plan(folder)
+    if plan is None:
+        stale = exrecords.plan_schema(folder)
+        if stale is not None and stale != exshared.PLAN_SCHEMA:
+            raise ExploreError(
+                f"explore --ts: plan.json is schema {stale}, not "
+                f"{exshared.PLAN_SCHEMA}: rerun --plan so the new scans and "
+                "the nested bound are shown before ORCA starts")
+    replan = (plan is None or options.starts is not None
+              or options.charged_concerted or options.ceiling is not None
+              or options.poses is not None or options.conformers is not None
+              or options.refresh_crest is not None
+              or options.crest_floor is not None)
+    plan_lines: list = []
+    plan_extra: dict = {}
+    if replan:
+        plan_lines, plan_extra = run_plan(options, document, path)
+        if plan_extra.get("stopped"):
+            return plan_lines, plan_extra
+        plan = exrecords.read_plan(folder)
+        if plan is None:
+            raise ExploreError("explore --ts: the plan could not be written")
+    lines, extra = route_tier(options, document, path, plan)
+    # A --ts from no plan carries the plan's notes, crossed Candidates and
+    # charged skips in its JSON.
+    extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
+    for key in ("crossed_ceiling", "charged_skipped", "charged_concerted"):
+        if key in plan_extra:
+            extra[key] = plan_extra[key]
+    return [*plan_lines, *lines], extra

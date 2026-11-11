@@ -1,0 +1,1300 @@
+"""The exploration's planning tier: the binaries it runs, the conformer
+searches it derives, resumes and verifies, the start pool it builds, the
+reference it makes and the scans it plans into `plan.json`.
+
+It starts no ORCA job; a one-molecule plan's pool is its conformers, a
+two-partner plan's is its xtb docking (ADR 0027).
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import bondset, candidates, chain, crestsearch, cresttoml, liveness
+from . import explore_planning as explanning
+from . import explore_records as exrecords
+from . import explore_route as exroute
+from . import explore_shared as exshared
+from . import explore_status as exstatus
+from . import pool, runner
+from .chain import XTB_DOCK_BUILD
+from .explore_screen import SCREEN_TIMEOUT_S, _optimise, _partner_forms
+from .explore_session import Options, cores, environment
+from .explore_shared import DEFAULT_CEILING, ExploreError
+from .explore_summary import render_summary
+
+
+def _plan_binaries(options: Options, crest: bool = True) -> dict:
+    """The xtb and, when the plan runs a search, CREST a planning tier runs.
+    It starts no ORCA job, so an ORCA need not be installed for `--plan`;
+    a rigid molecule resolves xtb only, so a host without CREST can
+    plan it."""
+    env_path, env = environment(options)
+    try:
+        found = {"xtb": runner.find_program("xtb", explicit=options.xtb, env=env,
+                                            env_file=env_path)}
+        found["CREST"] = (runner.find_program("crest", explicit=options.crest,
+                                              env=env, env_file=env_path)
+                          if crest else None)
+        return found
+    except (runner.RunError, OSError) as exc:
+        wanted = "xtb and CREST" if crest else "xtb"
+        raise ExploreError(f"explore --plan needs {wanted} ({exc})") from None
+
+
+def _plan_arm(options: Options, binaries: dict, launcher):
+    """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
+    since no ORCA job is started."""
+    bin_dir, env = launcher
+    env = dict(env)
+    env["ORCAMON_XTB"] = str(binaries["xtb"])
+    if binaries.get("CREST") is not None:
+        env["ORCAMON_CREST"] = str(binaries["CREST"])
+    _env_path, resolved = environment(options)
+    env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
+    return exroute.Arm(bin_dir, env)
+
+
+def _binaries(options: Options, crest: bool = True) -> dict:
+    """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
+    runs, by flag or by the person's own variables, as `run` resolves them. A
+    one-molecule route starts no search, so it needs no CREST."""
+    env_path, env = environment(options)
+    try:
+        found = {
+            "ORCA": runner.find_orca(options.orca, env=env, env_file=env_path),
+            "xtb": runner.find_program("xtb", explicit=options.xtb, env=env,
+                                       env_file=env_path),
+        }
+        found["CREST"] = (runner.find_program("crest", explicit=options.crest,
+                                              env=env, env_file=env_path)
+                          if crest else None)
+        return found
+    except (runner.RunError, OSError) as exc:
+        wanted = "ORCA, xtb and CREST" if crest else "ORCA and xtb"
+        raise ExploreError(f"an exploration's chain needs {wanted} ({exc})") from None
+
+
+def _arm(options: Options, binaries: dict, launcher):
+    """The chain's arm: the launcher's `orcamon`, and an environment naming
+    the binaries the chain's steps run. `XTBEXE` is resolved in `run`'s order
+    -- the process, else the root's `.orcamon.env`, else the xtb binary -- so
+    a project's wrapper reaches an ORCA job's xtb."""
+    bin_dir, env = launcher
+    env = dict(env)
+    env["ORCAMON_ORCA"] = str(binaries["ORCA"])
+    env["ORCAMON_XTB"] = str(binaries["xtb"])
+    if binaries.get("CREST") is not None:
+        env["ORCAMON_CREST"] = str(binaries["CREST"])
+    _env_path, resolved = environment(options)
+    env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
+    return exroute.Arm(bin_dir, env)
+
+
+def _plan_crew(document: dict, view, cores: int,
+               conformers: int = chain.DEFAULT_CONFORMERS) -> chain.Plan:
+    """A chain plan for the folder's partner steps, dock and CREST: the CREST
+    lines and the docking's host, guest and their chosen conformers need no
+    Candidate, only the partners and the run."""
+    candidate = (document["candidates"][0] if document["candidates"]
+                 else {"rank": 0, "changes": []})
+    return chain.Plan(
+        explanning.run_for(document, candidate),
+        explanning.entry_for(document, candidate),
+        explanning.drafts_for(view.reader.arm, view.reader.tree, document),
+        view, cores, timeout=exshared.plan_timeout,
+        dock=explanning.docking_name(document, candidate), set_path="set.json",
+        jobs=explanning.partner_jobs(document),
+        conformers=conformers)
+
+
+def _crest_names(plan: chain.Plan) -> list[str]:
+    """The partners whose search the plan decides: a rigid partner has no
+    CREST search at all, and a one-molecule plan has only A."""
+    return [name for name in ("A", "B")
+            if name in plan.drafts and not plan.drafts[name].rigid]
+
+
+class _OneCrestPlan:
+    """What a one-molecule plan gives the conformer search's decisions: its
+    one draft, its solvent, its cores and its partner job. The two-partner
+    plan's `chain.Plan` carries a B as well."""
+
+    def __init__(self, draft, solvent, cores: int, job: str = "partners/A"):
+        self.drafts = {"A": draft}
+        self.solvent = solvent
+        self.cores = cores
+        self.jobs = {"A": job}
+
+    def job(self, name: str) -> str:
+        return self.jobs[name]
+
+    def timeout(self, name: str) -> str:
+        return exshared.plan_timeout(name)
+
+
+def _crest_identity(plan: chain.Plan, name: str) -> dict:
+    """The conformer search a plan would derive now for partner `name`: the
+    partner's latest geometry, its charge and multiplicity, and what
+    `chain.crest_line` would write for the plan's solvent."""
+    draft = plan.drafts[name]
+    if draft.charge is None or draft.mult is None:
+        # A partner without an ORCA input (a standalone xtb job) has no charge
+        # or multiplicity to read, and a search needs both.
+        raise ExploreError(f"explore --plan: {plan.job(name)}: the partner's "
+                         "charge and multiplicity are not known; a conformer "
+                         "search needs both")
+    return crestsearch.expected(
+        [atom[0] for atom in draft.atoms],
+        [atom[1:] for atom in draft.atoms],
+        draft.charge, draft.mult, plan.solvent)
+
+
+def _crest_settings(name: str, identity: dict) -> str:
+    """A search's settings, for the line that asks before it runs: its atom
+    count, both levels, its solvent and its quick-mode flag."""
+    count = len(identity.get("elements") or [])
+    levels = "/".join(level.get("method") or "?"
+                      for level in identity.get("levels") or [])
+    solvent = (identity.get("levels") or [{}])[0].get("solvent") or "none"
+    return (f"crest/{name} ({count} atoms · {levels} · solvent {solvent} · "
+            f"{identity.get('quick') or 'none'})")
+
+
+def _crest_consent(name: str, identity: dict) -> str:
+    """The one line a first search (or a refresh) waits behind: its settings
+    and the flag that accepts them. No wall-clock estimate is claimed."""
+    return (f"explore --plan: {_crest_settings(name, identity)} needs consent: "
+            f"pass --crest-ok {name} to run it")
+
+
+def _crest_mismatch(job: str, name: str, decision) -> str:
+    """The one-line refusal a differing field makes: the field, the recorded
+    value and the current one, and the flag that re-runs the search."""
+    return (f"explore --plan: {job} was derived for {decision.field} "
+            f"{decision.recorded}; this plan would use {decision.current} "
+            f"(--refresh-crest {name} runs it again)")
+
+
+def _crest_unverified(job: str, name: str, reason: str) -> str:
+    """The one-line refusal a search that cannot be verified makes: the
+    missing or unreadable file and the flag that re-runs it."""
+    return (f"explore --plan: {job} is unverified: {reason} "
+            f"(--refresh-crest {name} runs it again)")
+
+
+def _free_crest_archive(folder: Path, job: str) -> str:
+    """The next free `crest/<name>.<n>` beside `job`."""
+    number = 1
+    while (folder / f"{job}.{number}").exists():
+        number += 1
+    return f"{job}.{number}"
+
+
+def _crest_flag_names(values, flag: str,
+                      allowed: tuple = ("A", "B")) -> set:
+    """The A/B names a repeatable CREST flag covers; `all` covers every name
+    the folder has. A name the folder has no search for is a usage error: a
+    one-molecule folder has only A."""
+    names: set = set()
+    for value in values or []:
+        for part in str(value).split(","):
+            part = part.strip().lower()
+            if not part:
+                continue
+            if part == "all":
+                names.update(allowed)
+            elif part in ("a", "b"):
+                name = part.upper()
+                if name not in allowed:
+                    raise ExploreError(
+                        f"explore --plan: {flag} {name} is not this folder's "
+                        f"search: it has only {', '.join(allowed)}")
+                names.add(name)
+            else:
+                raise ExploreError(f"explore --plan: {flag} {part!r} is not "
+                                 "A, B or all")
+    return names
+
+
+def _crest_floor(old_plan: dict, name: str, flag: int | None) -> int | None:
+    """The floor a search is held to now: the flag when given, else the floor
+    its `plan.json` entry recorded, so a resume applies the same standard."""
+    if flag is not None:
+        return flag
+    entry = (old_plan.get("crest") or {}).get(name)
+    floor = entry.get("floor") if isinstance(entry, dict) else None
+    return floor if isinstance(floor, int) else None
+
+
+def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
+    """The one-line refusal a reused search below the declared floor makes:
+    what it found, the floor, and the flag that re-runs it."""
+    found = (f"{conformers} conformers" if conformers is not None
+             else "no conformer count")
+    return (f"explore --plan: {job} holds {found}, below the declared floor "
+            f"{floor} (--refresh-crest {name} runs it again)")
+
+
+def _plan_crest(options: Options, plan: chain.Plan, folder: Path, view,  # noqa: PLR0913
+                preexisting: set, old_plan: dict) -> tuple:
+    """The conformer searches the plan decides, from each search's own files.
+
+    A search absent from the tree is derived, run and waited for. One whose
+    `job.toml`, `job.xyz` and settings are the plan's is reused when it
+    finished, and resumed (not derived again) when it did not. One that
+    differs, or whose own files cannot be verified, is a one-line refusal
+    naming the field or file and both values or `--refresh-crest <name>`;
+    nothing starts and nothing is written. `--refresh-crest <name>` moves the
+    old search to the next free `crest/<name>.<n>` and derives a fresh one.
+    It writes nothing itself: a refusal of the second search must leave the
+    first one's consent unwritten too, so the consents to
+    record come back to the caller, which writes them once every search is
+    decided. Returns `(command lines, report lines, plan.json records, searches
+    to read after the wait, consents to write)`."""
+    lines, reports, records, pending, consents = [], [], {}, [], []
+    allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
+    refresh = _crest_flag_names(options.refresh_crest, "--refresh-crest", allowed)
+    accepted = _crest_flag_names(options.crest_ok, "--crest-ok", allowed)
+    for name in _crest_names(plan):
+        job = f"crest/{name}"
+        identity = _crest_identity(plan, name)
+        identity_digest = crestsearch.digest(identity)
+        floor = _crest_floor(old_plan, name, options.crest_floor)
+        exists = (folder / job).is_dir()
+        if exists and name in refresh:
+            # A refresh asks again, however old the consent: the flag is the
+            # acceptance, and nothing moves without it.
+            if name not in accepted:
+                raise ExploreError(_crest_consent(name, identity))
+            archive = _free_crest_archive(folder, job)
+            lines.append(f"mv {job} {archive}")
+            reports.append(f"{job}: archived as {archive}")
+            consents.append((name, identity_digest))
+            # The draft this run's tree held is gone: the new derive must
+            # write one, not be skipped as an interrupted draft.
+            preexisting.discard(job)
+            exists = False
+        if exists:
+            recorded, reason = crestsearch.recorded(folder / job)
+            if recorded is None:
+                raise ExploreError(_crest_unverified(job, name, reason))
+            decision = crestsearch.compare(recorded, identity)
+            if decision.kind == "refuse":
+                raise ExploreError(_crest_mismatch(job, name, decision))
+            if view.finished(job):
+                record = exstatus.crest_record(name, identity, view.reader,
+                                              folder, "reused", floor)
+                if floor is not None and (
+                        record["conformers"] is None
+                        or record["conformers"] < floor):
+                    raise ExploreError(_crest_floor_refusal(
+                        job, name, record["conformers"], floor))
+                records[name] = record
+                reports.append(exstatus.crest_line(name, record))
+                continue
+            # The search is this one and has not finished: resume it, never
+            # derive it again, and ask nothing new.
+            lines += [f"orcamon run {job} --no-focus",
+                      f"orcamon wait {job} --until done --timeout "
+                      f"{plan.timeout('CREST_TIMEOUT')}"]
+            pending.append((name, identity, floor))
+            continue
+        # A first derive asks; a consent recorded for this identity answers
+        # a resume that was cut between consent and the search folder.
+        if name not in accepted and not crestsearch.consent_matches(
+                folder, name, identity_digest):
+            raise ExploreError(_crest_consent(name, identity))
+        consents.append((name, identity_digest))
+        lines += ["mkdir -p crest",
+                  chain.crest_line(name, plan.solvent, plan.cores,
+                                   job=plan.job(name)),
+                  f"orcamon run {job} --no-focus",
+                  f"orcamon wait {job} --until done --timeout "
+                  f"{plan.timeout('CREST_TIMEOUT')}"]
+        pending.append((name, identity, floor))
+    return lines, reports, records, pending, consents
+
+
+def _crest_progress(line: str) -> None:
+    """One chunk's progress line, printed as the chunk ends, on the channel
+    the route tier's progress uses: a line kept for the final report reached
+    the person only after the whole plan ended, and never when the search
+    later died."""
+    print(line, file=sys.stderr, flush=True)
+
+
+def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
+                  view) -> None:
+    """Read each search the plan ran or resumed once it has finished: its
+    conformer count, lowest energy, spread and version go into the plan's
+    record and the reuse line's shape. A search below its declared floor is
+    marked and the plan goes on: the hours are already spent."""
+    for name, identity, floor in pending:
+        job = f"crest/{name}"
+        if not view.finished(job):
+            continue
+        record = exstatus.crest_record(name, identity, view.reader, folder,
+                                      "ran", floor)
+        if floor is not None and (record["conformers"] is None
+                                  or record["conformers"] < floor):
+            record["state"] = "below_floor"
+        records[name] = record
+        reports.append(exstatus.crest_line(name, record))
+
+
+def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
+    """The xtb docking jobs: a dock line for the chosen conformers the folder
+    does not hold yet, then a run and a wait for each `g<N>` or `h<N>` job
+    that has not finished. A finished job docks nothing again, and a raised
+    `--conformers` adds only the new ones."""
+    folder = plan.tree
+    base = folder / plan.dock
+    lines = []
+    guest_points, host_points = plan.guest_points(), plan.host_points()
+    # The lowest pair always docks, even for a rigid guest; the other chosen
+    # conformers join it.
+    wanted = ["g1"] + [f"g{point}" for point in guest_points if point != 1]
+    wanted += [f"h{point}" for point in host_points]
+    missing = [name for name in wanted
+               if not (base / name / "job.xtb").is_file()]
+    if missing:
+        line = (f"orcamon dock {plan.dock_job(plan.host)} {plan.dock_job(plan.guest)}")
+        if guest_points and len(guest_points) > 1:
+            line += f" --guest-points {','.join(str(p) for p in guest_points)}"
+        if host_points:
+            line += f" --host-points {','.join(str(p) for p in host_points)}"
+        if plan.solvent:
+            line += f" --solvent {plan.solvent}"
+        if poses is not None:
+            line += f" --poses {poses}"
+        if base.exists():
+            line += " --add"
+        lines.append(line + f" --no-focus --draft {plan.dock}")
+    jobs = [job for pattern in ("g*", "h*")
+            for job in sorted(base.glob(pattern)) if job.is_dir()]
+    for job in jobs:
+        if not (job / "job.xtb").is_file() or _xtb_dock_finished(job):
+            continue
+        name = str(job.relative_to(folder))
+        lines.append(f"orcamon run {name} --no-focus")
+        lines.append(f"orcamon wait {name} --until done --timeout "
+                     f"{plan.timeout('DOCK_TIMEOUT')}")
+    return lines
+
+
+def _xtb_dock_finished(job: Path) -> bool:
+    try:
+        text = (job / "job.out").read_text(errors="replace")
+    except OSError:
+        return False
+    return any(line.strip() == "normal termination of xtb"
+               for line in text.splitlines())
+
+
+def _docked_nfinal(base: Path) -> int | None:
+    """The `--nfinal` a finished docking's own job line asks for, or None."""
+    for job in [job for pattern in ("g*", "h*")
+                for job in sorted(base.glob(pattern))]:
+        if not (job / "job.xtb").is_file() or not _xtb_dock_finished(job):
+            continue
+        try:
+            argv = shlex.split((job / "job.xtb").read_text().strip()
+                               .splitlines()[-1])
+        except (OSError, IndexError, ValueError):
+            continue
+        if "--nfinal" in argv:
+            try:
+                return int(argv[argv.index("--nfinal") + 1])
+            except (IndexError, ValueError):
+                continue
+    return None
+
+
+def _above_ranks(document: dict, ceiling, reference) -> set:
+    if ceiling is None:
+        return set()
+    found = set()
+    for candidate in document["candidates"]:
+        value = explanning.candidate_reaction_energy(document, candidate,
+                                                  reference)
+        if value is not None and value > ceiling:
+            found.add(candidate["rank"])
+    return found
+
+
+def _plan_pose_count(held: dict, poses) -> int:
+    return len(held.get("poses") or []) if held else len(poses)
+
+
+def _nested_line(bound: int) -> str:
+    """The plan's Nested-fallback bound, as the consent line prints it."""
+    if not bound:
+        return "nested: none"
+    return (f"nested: up to {bound} extra scans (3 per Candidate "
+            "shortlisted pose) if the first pass has no hit")
+
+
+def _dock_jobs(folder: Path, dock: str) -> list:
+    """Every written docking job under `folder/dock`."""
+    base = folder / dock
+    return [job for pattern in ("g*", "h*")
+            for job in sorted(base.glob(pattern))
+            if job.is_dir() and (job / "job.xtb").is_file()]
+
+
+def _running_dock_jobs(folder: Path, jobs: list) -> list:
+    """The docking jobs a plan must not rewrite or start: those with a live
+    program in their own folder when it begins. The
+    process table answers, not a fresh output: a mode that cannot see
+    processes would call an abandoned job running."""
+    snapshot = liveness.ProcessProbe().snapshot()
+    running = []
+    for job in jobs:
+        entry = snapshot.get(job.resolve())
+        if entry is not None and entry.alive:
+            running.append(str(job.relative_to(folder)))
+    return running
+
+
+def _write_member_xyz(path: Path, atoms, comment: str) -> None:
+    path.write_text(exroute.scan_xyz(atoms, comment))
+
+
+def _optimise_member(binary, member: Path, charge: int, mult: int,  # noqa: PLR0913
+                     solvent: str | None, env: dict) -> None:
+    """One rigid-pool member's GFN2 optimisation in its own folder, leaving
+    `job.xtb`, `job.out` and xtb's `xtbopt.xyz`."""
+    command = [str(binary), "job.xyz", "--gfn", "2", "--opt",
+               "--namespace", "job",
+               "--chrg", str(charge), "--uhf", str(max(0, mult - 1))]
+    if solvent:
+        command += ["--alpb", solvent]
+    (member / "job.xtb").write_text(" ".join(command) + "\n")
+    try:
+        done = subprocess.run(command, cwd=member, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True,
+                              timeout=SCREEN_TIMEOUT_S, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ExploreError(f"explore --plan: {member.relative_to(member.parents[1])}: "
+                         f"the member could not be optimised ({exc})") from None
+    (member / "job.out").write_text(done.stdout + done.stderr)
+
+
+def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PLR0913
+                     solvent: str | None, started: set | None = None) -> None:
+    """Build a rigid molecule's `conf/` ensemble from its job geometry: ten
+    ETKDG conformers in the job's atom order, each optimised at GFN2. A
+    changed molecule or solvent rebuilds it; an unchanged one is reused. The
+    molecule is its elements in order and its bond graph, as well as its
+    charge, multiplicity, solvent and count, so a same-size isomer rebuilds
+    the ensemble."""
+    from ..build import ensemble
+
+    if draft.charge is None or draft.mult is None:
+        raise ExploreError(f"explore --plan: partners/{draft.name}: the charge and "
+                         "multiplicity are not known; the conf ensemble needs both")
+    identity = {"schema": 1, "atoms": len(draft.atoms),
+                "elements": [atom[0] for atom in draft.atoms],
+                "bonds": [list(pair) for pair in draft.bonds],
+                "charge": int(draft.charge), "mult": int(draft.mult),
+                "solvent": solvent, "count": ensemble.CONFORMERS}
+    directory = folder / "conf"
+    if directory.is_dir():
+        try:
+            held = json.loads((directory / "ensemble.json").read_text())
+        except (OSError, ValueError):
+            held = None
+        members = [path for path in directory.iterdir()
+                   if path.is_dir() and path.name.isdigit()]
+        if held == identity and len(members) == ensemble.CONFORMERS:
+            return
+        shutil.rmtree(directory)
+    directory.mkdir()
+    frames = ensemble.conformers(draft.atoms, draft.bonds,
+                                 charge=int(draft.charge),
+                                 count=ensemble.CONFORMERS)
+    run_env = {**env, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
+               "OMP_STACKSIZE": "1G"}
+    for number, atoms in enumerate(frames, 1):
+        member = directory / str(number)
+        member.mkdir()
+        _write_member_xyz(member / "job.xyz", atoms,
+                          "the member's job geometry")
+        if started is not None:
+            started.add(str(member.relative_to(folder)))
+        _optimise_member(binaries["xtb"], member, int(draft.charge),
+                         int(draft.mult), solvent, run_env)
+    (directory / "ensemble.json").write_text(
+        json.dumps(identity, indent=1) + "\n")
+
+
+def _one_crest_flags(options: Options) -> None:
+    """A one-molecule folder has one search, A: a B-named consent or refresh
+    is a usage error naming A."""
+    _crest_flag_names(options.crest_ok, "--crest-ok", ("A",))
+    _crest_flag_names(options.refresh_crest, "--refresh-crest", ("A",))
+
+
+@dataclass
+class _PlanState:
+    """What a planning tier and its shared wrapper exchange: the launcher's
+    arm and environments, the view, the jobs this run started, and the
+    things the wrapper needs when a stop or an interrupt ends the tier."""
+    started: set = field(default_factory=set)
+    notes: list = field(default_factory=list)
+    kept: list = field(default_factory=list)
+    reference: dict | None = None
+    stopped: str | None = None
+    arm: object | None = None
+    env: dict | None = None
+    job_env: dict | None = None
+    view: object | None = None
+    binaries: dict | None = None
+    draft: object | None = None
+
+
+@contextlib.contextmanager
+def _plan_session(options: Options, folder: Path, cores: int, document: dict,
+                  prepare):
+    """The wrapper every `--plan` runs in: one launcher, one
+    view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
+    timeout, a person's stop and an interrupt are handled. `prepare(launcher,
+    state)` resolves the binaries the tier needs and may read the drafts to
+    decide them; `body` is the code between the `with`'s colon.
+
+    A stop is kept as a note and the table is rewritten from what finished;
+    a timeout stops the jobs the run started and is a usage error; an
+    interrupt stops them and ends the command through `KeyboardInterrupt`,
+    so the caller sees 130."""
+    state = _PlanState()
+    with exroute.interrupt_signals():
+        with exroute.launcher() as launcher:
+            binaries = prepare(launcher, state)
+            state.binaries = binaries
+            state.arm = _plan_arm(options, binaries, launcher)
+            state.env = state.arm.check_env(folder)
+            state.job_env = {**state.env, "OMP_NUM_THREADS": str(cores),
+                             "MKL_NUM_THREADS": str(cores),
+                             "OMP_STACKSIZE": "1G"}
+            state.view = chain.View(chain.Reader(state.arm, folder))
+            try:
+                try:
+                    yield state
+                finally:
+                    state.view.reader.close()
+                    state.view = None
+            except exshared.Refused as stop:
+                raise ExploreError(f"explore --plan: {stop}") from None
+            except exshared.TimedOut as stop:
+                # The launcher is still here, so its `orcamon` can stop the
+                # jobs this run started.
+                exroute.stop_jobs(state.arm, folder, state.job_env or {},
+                                  state.started)
+                raise ExploreError(f"explore --plan: {stop}") from None
+            except exshared.Stopped as stop:
+                state.notes.append(str(stop))
+                state.stopped = str(stop)
+                render_summary(state.arm, folder, document, cores,
+                                chosen=state.kept, reference=state.reference)
+            except KeyboardInterrupt:
+                exroute.stop_jobs(state.arm, folder, state.job_env or {},
+                                  state.started)
+                render_summary(state.arm, folder, document, cores,
+                                chosen=state.kept, reference=state.reference)
+                raise
+
+
+def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+    """A one-molecule plan: its Start pool is its conformers. A rigid
+    molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
+    one `crest/A` search, read directly; a run given `--pool` uses the
+    finished search it names, copied in as a supplied pool. The reference is
+    that pool's lowest member, and no docking runs (ADR 0027)."""
+    folder = path.parent
+    if not any(candidate["screen"] is not None
+               for candidate in document["candidates"]):
+        raise ExploreError("explore --plan needs the product screen: run "
+                         "--screen --solvent NAME first")
+    _one_crest_flags(options)
+    core_count = cores(options)
+    # The starts are the ones stored by an earlier plan when this call names
+    # none, as the two-partner plan keeps them.
+    starts = pool.starts(document, options.starts)
+    old_plan = exrecords.read_plan(folder) or {}
+    # A supplied pool is this call's when it names one, and the folder's when
+    # an earlier plan copied one in.
+    supplied = bool(
+        options.pool is not None
+        or ((old_plan.get("pool") or {}).get("source") == "supplied"
+            and (folder / "pool" / "conformers.xyz").is_file()))
+    if supplied and (options.crest_ok or options.refresh_crest
+                     or options.crest_floor is not None):
+        raise ExploreError("explore --plan: a supplied pool runs no conformer "
+                         "search, so --crest-ok, --crest-floor and "
+                         "--refresh-crest name nothing")
+    # A replan keeps the charged-Candidate consent an earlier plan or a
+    # stopped one stored, as the two-partner plan does.
+    request = exrecords.read_request(folder)
+    charged_concerted = bool(options.charged_concerted
+                             or (request or {}).get("charged_concerted")
+                             or old_plan.get("charged_concerted"))
+    notes: list = []
+    kept: list = []
+    skipped: list = []
+    crossed: list = []
+    crest_reports: list = []
+    crest_records: dict = {}
+    pool_source = "conf"
+    ceiling = None
+    reference = None
+    merged, fresh, poses = [], 0, []
+    bound = 0
+
+    def prepare(launcher, state):
+        reader_arm = exroute.Arm(launcher[0], launcher[1])
+        try:
+            drafts = explanning.drafts_for(reader_arm, folder, document)
+        except exshared.ExploreError as exc:
+            raise ExploreError(str(exc)) from None
+        draft = drafts.get("A")
+        if draft is None:
+            raise ExploreError("explore --plan: the document names no partner A")
+        state.draft = draft
+        return _plan_binaries(options, crest=not draft.rigid and not supplied)
+
+    # The request is the plan's first step, before any job.
+    exrecords.write_one_request(folder, charged_concerted)
+    with _plan_session(options, folder, core_count, document, prepare) as state:
+        notes = state.notes
+        draft = state.draft
+        arm, env, job_env = state.arm, state.env, state.job_env
+        view = state.view
+        changed_pool = False
+        if supplied:
+            if options.pool is not None:
+                changed_pool = _write_supplied_pool(options, folder, draft)
+            pool_source = "supplied"
+            poses = explanning.supplied_pool(folder / "pool")
+            if not poses:
+                raise ExploreError("explore --plan: the supplied pool holds no "
+                                 "frame that states an energy")
+        elif draft.rigid:
+            _build_conf_pool(folder, draft, state.binaries, job_env,
+                             document.get("solvent"), state.started)
+            poses = explanning.conf_pool(folder / "conf")
+            if not poses:
+                raise ExploreError("explore --plan: the conf ensemble holds no "
+                                 "member whose optimisation kept its bonds")
+        else:
+            pool_source = "crest/A"
+            poses = _one_crest_pool(options, document, folder, view, arm,
+                                    job_env, draft, core_count, notes,
+                                    crest_reports, crest_records,
+                                    state.started)
+        old_reference = exrecords.read_reference(folder)
+        if changed_pool:
+            # A different supplied pool is a different zero: the reference is
+            # rewritten from it, as a first plan writes it.
+            old_reference = None
+        ceiling = (options.ceiling if options.ceiling is not None
+                   else (document["ceiling"]
+                         if document["ceiling"] is not None
+                         else DEFAULT_CEILING))
+        before = _above_ranks(document, ceiling, old_reference)
+        reference = old_reference
+        if reference is None:
+            lowest = min(poses, key=lambda pose: pose.energy_eh)
+            if pool_source == "supplied":
+                job, source = "pool", "supplied"
+            elif draft.rigid:
+                job, source = "conf", "conf"
+            else:
+                job, source = "crest/A", "crest"
+            reference = exrecords.write_reference(folder, document, [{
+                "label": "A", "job": job, "source": source,
+                "energy_eh": lowest.energy_eh}])
+        state.reference = reference
+        explanning.mark(document, ceiling, reference)
+        candidates.write(path, document)
+        crossed = sorted(_above_ranks(document, ceiling, reference) - before)
+        kept = explanning.chosen(document, ceiling,
+                              bool(document["open_shell"]), reference)
+        state.kept = kept
+        sets = {}
+        for candidate in kept:
+            failure = exroute.write_set(arm, folder, env, view,
+                                        document, candidate)
+            if failure:
+                notes.append(f"c{candidate['rank']}: {failure}")
+                continue
+            try:
+                sets[candidate["rank"]] = bondset.read(
+                    folder / f"c{candidate['rank']}" / "set.json")
+            except (OSError, bondset.SetFileError) as exc:
+                notes.append(f"c{candidate['rank']}: {exc}")
+        scans, skipped = explanning.plan_scans(
+            document, sets, poses, starts, charged_concerted, tree=folder)
+        bound = explanning.nested_bound(document, sets, poses, starts)
+        old = exrecords.read_plan(folder) or {"scans": []}
+        merged, fresh = explanning.merged_scans(old["scans"], scans)
+        exrecords.write_plan(folder, {
+            "schema": exshared.PLAN_SCHEMA,
+            "solvent": document["solvent"],
+            "ceiling": ceiling,
+            "starts": starts,
+            "pool": {"source": pool_source},
+            "poses": exrecords.pose_entries(poses),
+            "scans": merged,
+            "charged_skipped": skipped,
+            "charged_concerted": charged_concerted,
+            "conformers": len(poses),
+            "crest": crest_records,
+            "nested_bound": bound,
+        })
+        render_summary(arm, folder, document, core_count, chosen=kept,
+                        reference=reference)
+    stopped = state.stopped
+    kept_plan = exrecords.read_plan(folder) or {}
+    if stopped is not None:
+        merged = kept_plan.get("scans") or merged
+        fresh = 0
+        poses = kept_plan.get("poses") or poses
+    record = exrecords.pool_record(folder, pool_source)
+    bound = kept_plan.get("nested_bound", bound)
+    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
+    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
+    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
+    pool_lines = (list(crest_reports) if pool_source == "crest/A"
+                  else [explanning.pool_line(record)])
+    lines = [*pool_lines,
+             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
+             f"concerted, {proton} proton-transfer) · "
+             f"{_plan_pose_count(kept_plan, poses)} poses "
+             f"· {len(kept)} Candidates",
+             f"new scans: {fresh}",
+             _nested_line(bound)]
+    if skipped:
+        lines.append("charged, no concerted/nested scan: "
+                     + ", ".join(f"c{rank}" for rank in skipped)
+                     + " (--charged-concerted includes them)")
+    if crossed:
+        lines.append("crossed the ceiling with the reference: "
+                     + ", ".join(f"c{rank}" for rank in crossed))
+    lines += [f"note: {note}" for note in notes]
+    extra = {"ceiling": ceiling, "starts": starts,
+             "poses": _plan_pose_count(kept_plan, poses),
+             "pose_labels": [entry.get("label") for entry in
+                             (kept_plan.get("poses") or [])],
+             "scans": merged, "new_scans": fresh,
+             "charged_skipped": skipped,
+             "charged_concerted": charged_concerted,
+             "crossed_ceiling": crossed, "notes": notes,
+             "pool": record, "crest": crest_records,
+             "nested_bound": bound}
+    if stopped is not None:
+        extra["stopped"] = stopped
+    return lines, extra
+
+
+def _composition(elements) -> str:
+    """A molecule's formula, as `C70H63O1`: the elements in first-seen order
+    with their counts, for the refusal that names two different molecules."""
+    counts: dict = {}
+    for element in elements:
+        counts[element] = counts.get(element, 0) + 1
+    return "".join(f"{element}{count}" for element, count in counts.items())
+
+
+def _xyz_frames(text: str) -> list:
+    """A concatenated xyz file's frames, each its comment and its atom rows in
+    the file's own order, so a supplied pool keeps every row it was given."""
+    lines = text.splitlines()
+    frames, index = [], 0
+    while index < len(lines):
+        if not lines[index].strip():
+            index += 1
+            continue
+        try:
+            count = int(lines[index].strip())
+        except ValueError:
+            raise ValueError(f"line {index + 1} is not an atom count") from None
+        comment = lines[index + 1] if index + 1 < len(lines) else ""
+        rows = lines[index + 2:index + 2 + count]
+        if len(rows) != count:
+            raise ValueError(f"frame {len(frames) + 1} is short of {count} "
+                             "atoms")
+        frames.append((comment, rows))
+        index += 2 + count
+    return frames
+
+
+def _row_atoms(rows) -> list:
+    atoms = []
+    for row in rows:
+        parts = row.split()
+        atoms.append((parts[0], float(parts[1]), float(parts[2]),
+                      float(parts[3])))
+    return atoms
+
+
+def _write_supplied_pool(options: Options, folder: Path, draft) -> bool:  # noqa: C901
+    """Copy the finished search `--pool` names into `pool/` as the folder's
+    supplied pool, and record where it came from in `pool/provenance.json`:
+    the search's path, frame count, lowest energy, the file's digest, the
+    identity its own inputs carry (or the reason they cannot be read) and the
+    note that it is not the plan's own search. The frames are renumbered into
+    the molecule's own atom order when the search wrote another one; a search
+    of another molecule is refused. Returns whether the copied pool differs
+    from the one the folder held."""
+    from . import graph as graphs
+    from .edit import bonded_pairs
+
+    source = Path(options.pool).expanduser()
+    if not source.is_absolute():
+        source = Path.cwd() / source
+    frames_path = source / "crest_conformers.xyz"
+    if not frames_path.is_file():
+        raise ExploreError(f"explore --plan: {source} holds no crest_conformers.xyz: "
+                         "--pool takes a finished conformer search")
+    try:
+        raw = frames_path.read_text()
+        frames = _xyz_frames(raw)
+        atoms = [_row_atoms(rows) for _comment, rows in frames]
+    except (OSError, ValueError, IndexError) as exc:
+        raise ExploreError(f"explore --plan: {frames_path} cannot be read "
+                         f"({exc})") from None
+    if not frames:
+        raise ExploreError(f"explore --plan: {frames_path} holds no conformer")
+    wanted = [atom[0] for atom in draft.atoms]
+    observed = [atom[0] for atom in atoms[0]]
+    if sorted(observed) != sorted(wanted):
+        raise ExploreError(
+            f"explore --plan: {frames_path}: the search is of another "
+            f"molecule: its frame holds {len(observed)} atoms "
+            f"({_composition(observed)}) and this molecule holds "
+            f"{len(wanted)} atoms ({_composition(wanted)})")
+    plan_graph = graphs.graph(
+        wanted, [(i, j, "") for i, j in bonded_pairs(draft.atoms)])
+    frame_graph = graphs.graph(
+        observed, [(i, j, "") for i, j in bonded_pairs(atoms[0])])
+    mapping = (list(range(len(plan_graph)))
+               if graphs.identity_isomorphism(plan_graph, frame_graph)
+               else next(iter(graphs.mappings(plan_graph, frame_graph)), None))
+    if mapping is None:
+        raise ExploreError(
+            f"explore --plan: {frames_path}: the search's bond graph is not "
+            "this molecule's, so its conformers cannot start a scan")
+    energies = []
+    for comment, _rows in frames:
+        try:
+            energies.append(float(str(comment).split()[0]))
+        except (ValueError, IndexError):
+            continue
+    if not energies:
+        raise ExploreError(f"explore --plan: {frames_path}: no frame states an "
+                         "energy")
+    written = []
+    for comment, rows in frames:
+        order = rows if mapping == list(range(len(mapping))) else [
+            rows[mapping[index]] for index in range(len(mapping))]
+        written.append(f"{len(order)}\n{comment}\n" + "\n".join(order) + "\n")
+    copied_text = "".join(written)
+    copied = folder / "pool" / "conformers.xyz"
+    digest = hashlib.sha256(copied_text.encode()).hexdigest()
+    previous = exrecords.pool_provenance(folder / "pool").get("sha256")
+    copied.parent.mkdir(parents=True, exist_ok=True)
+    copied.write_text(copied_text)
+    identity, reason = crestsearch.recorded(source)
+    # A search whose whole identity cannot be read still says what `job.toml`
+    # names for its runtype and constraints: the line claims that much, and
+    # the record says the identity itself was unreadable.
+    document = cresttoml.read(source / "job.toml") or {}
+    record = {
+        "schema": 1,
+        "source": str(source),
+        "given": str(options.pool),
+        "conformers": len(energies),
+        "lowest_eh": min(energies),
+        "sha256": digest,
+        "renumbered": mapping != list(range(len(mapping))),
+        "identity": "read" if identity is not None else "unreadable",
+        "identity_reason": reason,
+        "runtype": (identity or {}).get("runtype") or (
+            cresttoml.runtype(document) if document else None),
+        "levels": (identity or {}).get("levels") or (
+            cresttoml.levels(document) or None),
+        "quick": (identity or {}).get("quick"),
+        "constraints": (identity or {}).get("constraints") or (
+            document.get("constraints") if document else None),
+        "crest_version": crestsearch.version(source),
+        "note": "supplied; not the plan's own search",
+    }
+    (folder / "pool" / "provenance.json").write_text(
+        json.dumps(record, indent=1) + "\n")
+    return previous != digest
+
+
+def _one_crest_pool(options: Options, document: dict, folder: Path, view, arm,  # noqa: PLR0913
+                    job_env: dict, draft, cores: int, notes: list,
+                    reports: list, records: dict, started: set) -> list:
+    """A flexible one-molecule pool: run or reuse its one `crest/A` search
+    through's identity, consent and floor, then read its conformers
+    directly. The jobs it starts go into `started`, so the shared plan
+    wrapper can stop them on a timeout or an interrupt."""
+    one_plan = _OneCrestPlan(draft, document.get("solvent"), cores)
+    preexisting = exroute._preexisting(folder)
+    old_plan = exrecords.read_plan(folder) or {}
+    (crest_lines, found_reports, found_records, pending,
+     consents) = _plan_crest(options, one_plan, folder, view, preexisting,
+                             old_plan)
+    reports.extend(found_reports)
+    records.update(found_records)
+    for name, identity_digest in consents:
+        crestsearch.write_consent(folder, name, identity_digest)
+    if crest_lines:
+        failure = exroute.drive(arm, folder, job_env, view, crest_lines,
+                                preexisting, on_start=started.add,
+                                chunked={"crest/A"},
+                                on_chunk=_crest_progress)
+        if failure is not None:
+            notes.append(f"crest: {failure.reason}")
+    if not view.finished("crest/A"):
+        detail = "; ".join(notes)
+        raise ExploreError("explore --plan: CREST did not finish for crest/A"
+                         + (f": {detail}" if detail else ""))
+    _finish_crest(pending, records, reports, folder, view)
+    poses = explanning.crest_pool(folder / "crest" / "A")
+    if not poses:
+        raise ExploreError("explore --plan: crest/A holds no conformer")
+    return poses
+
+
+def run_plan(options: Options, document: dict, path: Path) -> tuple:
+    """The plan tier, holding the folder's route record while it runs, so a
+    second writing tier refuses during CREST and the docking too."""
+    exroute.write_route_pid(path.parent, kind="plan")
+    try:
+        return _plan_steps(options, document, path)
+    finally:
+        exroute.clear_route_pid(path.parent)
+
+
+def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+    """The planning tier: CREST on the partners, the reference, the ceiling
+    re-marked with it, and the xtb docking, then each kept Candidate's scans.
+    It starts no ORCA job and writes `plan.json`.
+
+    A stored `starts` is the plan's when no `--starts` is given, `--poses`
+    cannot differ from a finished docking, and a docking that does not finish
+    stops the plan with a non-zero exit and no `plan.json` (-22, 36 and 39). A
+    person's stop still exits as a stop and rewrites
+    `explore.md` from what finished."""
+    folder = path.parent
+    if len(document["partners"]) == 1:
+        return _plan_one(options, document, path)
+    if options.pool is not None:
+        raise ExploreError("explore --plan: --pool supplies one molecule's Start "
+                         "pool; a two-partner run starts from its docking")
+    if not any(candidate["screen"] is not None
+               for candidate in document["candidates"]):
+        raise ExploreError("explore --plan needs the product screen: run "
+                         "--screen --solvent NAME first")
+    binaries = _plan_binaries(options)
+    core_count = cores(options)
+    notes: list = []
+    starts = options.starts if options.starts is not None else int(
+        document.get("starts") or 2)
+    starts = max(1, starts)
+    old_plan = exrecords.read_plan(folder) or {}
+    dock = (explanning.docking_name(document, document["candidates"][0])
+            if document["candidates"] else "dock")
+    request = exrecords.read_request(folder / dock)
+    stored_conformers = ((request or {}).get("conformers")
+                         or old_plan.get("conformers"))
+    conformers = (options.conformers if options.conformers is not None
+                  else stored_conformers or chain.DEFAULT_CONFORMERS)
+    charged_concerted = bool(options.charged_concerted
+                             or (request or {}).get("charged_concerted")
+                             or old_plan.get("charged_concerted"))
+    dock_jobs = _dock_jobs(folder, dock)
+    any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
+    docked = _docked_nfinal(folder / dock)
+    if options.poses is not None and docked is not None and docked != options.poses:
+        raise ExploreError(f"explore --plan: --poses {options.poses} differs from "
+                         f"the finished docking's --nfinal {docked}; the "
+                         "docking is not redone")
+    dock_poses = (options.poses if options.poses is not None
+                  else (request or {}).get("poses") or docked or 15)
+    lower_cap = (options.conformers is not None and stored_conformers is not None
+                 and options.conformers < stored_conformers)
+    if lower_cap and any_dock_finished:
+        # A lower cap rewrites only a docking where no job finished: anything
+        # partly or fully finished holds poses a plan may rest on.
+        raise ExploreError(
+            f"explore --plan: --conformers {options.conformers} is below the "
+            f"docking's --conformers {stored_conformers} and it has finished "
+            "jobs; the docking is not redone")
+    # Nothing finished is reused when --poses or a lower cap rewrites an
+    # unfinished docking: its jobs are made again at N.
+    rewrite_dock = ((options.poses is not None and docked is None)
+                    or (lower_cap and not any_dock_finished))
+    merged, fresh, poses = [], 0, []
+    bound = 0
+    kept, skipped, crossed = [], [], []
+    ceiling, reference = None, None
+    crest_reports: list = []
+    crest_records: dict = {}
+    with _plan_session(options, folder, core_count, document,
+                       lambda launcher, state: binaries) as state:
+        arm, env, job_env = state.arm, state.env, state.job_env
+        view = state.view
+        notes = state.notes
+        started = state.started
+        if rewrite_dock:
+            running = _running_dock_jobs(
+                folder, _dock_jobs(folder, dock))
+            if running:
+                raise ExploreError(
+                    "explore --plan: the docking is running ("
+                    + ", ".join(running)
+                    + "); the docking is not redone")
+        try:
+            plan = _plan_crew(document, view, core_count, conformers)
+        except exshared.ExploreError as exc:
+            raise ExploreError(str(exc)) from None
+        # The request is the plan's first step, before CREST:
+        # a plan stopped in the long search still resumes with
+        # the cap it was asked for.
+        preexisting = exroute._preexisting(folder)
+        (crest_lines, crest_reports, crest_records,
+         crest_pending, crest_consents) = _plan_crest(
+            options, plan, folder, view, preexisting, old_plan)
+        # Every search is decided: only now does the plan
+        # write or delete anything.
+        if rewrite_dock and (folder / dock).exists():
+            shutil.rmtree(folder / dock)
+        for name, identity_digest in crest_consents:
+            crestsearch.write_consent(folder, name,
+                                      identity_digest)
+        exrecords.write_request(folder / plan.dock, conformers,
+                              dock_poses, charged_concerted)
+        if crest_lines:
+            failure = exroute.drive(arm, folder, job_env, view,
+                                    crest_lines, preexisting,
+                                    on_start=started.add,
+                                    chunked={f"crest/{name}"
+                                             for name in
+                                             _crest_names(plan)},
+                                    on_chunk=_crest_progress)
+            if failure is not None:
+                notes.append(f"crest: {failure.reason}")
+        unfinished = [
+            f"crest/{name}" for name in ("A", "B")
+            if not plan.drafts[name].rigid
+            and not view.finished(f"crest/{name}")]
+        if unfinished:
+            detail = "; ".join(notes)
+            raise ExploreError(
+                "explore --plan: CREST did not finish for "
+                + ", ".join(unfinished)
+                + (f": {detail}" if detail else ""))
+        _finish_crest(crest_pending, crest_records,
+                      crest_reports, folder, view)
+        # The finished ensembles decide which partner is the
+        # guest and which conformers dock.
+        plan.refresh_roles()
+        old_reference = exrecords.read_reference(folder)
+        reference = state.reference = old_reference
+        if reference is None:
+            try:
+                reference = _make_reference(
+                    arm, folder, document, binaries, env)
+            except _ReferenceNotReady as exc:
+                notes.append(f"reference: "
+                             f"{' '.join(str(exc).split())}")
+        state.reference = reference
+        mapped = explanning.one_consent(document)
+        ceiling = None if mapped else (
+            options.ceiling if options.ceiling is not None
+            else (document["ceiling"]
+                  if document["ceiling"] is not None
+                  else DEFAULT_CEILING))
+        before = _above_ranks(document, ceiling,
+                              old_reference)
+        if ceiling is not None:
+            explanning.mark(document, ceiling, reference)
+            candidates.write(path, document)
+        crossed = sorted(_above_ranks(
+            document, ceiling, reference) - before)
+        dock_failures = []
+        for _step in range(2):
+            lines = _plan_dock_lines(plan, dock_poses)
+            if not lines:
+                break
+            failure = exroute.drive(
+                arm, folder, job_env, view, lines, preexisting,
+                on_start=started.add)
+            if failure is not None:
+                dock_failures.append(failure)
+                notes.append(f"dock: {failure.reason}")
+                break
+        jobs = _dock_jobs(folder, plan.dock)
+        unfinished = [job for job in jobs
+                      if not _xtb_dock_finished(job)]
+        if not jobs or unfinished:
+            names = (", ".join(str(job.relative_to(folder))
+                               for job in unfinished)
+                     or plan.dock)
+            if any(failure.kind == "killed"
+                   for failure in dock_failures):
+                notes.append(f"the docking needs {XTB_DOCK_BUILD}")
+            detail = "; ".join(notes)
+            raise ExploreError(
+                f"explore --plan: the docking did not finish "
+                f"({names})" + (f": {detail}" if detail
+                                else ""))
+        kept = state.kept = explanning.chosen(
+            document, ceiling, bool(document["open_shell"]),
+            reference)
+        sets = {}
+        for candidate in kept:
+            failure = exroute.write_set(arm, folder, env, view,
+                                        document, candidate)
+            if failure:
+                notes.append(f"c{candidate['rank']}: "
+                             f"{failure}")
+                continue
+            try:
+                sets[candidate["rank"]] = bondset.read(
+                    folder / f"c{candidate['rank']}"
+                    / "set.json")
+            except (OSError, bondset.SetFileError) as exc:
+                notes.append(f"c{candidate['rank']}: {exc}")
+        poses = explanning.dock_pool(folder / plan.dock)
+        scans, skipped = explanning.plan_scans(
+            document, sets, poses, starts, charged_concerted)
+        bound = explanning.nested_bound(document, sets, poses, starts)
+        old = exrecords.read_plan(folder) or {"scans": []}
+        merged, fresh = explanning.merged_scans(old["scans"],
+                                            scans)
+        exrecords.write_plan(folder, {
+            "schema": exshared.PLAN_SCHEMA,
+            "solvent": document["solvent"],
+            "ceiling": ceiling,
+            "starts": starts,
+            "pool": {"source": "dock"},
+            "poses": exrecords.pose_entries(poses),
+            "scans": merged,
+            "charged_skipped": skipped,
+            "charged_concerted": charged_concerted,
+            "conformers": conformers,
+            "crest": crest_records,
+            "nested_bound": bound,
+        })
+        render_summary(arm, folder, document, core_count,
+                        chosen=kept, reference=reference)
+    stopped = state.stopped
+    kept_plan = exrecords.read_plan(folder) or {}
+    if stopped is not None:
+        merged = kept_plan.get("scans") or merged
+        fresh = 0
+        poses = kept_plan.get("poses") or poses
+    bound = kept_plan.get("nested_bound", bound)
+    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
+    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
+    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
+    lines = [*crest_reports,
+             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
+             f"concerted, {proton} proton-transfer) \u00b7 "
+             f"{_plan_pose_count(kept_plan, poses)} poses "
+             f"\u00b7 {len(kept)} Candidates",
+             f"new scans: {fresh}",
+             _nested_line(bound)]
+    if skipped:
+        lines.append("charged, no concerted/nested scan: "
+                     + ", ".join(f"c{rank}" for rank in skipped)
+                     + " (--charged-concerted includes them)")
+    if crossed:
+        lines.append("crossed the ceiling with the reference: "
+                     + ", ".join(f"c{rank}" for rank in crossed))
+    lines += [f"note: {note}" for note in notes]
+    extra = {"ceiling": ceiling, "starts": starts,
+             "poses": _plan_pose_count(kept_plan, poses),
+             "pose_labels": [entry.get("label") for entry in
+                             (kept_plan.get("poses") or [])],
+             "scans": merged, "new_scans": fresh,
+             "charged_skipped": skipped,
+             "charged_concerted": charged_concerted,
+             "crossed_ceiling": crossed, "notes": notes,
+             "crest": crest_records,
+             "nested_bound": bound}
+    if stopped is not None:
+        extra["stopped"] = stopped
+    return lines, extra
+
+class _ReferenceNotReady(Exception):
+    """The reference cannot be made now: an unfinished CREST job, an xtb
+    failure, or a partner with no SMILES. No file is written and the next
+    call tries again."""
+
+
+def _make_reference(arm, folder: Path, document: dict, binaries: dict,
+                    env: dict) -> dict:
+    """Make `reference.json` from each partner's own energy: a flexible
+    partner's lowest CREST conformer, read directly, and a rigid partner's
+    internal xtb optimisation in a temporary folder, as the screen does."""
+    from ..build import screen as chemistry
+
+    reader = chain.Reader(arm, folder)
+    try:
+        drafts = explanning.drafts_for(arm, folder, document)
+        jobs = explanning.partner_jobs(document)
+        partners = []
+        for position, item in enumerate(document["partners"]):
+            name = "A" if position == 0 else "B"
+            if drafts[name].rigid:
+                try:
+                    forms = _partner_forms(item, chemistry)
+                except ExploreError as exc:
+                    raise _ReferenceNotReady(str(exc)) from None
+                results = [_optimise(binaries["xtb"], found,
+                                     document.get("solvent"), env)
+                           for found in forms]
+                kept = [result for result in results
+                        if result is not None and result["converged"]
+                        and result["energy"] is not None]
+                if not kept:
+                    # An xtb cut at its cycle limit still prints a total
+                    # energy; it must not become the run's zero.
+                    if all(result is not None and result["energy"] is not None
+                           for result in results):
+                        raise _ReferenceNotReady(
+                            f"partner {item['label']} did not converge")
+                    raise _ReferenceNotReady(
+                        f"partner {item['label']} could not be optimised")
+                partners.append({"label": item["label"], "job": jobs[name],
+                                 "source": "xtb",
+                                 "energy_eh": min(result["energy"]
+                                                  for result in kept)})
+            else:
+                crest = f"crest/{name}"
+                if not chain.View(reader).finished(crest):
+                    raise _ReferenceNotReady(
+                        f"{crest} is not finished, so its lowest conformer is "
+                        "not there")
+                energy = exstatus.crest_lowest(reader, crest)
+                if energy is None:
+                    raise _ReferenceNotReady(f"{crest} has no lowest conformer")
+                partners.append({"label": item["label"], "job": crest,
+                                 "source": "crest", "energy_eh": energy})
+        return exrecords.write_reference(folder, document, partners)
+    finally:
+        reader.close()

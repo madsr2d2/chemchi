@@ -327,6 +327,11 @@ H_H_BOND = 1.0
 
 DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner
 
+# The xtb build an xtb docking needs, from the ticket that measured it: no
+# version is parsed, so `dock` writes it in each job's header and the plan's
+# note, and `run` names it for a docking killed by a signal.
+XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
+
 
 def bond_pairs(atoms) -> list:
     """Every bond of a geometry by orcamon's rule, as (i, j) with i < j."""

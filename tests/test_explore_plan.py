@@ -2987,8 +2987,8 @@ def test_the_plans_dock_line_parses_as_orcamon_dock():
     from pathlib import Path
 
     from orcamon.cli import build_parser
-    from orcamon.cli.commands import explore
     from orcamon.core import chain
+    from orcamon.core.explore_plan import _plan_dock_lines
 
     class Draft:
         rigid = False
@@ -3012,7 +3012,7 @@ def test_the_plans_dock_line_parses_as_orcamon_dock():
         plan = chain.Plan({"solvent": "water"}, {},
                           {"A": Draft(20), "B": Draft(3)}, View(), 1,
                           conformers=4)
-        lines = explore._plan_dock_lines(plan, poses=7)
+        lines = _plan_dock_lines(plan, poses=7)
         dock_lines = [line for line in lines if line.startswith("orcamon dock")]
         check("the plan prints one dock line", len(dock_lines) == 1, f"{lines}")
         line = dock_lines[0] if dock_lines else ""
@@ -3829,7 +3829,7 @@ def test_the_screen_expands_unassigned_stereo():
     from pathlib import Path
 
     from orcamon.build import screen
-    from orcamon.cli.commands.explore import _settled
+    from orcamon.core.explore_screen import _settled
 
     check("an unassigned centre gives both stereoisomers",
           len(screen.species_forms("CC(Cl)Br", 0, 0)) == 2,
@@ -4306,28 +4306,28 @@ def test_explore_arm_resolves_xtbexe_like_run():
     import tempfile
     from pathlib import Path
     from types import SimpleNamespace
-    from orcamon.cli.commands import explore as command
+    from orcamon.core.explore_plan import _arm as explore_arm
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / ".orcamon.env").write_text("XTBEXE=/file/xtb_wrapper\n")
-        flags = SimpleNamespace(opts=SimpleNamespace(root=root))
+        flags = SimpleNamespace(root=root)
         binaries = {"ORCA": Path("/x/orca"), "xtb": Path("/x/xtb"),
                     "CREST": Path("/x/crest")}
         saved = os.environ.get("XTBEXE")
         try:
             os.environ["XTBEXE"] = "/process/xtb_wrapper"
-            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
             check("the process's XTBEXE wins",
                   arm.environment["XTBEXE"] == "/process/xtb_wrapper",
                   arm.environment["XTBEXE"])
             os.environ.pop("XTBEXE")
-            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
             check("the env file's XTBEXE is second",
                   arm.environment["XTBEXE"] == "/file/xtb_wrapper",
                   arm.environment["XTBEXE"])
             (root / ".orcamon.env").unlink()
-            arm = command._arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
             check("the xtb binary is the fallback",
                   arm.environment["XTBEXE"] == "/x/xtb",
                   arm.environment["XTBEXE"])
