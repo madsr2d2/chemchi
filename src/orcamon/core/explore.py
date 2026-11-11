@@ -3419,8 +3419,9 @@ def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
 # or `ec-<G>/` for a plan that carried no Candidate rank. The scan route writes
 # `scans/` and never these, so a folder holding one was made by the removed
 # route and its jobs say nothing the scan route can resume, unless the folder
-# also holds a plan this route reads: then the folder is this route's and the
-# old jobs are ignored, as every route reader ignores them.
+# also holds a `plan.json`: then the folder is this route's, the old jobs are
+# ignored as every route reader ignores them, and the status read reports a
+# plan it cannot read.
 REMOVED_CHAIN_JOBS = tuple(
     f"{prefix}ec-*/{stage}/job.inp"
     for prefix in ("c*/", "")
@@ -3430,13 +3431,13 @@ REMOVED_CHAIN_JOBS = tuple(
 
 def removed_chain_folder(tree) -> str | None:
     """The first job folder the removed chain left under `tree`, or None,
-    and None when `tree` holds a plan this route reads.
+    and None when `tree` holds a `plan.json`, which the status read judges.
 
     `explore --status` refuses such a folder rather than print a plan it does
     not have: the chain that made it (the Aligned EC, the push, the Target
     complex and the NEB-TS) is gone, so its jobs are not this route's."""
     tree = Path(tree)
-    if read_plan(tree) is not None:
+    if plan_path(tree).exists():
         return None
     for pattern in REMOVED_CHAIN_JOBS:
         for path in sorted(tree.glob(pattern)):
