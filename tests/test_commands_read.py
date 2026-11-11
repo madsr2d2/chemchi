@@ -3795,6 +3795,71 @@ def test_the_test_liveness_file_reaches_a_child_process():
               f"{second.returncode} {second.stdout!r} {second.stderr!r}")
 
 
+def test_the_helpers_run_against_a_named_executable():
+    print("\nORCAMON_TEST_EXECUTABLE: the helpers' (code, stdout, stderr) and "
+          "written files are the in-process ones")
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    def tree_files(folder):
+        return {path.relative_to(folder): path.read_bytes()
+                for path in sorted(Path(folder).rglob("*")) if path.is_file()}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        binary = base / "orcamon"
+        marker = base / "ran.txt"
+        binary.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{marker}"\n'
+            f'exec "{sys.executable}" -m orcamon "$@"\n')
+        binary.chmod(0o755)
+
+        with _Tree() as t:
+            def in_process(argv):
+                os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                return run_orcamon([*t.args, *argv])
+
+            def through_executable(argv):
+                os.environ["ORCAMON_TEST_EXECUTABLE"] = str(binary)
+                try:
+                    return run_orcamon([*t.args, *argv])
+                finally:
+                    os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+
+            for label, argv in (
+                    ("a text read", ["show", "opt_done"]),
+                    ("a JSON read", ["check", "opt_done", "--json"]),
+                    ("a failing read", ["show", "no_such_job"]),
+                    ("a read of a live job", ["show", "scan_running"])):
+                inside = in_process(argv)
+                outside = through_executable(argv)
+                check(f"{label}: the executable's triple equals the in-process one",
+                      inside == outside, f"{inside!r} vs {outside!r}")
+
+            written = {}
+            for label, name in (("in-process", "draft_inside"),
+                                ("executable", "draft_outside")):
+                os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                if label == "executable":
+                    os.environ["ORCAMON_TEST_EXECUTABLE"] = str(binary)
+                code, out, err = run_orcamon([
+                    *t.args, "derive", "opt_done", "--keywords", "! B97-3c Freq",
+                    "--no-focus", "--draft", str(t.root / name)])
+                os.environ.pop("ORCAMON_TEST_EXECUTABLE", None)
+                written[label] = tree_files(t.root / name)
+                check(f"the {label} derive wrote its draft",
+                      code == 0 and written[label], f"{code} {out!r} {err!r}")
+            check("a command that writes a file: the executable's files are "
+                  "byte-identical",
+                  written["in-process"] == written["executable"],
+                  f"{sorted(written['in-process'])} vs {sorted(written['executable'])}")
+            check("the executable really ran the helper's commands",
+                  marker.is_file() and len(marker.read_text().splitlines()) >= 5,
+                  "the shim was never run")
+
+
 SLOW_TESTS = []
 
 TESTS = [
@@ -3836,6 +3901,7 @@ TESTS = [
     "test_check_finds_what_would_fail",
     "test_the_declared_machine_reaches_a_child_process",
     "test_the_test_liveness_file_reaches_a_child_process",
+    "test_the_helpers_run_against_a_named_executable",
     "test_check_reads_physical_cores",
     "test_check_names_a_missing_hessian_and_the_freq_cost",
     "test_check_reads_the_qm_boundary",
