@@ -97,7 +97,7 @@ def identity_isomorphism(one: Graph, other: Graph) -> bool:
     """Whether `other` is `one` with its nodes in the same order: the same
     labels and the same bonds, atom for atom. A graph with a symmetry has
     many isomorphisms; this one is the correspondence that keeps a pose in
-    the document's own atom order (#398)."""
+    the document's own atom order."""
     return (len(one) == len(other) and list(one.labels) == list(other.labels)
             and all(one.state(i, j) == other.state(i, j)
                     for i in range(len(one)) for j in range(i + 1, len(one))))

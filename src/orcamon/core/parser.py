@@ -19,7 +19,7 @@ _CYCLE_RE = re.compile(r"GEOMETRY OPTIMIZATION CYCLE\s+(\d+)")
 _EIGEN_RE = re.compile(r"Hessian has\s+(\d+)\s+negative eigenvalue")
 QM2_ERROR_RE = re.compile(r"error in the QM2 calculation")
 # ORCA's GSTEP abort: the optimizer could not impose the constraints at all,
-# so the same input ends the same way and a chain does not retry it (#334).
+# so the same input ends the same way and a chain does not retry it.
 GSTEP_ABORT = "GSTEP: could not impose initial constraints"
 CRASH_RE = re.compile(
     r"Aborting|TERMINATING THE RUN|ORCA finished by error termination"
@@ -28,7 +28,7 @@ CRASH_RE = re.compile(
 )
 # DOCKER's reason for keeping no pose when its topology check rejected the
 # optimisations: a pair that reacts as it docks breaks the guest's topology
-# in every one (#297).
+# in every one.
 _DOCKER_TOPOLOGY_RE = re.compile(r"topology was considered broken")
 _NORMAL_DONE_RE = re.compile(r"ORCA TERMINATED NORMALLY")
 _OPT_DONE_RE = re.compile(r"OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE")
@@ -357,7 +357,7 @@ class GeometryPoint:
     and its bond orders all land on the same object after it first appears.
     A cache keyed on a point therefore also keys on the identity of the
     field it reads, or a pane following a running job keeps a stale answer
-    (#162)."""
+."""
 
     scan_step: int | None
     cycle: int
@@ -443,7 +443,7 @@ class JobState:
     # The stem the run's job file is named by, before discovery renamed the
     # run's stem to keep two runs in one directory apart (`opt` for
     # `opt.xtb`, whose run stem is `opt.xtb`); None for a run found from a
-    # log, fixed files or a launch script. Identity (#233).
+    # log, fixed files or a launch script. Identity.
     job_stem: str | None = None
     # Which program wrote the log ("orca", "xtb", "crest"), and -- for a
     # program whose log is not `<stem>.out` -- the log's file name in `path`.
@@ -474,9 +474,9 @@ class JobState:
     qm2_error_count: int = 0
     crashed_marker: bool = False
     # `stop` ended this job's run: its marker beside the output says so,
-    # whatever the liveness probe answers (#380, gate 55).
+    # whatever the liveness probe answers.
     stopped_marker: bool = False
-    # DOCKER kept no pose because its topology check rejected them (#297).
+    # DOCKER kept no pose because its topology check rejected them.
     docker_topology_broken: bool = False
     crash_lines: deque = field(default_factory=lambda: deque(maxlen=10))
     normal_completion: bool = False
@@ -751,12 +751,11 @@ class JobState:
         )
 
     def _process(self, line: str) -> None:
-        # Almost nothing in a job.out matches almost any of these patterns --
-        # of 249,401 lines in this project's largest output, the cycle banner
-        # hits 85 times and the crash, QM2-error and eigenvalue markers zero --
-        # yet all of them used to run against all of it: ~13 re.search calls a
-        # line, 3.2 million in total, to parse 16.6 MB. The two prefilters
-        # below decide in one pass each whether the group is worth trying.
+        # Almost nothing in a job.out matches almost any of these patterns:
+        # the cycle banner is rare and the crash, QM2-error and eigenvalue
+        # markers rarer still, so trying every pattern on every line costs
+        # far more than it finds (ADR-0039). The two prefilters below decide
+        # in one pass each whether the group is worth trying.
         if _RARE_MARKERS_RE.search(line):
             self._feed_marker(line)
 
@@ -898,7 +897,7 @@ class JobState:
             # The maxiter box ends the optimisation it belongs to. A NEB-TS
             # prints its NEB convergence banner first and then hits the limit
             # in the TS optimisation that follows, so that banner no longer
-            # says this job converged (#321).
+            # says this job converged.
             self.opt_converged = False
             if self.scan_step is not None and self.scan_step not in self.maxiter_scan_steps:
                 self.maxiter_scan_steps.append(self.scan_step)
@@ -1096,9 +1095,8 @@ class JobState:
 
     def _feed_blocks(self, line: str, stripped: str) -> None:
         """The frequency and geometry block state machines. Both need their
-        own flag checked on every line, so neither can sit behind a prefilter
-        -- but they can share the one strip() the three of them used to do
-        separately."""
+        own flag checked on every line, so neither can sit behind a prefilter,
+        but they share one strip() rather than computing it twice."""
         if _NUMFREQ_HEADER_RE.match(stripped):
             self._hessian_seen = set()
             self.hessian_done, self.hessian_total = 0, None
@@ -1161,12 +1159,11 @@ class JobState:
                     # while ORCA sets up the embedded calculation -- e.g. 140
                     # atoms, then 14, then 14 again, all under the same
                     # generic "CARTESIAN COORDINATES (ANGSTROEM)" header with
-                    # no other marker distinguishing them. Keeping "whichever
-                    # printed last" (the old behaviour) kept the QM-only
-                    # subset and silently dropped every other layer. Keep the
-                    # LARGEST block seen for this cycle instead -- the full
-                    # system is always a superset of any QM-region subset, so
-                    # it's always the biggest.
+                    # no other marker distinguishing them. Keep the LARGEST
+                    # block seen for this cycle: the full system is always a
+                    # superset of any QM-region subset, so it is always the
+                    # biggest, where the last block printed is the subset
+                    # (ADR-0039).
                     point = self.current_point()
                     if self._start_point is None:
                         self._start_point = point

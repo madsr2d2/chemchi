@@ -65,7 +65,7 @@ def _from_path(path: Path, root: Path) -> JobRef:
         directory = path.parent
         # A job file names the run it commands: the ref carries its program,
         # its stem and the stem the file is named by, which discovery may have
-        # renamed the run away from (D1, D7, #233).
+        # renamed the run away from (D1, D7).
         if path.suffix in JOB_FILE_SUFFIXES:
             program = JOB_FILE_SUFFIXES[path.suffix]
             match = next((ref for ref in refs_in(directory, root)
@@ -97,7 +97,7 @@ def _from_path(path: Path, root: Path) -> JobRef:
             + _candidates(candidates)
         )
     # A docking pool: a folder of `g<N>` xtb docking jobs, read as one path
-    # so `--point` addresses the poses by their pool number (#358).
+    # so `--point` addresses the poses by their pool number.
     if any(path.glob("g*/final_structures.xyz")):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
     # A directory with an output but no input -- a copied result, say.

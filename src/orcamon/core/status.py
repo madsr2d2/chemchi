@@ -1,20 +1,14 @@
 """What a job's status IS, and what about it needs a person.
 
 Status answers one question -- where is the job in its life -- and answers it
-from evidence, first match wins. It used to answer a second question as well,
-and got it wrong: ORCA's normal-termination line was shown as a green
-"converged", so an optimization that hit MaxIter, then ran the frequencies it
-was asked for and found nine imaginary modes, read as a success. ORCA
-terminating normally says the PROGRAM finished; whether the CHEMISTRY did is
-a separate list of findings, `attention()`, and a finished job can carry any
-number of them.
+from evidence, first match wins. ORCA terminating normally says the PROGRAM
+finished; whether the CHEMISTRY did is the separate findings list
+`attention()`, and a finished job can carry any number of them.
 
-It also called every job "crashed" whose process was gone and whose output
-had no termination line. A job killed by a person, a time limit or a lost
-node did not crash -- ORCA reported no error -- and on a cluster login node,
-where the compute node's processes cannot be seen, every running job would
-have read "crashed". That case is STOPPED now, and a liveness source that
-cannot tell (`alive is None`) never produces it.
+A job whose process is gone with no termination line is STOPPED when a
+person, a time limit or a lost node ended it -- ORCA reported no error -- and
+a liveness source that cannot tell (`alive is None`) never produces it
+(ADR-0035).
 """
 from __future__ import annotations
 
@@ -86,7 +80,7 @@ def compute_status(
         return Status.RUNNING if alive else Status.NOT_RUN
     if state.crashed_marker or state.neb_lost_image is not None:
         # A lost NEB image is an error ORCA printed (`GBW-File … not found`),
-        # whether or not its `run.cpp` marker follows (#321).
+        # whether or not its `run.cpp` marker follows.
         return Status.FAILED
     if state.normal_completion:
         return Status.FINISHED

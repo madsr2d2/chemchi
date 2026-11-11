@@ -48,7 +48,7 @@ def find_mode(state, index: int):
 def hessian_label(state) -> str | None:
     """What the last frequency block is when it is not the job's result: the
     starting Hessian's, or one computed at a later cycle of an optimisation
-    (#297). None when the block is the result, or there is none."""
+. None when the block is the result, or there is none."""
     if state.frequencies is None or state.freqs_final or state.freq_cycle is None:
         return None
     if state.freq_cycle == 1:

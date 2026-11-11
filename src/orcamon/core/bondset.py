@@ -28,7 +28,7 @@ CHANGE_KEYS = ("atoms", "classes", "kind")
 
 KINDS = ("formed", "broken")
 
-# The chain's distances, provisional until the first record (#271/#275). The
+# The chain's distances, provisional until the first record. The
 # covalent sum each one multiplies is the two elements' Cordero radii, the
 # table `connectivity`'s bond rule uses.
 ALIGNED_EXTRA = 1.2   # an Aligned EC holds each forming pair at sum + 1.2 A

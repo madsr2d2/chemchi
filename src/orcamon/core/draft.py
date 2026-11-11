@@ -1,30 +1,8 @@
-"""A draft: a NEW job directory made from an edited geometry (D4).
+"""A draft: a NEW job directory made from an edited geometry.
 
-`write_draft` copies nothing. It takes the source input's text, adds
-`# orcamon draft: <note>` as a new first line and replaces the `*` geometry
-with a `* xyzfile` line naming the XYZ written beside it. Of the source's
-header, the draft keeps only the Provenance lines orcamon itself wrote, in
-order, and never the source's Note: a draft does not inherit what its source
-was for, but its lineage survives a deleted parent. Its own Note is what
-`--note TEXT` gives, written one comment line per line of TEXT after the
-Provenance lines and before the keywords. Only `* xyz` and
-`* xyzfile` inputs are drafted, and only with the whole system's geometry;
-anything else is refused before a directory exists. A quoted file beside the
-source input (a `%moinp` guess, a Hessian) is not copied, only reported as a
-warning: a draft never guesses at what else a job needs.
-
-A draft does not have to inherit its source's run type (D7): `keywords`
-replaces every `!` line with the one given, and a `%neb`/`%irc` block the new
-keywords no longer run is warned about rather than copied silently.
-
-`qm_atoms` (D5) rewrites the atoms of the input's first uncommented
-`QMAtoms { }` list. An input without one is refused: take a multilayer job's
-input with `derive --like JOB`.
-
-Nothing a draft makes is ever written over: the draft directory must not exist
-and its parent must, and the source job's files are read, never written.
-`write_replace` is the exception (D15): it overwrites the source job's own
-input and geometry in place, after keeping the old ones as `.bak`.
+`write_draft` writes a fresh directory from a source input and geometry;
+`write_replace` keeps backups and writes over the source job. Both formats,
+what is inherited and what is refused are ADR-0044's.
 """
 from __future__ import annotations
 
@@ -62,8 +40,8 @@ _OPT_HESS_RE = re.compile(r"^[ \t]*(?:Calc_Hess|Recalc_Hess)\b[^\n]*\n?",
                           re.IGNORECASE | re.MULTILINE)
 
 # A `%geom` Constraints group: the own-line `Constraints ... end`, one-line or
-# multi-line (#283), and the `%geom Constraints ... end` opener ORCA also
-# reads, one-line or multi-line (review 2 of #271). A one-line group's match
+# multi-line, and the `%geom Constraints ... end` opener ORCA also
+# reads, one-line or multi-line (review 2 of ). A one-line group's match
 # stops at its own `end`; what follows on the line (the `%geom` block's
 # `end`, say) is kept as a line of its own.
 _CONSTRAINTS_ONE_LINE_RE = re.compile(
@@ -814,7 +792,7 @@ def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,
     written into that Note as the complex's atom numbers (empty for no bias).
     `own_note` is the person's `--note TEXT`, one comment line per line, as the
     other writers write it. Without `topology_check` the block carries `TOPOCHECK
-    FALSE`, so DOCKER keeps a pose whose bonds changed as it optimised (#297).
+    FALSE`, so DOCKER keeps a pose whose bonds changed as it optimised.
     Every refusal -- an empty note, a directory that exists, a parent that does
     not -- comes before anything is created."""
     directory = Path(directory)

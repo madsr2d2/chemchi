@@ -202,7 +202,7 @@ def _check_job_file(job) -> InputCheck:
                           errors=errors, warnings=warnings)
 
     # xtb's `dock` subcommand names its host and guest files as arguments
-    # rather than a leading coordinate file (#358).
+    # rather than a leading coordinate file.
     coordinates = ([tokens[2], tokens[3]] if program == "xtb"
                    and tokens[1] == "dock" and len(tokens) >= 4
                    else [tokens[1]])

@@ -42,7 +42,7 @@ def mode_moves_the_set(rows, pairs) -> bool:
     """Whether a TS mode moves the set: both atoms of one change among the
     atoms `freqs --mode` lists, or a mode led by a hydrogen a change moves.
     A hydrogen transfer's mode is the hydrogen's own: the heavy atoms it moves
-    between barely move, and the listing can leave them out (#284)."""
+    between barely move, and the listing can leave them out."""
     listed = [row.get("atom") for row in rows]
     if any(one in listed and other in listed for one, other in pairs):
         return True
@@ -58,7 +58,7 @@ def stiff_modes(imaginary) -> list:
 
 # The commands a chain sends through `Reader` to read the tree. They go to
 # the read helper (`core.readhelper`), which forks a fresh child per request
-# (#326). A name outside both sets is refused, so a new read cannot skip the
+#. A name outside both sets is refused, so a new read cannot skip the
 # helper's identity test by being neither declared nor routed.
 READ_COMMANDS = frozenset({
     "show", "input", "connectivity", "geom", "freqs", "energies", "measure",
@@ -326,7 +326,7 @@ BOND_TOLERANCE = 1.2
 H_H_BOND = 1.0
 
 
-DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner (#377)
+DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner
 
 
 def bond_pairs(atoms) -> list:
@@ -393,7 +393,7 @@ def pal_keyword(cores: int, chains: int) -> str:
 def crest_line(name: str, solvent, cores: int, job: str | None = None) -> str:
     """The `derive` line of partner `name`'s conformer search, from its job
     (`partners/<name>` by default). It runs alone with every CPU, so CREST
-    takes the run's cores as its threads, as the ORCA jobs take PALn (#293):
+    takes the run's cores as its threads, as the ORCA jobs take PALn:
     left to itself it takes the machine's CPUs."""
     source = job or f"partners/{name}"
     return (f"orcamon derive {source} --crest {crestsearch.RUNTYPE} "
@@ -468,7 +468,7 @@ class View:
 @dataclass(frozen=True)
 class JobEnd:
     """How a chain job stands, from its folder: the one answer every reader of
-    the chain's failure, rerun and status decisions takes (#323).
+    the chain's failure, rerun and status decisions takes.
 
     `kind` is `finished`; `failed` (its output shows an ORCA error, or the
     iteration-limit box of an optimisation that did not finish); `running`
@@ -495,7 +495,7 @@ def job_end(view, job: str) -> JobEnd:
     maxiter = flags.get("opt_not_converged")
     if status == "failed" or maxiter:
         # The iteration-limit box is an error even where no `run.cpp` marker
-        # follows it (#322).
+        # follows it.
         message = flags.get("failed") or ""
         prefix = "ORCA error: "
         if message.startswith(prefix):
@@ -525,12 +525,12 @@ class Plan:
         self.view = view
         self.cores = cores
         # Each partner's job: the benchmark arm's own drafts by default, and
-        # the jobs `candidates.json` names for an exploration (#313).
+        # the jobs `candidates.json` names for an exploration.
         self.jobs = {"A": "partners/A", "B": "partners/B"}
         if jobs:
             self.jobs.update(jobs)
         # The one docking job's name, and the partner set `propose --resolve`
-        # reads. Every Candidate starts from the same Start pool (#350).
+        # reads. Every Candidate starts from the same Start pool.
         self.dock = dock
         self.set_path = set_path
         # A step's wait limit: its named placeholder in the dry mode, the
@@ -582,7 +582,7 @@ class Plan:
     def chosen_points(self, name: str) -> list:
         """The conformer numbers to dock for a partner: all of them when it
         has `--conformers` or fewer, else an even spread through the
-        energy-sorted list from the first to the last (#377)."""
+        energy-sorted list from the first to the last."""
         if self.drafts[name].rigid:
             return []
         count = self._conformers(name)
@@ -641,7 +641,7 @@ def _job_of(line: str) -> str:
 class Children:
     """The `orcamon` processes a run's lines have running. The chains run
     their lines on worker threads, which a SIGTERM never reaches, so without
-    this a chain's `orcamon wait` outlives the runner (#269). Once stopped,
+    this a chain's `orcamon wait` outlives the runner. Once stopped,
     it starts nothing more."""
 
     def __init__(self):

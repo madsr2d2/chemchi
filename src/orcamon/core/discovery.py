@@ -1,9 +1,9 @@
 """Which ORCA jobs live under a directory, and what each is called: a job is
 a `<stem>.inp` that reads as an ORCA input.
 
-It used to be a DIRECTORY -- one stem per directory, `job` if present,
-otherwise the first alphabetically -- so a directory holding `opt.inp` and
-`freq.inp` showed one of them and silently hid the other."""
+A directory may hold several jobs, each named by its own input file, and a
+directory itself is not one (ADR-0033).
+"""
 from __future__ import annotations
 
 import fnmatch
@@ -110,7 +110,7 @@ class JobRef:
     log: str | None = None
     # The stem the run's job file is named by, before discovery renamed the
     # run's stem to keep two runs in one directory apart; None for a run
-    # found from a log, fixed files or a launch script (#233).
+    # found from a log, fixed files or a launch script.
     job_stem: str | None = None
 
 
@@ -284,7 +284,7 @@ def other_runs(directory: Path, names: list[str],
 
     `job_stem` is the stem the run's job file is named by, before that
     rename: `opt` for the run `opt.xtb` discovery makes from `opt.xtb`
-    beside `opt.crest` (#233). It is None for a run that has no job file."""
+    beside `opt.crest`. It is None for a run that has no job file."""
     orca_out = {f"{stem}.out" for stem in orca_stems}
     logs: list[tuple[str, str | None, str, float]] = []
     for name in sorted(names):
@@ -337,7 +337,7 @@ def other_runs(directory: Path, names: list[str],
         if tokens is None:
             continue
         # An xtb docking job names its host and guest files as arguments,
-        # not one leading coordinate file (#358).
+        # not one leading coordinate file.
         coordinates = (tokens[2:4] if program == "xtb" and tokens[1] == "dock"
                        else tokens[1:2])
         if not coordinates or any(coord not in names for coord in coordinates):
@@ -421,7 +421,7 @@ def refs_in(directory: Path, root: Path) -> list[JobRef]:
 
 
 # How recently a directory must have changed for a listing to be trusted
-# once (#204, #210). Directory mtimes move in coarse steps, and a file may be
+# once. Directory mtimes move in coarse steps, and a file may be
 # created empty and get its banner a moment later, so a directory whose mtime
 # is younger than this is listed again on later ticks until one listing finds
 # it settled.
@@ -430,7 +430,7 @@ SETTLE_S = 30.0
 
 @dataclass
 class DirListing:
-    """One directory as a listing saw it (#210): the refs it yields, the
+    """One directory as a listing saw it: the refs it yields, the
     directory's mtime when it was listed and the subdirectories that were
     walked. `settled` says the directory's mtime was old enough at listing
     time that one listing can be trusted, so a later tick may skip it while
@@ -475,7 +475,7 @@ def _listing_state(directory: Path, rel: str, filenames, dirnames,
                    exclude, now: float) -> DirListing:
     """One directory's listing: its refs, mtime, subdirectories and whether
     its mtime is settled. Shared by the full walk and a re-listing, so the
-    two cannot disagree (#210)."""
+    two cannot disagree."""
     stems, runs = _dir_jobs(directory, filenames)
     crest_run = any(run[0] == "crest" for run in runs)
     refs = [ref for ref in _refs_here(directory, rel, stems, runs)
@@ -503,7 +503,7 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
 
     With `states`, the walk also fills it with each directory's `DirListing`,
     so a `Listing` can keep the tree afterwards without walking it a second
-    time (#210)."""
+    time."""
     root = root.resolve()
     found = {} if states is None else states
     found.clear()
@@ -528,7 +528,7 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
 
 class Listing:
     """The tree's jobs, walked once and then kept by re-listing the
-    directories that changed, plus any still settling (#204, #210).
+    directories that changed, plus any still settling.
 
     `refresh` costs one `stat` per known directory: a directory whose mtime
     moved is listed again, and one that was younger than `SETTLE_S` when it

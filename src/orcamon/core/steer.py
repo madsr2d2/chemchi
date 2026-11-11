@@ -1,27 +1,7 @@
 """Where the TUI and the CLI agree the other one is: the shared state files.
 
-The person's TUI and the agent's CLI sit over the same machine -- under tmux,
-herdr, screen or plain ssh, in one session or in two -- and are wired together
-by files and nothing else: no daemon, no socket, no multiplexer coupling, so
-the arrangement does not depend on which terminal holds which side (D3).
-
-D3: the state lives under `$XDG_STATE_HOME/orcamon`, or
-`~/.local/state/orcamon` when `XDG_STATE_HOME` is unset or empty.
-`view-<host>-<pid>.json` is written only by the TUI with that pid and says
-what it shows; `focus-<host>-<pid>.json` is written only by the CLI and read
-(renamed, then deleted) by that TUI; `scan-<host>-<pid>.json` is written only
-by that TUI and says what its last scan pass cost. Every write is atomic -- a
-temporary file in the same directory, then `os.replace` -- so a reader never
-sees half a document.
-
-D4: a TUI is live when its view file is on THIS host -- `<host>` is
-`socket.gethostname()` with every character outside `A-Za-z0-9._-` replaced
-by `_` -- and its pid still exists (`os.kill(pid, 0)` does not raise
-`ProcessLookupError`; a `PermissionError` counts as live). The CLI talks to
-the live TUI with the largest `updated_unix_s`, the one changed most
-recently; another host's files are never read. A TUI removes its own two
-files when it exits and, when it starts, the files of dead pids on this
-host.
+The files, their names and the liveness rule are ADR-0045's; this module
+reads, writes and removes them atomically.
 """
 from __future__ import annotations
 
@@ -143,7 +123,7 @@ def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=No
     already checked that `file` is inside the TUI's root, and the whole
     request is written atomically, so the TUI's reader never sees half of it.
 
-    `beside` is the pair view's second job (#243): `{"file": ..., "atoms":
+    `beside` is the pair view's second job: `{"file": ..., "atoms":
     [...]}`, its own picks in its own numbering, or None for a single job.
     The key is written only when there is a pair, so a single-job request
     keeps exactly the keys it always had and an older TUI sees nothing new.

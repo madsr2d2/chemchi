@@ -135,7 +135,7 @@ def charge_separation(smiles: str) -> int:
     charges, with every bond between two atoms of opposite charge counted as
     neutral. One bond neutralises one unit on each atom, so `[C-]#[O+]`,
     `[N+]–[O-]` and `[B-]–[N+]` measure none while two charges with no bond
-    between them count in full (#404)."""
+    between them count in full."""
     if not smiles:
         return 0
     atoms, edges = _smiles_atoms(smiles)
@@ -151,7 +151,7 @@ def charge_separation(smiles: str) -> int:
 def _job_charge(tree, partner: dict) -> int | None:
     """The whole system's charge in a partner job's ORCA input, or None when
     the job states none. A multilayer input states the whole system in its
-    total layer (#331)."""
+    total layer."""
     if tree is None:
         return None
     from .orca_input import read_input
@@ -169,8 +169,8 @@ def charge_free(document: dict, candidate: dict, tree=None) -> bool:
     partners' own: a bonded pair of opposite charges counts as none, a
     separated ion pair or a remote zwitterion counts in full. The charge is
     read from the document's own SMILES, so the core needs no chemistry
-    toolkit (#358, #404); a one-molecule partner with no SMILES reads it from
-    its job input (#331)."""
+    toolkit; a one-molecule partner with no SMILES reads it from
+    its job input."""
     products = sum(charge_separation(product.get("smiles") or "")
                    for product in candidate.get("products") or [])
     partners = 0

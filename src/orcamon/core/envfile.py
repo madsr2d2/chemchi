@@ -73,7 +73,7 @@ def find(start: Path | str) -> Path | None:
     """The nearest `.orcamon.env` at `start` or in a directory above it.
 
     A Reaction folder is its own root, so a search started in one has to see
-    the project file above it (#332). The walk is lexical (`abspath`, not
+    the project file above it. The walk is lexical (`abspath`, not
     `resolve`) so the path named in a message is the one the person gave. The
     nearest file wins, at `start` before any parent, so a project can override
     a file further up. None when there is no such file."""

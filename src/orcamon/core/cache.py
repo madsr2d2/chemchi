@@ -1,10 +1,9 @@
 """Parsed job state kept on disk, so a finished job's output is read once.
 
-This tree's 64 jobs are 667 MB of output and a full parse takes seconds;
-without a cache every `orcamon ls` and every TUI start paid that again, for
-outputs that had not changed in days. An entry is the pickled `JobState` at
-some offset into the file, and `update_job` then reads only what was appended
-since -- the same incremental read the TUI does between ticks.
+An entry is the pickled `JobState` at some offset into the file, and
+`update_job` then reads only what was appended since -- the same incremental
+read the TUI does between ticks. ADR-0037 records the measured cost this
+saves and why the key is the parser's own source.
 
 An entry is trusted only when all of these hold, and is otherwise discarded
 and the output parsed from zero:

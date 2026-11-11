@@ -75,7 +75,7 @@ class Job:
         # not parsed; `status_known` says it has a status fact all the same.
         self.parsed = False
         # True once a scan has given this Job a status -- from a full read or
-        # from the cheap rule (#204). The row, the delete refusal and a focus
+        # from the cheap rule. The row, the delete refusal and a focus
         # all need nothing more.
         self.status_known = False
         # Held by the scan thread while it mutates `state`. The UI never waits
@@ -86,7 +86,7 @@ class Job:
     @classmethod
     def from_ref(cls, ref: JobRef, root: Path) -> Job:
         """The Job a discovered ref names, carrying its program, log and the
-        stem its job file is named by (D3, #233)."""
+        stem its job file is named by (D3)."""
         return cls(ref.path, ref.stem, root, label=ref.label,
                    program=ref.program, log=ref.log, job_stem=ref.job_stem)
 
@@ -120,7 +120,7 @@ class Job:
         and the log (or, with none yet, its directory) for a run (D1, D3).
 
         The job file is found by the stem it is named by, not the run's stem
-        discovery may have renamed (#233)."""
+        discovery may have renamed."""
         if self.state.program == "orca":
             return self.inp_path
         if self.out_path is None:
@@ -244,9 +244,9 @@ class Job:
                 self.status = no_log_status(liveness, self._newest_program_age(now), quiet_after)
                 # The marker counts only when no live or queued process is
                 # found: a job the person restarted some other way is running
-                # again (#381, gate 65).
+                # again.
                 # File age alone isn't a live process, so under `mtime` the
-                # marker still wins over a fresh file (#358, review 5).
+                # marker still wins over a fresh file.
                 if self.state.stopped_marker and not (
                         self.status in (Status.FINISHED, Status.QUEUED)
                         or (self.status is Status.RUNNING and liveness.alive)):
@@ -270,7 +270,7 @@ class Job:
 
     def set_cheap(self, status: Status, liveness: Liveness,
                   has_out: bool = False) -> None:
-        """Take the cheap status (#204): a row's fact, and what the delete
+        """Take the cheap status: a row's fact, and what the delete
         refusal reads, without a full read.
 
         `has_out` is the cheap rule's answer to whether a log is there, which
@@ -287,7 +287,7 @@ class Job:
 
     def release(self) -> None:
         """Drop the full state of a Job that is neither opened nor running
-        (#204), keeping its identity and its status.
+, keeping its identity and its status.
 
         The caller writes the cache entry first, so the next full read resumes
         from it rather than parsing the output from zero. The state object is

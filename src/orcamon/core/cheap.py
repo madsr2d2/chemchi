@@ -1,24 +1,13 @@
 """A job's status from the end of its log, without reading the log in full.
 
-The TUI's list used to read every output end to end to answer "where is this
-job in its life". On a real tree that is minutes of one core after a parser
-change and a busy interpreter every few seconds, for rows whose only fact is
-the status. The cheap status reads the last `TAIL_BYTES` of the log instead,
-feeds them to the program's own parser state, and asks the same
-`compute_status` / `no_log_status` rule the full read asks -- one status rule,
-never a second copy of a termination or crash marker.
-
-Where it may differ from a full read, by decision (#204):
-
-- a crash marker that appears only before the tail is not seen, so a log that
-  crashed and later printed a normal termination reads finished here and
-  failed from a full read;
-- a CREST ``received SIGTERM`` line only before the tail is not seen, so the
-  abnormal-termination line after it reads failed here and stopped from a
-  full read (the full read knows the interrupt stopped the run, not crashed
-  it);
-- a job the liveness says is alive gets no cheap status at all: its Phase,
-  convergence and summary need the full read.
+A list row needs one fact -- where the job is in its life -- and this reads
+the last `TAIL_BYTES` of the log for it, through the program's own parser
+state and the same `compute_status` / `no_log_status` rule the full read asks:
+one status rule, never a second copy of a termination or crash marker. A
+marker before the tail is not seen, a CREST interrupt before the tail leaves
+the abnormal-termination line reading failed rather than stopped, and a job
+the liveness says is alive gets no cheap status at all; ADR-0034 records
+those limits and the measured cost they buy.
 
 What the tail gave is memoised by the log's identity, so an unchanged log
 costs one `stat` per call. The status itself is recomputed from the memo, the
@@ -56,7 +45,7 @@ def newest_program_age(job_dir: Path, stem: str, program: str, now: float,
     Files no newer than the run's own job file belong to an earlier run: a job
     file written after them has not run (D4). The job file is the one named
     by `job_stem` -- the stem discovery found it under -- while the fixed
-    names it compares stay under the run's stem (#233). Shared by
+    names it compares stay under the run's stem. Shared by
     `Job.refresh` and the cheap status so a run with no log reads the same
     either way."""
     job_mtime = None
@@ -106,7 +95,7 @@ class CheapStatus:
 
         An xtb or CREST run with no log is answered from its files' ages, as
         `Job.refresh` answers it. `job_stem` is the stem its job file is named
-        by when discovery renamed the run (#233)."""
+        by when discovery renamed the run."""
         now = time.time() if now is None else now
         liveness = resolved(liveness, job_dir, stem, program)
         if liveness.alive:

@@ -16,9 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Jmol/CPK colours, so a structure drawn here reads the same as in a real
-# viewer. Carbon is mid grey rather than the near-black it used to be: on the
-# fixed dark background a shaded sphere needs its own tone to read through,
-# and the renderer reads it from here.
+# viewer. Carbon is mid grey rather than a viewer's near-black: on the fixed
+# dark background a shaded sphere needs its own tone to read through, and the
+# renderer reads it from here (ADR-0038).
 ELEMENT_COLORS = {
     "H": "#FFFFFF", "C": "#909090", "N": "#3050F8", "O": "#FF0D0D",
     "F": "#90E050", "P": "#FF8000", "S": "#FFFF30", "Cl": "#1FF01F",
@@ -136,7 +136,7 @@ VIEWER = (0.0, 0.0, 1.0)
 HALF_VECTOR = _normalize(tuple(light + viewer for light, viewer in zip(LIGHT, VIEWER)))
 
 # VMD's names, the terms the person works in: CPK, vdW (spheres at the
-# van der Waals radius) and wireframe; the old four are gone (D4).
+# van der Waals radius) and wireframe (ADR-0038).
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
 REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 

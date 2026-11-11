@@ -98,7 +98,7 @@ def _internal_contacts(atoms, mapped: list) -> tuple:
     """Every heavy-atom distance inside a mapped one-molecule pose, sorted
     within each element pair. With no second partner there is no
     partner-to-partner contact, so the molecule's own shape is what the
-    duplicate rule compares (#331)."""
+    duplicate rule compares."""
     by_pair: dict = {}
     for position, first in enumerate(mapped):
         if atoms[first][0] == "H":
@@ -117,7 +117,7 @@ def _contacts(document: dict, atoms, found: list) -> tuple:
     each element pair. With two partners they are partner-to-partner
     distances; the mapping says which pose atom is which partner atom, so a
     pose whose atoms came guest-first is read the same. With one molecule
-    they are every distance inside it (#331)."""
+    they are every distance inside it."""
     index, _labels = bondset.numbering(document)
     mapped = []
     for item in document["partners"]:
@@ -151,7 +151,7 @@ def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
     renumbered into its order -- so a pose atom is the document's atom of that
     number. The set is then read on those atoms, never on a symmetry image: on
     a graph that cannot tell two equivalent ester arms or a carbonyl from an
-    acetal, the closest image can be another bond altogether (#398).
+    acetal, the closest image can be another bond altogether.
 
     `bonds` is the pose's bond graph when the caller already has it; without
     it the edit bond rule reads one from the atoms. Scoring runs here, in
@@ -211,7 +211,7 @@ def shortlist(document: dict, poses, count: int | None = None) -> list:
 
     The poses come from different docked conformers while another conformer
     has a pose left: a conformer gives a second pose only after every other
-    conformer with a distinct pose has given its first (#377)."""
+    conformer with a distinct pose has given its first."""
     scored = []
     for order, pose in enumerate(poses):
         found = resolve(document, pose.atoms)

@@ -1,10 +1,9 @@
 """Is a job's ORCA, xtb or CREST process alive? Read from /proc, standard
 library only.
 
-This used psutil, which made a third-party package a hard requirement of the
-one question every refresh asks. On Linux the answer is three small files per
-process; psutil stays as a fallback for platforms without /proc, and only
-when it happens to be installed.
+The answer is three small files per process on Linux. psutil stays a fallback
+for platforms without /proc, and only when it happens to be installed
+(ADR-0036).
 """
 from __future__ import annotations
 
