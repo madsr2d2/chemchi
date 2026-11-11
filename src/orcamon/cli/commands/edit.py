@@ -186,7 +186,7 @@ def _apply(job, req: _Request) -> _Outcome:  # noqa: C901, PLR0912
 
     # The QM/environment split is only meaningful when the printed geometry
     # holds both layers; a QM-only block or no layering at all has no split.
-    qm = job.state.qm_atom_indices
+    qm = job.state.orca.qm_atom_indices
     if not (qm and 0 < len(qm) < n):
         qm = None
     if qm is not None:

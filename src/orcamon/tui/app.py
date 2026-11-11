@@ -320,11 +320,11 @@ class ConvergencePlot(PlotextPlot):
         if view is not None:
             return view.kind, view.points
         state = job.state
-        if state.scan_points and not self.all_cycles:
-            return "scan", [p for _, p in sorted(state.scan_points.items()) if p.energy is not None]
+        if state.scan.points and not self.all_cycles:
+            return "scan", [p for _, p in sorted(state.scan.points.items()) if p.energy is not None]
         points = [p for p in state.points if p.energy is not None]
         if len(points) > 1 or state.cycle > 0:
-            return ("all" if state.scan_points else "opt"), points
+            return ("all" if state.scan.points else "opt"), points
         return "scf", []
 
     def _signature_of(self, job) -> tuple | None:
@@ -335,7 +335,7 @@ class ConvergencePlot(PlotextPlot):
         return (
             self.all_cycles,
             len(state.points),
-            len(state.scan_points),
+            len(state.scan.points),
             id(last),
             None if last is None else last.energy,
             len(state.scf_iterations),
@@ -431,18 +431,18 @@ class ConvergencePlot(PlotextPlot):
                     ref = 0.0
                 ys = [(p.energy - ref) * EH_TO_KJ_PER_MOL for p in points]
                 if mode == "scan":
-                    if state.scan_values and all(p.scan_step in state.scan_values for p in points):
-                        xs = [state.scan_values[p.scan_step] for p in points]
-                        self.plt.xlabel(state.scan_label or "scanned coordinate")
+                    if state.scan.values and all(p.scan_step in state.scan.values for p in points):
+                        xs = [state.scan.values[p.scan_step] for p in points]
+                        self.plt.xlabel(state.scan.label or "scanned coordinate")
                     else:
                         xs = [p.scan_step for p in points]
                         self.plt.xlabel("scan step")
-                    total = f"/{state.scan_total}" if state.scan_total else ""
+                    total = f"/{state.scan.total}" if state.scan.total else ""
                     self.plt.title(f"relaxed scan: {len(points)}{total} steps  [a: all cycles]")
                 elif mode == "all":
                     xs = list(range(1, len(points) + 1))
                     self.plt.xlabel("geometry")
-                    self.plt.title(f"all cycles of {len(state.scan_points)} scan steps  [a: profile]")
+                    self.plt.title(f"all cycles of {len(state.scan.points)} scan steps  [a: profile]")
                 else:
                     xs = [p.cycle for p in points]
                     self.plt.xlabel("cycle")
@@ -600,7 +600,7 @@ class ConvergencePlot(PlotextPlot):
             self._select(len(self._points) - 1)
 
     def action_toggle_all_cycles(self) -> None:
-        if self._job is None or not self._job.state.scan_points:
+        if self._job is None or not self._job.state.scan.points:
             return
         self.all_cycles = not self.all_cycles
         self._following_latest = True
@@ -843,7 +843,7 @@ def is_multilayer(job: Job | None) -> bool:
     all use `%qmmm`."""
     if job is None:
         return False
-    return bool(job.state.qm_atom_indices) or bool(getattr(job.input, "multilayer", False))
+    return bool(job.state.orca.qm_atom_indices) or bool(getattr(job.input, "multilayer", False))
 
 
 class RotatableGeometryImage(Widget):
@@ -1284,7 +1284,7 @@ class RotatableGeometryImage(Widget):
         none, or the resolver refuses to draw it on these atoms.
 
         A mode drawn on another structure replaces `atoms` whole; the
-        renderer keeps `job.state.qm_atom_indices` for the host/guest split,
+        renderer keeps `job.state.orca.qm_atom_indices` for the host/guest split,
         which is the same global index set on either structure."""
         # Read once: a paced frame is drawn beside the keys that change the
         # mode, and the answer is cached under it.

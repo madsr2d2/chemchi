@@ -149,7 +149,7 @@ class JobReport:
 
 def scan_profile(state: JobState) -> list:
     """The latest point of every scan step that has an energy, by step."""
-    return [p for _, p in sorted(state.scan_points.items()) if p.energy is not None]
+    return [p for _, p in sorted(state.scan.points.items()) if p.energy is not None]
 
 
 def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
@@ -170,12 +170,12 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         ]
 
     delta = scan_max = scan_at = None
-    if state.scan_points:
+    if state.scan.points:
         profile = scan_profile(state)
         if len(profile) > 1:
             top = max(profile, key=lambda p: p.energy)
             scan_max = (top.energy - profile[0].energy) * EH_TO_KJ_PER_MOL
-            scan_at = state.scan_values.get(top.scan_step, top.scan_step)
+            scan_at = state.scan.values.get(top.scan_step, top.scan_step)
     else:
         energies = [p.energy for p in state.points if p.energy is not None]
         if len(energies) > 1:
@@ -212,7 +212,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         program=state.program,
         run_types=list(inp.run_types) if inp else [],
         method=inp.method if inp else "",
-        basis=state.basis,
+        basis=state.orca.basis,
         charge=inp.charge if inp else None,
         mult=inp.mult if inp else None,
         layers=layers,
@@ -226,16 +226,16 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         sched_id=liveness.sched_id if liveness else None,
         cycle=state.cycle or None,
         max_cycles=state.max_cycles,
-        scan_step=state.scan_step,
-        scan_total=state.scan_total,
-        scan_coordinate=state.scan_label,
+        scan_step=state.scan.step,
+        scan_total=state.scan.total,
+        scan_coordinate=state.scan.label,
         wall_time_s=job.wall_time_s,
         last_output_age_s=None if state.mtime is None else max(0.0, now - state.mtime),
         opt_converged=state.opt_converged,
         opt_maxiter_reached=state.opt_maxiter_reached,
-        hessian_done=state.hessian_done, hessian_total=state.hessian_total,
-        hessian_incomplete=state.numerical_incomplete,
-        xtbexe_set=state.xtbexe_set,
+        hessian_done=state.orca.hessian_done, hessian_total=state.orca.hessian_total,
+        hessian_incomplete=state.orca.numerical_incomplete,
+        xtbexe_set=state.orca.xtbexe_set,
         criteria=criteria,
         negative_eigenvalues=state.eigen_history[-1][1] if state.eigen_history else None,
         imaginary_freqs=None if state.imaginary_freqs is None else list(state.imaginary_freqs),
@@ -245,11 +245,11 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         delta_kj_mol=delta,
         scan_max_kj_mol=scan_max,
         scan_max_at=scan_at,
-        qm2_errors=state.qm2_error_count,
+        qm2_errors=state.orca.qm2_error_count,
         crash_lines=list(state.crash_lines),
         attention=[f.to_dict() for f in job.flags],
-        phase=None if ended else state.phase,
-        conformers=getattr(state, "conformer_count", None),
+        phase=None if ended else state.orca.phase,
+        conformers=state.crest.conformer_count,
         _input_read=inp is not None,
         _log=state.log_name,
         _liveness_note=liveness.note if liveness else None,
@@ -262,7 +262,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         _resources=resources,
         _scan_profile=([(point.scan_step, point.energy)
                         for point in scan_profile(state)]
-                       if state.program == Program.XTB and state.scan_points else []),
+                       if state.program == Program.XTB and state.scan.points else []),
     )
 
 

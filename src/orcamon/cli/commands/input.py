@@ -80,8 +80,8 @@ def _crest_input(job, doc: dict, source: str, name: str | None = None) -> Result
 
 def handler(args, job) -> Result:  # noqa: C901, PLR0912
     if job.state.program == Program.CREST:
-        doc = (cresttoml.parse(job.state.toml_text)
-               if job.state.toml_text is not None else None)
+        doc = (cresttoml.parse(job.state.crest.toml_text)
+               if job.state.crest.toml_text is not None else None)
         if doc is not None:
             return _crest_input(job, doc, "log")
         path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
@@ -103,7 +103,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
         "regions": {name: atoms for name, atoms in inp.region_groups},
         "constraints": inp.constraints,
         "hessian": inp.initial_hessian,
-        "basis_reported": job.state.basis,
+        "basis_reported": job.state.orca.basis,
     }
     from ...core.orca_input import describe_spin
 
@@ -142,8 +142,8 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
     lines.append(f"coords     {coords}")
     if inp.nprocs or inp.maxcore_mb:
         lines.append(f"resources  {inp.nprocs or '?'} procs, {inp.maxcore_mb or '?'} MB/core")
-    if job.state.basis:
-        lines.append(f"basis      {job.state.basis}   (as ORCA reported it)")
+    if job.state.orca.basis:
+        lines.append(f"basis      {job.state.orca.basis}   (as ORCA reported it)")
     return Result(doc={"job": job.label, "input": doc}, lines=lines, code=_job_exit(job))
 
 

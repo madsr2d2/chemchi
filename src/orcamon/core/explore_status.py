@@ -439,7 +439,7 @@ def _crest_facts(tree, name: str, strict: bool = False):
                 f"{_record_name(tree, folder / 'job.out')}: "
                 f"{getattr(exc, 'strerror', None) or exc}") from None
         return None, None
-    conformers = getattr(state, "conformer_count", None)
+    conformers = state.crest.conformer_count
     lowest = state.final_energy
     return (conformers if isinstance(conformers, int) else None,
             float(lowest) if isinstance(lowest, (int, float)) else None)

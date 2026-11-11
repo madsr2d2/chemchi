@@ -43,17 +43,17 @@ def _barrier_refusal(job: Job, *, thermochemistry: bool = False) -> str | None:
         return f"{job.label} did not terminate normally ({job.status.value})"
     if job.state.final_energy is None:
         return f"{job.label} has no final energy"
-    if thermochemistry and not job.state.thermochemistry:
+    if thermochemistry and not job.state.thermochemistry.entries:
         return f"{job.label} has no thermochemistry (was it run with Freq?)"
     return None
 
 
 def _temperatures(job: Job) -> list:
-    return [t.temperature for t in job.state.thermochemistry if t.temperature is not None]
+    return [t.temperature for t in job.state.thermochemistry.entries if t.temperature is not None]
 
 
 def _thermo_entry(job: Job, temperature: float):
-    for entry in job.state.thermochemistry:
+    for entry in job.state.thermochemistry.entries:
         if entry.temperature is not None and abs(entry.temperature - temperature) <= _THERMO_TOL_K:
             return entry
     return None

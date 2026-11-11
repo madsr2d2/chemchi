@@ -164,7 +164,7 @@ def resolve_mode(job, index: int, atoms=None):
     else:
         candidates = [atoms]
     chosen = mode_geometry(candidates + alternate_geometries(job),
-                           state.qm_atom_indices, mode)
+                           state.orca.qm_atom_indices, mode)
     if chosen is None:
         return ModeRefusal("no-geometry",
                            f"no geometry in this job holds mode {index} "

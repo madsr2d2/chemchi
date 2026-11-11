@@ -124,7 +124,7 @@ def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,  # n
         feed_state(state, _modes_block(list(freqs), vectors))
         feed_line(state, "")
     if qm is not None:
-        state.qm_atom_indices = set(qm)
+        state.orca.qm_atom_indices = set(qm)
     job = Job(where, stem, Path("/"), label=stem)
     job.state, job.parsed = state, True
     job.input = parse_input(inp) if inp is not None else None
@@ -219,16 +219,16 @@ Zero point energy                ...      0.02310887 Eh      14.50 kcal/mol
  Final Gibbs free energy         ...    -75.95690128 Eh
  G-E(el)                           ...      0.00623168 Eh      3.91 kcal/mol
 """)
-    temps = [t.temperature for t in state.thermochemistry]
+    temps = [t.temperature for t in state.thermochemistry.entries]
     check("one entry per temperature", temps == [298.15, 313.15], f"{temps}")
-    first = state.thermochemistry[0]
+    first = state.thermochemistry.entries[0]
     check("the first temperature's G, H, T*S and ZPE",
           (first.free_energy, first.enthalpy, first.entropy_term, first.zpe)
           == (-75.95510681, -75.93457827, 0.02052854, 0.02310887),
           f"{first}")
     check("the second temperature's G is its own",
-          state.thermochemistry[1].free_energy == -75.95690128,
-          f"{state.thermochemistry[1]}")
+          state.thermochemistry.entries[1].free_energy == -75.95690128,
+          f"{state.thermochemistry.entries[1]}")
     check("the entropy term is the T*S product ORCA prints, not S",
           first.entropy_term > 0
           and abs(first.enthalpy - first.entropy_term - first.free_energy) < 1e-8,
@@ -257,13 +257,13 @@ There will be   2 constrained geometry optimizations.
 
     keys = [p.key for p in state.points]
     check("three distinct geometries, not two", keys == [(1, 1), (1, 2), (2, 1)], f"{keys}")
-    check("one profile point per step", sorted(state.scan_points) == [1, 2])
+    check("one profile point per step", sorted(state.scan.points) == [1, 2])
     check("the profile point is the step's LAST geometry",
-          state.scan_points[1].key == (1, 2))
+          state.scan.points[1].key == (1, 2))
     check("the scanned coordinate is read per step",
-          state.scan_values == {1: 1.40, 2: 1.50} and state.scan_label == "Bond (130, 128)",
-          f"{state.scan_label} {state.scan_values}")
-    check("and the total step count", state.scan_total == 2)
+          state.scan.values == {1: 1.40, 2: 1.50} and state.scan.label == "Bond (130, 128)",
+          f"{state.scan.label} {state.scan.values}")
+    check("and the total step count", state.scan.total == 2)
     step2 = state.points[-1]
     atoms, shown = geometry_shown(_Job(state), step2)
     check("step 2's cycle 1 draws step 2's geometry, not step 1's",
@@ -297,7 +297,7 @@ There will be   2 constrained geometry optimizations.
                 check("step 2 is still plotted while its third cycle has no "
                       "energy yet, against its last energized geometry",
                       [p.scan_step for p in scan_profile(state)] == [1, 2]
-                      and state.scan_points[2].key == (2, 2),
+                      and state.scan.points[2].key == (2, 2),
                       f"{[(p.scan_step, p.key) for p in scan_profile(state)]}")
             feed_line(state, f"FINAL SINGLE POINT ENERGY     -{100 + step + cycle / 10:.6f}")
             counts.append(len(scan_profile(state)))
@@ -305,8 +305,8 @@ There will be   2 constrained geometry optimizations.
           "back while a cycle is being printed", counts == sorted(counts),
           f"{counts}")
     check("each step's profile point is its newest geometry with an energy",
-          state.scan_points[1].key == (1, 3) and state.scan_points[2].key == (2, 3),
-          f"{state.scan_points[1].key} {state.scan_points[2].key}")
+          state.scan.points[1].key == (1, 3) and state.scan.points[2].key == (2, 3),
+          f"{state.scan.points[1].key} {state.scan.points[2].key}")
 
 
 def test_a_missing_geometry_is_labelled_not_borrowed_silently():
@@ -351,29 +351,29 @@ def test_a_numerical_hessian_reports_its_progress():
     state = JobState(path=Path("/nonexistent"))
     feed_line(state, "                           ORCA NUMERICAL FREQUENCIES")
     check("the banner starts it at 0 with no total yet",
-          state.hessian_done == 0 and state.hessian_total is None,
-          f"{state.hessian_done} {state.hessian_total}")
+          state.orca.hessian_done == 0 and state.orca.hessian_total is None,
+          f"{state.orca.hessian_done} {state.orca.hessian_total}")
     feed_line(state, "\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
     check("the first displacement sets the total from its own (of N)",
-          state.hessian_done == 1 and state.hessian_total == 5,
-          f"{state.hessian_done} {state.hessian_total}")
+          state.orca.hessian_done == 1 and state.orca.hessian_total == 5,
+          f"{state.orca.hessian_done} {state.orca.hessian_total}")
     feed_line(state, "\t<< Calculating gradient on displaced geometry   1 (of 5) >>")
-    check("a second distinct one advances the count", state.hessian_done == 2,
-          f"{state.hessian_done}")
+    check("a second distinct one advances the count", state.orca.hessian_done == 2,
+          f"{state.orca.hessian_done}")
     feed_line(state, "\t<< Calculating gradient on displaced geometry   2 (of 5) >>")
-    check("and a third", state.hessian_done == 3, f"{state.hessian_done}")
+    check("and a third", state.orca.hessian_done == 3, f"{state.orca.hessian_done}")
     feed_line(state, "\t<< Calculating gradient on displaced geometry   3 (of 5) >>")
-    check("a repeated displacement is counted once", state.hessian_done == 3,
-          f"{state.hessian_done}")
+    check("a repeated displacement is counted once", state.orca.hessian_done == 3,
+          f"{state.orca.hessian_done}")
     feed_line(state, "VIBRATIONAL FREQUENCIES")
     check("the result block clears the progress",
-          state.hessian_done is None and state.hessian_total is None,
-          f"{state.hessian_done} {state.hessian_total}")
+          state.orca.hessian_done is None and state.orca.hessian_total is None,
+          f"{state.orca.hessian_done} {state.orca.hessian_total}")
     feed_line(state, "                           ORCA NUMERICAL FREQUENCIES")
     feed_line(state, "\t<< Calculating gradient on displaced geometry   7 (of 9) >>")
     check("a second Hessian starts over with its own total",
-          state.hessian_done == 1 and state.hessian_total == 9,
-          f"{state.hessian_done} {state.hessian_total}")
+          state.orca.hessian_done == 1 and state.orca.hessian_total == 9,
+          f"{state.orca.hessian_done} {state.orca.hessian_total}")
 
 
 def test_an_incomplete_numerical_hessian_is_flagged():
@@ -388,7 +388,7 @@ WARNING: It seems that the Numerical calculation ISN'T COMPLETE!
     report = build_report(report_job(
         state, "! B97-3c NumFreq\n* xyz 0 1\nH 0 0 0\n*\n", Liveness(False, "process")))
     check("the parser records ORCA's incomplete warning",
-          state.numerical_incomplete is True)
+          state.orca.numerical_incomplete is True)
     check("the report carries it", report.to_dict()["hessian_incomplete"] is True)
     check("and it is an attention flag",
           "hessian_incomplete" in {f["code"] for f in report.to_dict()["attention"]})
@@ -470,7 +470,7 @@ Your calculation utilizes the basis: def2-mTZVP
 Your calculation utilizes the auxiliary basis: def2-mTZVP/J
 """)
     check("the orbital basis, and not the RI auxiliary one",
-          state.basis == "def2-mTZVP", f"{state.basis}")
+          state.orca.basis == "def2-mTZVP", f"{state.orca.basis}")
 
     job = report_job(state, "! B97-3c Opt\n* xyz 0 1\n*\n", Liveness(True, "process"))
     text = render_plain(build_report(job))
@@ -488,11 +488,11 @@ def test_the_fast_path_reads_what_the_line_path_reads():
         feed_line(reference, line)
     expected = state_fields(reference)
     check("the reference parse read what it should",
-          reference.basis == "def2-SVP" and reference.qm_atom_indices == {0, 1, 2}
+          reference.orca.basis == "def2-SVP" and reference.orca.qm_atom_indices == {0, 1, 2}
           and reference.final_energy == -80.0 and reference.imaginary_freqs == [-229.18]
           and len(reference.convergence_history) == 1 and len(reference.scf_iterations) == 2
-          and reference.scan_values == {1: 1.0} and reference.normal_completion,
-          f"{reference.basis} {reference.qm_atom_indices} {reference.final_energy} "
+          and reference.scan.values == {1: 1.0} and reference.normal_completion,
+          f"{reference.orca.basis} {reference.orca.qm_atom_indices} {reference.final_energy} "
           f"{reference.imaginary_freqs} {len(reference.scf_iterations)}")
 
     whole = JobState(path=Path("/nonexistent"))
@@ -539,7 +539,7 @@ def test_mayer_bond_orders_are_read():
 
     link = JobState(path=Path("/nonexistent"))
     feed_line(link, "Number of link atoms                   ... 2")
-    check("the link-atom count is read", link.link_atoms == 2, f"{link.link_atoms}")
+    check("the link-atom count is read", link.orca.link_atoms == 2, f"{link.orca.link_atoms}")
 
 
 def test_bond_orders_map_and_classify():
@@ -574,8 +574,8 @@ def test_bond_orders_map_and_classify():
         atoms = [("C", float(k), 0.0, 0.0) for k in range(5)]
         point = GeometryPoint(None, 1, atoms=atoms,
                               bond_orders={(0, 1): 1.2, (0, 2): 0.9})
-        job.state.qm_atom_indices = {1, 3}
-        job.state.link_atoms = 1
+        job.state.orca.qm_atom_indices = {1, 3}
+        job.state.orca.link_atoms = 1
         bo = for_point(job, point)
         check("a whole-system point maps the printed QM numbers through sorted(qm)",
               bo is not None and bo.source == "Mayer" and bo.orders == {(1, 3): 1.2}
@@ -594,7 +594,7 @@ def test_bond_orders_map_and_classify():
               and sub_bo.covered == frozenset({0, 1, 2}),
               f"{sub_bo.orders} {sub_bo.covered}")
 
-        job.state.qm_atom_indices = None
+        job.state.orca.qm_atom_indices = None
         plain = for_point(job, point)
         check("a job with no QM layer keeps the raw orders and covers every atom",
               plain.orders == {(0, 1): 1.2, (0, 2): 0.9}
@@ -606,7 +606,7 @@ def test_bond_orders_map_and_classify():
                                           ("H", 0.96, 0.0, 0.0),
                                           ("H", -0.24, 0.93, 0.0)], "xtbopt.xyz")
         xtb.state.result_geometry_file = "xtbopt.xyz"
-        xtb.state.namespace = "xtb_slurm"
+        xtb.state.xtb.namespace = "xtb_slurm"
         xtb_bo = for_point(xtb, xtb.file_geometry)
         check("an xtb run's own result geometry reads its namespace's wbo",
               xtb_bo is not None and xtb_bo.source == "Wiberg"
@@ -657,7 +657,7 @@ def test_xtb_bond_orders_follow_the_namespace():
               and bo.orders == {(0, 1): 0.9} and bo.covered == frozenset({0, 1, 2}),
               f"{bo and (bo.source, bo.orders, bo.covered)}")
 
-        job.state.namespace = "fast"
+        job.state.xtb.namespace = "fast"
         (d / "fast.wbo").write_text("           3           1  0.7\n")
         fast = for_point(job, job.file_geometry)
         check("a run with a namespace reads <namespace>.wbo",

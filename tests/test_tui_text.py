@@ -746,7 +746,7 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
     async def drive(root):
         atoms = geometry_fixture()
         job = _capture_job(root, "qm", atoms)
-        job.state.qm_atom_indices = {0, 1, 2, 3, 4, 5, 6, 7}
+        job.state.orca.qm_atom_indices = {0, 1, 2, 3, 4, 5, 6, 7}
         for representation in ("cpk", "vdw", "wireframe"):
             pane = TextGeometry()
             pane._atoms = atoms

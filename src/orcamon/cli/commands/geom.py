@@ -34,8 +34,8 @@ def handler(args, job) -> Result:
 
     indices = list(range(len(point.atoms)))
     region = "all"
-    if region_asked == "qm" and state.qm_atom_indices:
-        indices = [i for i in indices if i in state.qm_atom_indices]
+    if region_asked == "qm" and state.orca.qm_atom_indices:
+        indices = [i for i in indices if i in state.orca.qm_atom_indices]
         region = "qm"
     if atoms_asked is not None:
         try:

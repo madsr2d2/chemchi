@@ -66,20 +66,11 @@ _ERROR_DETAIL_RE = re.compile(r"^-\d+-\s")
 class XtbState(JobState):
     """One xtb run's parsed log (D3).
 
-    The fields xtb alone names -- its command line, coordinate file,
-    namespace, thread count and the charge and multiplicity it ran with --
-    sit beside the `JobState` fields every program shares."""
+    The fields xtb alone names -- its coordinate file, namespace, thread
+    count and multiplicity -- sit beside the `JobState` fields every program
+    shares."""
 
     program: Program = Program.XTB
-    command_line: str | None = None
-    coordinate_file: str | None = None
-    namespace: str | None = None
-    omp_threads: int | None = None
-    log_charge: int | None = None
-    log_uhf: int | None = None
-    # The log printed the program's own `RELAXED SCAN` line: the run is a
-    # scan, and its steps are `xtbscan.log`'s frames, not its cycles.
-    scan: bool = False
 
 
 @dataclass
@@ -124,18 +115,18 @@ class XtbParser(Parser):
             if "--namespace" in tokens:
                 at = tokens.index("--namespace")
                 if at + 1 < len(tokens):
-                    self.state.namespace = tokens[at + 1]
+                    self.state.xtb.namespace = tokens[at + 1]
 
         if _RELAXED_SCAN_RE.search(line):
-            self.state.scan = True
+            self.state.xtb.scan = True
 
         m = _COORDINATE_RE.match(line)
         if m:
-            self.state.coordinate_file = m.group(1)
+            self.state.xtb.coordinate_file = m.group(1)
 
         m = _THREADS_RE.match(line)
         if m:
-            self.state.omp_threads = int(m.group(1))
+            self.state.xtb.omp_threads = int(m.group(1))
 
         m = _CHARGE_RE.match(line)
         if m:
@@ -143,7 +134,7 @@ class XtbParser(Parser):
 
         m = _UHF_RE.match(line)
         if m:
-            self.state.log_uhf = int(m.group(1))
+            self.state.xtb.log_uhf = int(m.group(1))
 
         m = _MAX_CYCLES_RE.match(line)
         if m:
@@ -168,7 +159,7 @@ class XtbParser(Parser):
             name = m.group(1)
             # xtb always names the un-namespaced file, even when it wrote a
             # namespaced one; put the namespace back (D4).
-            self.state.result_geometry_file = f"{self.state.namespace}.{name}" if self.state.namespace else name
+            self.state.result_geometry_file = f"{self.state.xtb.namespace}.{name}" if self.state.xtb.namespace else name
 
         if _FREQ_HEADER_RE.match(line):
             self._in_freqs = True
@@ -344,7 +335,7 @@ def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
     if charge is None:
         charge = 0
 
-    unpaired = state.log_uhf
+    unpaired = state.xtb.log_uhf
     if unpaired is None:
         unpaired = _int_value_after(tokens, "--uhf", "-u")
     if unpaired is None:
@@ -352,19 +343,19 @@ def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
     if unpaired is None:
         unpaired = 0
 
-    nprocs = state.omp_threads
+    nprocs = state.xtb.omp_threads
     if nprocs is None:
         nprocs = _int_value_after(tokens, "-P", "--parallel")
 
     # The first non-flag token is the coordinate file xtb was pointed at.
-    coords_file = state.coordinate_file
+    coords_file = state.xtb.coordinate_file
     if coords_file is None and len(tokens) > 1 and not tokens[1].startswith("-"):
         coords_file = tokens[1]
 
     method = _method(tokens)
     solvent = _solvent(tokens)
     types = _run_types(tokens)
-    if state.scan:
+    if state.xtb.scan:
         # The run is a relaxed surface scan: its steps are the scan's, not
         # the optimisation cycles around them.
         types = ["Scan"]
@@ -426,7 +417,7 @@ def scan_trajectory(state: XtbState):
     """A RELAXED SCAN's steps from `xtbscan.log`: `GeometryPoint` per frame,
     the parameter count, the measured pair and each step's distance, and the
     coordinate's label. Empty when the run wrote no trajectory."""
-    name = (f"{state.namespace}.xtbscan.log" if state.namespace
+    name = (f"{state.xtb.namespace}.xtbscan.log" if state.xtb.namespace
             else "xtbscan.log")
     frames = read_xyz_frames(state.path / name)
     profile = []
@@ -481,12 +472,12 @@ def attach_scan(state: XtbState) -> None:
     points, params, _pair, values, label = scan_trajectory(state)
     if not points:
         return
-    state.scan_points = {point.scan_step: point for point in points}
-    state.scan_total = len(points)
-    state.scan_params = params
-    state.scan_values = values
-    state.scan_label = label
-    state.scan_step = points[-1].scan_step
+    state.scan.points = {point.scan_step: point for point in points}
+    state.scan.total = len(points)
+    state.scan.params = params
+    state.scan.values = values
+    state.scan.label = label
+    state.scan.step = points[-1].scan_step
     # The cycles are the inner optimisations, not the scan's steps: show
     # neither the cycle nor its limit for this job.
     state.cycle = 0

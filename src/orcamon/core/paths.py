@@ -268,18 +268,18 @@ def reaction_path(job) -> PathView | None:
         view = _xtb_dock_path(job)
         if view is not None:
             return view
-    if state.docker_poses_file:
+    if state.docker.poses_file:
         view = _docker_pose_path(job)
         if view is not None:
             return view
-    backward = state.irc_rows.get("backward", [])
-    forward = state.irc_rows.get("forward", [])
+    backward = state.irc.rows.get("backward", [])
+    forward = state.irc.rows.get("forward", [])
     if not backward and not forward:
         return _neb_reaction_path(job)
     names = (
-        state.irc_files.get("full"),
-        state.irc_files.get("forward"),
-        state.irc_files.get("backward"),
+        state.irc.files.get("full"),
+        state.irc.files.get("forward"),
+        state.irc.files.get("backward"),
         job.input.coords_file if job.input is not None else None,
     )
     stamps = tuple(_stamp(state.path / name) if name else None for name in names)
@@ -324,7 +324,7 @@ def _crest_search_is_live(job) -> bool:
     not live whatever its process says."""
     state = job.state
     if state.program != Program.CREST or state.normal_completion \
-            or state.crashed_marker or state.interrupted:
+            or state.crashed_marker or state.crest.interrupted:
         return False
     if job.status not in _LIVE_STATUSES:
         return False
@@ -383,7 +383,7 @@ def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> 
     return PathPoint(
         kind="irc", index=index, label=label, energy=row.energy,
         de_kj_mol=row.de_kcal * KCAL_TO_KJ, atoms=atoms,
-        monitors=dict(zip(state.irc_monitors, row.monitors)),
+        monitors=dict(zip(state.irc.monitors, row.monitors)),
         energy_label=state.final_energy_label, source=source,
     )
 
@@ -394,7 +394,7 @@ def _irc_points(job, backward: list, forward: list) -> list:  # noqa: C901
     the geometry D5 says it has. A point whose frame is not written yet has
     no atoms and is never borrowed from another point."""
     state = job.state
-    full_name = state.irc_files.get("full")
+    full_name = state.irc.files.get("full")
     full_frames = _frames(state.path / full_name) if full_name else []
 
     if len(full_frames) == len(backward) + 1 + len(forward):
@@ -402,8 +402,8 @@ def _irc_points(job, backward: list, forward: list) -> list:  # noqa: C901
         def frame(j):
             return full_frames[j][1], full_name
     else:
-        fwd_name = state.irc_files.get("forward")
-        bwd_name = state.irc_files.get("backward")
+        fwd_name = state.irc.files.get("forward")
+        bwd_name = state.irc.files.get("backward")
         fwd_frames = _frames(state.path / fwd_name) if fwd_name else []
         bwd_frames = _frames(state.path / bwd_name) if bwd_name else []
         first = fwd_frames[0] if fwd_frames else (bwd_frames[0] if bwd_frames else None)
@@ -447,17 +447,17 @@ def _neb_reaction_path(job) -> PathView | None:
     so this is what it held when it was last stamped. None while the file has
     not been written yet, or when it has no complete frame."""
     state = job.state
-    if not state.neb_file:
+    if not state.neb.file:
         return None
-    trj = state.path / state.neb_file
+    trj = state.path / state.neb.file
     frames = _frames(trj)
     if not frames:
         return None
-    signature = (len(state.neb_rows), _stamp(trj))
+    signature = (len(state.neb.rows), _stamp(trj))
     cached = getattr(job, "path_view", None)
     if cached is not None and cached[0] == signature:
         return cached[1]
-    view = _neb_view(state, frames, state.neb_file)
+    view = _neb_view(state, frames, state.neb.file)
     if view is None:
         return None
     job.path_view = (signature, view)
@@ -479,7 +479,7 @@ def _neb_view(state, frames: list, name: str) -> PathView | None:
     if not energies:
         return None
     first = energies[0]
-    latest = state.neb_rows[-1] if state.neb_rows else None
+    latest = state.neb.rows[-1] if state.neb.rows else None
     points = []
     for i, (_comment, atoms) in enumerate(frames[: len(energies)]):
         label = f"NEB image {i}"
@@ -572,16 +572,16 @@ def _docker_per_guest(state) -> bool:
     independently: the shape whose summary names one docked guest. Every
     DOCKER job's poses are read pose by pose, whether it docked one guest or
     several."""
-    return (state.docker_guest_count is not None
-            and state.docker_guest_count > 1
-            and (state.docker_approach or "").lower() == "independent")
+    return (state.docker.guest_count is not None
+            and state.docker.guest_count > 1
+            and (state.docker.approach or "").lower() == "independent")
 
 
 def _last_docker_guest(state) -> int | None:
     """ORCA's number for the guest whose pose file is the LAST section's, or
     None when no section named a file."""
-    return next((g for g, guest in sorted(state.docker_guests.items())
-                 if guest.poses_file == state.docker_poses_file), None)
+    return next((g for g, guest in sorted(state.docker.guests.items())
+                 if guest.poses_file == state.docker.poses_file), None)
 
 
 def docker_guest_of(job, point) -> int | None:
@@ -596,7 +596,7 @@ def docker_guest_of(job, point) -> int | None:
     complex's charge from this guest's section or its structure in the guest
     file."""
     state = job.state
-    if not state.docker_poses_file:
+    if not state.docker.poses_file:
         return None
     if getattr(point, "kind", None) == "docker":
         guest = getattr(point, "guest", None)
@@ -604,10 +604,10 @@ def docker_guest_of(job, point) -> int | None:
     docked = state.result_geometry_file
     if docked is None or getattr(point, "source", None) != docked:
         return None
-    if docked in {guest.poses_file for guest in state.docker_guests.values()}:
+    if docked in {guest.poses_file for guest in state.docker.guests.values()}:
         return None
-    if state.docker_docked_guest is not None:
-        return state.docker_docked_guest
+    if state.docker.docked_guest is not None:
+        return state.docker.docked_guest
     return _last_docker_guest(state)
 
 
@@ -616,11 +616,11 @@ def docker_guest_charge(state, guest: int) -> tuple | None:
     printed, or None when the output printed none for it: each section prints
     one pair, so the pairs belong to the sections -- and the guests that
     opened them -- in the order both were printed."""
-    order = list(state.docker_guests)
+    order = list(state.docker.guests)
     if guest not in order:
         return None
     k = order.index(guest)
-    return state.docker_charges[k] if k < len(state.docker_charges) else None
+    return state.docker.charges[k] if k < len(state.docker.charges) else None
 
 
 def _docker_sources(state) -> list[tuple]:
@@ -632,13 +632,13 @@ def _docker_sources(state) -> list[tuple]:
     onto the last complex, so its pose files hold complexes of growing size.
     Only the last section holds the whole complex, and mixing the sections
     would list different complex sizes as one energy order."""
-    sources = [(g, guest.poses_file) for g, guest in sorted(state.docker_guests.items())
+    sources = [(g, guest.poses_file) for g, guest in sorted(state.docker.guests.items())
                if guest.poses_file]
-    if not sources and state.docker_poses_file:
-        sources = [(None, state.docker_poses_file)]
-    if (len(sources) > 1 and state.docker_poses_file
-            and (state.docker_approach or "").lower() == "cumulative"):
-        return [(_last_docker_guest(state), state.docker_poses_file)]
+    if not sources and state.docker.poses_file:
+        sources = [(None, state.docker.poses_file)]
+    if (len(sources) > 1 and state.docker.poses_file
+            and (state.docker.approach or "").lower() == "cumulative"):
+        return [(_last_docker_guest(state), state.docker.poses_file)]
     seen, unique = set(), []
     for guest, name in sources:
         if name in seen:
@@ -667,7 +667,7 @@ def _docker_pose_path(job) -> PathView | None:  # noqa: C901
     docked_name = state.result_geometry_file
     if docked_name in {name for _g, name in sources}:
         docked_name = None
-    signature = (tuple(sources), state.docker_docked_guest,
+    signature = (tuple(sources), state.docker.docked_guest,
                  _stamp(state.path / docked_name) if docked_name else None,
                  tuple(_stamp(state.path / name) for _g, name in sources))
     cached = getattr(job, "path_view", None)
@@ -727,44 +727,44 @@ def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
         # run has one, otherwise the stage it is in (D9, D10). A finished
         # screen counts its structures instead (D5). An entropy run's S(total)
         # joins the count it was computed from (RV9).
-        if state.conformer_count is not None:
+        if state.crest.conformer_count is not None:
             entropy = ""
-            if state.entropy_total is not None:
-                entropy = (f" · S(total) {state.entropy_total:.2f} cal/(mol K) "
-                           f"at {state.entropy_temperature:g} K")
-            word = "conformer" if state.conformer_count == 1 else "conformers"
-            return (f"ensemble   {state.conformer_count} {word}{entropy}",
-                    f"{state.conformer_count} {word}{entropy}")
-        if state.screen_count is not None:
+            if state.crest.entropy_total is not None:
+                entropy = (f" · S(total) {state.crest.entropy_total:.2f} cal/(mol K) "
+                           f"at {state.crest.entropy_temperature:g} K")
+            word = "conformer" if state.crest.conformer_count == 1 else "conformers"
+            return (f"ensemble   {state.crest.conformer_count} {word}{entropy}",
+                    f"{state.crest.conformer_count} {word}{entropy}")
+        if state.crest.screen_count is not None:
             # A finished screen found structures, not an ensemble (D5).
-            n = state.screen_count
+            n = state.crest.screen_count
             word = "structure" if n == 1 else "structures"
-            return (f"structures {n} in {state.screen_file}", f"{n} {word}")
+            return (f"structures {n} in {state.crest.screen_file}", f"{n} {word}")
         progress = crest_progress(state)
         if progress is not None:
             return (f"CREST      {progress}", progress)
         return None
-    if _docker_per_guest(state) and state.docker_guests:
+    if _docker_per_guest(state) and state.docker.guests:
         # One point per guest: name the docked guest, the number `--point`
         # takes, never the last section's pose number.
-        docked = state.docker_guests.get(state.docker_docked_guest)
+        docked = state.docker.guests.get(state.docker.docked_guest)
         if docked is not None and docked.lowest_ie_kcal is not None:
-            g = state.docker_docked_guest
+            g = state.docker.docked_guest
             return (f"DOCKER     guest {g} docked · interaction energy "
                     f"{docked.lowest_ie_kcal:.2f} kcal/mol", f"docked guest {g}")
-        done = sum(1 for guest in state.docker_guests.values() if guest.lowest_pose is not None)
-        n = state.docker_guest_count
+        done = sum(1 for guest in state.docker.guests.values() if guest.lowest_pose is not None)
+        n = state.docker.guest_count
         return (f"DOCKER     {done} of {n} guests docked", f"{done}/{n} guests")
-    if state.docker_lowest_structure is not None:
-        n = state.docker_lowest_structure
-        return (f"DOCKER     lowest interaction energy {state.docker_lowest_ie_kcal:.2f} "
+    if state.docker.lowest_structure is not None:
+        n = state.docker.lowest_structure
+        return (f"DOCKER     lowest interaction energy {state.docker.lowest_ie_kcal:.2f} "
                 f"kcal/mol (structure {n})", f"best pose {n}")
-    backward = state.irc_rows.get("backward", [])
-    forward = state.irc_rows.get("forward", [])
+    backward = state.irc.rows.get("backward", [])
+    forward = state.irc.rows.get("forward", [])
     if not backward and not forward:
-        if not state.neb_rows:
+        if not state.neb.rows:
             return None
-        r = state.neb_rows[-1]
+        r = state.neb.rows[-1]
         return (f"NEB        iteration {r.iteration} · "
                 f"{'climbing' if r.phase == 'CI' else 'highest'} image {r.image} · "
                 f"E({r.phase})-E(0) {r.barrier_eh * EH_TO_KJ_PER_MOL:+.1f} kJ/mol",
@@ -773,7 +773,7 @@ def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
     for direction, rows in (("backward", backward), ("forward", forward)):
         if not rows:
             continue
-        maxiter = " (MaxIter)" if direction in state.irc_maxiter else ""
+        maxiter = " (MaxIter)" if direction in state.irc.maxiter else ""
         plural = "s" if len(rows) != 1 else ""
         parts.append(f"{direction} {len(rows)} point{plural}{maxiter}, "
                      f"end {rows[-1].de_kcal * KCAL_TO_KJ:+.1f} kJ/mol")

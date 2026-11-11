@@ -499,12 +499,12 @@ LOWEST INTERACTION ENERGY: -14.621521 kcal/mol (structure 1)
 Docked structures saved to    job.docker.xyz
 """)
     check("the optimized pose set is kept beside the docked complex",
-          state.docker_poses_file == "job.docker.struc1.all.optimized.xyz"
+          state.docker.poses_file == "job.docker.struc1.all.optimized.xyz"
           and state.result_geometry_file == "job.docker.xyz",
-          f"{state.docker_poses_file} {state.result_geometry_file}")
+          f"{state.docker.poses_file} {state.result_geometry_file}")
     check("the lowest interaction energy and ORCA's structure number are read",
-          state.docker_lowest_ie_kcal == -14.621521 and state.docker_lowest_structure == 1,
-          f"{state.docker_lowest_ie_kcal} {state.docker_lowest_structure}")
+          state.docker.lowest_ie_kcal == -14.621521 and state.docker.lowest_structure == 1,
+          f"{state.docker.lowest_ie_kcal} {state.docker.lowest_structure}")
 
     state = JobState(path=Path("/nonexistent"))
     feed_state(state, "Final structured saved to        :             job.solvator.xyz")
@@ -2379,13 +2379,13 @@ def test_an_xtb_log_is_read():
     check("xtb's setup lines name the run",
           opt.command_line == "/opt/xtb/bin/xtb mol.xyz --ohess vtight --alpb water "
                                "--chrg -1 --uhf 1 --json"
-          and opt.coordinate_file == "mol.xyz"
-          and opt.omp_threads == 4
+          and opt.xtb.coordinate_file == "mol.xyz"
+          and opt.xtb.omp_threads == 4
           and opt.log_charge == -1
-          and opt.log_uhf == 1
-          and opt.namespace is None,
-          f"{opt.command_line} {opt.coordinate_file} {opt.omp_threads} "
-          f"{opt.log_charge} {opt.log_uhf} {opt.namespace}")
+          and opt.xtb.log_uhf == 1
+          and opt.xtb.namespace is None,
+          f"{opt.command_line} {opt.xtb.coordinate_file} {opt.xtb.omp_threads} "
+          f"{opt.log_charge} {opt.xtb.log_uhf} {opt.xtb.namespace}")
 
     check("every optimization cycle is a point with its energy",
           opt.cycle == 3 and opt.max_cycles == 200
@@ -2419,11 +2419,11 @@ def test_an_xtb_log_is_read():
 
     failed = state_of(XTB_FAIL_LOG)
     check("a namespaced opt that hit MaxIter says so",
-          failed.namespace == "fast" and failed.opt_maxiter_reached is True
+          failed.xtb.namespace == "fast" and failed.opt_maxiter_reached is True
           and failed.opt_converged is False
           and failed.result_geometry_file == "fast.xtbopt.xyz"
           and failed.max_cycles == 2,
-          f"{failed.namespace} {failed.opt_maxiter_reached} {failed.opt_converged} "
+          f"{failed.xtb.namespace} {failed.opt_maxiter_reached} {failed.opt_converged} "
           f"{failed.result_geometry_file} {failed.max_cycles}")
 
     errored = state_of(XTB_ERROR_LOG)
@@ -2475,19 +2475,19 @@ def test_a_crest_log_is_read():
     check("the final energy, the conformer count, the runtime and the end",
           done.final_energy == -12.51234
           and done.final_energy_label == "lowest conformer"
-          and done.conformer_count == 3
+          and done.crest.conformer_count == 3
           and done.wall_time_s == 3723.5
           and done.normal_completion is True
           and done.crashed_marker is False
           and done.result_geometry_file == "crest_best.xyz",
-          f"{done.final_energy} {done.final_energy_label} {done.conformer_count} "
+          f"{done.final_energy} {done.final_energy_label} {done.crest.conformer_count} "
           f"{done.wall_time_s} {done.normal_completion} {done.crashed_marker} "
           f"{done.result_geometry_file}")
 
     check("the last stage and metadynamics iteration are the ones kept",
-          done.stage == "final ensemble" and done.iteration == 1
-          and done.mtd_total == 6 and done.mtd_done == 2,
-          f"{done.stage} {done.iteration} {done.mtd_total} {done.mtd_done}")
+          done.crest.stage == "final ensemble" and done.crest.iteration == 1
+          and done.crest.mtd_total == 6 and done.crest.mtd_done == 2,
+          f"{done.crest.stage} {done.crest.iteration} {done.crest.mtd_total} {done.crest.mtd_done}")
 
     killed = state_of(CREST_KILLED_LOG)
     check("an interrupted iteration says how far it got, with no result",
@@ -2503,14 +2503,14 @@ def test_a_crest_log_is_read():
           and list(segv.crash_lines) == [
               "Program received signal SIGSEGV: Segmentation fault - invalid memory reference.",
           ]
-          and segv.interrupted is True,
-          f"{segv.crashed_marker} {list(segv.crash_lines)} {segv.interrupted}")
+          and segv.crest.interrupted is True,
+          f"{segv.crashed_marker} {list(segv.crash_lines)} {segv.crest.interrupted}")
 
     stopped = state_of(CREST_INTERRUPTED_LOG)
     check("a failure after an interrupt is a stop, not a crash",
-          stopped.crashed_marker is False and stopped.interrupted is True
+          stopped.crashed_marker is False and stopped.crest.interrupted is True
           and stopped.normal_completion is False,
-          f"{stopped.crashed_marker} {stopped.interrupted} {stopped.normal_completion}")
+          f"{stopped.crashed_marker} {stopped.crest.interrupted} {stopped.normal_completion}")
 
     by_line = CrestState(path=P, stem="crest")
     for line in CREST_DONE_LOG.split("\n")[:-1]:
@@ -2896,9 +2896,9 @@ def test_a_toml_crest_run_is_read():
         " + δSrrho  =          0.000000\n"
         "= S(total)  =          2.485897  (cal mol⁻¹ K⁻¹)\n")
     check("an entropy run's S(total) and the temperature it was measured at",
-          entropy.entropy_total == 2.485897
-          and entropy.entropy_temperature == 298.15,
-          f"{entropy.entropy_total} {entropy.entropy_temperature}")
+          entropy.crest.entropy_total == 2.485897
+          and entropy.crest.entropy_temperature == 298.15,
+          f"{entropy.crest.entropy_total} {entropy.crest.entropy_temperature}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -3083,11 +3083,11 @@ def test_a_screen_counts_its_structures():
         "> Sorted file was renamed to protonated.xyz\n"
         "> All other temporary protonate_*.xyz files are removed by default.\n")
     check("only the last table before the rename is the screen's result",
-          protonate.screen_file == "protonated.xyz"
-          and protonate.screen_count == 1
+          protonate.crest.screen_file == "protonated.xyz"
+          and protonate.crest.screen_count == 1
           and protonate.final_energy == -8.25666723
           and protonate.final_energy_label == "lowest structure",
-          f"{protonate.screen_file} {protonate.screen_count} "
+          f"{protonate.crest.screen_file} {protonate.crest.screen_count} "
           f"{protonate.final_energy} {protonate.final_energy_label}")
 
     deprotonate = state_of(
@@ -3096,9 +3096,9 @@ def test_a_screen_counts_its_structures():
         "         2            1.3000            -1.6194968900\n"
         "> Sorted file was renamed to deprotonated.xyz\n")
     check("a screen's count is its last table's rows",
-          deprotonate.screen_file == "deprotonated.xyz"
-          and deprotonate.screen_count == 2,
-          f"{deprotonate.screen_file} {deprotonate.screen_count}")
+          deprotonate.crest.screen_file == "deprotonated.xyz"
+          and deprotonate.crest.screen_count == 2,
+          f"{deprotonate.crest.screen_file} {deprotonate.crest.screen_count}")
     check("the summary names the structures and the file that holds them",
           path_summary(deprotonate) == ("structures 2 in deprotonated.xyz",
                                         "2 structures"),
@@ -3113,20 +3113,20 @@ def test_a_count_of_one_is_singular():
     P = Path("/nonexistent")
 
     conformer = CrestState(path=P, stem="crest")
-    conformer.conformer_count = 1
+    conformer.crest.conformer_count = 1
     check("one conformer is named in the singular, in both strings",
           path_summary(conformer) == ("ensemble   1 conformer", "1 conformer"),
           f"{path_summary(conformer)}")
 
     screen = CrestState(path=P, stem="crest")
-    screen.screen_count = 1
-    screen.screen_file = "tautomers.xyz"
+    screen.crest.screen_count = 1
+    screen.crest.screen_file = "tautomers.xyz"
     check("one structure is named in the singular, and the file is unchanged",
           path_summary(screen) == ("structures 1 in tautomers.xyz",
                                    "1 structure"),
           f"{path_summary(screen)}")
 
-    screen.screen_count = 2
+    screen.crest.screen_count = 2
     check("two structures stay plural",
           path_summary(screen)[1] == "2 structures",
           f"{path_summary(screen)}")
@@ -3395,11 +3395,11 @@ def test_a_crest_job_file_wins_over_the_echo():
 
         shown = job.input_text()
         check("the disk TOML's text and plain title are shown",
-              job.state.toml_text is not None and job.state.toml_text != disk
+              job.state.crest.toml_text is not None and job.state.crest.toml_text != disk
               and shown is not None and shown.title == "job.toml"
               and shown.text == disk and shown.truncated is False
               and shown.error is None,
-              f"{job.state.toml_text!r} {shown}")
+              f"{job.state.crest.toml_text!r} {shown}")
 
 
 def test_a_non_crest_toml_falls_back_to_the_echo():
@@ -3460,8 +3460,8 @@ def test_a_job_with_no_input_shows_nothing():
         job = Job(crest, "job", root, label="job", program="crest", log="crest.out")
         job.refresh(Liveness(False, "process"))
         check("a CREST run whose log echoed no TOML and with no job file gives None",
-              job.state.toml_text is None and job.input_text() is None,
-              f"{job.state.toml_text!r} {job.input_text()}")
+              job.state.crest.toml_text is None and job.input_text() is None,
+              f"{job.state.crest.toml_text!r} {job.input_text()}")
 
 
 def test_the_input_text_is_bounded_to_one_mib():

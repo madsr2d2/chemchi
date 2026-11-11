@@ -192,7 +192,7 @@ class Job:
         else:
             path = job_file(self.state.path, self.state.file_stem, "crest")
             if not path.is_file():
-                echo = self.state.toml_text
+                echo = self.state.crest.toml_text
                 log_name = self.state.log_name
                 if not echo or log_name is None:
                     return None
@@ -233,10 +233,10 @@ class Job:
             # `xtbopt.log`, a CREST `ancopt`'s in its `crestopt.log`; neither
             # is in the log itself (D10, RV9).
             if self.state.program == Program.XTB and self.state.log_name is not None:
-                namespace = self.state.namespace
+                namespace = self.state.xtb.namespace
                 name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
                 self._attach_xtb_frames(name)
-                if self.state.scan:
+                if self.state.xtb.scan:
                     attach_scan(self.state)
             elif self.state.program == Program.CREST and self.state.points:
                 self._attach_xtb_frames("crestopt.log")
@@ -451,8 +451,8 @@ class Job:
         The input file's count is cached by its stamp; only its first line is
         ever read."""
         counts = [len(self.state.atoms)]
-        if self.state.qm_atom_indices:
-            counts.append(max(self.state.qm_atom_indices) + 1)
+        if self.state.orca.qm_atom_indices:
+            counts.append(max(self.state.orca.qm_atom_indices) + 1)
         if self.file_geometry is not None:
             counts.append(len(self.file_geometry.atoms))
         if self.input is not None:
@@ -504,7 +504,7 @@ class Job:
     def qm_region(self) -> set | None:
         """The QM region to draw: the output's QM atoms once it has printed
         them, else the QMAtoms the input names (D2)."""
-        return self.state.qm_atom_indices if self.state.qm_atom_indices else self.input_qm
+        return self.state.orca.qm_atom_indices if self.state.orca.qm_atom_indices else self.input_qm
 
     def log_moved(self) -> bool:
         """Whether the log changed since it was last read: it grew, shrank

@@ -78,7 +78,7 @@ def compute_status(
         if queued:
             return Status.QUEUED
         return Status.RUNNING if alive else Status.NOT_RUN
-    if state.crashed_marker or state.neb_lost_image is not None:
+    if state.crashed_marker or state.neb.lost_image is not None:
         # A lost NEB image is an error ORCA printed (`GBW-File … not found`),
         # whether or not its `run.cpp` marker follows.
         return Status.FAILED
@@ -145,7 +145,7 @@ def _lost_image_reason(state: JobState) -> str | None:
     """The line an NEB image's own `.xtberr` holds, or None when ORCA named no
     lost image or the file is not there. A lost image wrote no GBW, and the
     xtb optimisation's error beside the output says why."""
-    image = state.neb_lost_image
+    image = state.neb.lost_image
     if image is None:
         return None
     path = state.path / f"{state.stem}_im{image}.xtberr"
@@ -173,12 +173,12 @@ def attention(  # noqa: C901, PLR0912
     is_opt = bool(runs & OPT_RUN_TYPES)
 
     if status is Status.FAILED:
-        if state.neb_lost_image is not None:
+        if state.neb.lost_image is not None:
             # A lost NEB image is the failure's cause, and the generic
             # `run.cpp` marker only says ORCA aborted. Name the image and the
             # xtb error beside it instead.
             reason = _lost_image_reason(state)
-            where = f"NEB image {state.neb_lost_image}"
+            where = f"NEB image {state.neb.lost_image}"
             flags.append(Flag(
                 "failed",
                 f"{PROGRAM_NAMES[state.program]} error: {where}: "
@@ -193,9 +193,9 @@ def attention(  # noqa: C901, PLR0912
         flags.append(Flag("quiet", f"no output for {format_age(age or 0)}"))
 
     maxiter = f" ({state.max_cycles})" if state.max_cycles else ""
-    if state.maxiter_scan_steps:
-        steps = ", ".join(str(s) for s in state.maxiter_scan_steps)
-        word = "step" if len(state.maxiter_scan_steps) == 1 else "steps"
+    if state.scan.maxiter_steps:
+        steps = ", ".join(str(s) for s in state.scan.maxiter_steps)
+        word = "step" if len(state.scan.maxiter_steps) == 1 else "steps"
         flags.append(Flag("opt_not_converged", f"scan {word} {steps} hit MaxIter{maxiter} without converging"))
     elif state.opt_maxiter_reached and not state.opt_converged:
         flags.append(Flag("opt_not_converged", f"optimization hit MaxIter{maxiter} without converging"))
@@ -206,16 +206,16 @@ def attention(  # noqa: C901, PLR0912
     hessian_speaks = status is not Status.FINISHED or not state.freqs_final
     # A relaxed scan that terminated normally short of its last step.
     # Failed and stopped jobs already say they ended early.
-    if (status is Status.FINISHED and state.scan_total
-            and (state.scan_step or 0) < state.scan_total):
+    if (status is Status.FINISHED and state.scan.total
+            and (state.scan.step or 0) < state.scan.total):
         flags.append(Flag("scan_incomplete",
-                          f"scan ended at step {state.scan_step or 0} of {state.scan_total}"))
+                          f"scan ended at step {state.scan.step or 0} of {state.scan.total}"))
 
     # ORCA stops an IRC direction at MaxIter without an error; the run says
     # FINISHED and only this banner tells a person the path stopped short.
-    if state.irc_maxiter:
+    if state.irc.maxiter:
         flags.append(Flag("irc_not_converged",
-                          f"IRC {' and '.join(state.irc_maxiter)} hit MaxIter{maxiter} before a minimum"))
+                          f"IRC {' and '.join(state.irc.maxiter)} hit MaxIter{maxiter} before a minimum"))
 
     if is_ts and hessian_speaks and state.eigen_history:
         n = state.eigen_history[-1][1]
@@ -239,18 +239,18 @@ def attention(  # noqa: C901, PLR0912
     # same thing more specifically, so it wins where it fires.
     if (status is Status.FINISHED and state.program == Program.ORCA
             and runs & FREQ_RUN_TYPES and not state.freqs_final
-            and not state.numerical_incomplete):
+            and not state.orca.numerical_incomplete):
         flags.append(Flag(
             "freq_missing",
             "asked for Freq but has no frequencies; the negative-eigenvalue count is "
             "the optimizer's, not a frequency result"))
 
-    if state.qm2_error_count:
-        flags.append(Flag("qm2_errors", _plural(state.qm2_error_count, "QM2 error")))
-    if state.numerical_incomplete:
+    if state.orca.qm2_error_count:
+        flags.append(Flag("qm2_errors", _plural(state.orca.qm2_error_count, "QM2 error")))
+    if state.orca.numerical_incomplete:
         flags.append(Flag("hessian_incomplete",
                           "the numerical Hessian did not finish: no frequencies were produced"))
-    if state.docker_topology_broken:
+    if state.docker.topology_broken:
         flags.append(Flag("docker_topology",
                           "DOCKER kept no pose: its topology check rejected the "
                           "optimisations, as when the pair reacts as it docks; "

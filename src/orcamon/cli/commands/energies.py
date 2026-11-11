@@ -37,7 +37,7 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
            "rows": [{"point": p.index, "label": p.label, "energy_eh": p.energy,
                      "dE_kj_mol": p.de_kj_mol, "monitors": p.monitors}
                     for p in rows]}
-    monitors = (state.irc_monitors if view.kind == "irc"
+    monitors = (state.irc.monitors if view.kind == "irc"
                 else ["Einter_kcal_mol"] if view.kind == "docker" else [])
     head = f"{'point':>6}  {'label':<20}  {'energy/Eh':>18}  {'dE (kJ/mol)':>12}"
     lines = [head + "".join(f"  {name:>16}" for name in monitors)]
@@ -76,7 +76,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
 
     rows: list[dict] = []
     truncated = False
-    if state.scan_points:
+    if state.scan.points:
         mode = "scan"
         profile = scan_profile(state)
         if profile:
@@ -86,7 +86,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
             for p in profile:
                 rows.append({
                     "step": p.scan_step,
-                    "coordinate": state.scan_values.get(p.scan_step) if state.scan_params == 1 else None,
+                    "coordinate": state.scan.values.get(p.scan_step) if state.scan.params == 1 else None,
                     "energy_eh": p.energy,
                     "label": p.energy_label,
                     "dE_first_kj_mol": (p.energy - first) * EH_TO_KJ_PER_MOL,
@@ -115,7 +115,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
     if not rows:
         lines.append("no energies yet")
     elif mode == "scan":
-        coord = state.scan_label if state.scan_params == 1 and state.scan_label else None
+        coord = state.scan.label if state.scan.params == 1 and state.scan.label else None
         head = f"{'step':>5}  " + (f"{coord[:18]:>18}  " if coord else "") + \
             f"{'energy/Eh':>18}  {'dE step1':>10}  {'dE lowest':>10}"
         lines.append(head + "   (kJ/mol)")

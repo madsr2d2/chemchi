@@ -98,7 +98,7 @@ def _condition(text: str) -> _Condition:  # noqa: C901
         if not _valid_stage(want):
             raise UsageError(f"bad --until {text!r}: a CREST stage is one of "
                              f"{', '.join(_CREST_STAGES)}")
-        return _Condition(text, True, lambda s, r, first: _norm_stage(s.stage or "") == want)
+        return _Condition(text, True, lambda s, r, first: _norm_stage(s.crest.stage or "") == want)
     n = int(m.group(3))
     which = m.group(2)
     if which == "cycle":
@@ -106,8 +106,8 @@ def _condition(text: str) -> _Condition:  # noqa: C901
     if which == "step":
         return _Condition(text, False, lambda s, r, first: (r.scan_step or 0) >= n)
     if which == "iteration":
-        return _Condition(text, True, lambda s, r, first: (s.iteration or 0) >= n)
-    return _Condition(text, True, lambda s, r, first: (s.mtd_done or 0) >= n)
+        return _Condition(text, True, lambda s, r, first: (s.crest.iteration or 0) >= n)
+    return _Condition(text, True, lambda s, r, first: (s.crest.mtd_done or 0) >= n)
 
 
 def _raise_interrupt(signum, frame):

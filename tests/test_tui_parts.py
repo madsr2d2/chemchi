@@ -1179,8 +1179,8 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                 + "".join(f"C {k} 0 0\n" for k in range(6)) + "*\n")
             multi = Job(multi_dir, "multi", root)
             whole = [(element, k * 1.3, 0.0, 0.0) for k, element in enumerate("CCCCOO")]
-            multi.state.qm_atom_indices = {2, 3}
-            multi.state.link_atoms = 0
+            multi.state.orca.qm_atom_indices = {2, 3}
+            multi.state.orca.link_atoms = 0
             multi.state.atoms = whole
             multi.state.points = [GeometryPoint(None, 1, atoms=whole,
                                                 bond_orders={(0, 1): 2.0})]
@@ -1200,7 +1200,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
             result = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0)]
             xtb.file_geometry = FileGeometry(result, "xtb.xyz")
             xtb.state.result_geometry_file = "xtb.xyz"
-            xtb.state.namespace = "xtb"
+            xtb.state.xtb.namespace = "xtb"
             orders, label = pane._orders_for(xtb, None)
             check("(f) a finished xtb result geometry draws the double from its wbo",
                   orders is not None and orders.source == "Wiberg"

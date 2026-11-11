@@ -118,12 +118,12 @@ def for_point(job, point) -> BondOrders | None:
     `job.file_geometry` and the state's `result_geometry_file` names its
     source -- read from `<namespace>.wbo`, or `wbo` when the run has no
     namespace. The namespace is the one xtb's own command line gave
-    (`XtbState.namespace`), not the job's stem (D9)."""
+    (`XtbState.xtb.namespace`), not the job's stem (D9)."""
     raw = getattr(point, "bond_orders", None)
     if raw is not None:
-        qm = job.state.qm_atom_indices
+        qm = job.state.orca.qm_atom_indices
         n = len(point.atoms)
-        if qm is None or n == len(qm) + job.state.link_atoms:
+        if qm is None or n == len(qm) + job.state.orca.link_atoms:
             orders = dict(raw)
             covered = frozenset(range(n))
         else:
@@ -139,7 +139,7 @@ def for_point(job, point) -> BondOrders | None:
         return BondOrders("Mayer", orders, covered)
     if (job.state.program == Program.XTB and point is job.file_geometry
             and job.state.result_geometry_file == point.source):
-        namespace = getattr(job.state, "namespace", None)
+        namespace = getattr(job.state.xtb, "namespace", None)
         orders = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),
                           len(point.atoms))
         if orders is None:

@@ -2794,7 +2794,7 @@ def test_the_phase_is_read_from_the_last_banner():
     def phase(*lines):
         state = JobState(path=Path("/nonexistent"), stem="job")
         feed_state(state, "\n".join(lines))
-        return state.phase
+        return state.orca.phase
 
     check("SCF, Optimization, Hessian, IRC and the triples each read",
           phase("------------\nSCF SETTINGS") == "SCF"
@@ -2821,7 +2821,7 @@ def test_the_phase_is_read_from_the_last_banner():
     state = JobState(path=Path("/nonexistent"), stem="job")
     feed_text(state, "SCF SETTINGS\nNumber of Triples that are to be computed   ...      1487\n")
     check("the same phase is read past the feed_text prefilter",
-          state.phase == "DLPNO triples", f"{state.phase!r}")
+          state.orca.phase == "DLPNO triples", f"{state.orca.phase!r}")
 
 
 def test_irc_rows_are_parsed():
@@ -2830,24 +2830,24 @@ def test_irc_rows_are_parsed():
     feed_state(state, IRC_OUT)
 
     check("the three trajectory files the log names",
-          state.irc_files == {"full": "job_IRC_Full_trj.xyz",
+          state.irc.files == {"full": "job_IRC_Full_trj.xyz",
                               "forward": "job_IRC_F_trj.xyz",
                               "backward": "job_IRC_B_trj.xyz"})
     check("the monitored internals the header names",
-          state.irc_monitors == ["B(O 0,H 1)", "B(O 0,H 2)"])
+          state.irc.monitors == ["B(O 0,H 1)", "B(O 0,H 2)"])
     check("the per-direction rows, with ORCA's own dE and monitors",
-          len(state.irc_rows["forward"]) == 3 and len(state.irc_rows["backward"]) == 2
-          and state.irc_rows["forward"][2] == IrcRow(2, -100.004781, -3.0, [0.99, 0.94]))
+          len(state.irc.rows["forward"]) == 3 and len(state.irc.rows["backward"]) == 2
+          and state.irc.rows["forward"][2] == IrcRow(2, -100.004781, -3.0, [0.99, 0.94]))
     check("and the backward block keeps its own rows in printed order",
-          state.irc_rows["backward"][0].monitors == [0.95, 0.97])
+          state.irc.rows["backward"][0].monitors == [0.95, 0.97])
     check("only the direction whose MaxIter banner was printed is listed",
-          state.irc_maxiter == ["forward"])
+          state.irc.maxiter == ["forward"])
 
     fast = JobState(path=Path("/nonexistent"), stem="job")
     feed_text(fast, IRC_OUT.strip("\n") + "\n")
     check("the whole-chunk path reads the same rows",
-          fast.irc_rows == state.irc_rows and fast.irc_maxiter == state.irc_maxiter
-          and fast.irc_files == state.irc_files)
+          fast.irc.rows == state.irc.rows and fast.irc.maxiter == state.irc.maxiter
+          and fast.irc.files == state.irc.files)
 
     lines = IRC_OUT.strip("\n").split("\n")
     cut = next(i for i, line in enumerate(lines)
@@ -2855,7 +2855,7 @@ def test_irc_rows_are_parsed():
     partial = JobState(path=Path("/nonexistent"), stem="job")
     feed_state(partial, "\n".join(lines[:cut]))
     check("a direction still being written holds only what has been read",
-          len(partial.irc_rows["backward"]) == 1 and in_block(partial))
+          len(partial.irc.rows["backward"]) == 1 and in_block(partial))
 
 
 def test_the_irc_path_is_built():
@@ -2970,13 +2970,13 @@ def test_the_neb_is_parsed_and_built():
     feed_state(state, _NEB_OUT)
 
     check("the three iteration rows, the last with its image, barrier and forces",
-          len(state.neb_rows) == 3
-          and state.neb_rows[-1] == NebRow(2, "CI", 2, 0.008, 0.015, 0.003),
-          f"{state.neb_rows}")
+          len(state.neb.rows) == 3
+          and state.neb.rows[-1] == NebRow(2, "CI", 2, 0.008, 0.015, 0.003),
+          f"{state.neb.rows}")
     check("each row carries the phase its block's header named",
-          [r.phase for r in state.neb_rows] == ["HEI", "HEI", "CI"])
+          [r.phase for r in state.neb.rows] == ["HEI", "HEI", "CI"])
     check("and the MEP trajectory the log names",
-          state.neb_file == "job_MEP_trj.xyz", f"{state.neb_file}")
+          state.neb.file == "job_MEP_trj.xyz", f"{state.neb.file}")
 
     summary = ("NEB        iteration 2 · climbing image 2 · E(CI)-E(0) +21.0 kJ/mol",
                "neb 2 CI2")
@@ -3029,7 +3029,7 @@ def test_an_neb_ts_keeps_its_path_after_the_ts_optimisation():
     state = JobState(path=Path("/nonexistent"), stem="job")
     feed_state(state, ts_out)
     check("the path file is still the MEP trajectory",
-          state.neb_file == "job_MEP_trj.xyz", f"{state.neb_file}")
+          state.neb.file == "job_MEP_trj.xyz", f"{state.neb.file}")
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)

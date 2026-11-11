@@ -542,9 +542,9 @@ def _find_point(state, step: int | None, cycle: int | None):
                 return p, "latest"
         return None, "latest"
     if step is not None and cycle is None:
-        p = state.scan_points.get(step)
+        p = state.scan.points.get(step)
         if p is None:
-            raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan_points))})")
+            raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan.points))})")
         return p, f"scan step {step}"
     key = (step, cycle)
     for p in state.points:

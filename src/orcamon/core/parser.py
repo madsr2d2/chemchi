@@ -444,6 +444,110 @@ class Program(StrEnum):
 
 
 @dataclass
+class ScanFacts:
+    """A relaxed surface scan's parsed facts."""
+    step: int | None = None
+    total: int | None = None
+    params: int | None = None
+    label: str | None = None
+    values: dict[int, float] = field(default_factory=dict)
+    points: dict[int, GeometryPoint] = field(default_factory=dict)
+    maxiter_steps: list[int] = field(default_factory=list)
+
+
+@dataclass
+class IrcFacts:
+    """An IRC's parsed facts, read from the block ORCA prints per direction:
+    the direction the last banner named, that block's rows, the monitor names
+    its header carried, the directions whose MaxIter banner was printed, and
+    "full"/"forward"/"backward" -> the trajectory file named."""
+    direction: str | None = None
+    rows: dict[str, list[IrcRow]] = field(default_factory=dict)
+    monitors: list[str] = field(default_factory=list)
+    maxiter: list[str] = field(default_factory=list)
+    files: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class NebFacts:
+    """An NEB's parsed facts: one row per phase printed and the MEP
+    trajectory file the current path lives in, plus the image whose GBW file
+    ORCA could not find."""
+    rows: list[NebRow] = field(default_factory=list)
+    file: str | None = None
+    lost_image: int | None = None
+
+
+@dataclass
+class DockerFacts:
+    """An ORCA-DOCKER job's parsed facts: its optimized pose set, its
+    `LOWEST INTERACTION ENERGY` line, and the per-guest sections when the
+    guest file held several structures."""
+    topology_broken: bool = False
+    poses_file: str | None = None
+    lowest_ie_kcal: float | None = None
+    lowest_structure: int | None = None
+    guest_count: int | None = None
+    approach: str | None = None
+    guests: dict[int, DockerGuest] = field(default_factory=dict)
+    docked_guest: int | None = None
+    charges: list[tuple[int, int]] = field(default_factory=list)
+
+
+@dataclass
+class ThermochemistryFacts:
+    """ORCA's thermochemistry, one entry per temperature the job computed,
+    in printed order."""
+    entries: list[Thermochemistry] = field(default_factory=list)
+
+
+@dataclass
+class OrcaFacts:
+    """The facts ORCA's own output names: the orbital basis, the QM2 errors,
+    the external-xtb choice, the multilayer QM region and link atoms, the
+    numerical Hessian's progress, and the stage the run is in."""
+    basis: str | None = None
+    qm2_error_count: int = 0
+    xtbexe_set: bool | None = None
+    link_atoms: int = 0
+    qm_atom_indices: set[int] | None = None
+    hessian_done: int | None = None
+    hessian_total: int | None = None
+    numerical_incomplete: bool = False
+    phase: str | None = None
+
+
+@dataclass
+class XtbFacts:
+    """The facts an xtb log names: its coordinate file, namespace, thread
+    count, multiplicity and whether the run is a relaxed scan."""
+    coordinate_file: str | None = None
+    namespace: str | None = None
+    omp_threads: int | None = None
+    log_uhf: int | None = None
+    scan: bool = False
+
+
+@dataclass
+class CrestFacts:
+    """The facts a CREST log names: its metadynamics stage and iteration,
+    the MTDs done of the total announced, the final conformer count, whether
+    it was interrupted, a finished screen's result, the echoed TOML and an
+    entropy run's S(total)."""
+    stage: str | None = None
+    iteration: int | None = None
+    mtd_total: int | None = None
+    mtd_done: int = 0
+    conformer_count: int | None = None
+    interrupted: bool = False
+    screen_file: str | None = None
+    screen_count: int | None = None
+    toml_text: str | None = None
+    entropy_total: float | None = None
+    entropy_temperature: float | None = None
+
+
+@dataclass
 class JobState:
     """One job's parsed facts: the record every program's parser fills and
     the report, the status and the TUI read. It holds no parse state; a
@@ -461,6 +565,9 @@ class JobState:
     # Set by `new_parser`; identity, so a restart keeps both (D3).
     program: Program = Program.ORCA
     log_name: str | None = None
+    # The command line a non-ORCA log echoes, and the charge it ran with.
+    command_line: str | None = None
+    log_charge: int | None = None
     has_out: bool = False
     offset: int = 0
     # st_ino of the job.out `offset` counts into. A re-run that replaces the
@@ -471,24 +578,21 @@ class JobState:
     mtime: float | None = None
     cycle: int = 0
     max_cycles: int | None = None
-    scan_step: int | None = None
-    scan_total: int | None = None
-    scan_params: int | None = None
-    # A ONE-parameter scan's coordinate: its name ("Bond (130, 128)") and its
-    # value at each step, read off the step banners. Left empty for a 2D scan,
-    # whose steps have no single value to plot against.
-    scan_label: str | None = None
-    scan_values: dict[int, float] = field(default_factory=dict)
-    basis: str | None = None
+    # A relaxed surface scan: its step, total and parameter count, a
+    # ONE-parameter scan's coordinate name and value at each step, every
+    # step's newest energy-bearing point, and the steps that hit MaxIter.
+    scan: ScanFacts = field(default_factory=ScanFacts)
+    # The facts ORCA's own output names.
+    orca: OrcaFacts = field(default_factory=OrcaFacts)
+    # The facts xtb's and CREST's own logs name (empty for the other program).
+    xtb: XtbFacts = field(default_factory=XtbFacts)
+    crest: CrestFacts = field(default_factory=CrestFacts)
     convergence_history: deque[GeometryStep] = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
     eigen_history: deque[tuple[int, int]] = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
-    qm2_error_count: int = 0
     crashed_marker: bool = False
     # `stop` ended this job's run: its marker beside the output says so,
     # whatever the liveness probe answers.
     stopped_marker: bool = False
-    # DOCKER kept no pose because its topology check rejected them.
-    docker_topology_broken: bool = False
     crash_lines: deque[str] = field(default_factory=lambda: deque(maxlen=10))
     normal_completion: bool = False
     opt_converged: bool = False
@@ -496,55 +600,25 @@ class JobState:
     # cycles". A scan says it per step and carries on, so the steps it was
     # said for are kept too.
     opt_maxiter_reached: bool = False
-    # The NEB image whose GBW file ORCA could not find, or None. The image's
-    # own `.xtberr` beside the output says why it was never written.
-    neb_lost_image: int | None = None
     # ORCA's reason when it converged without all five criteria; None when all
     # five were met.
     opt_converged_reason: str | None = None
-    # An IRC, read from the block ORCA prints per direction: the direction the
-    # last banner named ("forward"/"backward"), that block's rows, the monitor
-    # names its header carried, the directions whose MaxIter banner was
-    # printed, and "full"/"forward"/"backward" -> the trajectory file named.
-    irc_direction: str | None = None
-    irc_rows: dict[str, list[IrcRow]] = field(default_factory=dict)
-    irc_monitors: list[str] = field(default_factory=list)
-    irc_maxiter: list[str] = field(default_factory=list)
-    irc_files: dict[str, str] = field(default_factory=dict)
-    # An NEB, read from the block ORCA prints per phase: that phase's rows
-    # ("HEI" or "CI") and the MEP trajectory file the current path lives in.
-    neb_rows: list[NebRow] = field(default_factory=list)
-    neb_file: str | None = None
-    maxiter_scan_steps: list[int] = field(default_factory=list)
+    # An IRC's parsed rows, monitors, MaxIter directions and files.
+    irc: IrcFacts = field(default_factory=IrcFacts)
+    # An NEB's phase rows, trajectory file and lost image.
+    neb: NebFacts = field(default_factory=NebFacts)
     # A geometry file the job announced it wrote (relative to the job's
     # directory), for jobs that print no coordinates -- see _RESULT_FILE_RE.
     result_geometry_file: str | None = None
-    # An ORCA-DOCKER job's optimized pose set (the last `All optimized
-    # structures saved to` line) and its `LOWEST INTERACTION ENERGY` line:
-    # the energy in kcal/mol and ORCA's structure number.
-    docker_poses_file: str | None = None
-    docker_lowest_ie_kcal: float | None = None
-    docker_lowest_structure: int | None = None
-    # A DOCKER job that docked SEVERAL guest structures: how many the guest
-    # file held, the docking approach it named, and one DockerGuest per guest
-    # section, keyed by ORCA's guest number. `docker_docked_guest` is the
-    # guest `The lowest energy structure was G` names as the one the
-    # docked-complex file holds. The fields above keep reading the LAST
-    # section, which is the one-guest reading.
-    docker_guest_count: int | None = None
-    docker_approach: str | None = None
-    docker_guests: dict[int, DockerGuest] = field(default_factory=dict)
-    docker_docked_guest: int | None = None
-    # Every `Final charge and multiplicity` pair a DOCKER output printed, in
-    # printed order: each section prints one, so the pairs belong to the
-    # sections (and their guests) in that same order.
-    docker_charges: list[tuple[int, int]] = field(default_factory=list)
+    # An ORCA-DOCKER job's pose set, lowest-energy line, topology verdict,
+    # per-guest sections and printed charge pairs.
+    docker: DockerFacts = field(default_factory=DockerFacts)
     final_energy: float | None = None
     final_energy_label: str | None = None
-    # ORCA's thermochemistry, one entry per temperature the job computed, in
-    # printed order: G, H, T*S and ZPE for each. Empty when the job computed
-    # none (no Freq, or a Hessian without a thermochemistry block).
-    thermochemistry: list[Thermochemistry] = field(default_factory=list)
+    # ORCA's thermochemistry: one entry per temperature the job computed, in
+    # printed order. Empty when the job computed none (no Freq, or a Hessian
+    # without a thermochemistry block).
+    thermochemistry: ThermochemistryFacts = field(default_factory=ThermochemistryFacts)
     # Every imaginary frequency (cm**-1, negative) of the LAST frequency block
     # printed, in the order printed; None until a block has been read.
     imaginary_freqs: list[float] | None = None
@@ -569,23 +643,6 @@ class JobState:
     # will find. `freq_cycle` is the cycle such a block was computed at.
     freqs_final: bool | None = None
     freq_cycle: int | None = None
-    # A numerical Hessian's progress, read from the `<< Calculating gradient on
-    # displaced geometry x (of N) >>` lines: how many DISTINCT displacements
-    # have started since the last `ORCA NUMERICAL FREQUENCIES` banner, and that
-    # banner's N (taken from the line, not the `Number of displacements` header,
-    # whose `411 - 3` does not equal the `(of 409)` printed). 0/None before one;
-    # None again once the frequency block prints the result.
-    hessian_done: int | None = None
-    hessian_total: int | None = None
-    # ORCA printed that the numerical Hessian did not finish. The displacement
-    # count cannot say this: a killed job can have started every displacement.
-    numerical_incomplete: bool = False
-    # What THIS run did about ORCA's external xtb: True once ORCA's
-    # `Environment variable XTBEXE for xtb has been set!` has been read, False
-    # once an xtb call's banner has been read with no such line before it (the
-    # run used ORCA's own xtb), and None until either -- no output, not an xtb
-    # job, or an output that has not reached the call yet.
-    xtbexe_set: bool | None = None
     wall_time_s: float | None = None
     tail: deque[str] = field(default_factory=lambda: deque(maxlen=TAIL_LINES))
     # Monotonic count of lines ever fed. `tail` is a bounded deque, so it
@@ -602,23 +659,6 @@ class JobState:
     # scrub back through an optimization or scan instead of only ever showing
     # the latest. Bounded, so a long scan keeps its most recent cycles...
     points: deque[GeometryPoint] = field(default_factory=lambda: deque(maxlen=HISTORY_LEN))
-    # ...and, separately and unbounded, the newest point of every scan step
-    # that has printed an ENERGY: the scan's profile, which is what the chart
-    # shows by default, survives however many cycles the steps take between
-    # them. A new cycle's point joins it only when its energy is printed, so
-    # a step in progress is never missing from the profile between cycles.
-    scan_points: dict[int, GeometryPoint] = field(default_factory=dict)
-    # 0-based indices of the high-level ("QM1") layer within `atoms`, for a
-    # multilayer (QM/MM, QM/XTB, ONIOM) job -- None for an ordinary job with
-    # no layering at all, in which case every atom renders as the QM layer.
-    qm_atom_indices: set[int] | None = None
-    # How many link atoms ORCA put on the QM boundary of a multilayer job
-    # ("Number of link atoms ... 2"); 0 when it printed no such line.
-    link_atoms: int = 0
-    # The stage the job is in, from the last recognized phase banner in its
-    # output ("SCF", "Optimization", "Hessian", "IRC", "DLPNO triples"); None
-    # when none was read.
-    phase: str | None = None
 
     _IDENTITY_FIELDS = frozenset(
         {"path", "stem", "job_stem", "program", "log_name", "has_out", "offset",
@@ -724,10 +764,10 @@ class Parser:
         a new geometry, so either opens it; everything later for the same
         `(scan_step, cycle)` -- a multilayer job's subsystem coordinate
         blocks, the final re-evaluation after convergence -- lands on it."""
-        key = (self.state.scan_step, self.state.cycle)
+        key = (self.state.scan.step, self.state.cycle)
         if self.state.points and self.state.points[-1].key == key:
             return self.state.points[-1]
-        point = GeometryPoint(scan_step=self.state.scan_step, cycle=self.state.cycle)
+        point = GeometryPoint(scan_step=self.state.scan.step, cycle=self.state.cycle)
         self.state.points.append(point)
         return point
 
@@ -826,8 +866,8 @@ class Parser:
         guest number is the one in the file's name; a name without one takes
         the next position, so `--point G` is always ORCA's guest number."""
         m = _DOCKER_GUEST_RE.search(poses_file)
-        guest = int(m.group(1)) if m else len(self.state.docker_guests) + 1
-        self.state.docker_guests[guest] = DockerGuest(poses_file)
+        guest = int(m.group(1)) if m else len(self.state.docker.guests) + 1
+        self.state.docker.guests[guest] = DockerGuest(poses_file)
         self._docker_guest = guest
 
     def _feed_marker(self, line: str) -> None:  # noqa: C901, PLR0912, PLR0915
@@ -845,22 +885,22 @@ class Parser:
             self._pending_eig = int(m.group(1))
 
         if QM2_ERROR_RE.search(line):
-            self.state.qm2_error_count += 1
+            self.state.orca.qm2_error_count += 1
 
         if _NUMERIC_INCOMPLETE_RE.search(line):
-            self.state.numerical_incomplete = True
+            self.state.orca.numerical_incomplete = True
 
         if _XTBEXE_SET_RE.search(line):
-            self.state.xtbexe_set = True
-        elif _XTB_CALL_RE.search(line) and self.state.xtbexe_set is None:
+            self.state.orca.xtbexe_set = True
+        elif _XTB_CALL_RE.search(line) and self.state.orca.xtbexe_set is None:
             # xtb ran and no line set its variable: ORCA's own xtb.
-            self.state.xtbexe_set = False
+            self.state.orca.xtbexe_set = False
 
         if CRASH_RE.search(line):
             self.state.crashed_marker = True
             self.state.crash_lines.append(line.strip())
         if _DOCKER_TOPOLOGY_RE.search(line):
-            self.state.docker_topology_broken = True
+            self.state.docker.topology_broken = True
 
         if _NORMAL_DONE_RE.search(line):
             self.state.normal_completion = True
@@ -884,14 +924,14 @@ class Parser:
 
         m = _DOCKER_POSES_RE.search(line)
         if m:
-            self.state.docker_poses_file = m.group(1)
+            self.state.docker.poses_file = m.group(1)
             self._open_docker_guest(m.group(1))
 
         m = _DOCKER_LOWEST_RE.search(line)
         if m:
-            self.state.docker_lowest_ie_kcal = float(m.group(1))
-            self.state.docker_lowest_structure = int(m.group(2))
-            guest = self.state.docker_guests.get(self._docker_guest)
+            self.state.docker.lowest_ie_kcal = float(m.group(1))
+            self.state.docker.lowest_structure = int(m.group(2))
+            guest = self.state.docker.guests.get(self._docker_guest)
             if guest is not None and guest.lowest_pose is None:
                 guest.lowest_ie_kcal = float(m.group(1))
                 guest.lowest_pose = int(m.group(2))
@@ -899,23 +939,23 @@ class Parser:
 
         m = _DOCKER_STRUCTURES_RE.search(line)
         if m:
-            self.state.docker_guest_count = int(m.group(1))
+            self.state.docker.guest_count = int(m.group(1))
 
         m = _DOCKER_APPROACH_RE.search(line)
         if m:
-            self.state.docker_approach = m.group(1)
+            self.state.docker.approach = m.group(1)
 
         m = _DOCKER_DOCKED_GUEST_RE.search(line)
         if m:
-            self.state.docker_docked_guest = int(m.group(1))
+            self.state.docker.docked_guest = int(m.group(1))
 
         m = _DOCKER_FINAL_CHARGE_RE.search(line)
         if m:
-            self.state.docker_charges.append((int(m.group(1)), int(m.group(2))))
+            self.state.docker.charges.append((int(m.group(1)), int(m.group(2))))
 
         m = _LINK_ATOMS_RE.match(line.strip())
         if m:
-            self.state.link_atoms = int(m.group(1))
+            self.state.orca.link_atoms = int(m.group(1))
 
         if OPT_MAXITER_RE.search(line):
             self.state.opt_maxiter_reached = True
@@ -924,12 +964,12 @@ class Parser:
             # in the TS optimisation that follows, so that banner no longer
             # says this job converged.
             self.state.opt_converged = False
-            if self.state.scan_step is not None and self.state.scan_step not in self.state.maxiter_scan_steps:
-                self.state.maxiter_scan_steps.append(self.state.scan_step)
+            if self.state.scan.step is not None and self.state.scan.step not in self.state.scan.maxiter_steps:
+                self.state.scan.maxiter_steps.append(self.state.scan.step)
 
         m = LOST_IMAGE_RE.search(line)
         if m:
-            self.state.neb_lost_image = int(m.group(2))
+            self.state.neb.lost_image = int(m.group(2))
 
         m = _FINAL_ENERGY_RE.search(line)
         if m:
@@ -944,22 +984,22 @@ class Parser:
                     # block opened it (before ORCA prints the energy) made the
                     # step vanish from the chart between cycles, so the scan
                     # appeared to step backwards.
-                    self.state.scan_points[point.scan_step] = point
+                    self.state.scan.points[point.scan_step] = point
 
         self._feed_thermochemistry(line)
 
         m = _SCAN_STEP_RE.search(line)
         if m:
-            self.state.scan_step = int(m.group(1))
+            self.state.scan.step = int(m.group(1))
             self._in_scan_banner = True
 
         m = _SCAN_TOTAL_RE.search(line)
         if m:
-            self.state.scan_total = int(m.group(1))
+            self.state.scan.total = int(m.group(1))
 
         m = _SCAN_PARAMS_RE.search(line)
         if m:
-            self.state.scan_params = int(m.group(1))
+            self.state.scan.params = int(m.group(1))
 
         m = _BASIS_SECTION_RE.match(line)
         if m:
@@ -969,8 +1009,8 @@ class Parser:
         if m and self._in_orbital_basis:
             # First report wins: a job that re-prints its basis (a compound
             # job) keeps the one it started with rather than flickering.
-            if self.state.basis is None:
-                self.state.basis = m.group(1)
+            if self.state.orca.basis is None:
+                self.state.orca.basis = m.group(1)
             self._in_orbital_basis = False
 
         m = _MAXITER_RE.search(line)
@@ -984,20 +1024,20 @@ class Parser:
 
         m = _IRC_DIRECTION_RE.match(line)
         if m:
-            self.state.irc_direction = m.group(1).lower()
+            self.state.irc.direction = m.group(1).lower()
 
         m = _IRC_HEADER_RE.match(line.strip())
         if m:
-            self.state.irc_monitors = _IRC_MONITOR_RE.findall(m.group(1))
+            self.state.irc.monitors = _IRC_MONITOR_RE.findall(m.group(1))
             self._in_irc_rows = True
             self._irc_seen_row = False
 
         if _IRC_MAXITER_RE.search(line):
-            self.state.irc_maxiter.append(self.state.irc_direction or "?")
+            self.state.irc.maxiter.append(self.state.irc.direction or "?")
 
         m = _IRC_TRAJECTORY_RE.search(line)
         if m:
-            self.state.irc_files[m.group(1)] = m.group(2)
+            self.state.irc.files[m.group(1)] = m.group(2)
 
         m = _NEB_HEADER_RE.match(line.strip())
         if m:
@@ -1008,8 +1048,8 @@ class Parser:
         # The first trajectory an NEB names is its path: an NEB-TS goes on to
         # an OptTS from the climbing image, whose own trajectory line follows.
         m = _NEB_TRAJECTORY_RE.search(line)
-        if m and self.state.neb_file is None:
-            self.state.neb_file = m.group(1)
+        if m and self.state.neb.file is None:
+            self.state.neb.file = m.group(1)
 
     def _feed_thermochemistry(self, line: str) -> None:
         """One thermochemistry line: the `THERMOCHEMISTRY AT <T>K` header opens
@@ -1018,15 +1058,15 @@ class Parser:
         output) opens a temperature-less entry rather than being dropped."""
         m = _THERMO_HEADER_RE.match(line)
         if m:
-            self.state.thermochemistry.append(Thermochemistry(temperature=float(m.group(1))))
+            self.state.thermochemistry.entries.append(Thermochemistry(temperature=float(m.group(1))))
             return
         for rx, attr in ((_THERMO_ZPE_RE, "zpe"), (_THERMO_ENTHALPY_RE, "enthalpy"),
                          (_THERMO_ENTROPY_RE, "entropy_term"), (_THERMO_GIBBS_RE, "free_energy")):
             m = rx.match(line)
             if m:
-                if not self.state.thermochemistry:
-                    self.state.thermochemistry.append(Thermochemistry())
-                setattr(self.state.thermochemistry[-1], attr, float(m.group(1)))
+                if not self.state.thermochemistry.entries:
+                    self.state.thermochemistry.entries.append(Thermochemistry())
+                setattr(self.state.thermochemistry.entries[-1], attr, float(m.group(1)))
                 return
 
     def _feed_phase(self, line: str) -> None:
@@ -1036,7 +1076,7 @@ class Parser:
         optimization -- and one banner per line, the first that matches."""
         for rx, label in _PHASE_MARKERS:
             if rx.search(line):
-                self.state.phase = label
+                self.state.orca.phase = label
                 return
 
     def _feed_irc_row(self, line: str) -> None:
@@ -1046,7 +1086,7 @@ class Parser:
         `Convergence thresholds` line) is stepped over without closing."""
         m = _IRC_ROW_RE.match(line)
         if m:
-            self.state.irc_rows.setdefault(self.state.irc_direction or "?", []).append(
+            self.state.irc.rows.setdefault(self.state.irc.direction or "?", []).append(
                 IrcRow(int(m.group(1)), float(m.group(2)), float(m.group(3)),
                        [float(v) for v in m.group(6).split()])
             )
@@ -1063,7 +1103,7 @@ class Parser:
         `Convergence thresholds`) is stepped over without closing."""
         m = _NEB_ROW_RE.match(line)
         if m:
-            self.state.neb_rows.append(NebRow(
+            self.state.neb.rows.append(NebRow(
                 int(m.group(2)), self._neb_phase, int(m.group(3)),
                 float(m.group(4)), float(m.group(5)), float(m.group(6)),
             ))
@@ -1080,9 +1120,9 @@ class Parser:
             self._in_scan_banner = False
             return
         m = _SCAN_VALUE_RE.match(line)
-        if m and self.state.scan_params == 1 and self.state.scan_step is not None:
-            self.state.scan_label = m.group(1)
-            self.state.scan_values[self.state.scan_step] = float(m.group(2))
+        if m and self.state.scan.params == 1 and self.state.scan.step is not None:
+            self.state.scan.label = m.group(1)
+            self.state.scan.values[self.state.scan.step] = float(m.group(2))
 
     def _feed_qm1(self, stripped: str) -> None:
         """The QM1 header and its continuation lines. Kept out of the marker
@@ -1091,11 +1131,11 @@ class Parser:
         test that admits them."""
         m = _QM1_HEADER_RE.match(stripped)
         if m:
-            self.state.qm_atom_indices = {int(tok) for tok in m.group(1).split()}
+            self.state.orca.qm_atom_indices = {int(tok) for tok in m.group(1).split()}
             self._in_qm1_composition = True
         elif self._in_qm1_composition:
             if _INDEX_LINE_RE.match(stripped):
-                self.state.qm_atom_indices.update(int(tok) for tok in stripped.split())
+                self.state.orca.qm_atom_indices.update(int(tok) for tok in stripped.split())
             else:
                 self._in_qm1_composition = False
 
@@ -1124,13 +1164,13 @@ class Parser:
         but they share one strip() rather than computing it twice."""
         if _NUMFREQ_HEADER_RE.match(stripped):
             self._hessian_seen = set()
-            self.state.hessian_done, self.state.hessian_total = 0, None
+            self.state.orca.hessian_done, self.state.orca.hessian_total = 0, None
         else:
             m = _DISPLACEMENT_RE.search(line)
             if m:
                 self._hessian_seen.add(int(m.group(1)))
-                self.state.hessian_done = len(self._hessian_seen)
-                self.state.hessian_total = int(m.group(2))
+                self.state.orca.hessian_done = len(self._hessian_seen)
+                self.state.orca.hessian_total = int(m.group(2))
         if _FREQ_HEADER_RE.match(stripped):
             self._in_freq_block = True
             self._freq_imaginary = []
@@ -1140,8 +1180,8 @@ class Parser:
             # second Hessian has no NORMAL MODES must not keep the first's.
             self.state.modes = None
             self.state.normal_modes = None
-            self.state.hessian_done = None
-            self.state.hessian_total = None
+            self.state.orca.hessian_done = None
+            self.state.orca.hessian_total = None
             self._hessian_seen = set()
         elif self._in_freq_block:
             m = _FREQ_LINE_RE.match(line)
@@ -1270,7 +1310,7 @@ class Parser:
         self._modes_seen_row = False
 
     def _finish_step(self) -> None:
-        step = GeometryStep(cycle=self.state.cycle, scan_step=self.state.scan_step, neg_eig=self._pending_eig)
+        step = GeometryStep(cycle=self.state.cycle, scan_step=self.state.scan.step, neg_eig=self._pending_eig)
         self._pending_eig = None
         for label, (value, tol, conv) in self._pending_step.items():
             _rx, value_attr, tol_attr, conv_attr = _CONV_ITEMS[label]

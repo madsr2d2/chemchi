@@ -85,32 +85,12 @@ _FAILURE_RE = re.compile(
 class CrestState(JobState):
     """One CREST run's parsed log (D3).
 
-    The fields CREST alone names -- its command line, the charge it ran with,
-    its metadynamics stage and iteration, the MTDs done of the total it
-    announced, the final conformer count and whether it was interrupted --
-    sit beside the `JobState` fields every program shares."""
+    The fields CREST alone names -- its metadynamics stage and iteration,
+    the MTDs done of the total it announced, the final conformer count and
+    whether it was interrupted -- sit beside the `JobState` fields every
+    program shares."""
 
     program: Program = Program.CREST
-    command_line: str | None = None
-    log_charge: int | None = None
-    stage: str | None = None
-    iteration: int | None = None
-    mtd_total: int | None = None
-    mtd_done: int = 0
-    conformer_count: int | None = None
-    interrupted: bool = False
-    # A finished protonation, deprotonation or tautomer screen (D5): the file
-    # CREST renamed the result to and the row count and lowest Etot of the
-    # last `structure  ΔE(kcal/mol)  Etot(Eh)` table it printed.
-    screen_file: str | None = None
-    screen_count: int | None = None
-    # The TOML CREST copied into its log (D11): a run says what it is even
-    # when its job file is gone.
-    toml_text: str | None = None
-    # An entropy run's S(total) in cal/(mol K) and the temperature it was
-    # measured at (D9).
-    entropy_total: float | None = None
-    entropy_temperature: float | None = None
 
 
 @dataclass
@@ -150,13 +130,13 @@ class CrestParser(Parser):
             if _ECHO_RULE_RE.match(line):
                 self._echo = 0
             elif line.startswith("* "):
-                self.state.toml_text += line[2:] + "\n"
+                self.state.crest.toml_text += line[2:] + "\n"
             elif line == "*":
-                self.state.toml_text += "\n"
+                self.state.crest.toml_text += "\n"
             return
         if _ECHO_HEADER_RE.match(line):
             self._echo = 1
-            self.state.toml_text = ""
+            self.state.crest.toml_text = ""
             return
 
         # A screen's result table (D5): its header starts one, its rows hold
@@ -220,29 +200,29 @@ class CrestParser(Parser):
 
         m = _ENTROPY_TEMPERATURE_RE.match(line)
         if m:
-            self.state.entropy_temperature = float(m.group(1))
+            self.state.crest.entropy_temperature = float(m.group(1))
 
         m = _ENTROPY_TOTAL_RE.match(line)
         if m:
-            self.state.entropy_total = float(m.group(1))
+            self.state.crest.entropy_total = float(m.group(1))
 
         m = _MTD_TOTAL_RE.search(line)
         if m:
-            self.state.mtd_total = int(m.group(1))
+            self.state.crest.mtd_total = int(m.group(1))
 
         m = _ITERATION_RE.match(line)
         if m:
-            self.state.iteration = int(m.group(1))
-            self.state.stage = f"MTD iteration {self.state.iteration}"
-            self.state.mtd_done = 0
+            self.state.crest.iteration = int(m.group(1))
+            self.state.crest.stage = f"MTD iteration {self.state.crest.iteration}"
+            self.state.crest.mtd_done = 0
 
         if _MTD_DONE_RE.match(line):
-            self.state.mtd_done += 1
+            self.state.crest.mtd_done += 1
 
         stripped = line.strip()
         for marker, stage in _STAGES:
             if marker in stripped:
-                self.state.stage = stage
+                self.state.crest.stage = stage
 
         m = _LOWEST_ENERGY_RE.match(line)
         if m:
@@ -253,13 +233,13 @@ class CrestParser(Parser):
 
         m = _CONFORMERS_RE.search(line)
         if m:
-            self.state.conformer_count = int(m.group(1))
+            self.state.crest.conformer_count = int(m.group(1))
 
         m = _SCREEN_RENAME_RE.match(line)
         if m:
             # The last table before the rename is the screen's result (D5).
-            self.state.screen_file = m.group(1)
-            self.state.screen_count = len(self._table)
+            self.state.crest.screen_file = m.group(1)
+            self.state.crest.screen_count = len(self._table)
             if self._table:
                 self.state.final_energy = self._table[0]
                 self.state.final_energy_label = "lowest structure"
@@ -282,9 +262,9 @@ class CrestParser(Parser):
         # makes the `CREST terminated abnormally.` that follows a STOP, not a
         # crash.
         if _INTERRUPT_RE.search(line):
-            self.state.interrupted = True
+            self.state.crest.interrupted = True
 
-        if not self.state.interrupted and _FAILURE_RE.search(line):
+        if not self.state.crest.interrupted and _FAILURE_RE.search(line):
             self.state.crashed_marker = True
             self.state.crash_lines.append(line.strip())
 
@@ -295,13 +275,13 @@ def crest_progress(state: CrestState) -> str | None:
 
     A metadynamics iteration knows its completed MTDs against the total CREST
     announced; a stage without that count is its name alone."""
-    if state.stage is None:
+    if state.crest.stage is None:
         return None
-    if state.stage.startswith("MTD iteration"):
-        if state.mtd_total is None:
-            return f"{state.stage} · {state.mtd_done} MTDs done"
-        return f"{state.stage} · {state.mtd_done}/{state.mtd_total} MTDs"
-    return state.stage
+    if state.crest.stage.startswith("MTD iteration"):
+        if state.crest.mtd_total is None:
+            return f"{state.crest.stage} · {state.crest.mtd_done} MTDs done"
+        return f"{state.crest.stage} · {state.crest.mtd_done}/{state.crest.mtd_total} MTDs"
+    return state.crest.stage
 
 
 # The method flags CREST accepts, by their normalized names (without the
@@ -438,7 +418,7 @@ def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
     # file on disk is not. A TOML that parses to no document is no identity at
     # all, which is better than a wrong one.
     if len(tokens) > 1 and tokens[1].endswith(".toml"):
-        doc = cresttoml.parse(state.toml_text) if state.toml_text is not None else None
+        doc = cresttoml.parse(state.crest.toml_text) if state.crest.toml_text is not None else None
         if doc is None:
             doc = cresttoml.read(state.path / Path(tokens[1]).name)
         if doc is None:

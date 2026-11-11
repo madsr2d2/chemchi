@@ -1727,7 +1727,7 @@ def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,  # noqa:
         feed_line(state, "")
         feed_line(state, f"FINAL SINGLE POINT ENERGY     -{100 + n:.6f}")
     if qm is not None:
-        state.qm_atom_indices = set(qm)
+        state.orca.qm_atom_indices = set(qm)
     job = Job(where, stem, Path("/"), label=stem)
     job.state, job.parsed = state, True
     return job
