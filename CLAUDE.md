@@ -159,7 +159,9 @@ first step, does the work and returns a `Result` (the JSON document, the text
 lines and the exit code); the shared emitter prints it, so no handler tests
 `--json` or writes to standard output. Register the module's `COMMAND` in
 `COMMANDS` in the package's `__init__.py`, at the place the command's `--help`
-entry belongs. Name the command in the skill's prose
+entry belongs. Add its entry to the matrix in `tests/compare_trees.py`, so the
+base-versus-branch comparison runs it and the freshness test keeps the table
+equal to `COMMANDS`. Name the command in the skill's prose
 (`src/orcamon/skill/`), and paste its `--help` block into the README at
 `COLUMNS=90`.
 

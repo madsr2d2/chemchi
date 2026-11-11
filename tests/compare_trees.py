@@ -1,0 +1,717 @@
+"""Compare two trees of orcamon, command by command.
+
+    .venv/bin/python tests/compare_trees.py OLD [NEW]
+    .venv/bin/python tests/compare_trees.py --list
+
+OLD and NEW are directories holding a checkout (each has `src/orcamon`) or a
+git ref of the checkout that holds this tool; NEW defaults to that checkout's
+working tree. Both trees are given the same synthetic job trees, the same
+paths and the same minimal environment, and each tree imports its own `src`;
+only the invocations whose standard output, standard error, exit status or
+written files differ are printed, in one block each. The last line is always
+`N invocation(s), M difference(s)`, and the exit status is 0 when M is 0, 1
+when anything differs and 2 on a usage error.
+
+The matrix is the data table `MATRIX` below, keyed by command name. A command's
+text and `--json` cases, its `--help`, its usage errors and its `--max-lines`
+edges are generated from that entry and the parser, and every command also
+runs once on a `fakehost:` remote root. Writers have their job root's files
+compared after each invocation. `view` runs against a stand-in live TUI; it is
+the only command whose case needs one.
+
+Nothing here starts ORCA, xtb or CREST and nothing reads a real job: `PATH` is
+the stand-ins and `/usr/bin:/bin`, every binary variable points at a stand-in,
+and every invocation works under its own scratch cache, state, config, temp
+and home directories.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import difflib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CHECKOUT = HERE.parent
+# This tool's own tree answers for its fixtures and its command list, and it
+# must win over an installed copy of orcamon.
+sys.path.insert(0, str(CHECKOUT / "src"))
+sys.path.insert(0, str(HERE))
+
+from orcamon.cli import build_parser, subcommands  # noqa: E402
+from orcamon.cli.commands import COMMANDS  # noqa: E402
+from support.fixtures import (  # noqa: E402
+    BRIDGE,
+    DIOL_XYZ,
+    SELECT_ATOMS,
+    _atoms_job,
+    _barrier_jobs,
+    _displace_job,
+    _fake_orca,
+    _fake_program,
+    _fake_ssh,
+    _runs_tree,
+    _select_jobs,
+    _tree,
+    _water_job,
+    bench_opt,
+    bench_ts,
+    docker_job,
+    irc_tree,
+    multilayer_job,
+    neb_tree,
+)
+
+# One invocation may not take longer than this; a case that does is reported as
+# a difference, never waited on. Named so a test can lower it by copying the
+# tool with a smaller number.
+INVOCATION_TIMEOUT_S = 120.0
+
+# The command line marker of the stand-in TUI process. A test scans the process
+# table for it to prove that no helper outlives a run.
+TUI_HELPER_TOKEN = "compare_trees stand-in TUI"
+
+# The default worker count: the smaller of 8 and the machine's CPU count.
+MAX_JOBS = 8
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One command's place in the matrix.
+
+    `args` are complete argument lists (without the command name and without a
+    JOB for a command the parser declares `takes_job`); `jobs` are the fixture
+    jobs a takes_job command runs on, appended after the flags unless
+    `job_first` puts the JOB before them. `writer` means the job root's files
+    are compared after every case. `note` says why a case cannot run here,
+    when one cannot.
+    """
+
+    args: tuple[tuple[str, ...], ...] = ((),)
+    jobs: tuple[str, ...] = ()
+    writer: bool = False
+    job_first: bool = False
+    note: str = ""
+
+
+# The data table the spec asks for. Keys must equal the names in COMMANDS;
+# `tests/test_compare_trees.py` fails when they do not.
+MATRIX: dict[str, Entry] = {
+    "tui": Entry(note="interactive: covered by its --help and its usage errors"),
+    "ls": Entry(),
+    "show": Entry(jobs=("opt_done", "ts/final", "broken", "not_yet")),
+    "files": Entry(jobs=("opt_done", "ts/final")),
+    "conv": Entry(jobs=("opt_done", "scan_done")),
+    "energies": Entry(jobs=("opt_done", "scan_done", "docker")),
+    "barrier": Entry(args=(("sp_ts", "sp_rc", "sp_pc"),)),
+    "geom": Entry(jobs=("opt_done", "scan_done")),
+    "measure": Entry(args=(("0", "1"), ("0", "1", "2")), jobs=("opt_done",),
+                     job_first=True),
+    "compare": Entry(args=(("opt_done", "ts/final"), ("opt_done", "broken"))),
+    "select": Entry(args=(("--atoms", "0", "--molecule"),), jobs=("sel",)),
+    "edit": Entry(args=(("--cycle", "1", "--set-distance", "0", "1", "1.1",
+                         "-o", "edited.xyz"),),
+                  jobs=("water",), writer=True),
+    "derive": Entry(args=(("--draft", "derived", "--keywords", "! B97-3c Opt",
+                           "--no-focus"),),
+                    jobs=("opt_done",), writer=True),
+    "dock": Entry(args=(("water", "water", "--draft", "docked"),), writer=True),
+    "new": Entry(args=(("--smiles", "O", "--draft", "newjob", "--no-focus"),),
+                 writer=True),
+    "build": Entry(args=(("diol", "--at", "1", "7", "--fragment", BRIDGE,
+                          "--draft", "bridged", "--no-focus"),), writer=True),
+    "displace": Entry(args=(("--mode", "6", "--direction", "+",
+                             "--amplitude", "0.1", "-o", "displaced.xyz"),),
+                      jobs=("modes_all",), writer=True),
+    "check": Entry(jobs=("opt_done", "ts/final", "scan_done")),
+    "connectivity": Entry(jobs=("opt_done", "ts/final")),
+    "sites": Entry(args=(("--no-fukui",),), jobs=("water", "sel")),
+    "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
+                     writer=True),
+    "explore": Entry(args=(("reaction", "--status"),),
+                     note="only its refusal: a full run needs an exploration plan fixture"),
+    "changes": Entry(args=(("opt_done", "ts/final"),
+                           ("opt_done", "ts/final", "--against", "missing.json"))),
+    "run": Entry(args=(("--dry-run",),), jobs=("notyet",),
+                 note="dry-run only: a real start is the stand-in's own suites"),
+    "stop": Entry(jobs=("opt_done",)),
+    "clean": Entry(args=(("--scratch", "--yes"),), jobs=("scratchjob",),
+                   writer=True),
+    "connect": Entry(args=(("--check", "fakehost"),)),
+    "view": Entry(note="against the stand-in live TUI; a refusal is its remote case"),
+    "focus": Entry(jobs=("opt_done",),
+                   note="its refusals: the stand-in never takes a focus request"),
+    "snapshot": Entry(args=(("-o", "snap.txt"),), jobs=("opt_done",), writer=True),
+    "freqs": Entry(args=((), ("--mode", "6")), jobs=("modes_all",)),
+    "input": Entry(jobs=("opt_done", "runs/crest_done")),
+    "notes": Entry(jobs=("opt_done", "noted")),
+    "errors": Entry(jobs=("broken", "opt_done")),
+    "tail": Entry(args=((), ("-n", "3"), ("--grep", "FINAL")), jobs=("opt_done",)),
+    "wait": Entry(args=(("--until", "done", "--timeout", "0"),), jobs=("opt_done",)),
+    "skill": Entry(),
+}
+
+# A helper run under each tree's interpreter and PYTHONPATH. It walks the
+# parser and prints every action as JSON, so a changed flag shows up even when
+# its help text did not change.
+PARSER_HELPER = r'''
+import json
+import sys
+from orcamon.cli import build_parser, subcommands
+
+def plain(value):
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    return repr(value)
+
+def action(item):
+    return {name: plain(getattr(item, name)) for name in
+            ("option_strings", "dest", "nargs", "choices", "default",
+             "required", "metavar", "help")}
+
+wanted = sys.argv[1:]
+parser = build_parser()
+document = {"top": [action(item) for item in parser._actions]}
+commands = {}
+for name, sub in subcommands(parser).items():
+    if not wanted or name in wanted:
+        commands[name] = [action(item) for item in sub._actions]
+document["commands"] = commands
+print(json.dumps(document, sort_keys=True))
+'''
+
+
+@dataclass(frozen=True)
+class Case:
+    """One invocation of the matrix."""
+
+    label: str
+    command: str
+    args: tuple[str, ...]
+    remote: bool = False
+    parser: bool = False
+    writer: bool = False
+
+    def display(self, root: str = "<ROOT>") -> str:
+        if self.parser:
+            scope = f" ({self.command})" if self.command else ""
+            return f"parser actions{scope}"
+        where = f"fakehost:{root}" if self.remote else root
+        return shlex.join(["--root", where, *self.args])
+
+
+def _has_option(name: str, option: str, parsers: dict) -> bool:
+    return any(option in action.option_strings for action in parsers[name]._actions)
+
+
+def _takes_job(name: str) -> bool:
+    return next(command for command in COMMANDS if command.name == name).takes_job
+
+
+def _has_required_positional(name: str, parsers: dict) -> bool:
+    return any(not action.option_strings and action.dest != "help"
+               and action.nargs in (None, "+", "*")
+               for action in parsers[name]._actions)
+
+
+def matrix_cases(selected: set[str] | None = None) -> list[Case]:
+    """The matrix as invocations, in command order, then the top-level help
+    and the parser comparison. `selected` restricts it to those commands."""
+    parsers = subcommands(build_parser())
+    cases: list[Case] = []
+    for name, entry in MATRIX.items():
+        if selected is not None and name not in selected:
+            continue
+        takes_job = _takes_job(name)
+        variants = entry.args or ((),)
+        base_text: Case | None = None
+        for variant in variants:
+            if takes_job and entry.jobs:
+                for job in entry.jobs:
+                    args = (*variant, job) if not entry.job_first else (job, *variant)
+                    text = Case(f"{name}[{job}]", name, (name, *args), writer=entry.writer)
+                    cases.append(text)
+                    if base_text is None:
+                        base_text = text
+                    if _has_option(name, "--json", parsers):
+                        cases.append(Case(f"{name}[{job}]:json", name,
+                                          (name, *args, "--json"), writer=entry.writer))
+            else:
+                text = Case(name, name, (name, *variant), writer=entry.writer)
+                cases.append(text)
+                if base_text is None:
+                    base_text = text
+                if _has_option(name, "--json", parsers):
+                    cases.append(Case(f"{name}:json", name,
+                                      (name, *variant, "--json"), writer=entry.writer))
+        # The stand-in TUI answers view's text and --json cases; its refusal is
+        # the remote case below, where no stand-in view document exists.
+        cases.append(Case(f"{name}:help", name, (name, "--help")))
+        if takes_job or _has_required_positional(name, parsers):
+            cases.append(Case(f"{name}:usage-missing", name, (name,)))
+        cases.append(Case(f"{name}:usage-unknown", name, (name, "--no-such-option")))
+        cases.append(Case(f"{name}:usage-choice", name,
+                          (name, "--liveness", "no-such-choice")))
+        if takes_job:
+            cases.append(Case(f"{name}:usage-no-job", name, (name, "no-such-job")))
+        if _has_option(name, "--max-lines", parsers) and base_text is not None:
+            for value in ("0", "1", "2", "10000"):
+                cases.append(Case(
+                    f"{name}:max-lines={value}", name,
+                    (base_text.args[0], "--max-lines", value, *base_text.args[1:]),
+                    writer=entry.writer))
+        if base_text is not None:
+            cases.append(Case(f"{name}:remote", name, base_text.args, remote=True,
+                              writer=entry.writer))
+    if selected is None:
+        cases.append(Case("help:top", "", ("--help",)))
+        parser_scope = ""
+    else:
+        parser_scope = ",".join(sorted(selected))
+    cases.append(Case(f"parser[{parser_scope}]" if parser_scope else "parser",
+                      parser_scope, ("parser",), parser=True))
+    return cases
+
+
+# --- normalisation -----------------------------------------------------------
+
+# One list, each rule naming the output it is for. The same rules run over
+# standard output, standard error and the text of a written file.
+NORMALISATIONS: list[tuple[str, str]] = [
+    # The current time and a job's age, as JSON numbers: `updated_unix_s`,
+    # `age_s`, `last_output_age_s` and `requested_unix_s`.
+    (r'("(?:updated_unix_s|requested_unix_s|age_s|last_output_age_s|wall_time_s|'
+     r'since_unix_s|started_unix_s)":\s*)[-+0-9.eE]+', r"\1<AGE>"),
+    # An ISO timestamp, where a command prints one.
+    (r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?\b", "<TIME>"),
+    # A live TUI's pid, in text ("TUI pid 123") and in JSON (`"pid":123`).
+    (r'\bTUI pid \d+\b', "TUI pid <PID>"),
+    (r'("pid":\s*)\d+', r"\1<PID>"),
+]
+
+
+def normalise(text: str, scratch: Path) -> str:
+    for pattern, replacement in NORMALISATIONS:
+        text = re.sub(pattern, replacement, text)
+    # The machine's own host name.
+    text = text.replace(socket.gethostname(), "<HOST>")
+    # Any remaining path under this run's scratch root.
+    text = text.replace(str(scratch), "<SCRATCH>")
+    return text
+
+
+# --- fixtures ----------------------------------------------------------------
+
+
+def build_fixtures(directory: Path) -> Path:
+    """The synthetic job trees the suites already build, made once from this
+    tool's own checkout. Returns the template root every case is copied from."""
+    root = directory / "tree"
+    root.mkdir(parents=True)
+    _tree(root)
+    _runs_tree(root / "runs")
+    irc_tree(root / "irc")
+    neb_tree(root / "neb")
+    multilayer_job(root)
+    docker_job(root / "docker")
+    _barrier_jobs(root)
+    _select_jobs(root)
+    _displace_job(root)
+    _water_job(root, "water")
+    _atoms_job(root, "hex", SELECT_ATOMS)
+    bench_opt(root / "bench", "opt", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
+                                      ("H", 0.0, 1.0, 0.0)])
+    bench_ts(root / "bench", "ts", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
+                                    ("H", 0.0, 1.0, 0.0)], imaginary=(-150.0,))
+    _job(root, "diol", "! r2SCAN-3c Opt\n* xyzfile 0 1 job.xyz\n", DIOL_XYZ)
+    _job(root, "notyet", "! B97-3c Opt\n* xyz 0 1\nO 0 0 0\n*\n")
+    _job(root, "noted",
+         "# orcamon new: smiles O\n# Note: a fixture note\n# Note: its second line\n"
+         "! B97-3c SP\n* xyz 0 1\nO 0 0 0\n*\n")
+    scratch = root / "scratchjob"
+    scratch.mkdir()
+    (scratch / "job.inp").write_text("! B97-3c Opt\n* xyz 0 1\nO 0 0 0\n*\n")
+    for name in ("job.gbw", "job.gbw.tmp", "job_DS1.cosmo", "job.tmp"):
+        (scratch / name).write_text("scratch\n")
+    return root
+
+
+def _job(root: Path, name: str, inp: str, xyz: str | None = None) -> Path:
+    job = root / name
+    job.mkdir(parents=True)
+    (job / "job.inp").write_text(inp)
+    if xyz is not None:
+        (job / "job.xyz").write_text(xyz)
+    return job
+
+
+def build_standins(directory: Path) -> Path:
+    """The fake orca, xtb, crest and ssh the suites use. No real program can
+    run: `PATH` is this directory and `/usr/bin:/bin`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    _fake_orca(directory)
+    _fake_program(directory, "xtb")
+    _fake_program(directory, "crest")
+    _fake_ssh(directory)
+    return directory
+
+
+# --- trees -------------------------------------------------------------------
+
+
+class UsageError(Exception):
+    """A command-line mistake: exit 2 with one line on standard error."""
+
+
+def resolve_tree(argument: str, destination: Path) -> Path:
+    """A directory holding `src/orcamon` as it is, or a git ref exported with
+    `git archive` into `destination` (never a worktree of the person's repo)."""
+    candidate = Path(argument).expanduser()
+    if (candidate / "src" / "orcamon").is_dir():
+        return candidate.resolve()
+    resolved = subprocess.run(
+        ["git", "-C", str(CHECKOUT), "rev-parse", "--verify", "--quiet",
+         f"{argument}^{{commit}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if resolved.returncode != 0:
+        raise UsageError(f"{argument!r} is not a directory holding src/orcamon "
+                         f"and not a git ref of {CHECKOUT}")
+    archive = subprocess.run(
+        ["git", "-C", str(CHECKOUT), "archive", "--format=tar", argument],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if archive.returncode != 0:
+        raise UsageError(f"git archive {argument!r} failed: "
+                         f"{archive.stderr.decode(errors='replace').strip()}")
+    destination.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(destination)
+    if not (destination / "src" / "orcamon").is_dir():
+        raise UsageError(f"the ref {argument!r} has no src/orcamon")
+    return destination
+
+
+# --- one invocation ----------------------------------------------------------
+
+
+@dataclass
+class Outcome:
+    stdout: str = ""
+    stderr: str = ""
+    code: int = 0
+    timed_out: bool = False
+    files: dict[str, bytes] | None = None
+
+
+def _case_environment(tree: Path, work: Path, standins: Path) -> dict[str, str]:
+    """The environment a tree's invocation gets: its own `src` first on
+    PYTHONPATH, scratch XDG/TMPDIR/HOME, the stand-ins first on PATH, and every
+    binary variable pointed at a stand-in."""
+    return {
+        "PATH": f"{standins}:/usr/bin:/bin",
+        "PYTHONPATH": str(tree / "src"),
+        "PYTHONIOENCODING": "utf-8",
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+        "TZ": "UTC",
+        "PYTHONHASHSEED": "0",
+        "HERDR_ENV": "0",
+        "ORCAMON_NO_SKILL_CHECK": "1",
+        "COLUMNS": "90",
+        "HOME": str(work / "home"),
+        "TMPDIR": str(work / "tmp"),
+        "XDG_CACHE_HOME": str(work / "cache"),
+        "XDG_STATE_HOME": str(work / "state"),
+        "XDG_CONFIG_HOME": str(work / "config"),
+        "ORCAMON_SSH": str(standins / "ssh"),
+        "ORCAMON_REMOTE_PYTHON": sys.executable,
+        "ORCAMON_ORCA": str(standins / "orca"),
+        "ORCAMON_XTB": str(standins / "xtb"),
+        "ORCAMON_CREST": str(standins / "crest"),
+    }
+
+
+def _prepare_work(work: Path, template: Path) -> Path:
+    """A fresh copy of the fixture tree at the same path for either tree."""
+    shutil.rmtree(work, ignore_errors=True)
+    for name in ("home", "tmp", "cache", "state", "config"):
+        (work / name).mkdir(parents=True)
+    tree = work / "tree"
+    shutil.copytree(template, tree)
+    return tree
+
+
+def _files_under(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes()
+            for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _write_view(work: Path, tree: Path, pid: int) -> None:
+    """The view document a live TUI writes: the stand-in's pid, the fixture
+    root and one job, so `view` answers as it would for a person."""
+    from orcamon.core import steer
+
+    document = {
+        "schema": steer.STEER_SCHEMA,
+        "pid": pid,
+        "host": steer.host_name(),
+        "root": str(tree),
+        "updated_unix_s": time.time(),
+        "job": {"label": "opt_done", "file": str(tree / "opt_done" / "job.out")},
+        "geometry": {"shown": "latest", "following": True},
+        "atoms_shown": 3,
+        "mode": None,
+        "selection": [0, 1],
+        "picks": [0, 1],
+        "measurement": {"kind": "distance", "value": 0.96},
+    }
+    path = Path(work / "state") / "orcamon" / steer.view_path(pid).name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document))
+
+
+def run_case(case: Case, tree: Path, template: Path, work: Path,
+             standins: Path, helper_pid: int | None, selected: list[str] | None) -> Outcome:
+    """Run one case against one tree at `work`'s fixed paths."""
+    fixture = _prepare_work(work, template)
+    env = _case_environment(tree, work, standins)
+    if case.parser:
+        argv = [sys.executable, "-c", PARSER_HELPER, *(selected or [])]
+    else:
+        root = f"fakehost:{fixture}" if case.remote else str(fixture)
+        argv = [sys.executable, "-m", "orcamon", "--root", root, *case.args]
+    if (case.command == "view" and not case.remote and not case.parser
+            and helper_pid is not None):
+        _write_view(work, fixture, helper_pid)
+    process = subprocess.Popen(
+        argv, cwd=str(fixture), env=env, text=True, start_new_session=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    timed_out = False
+    try:
+        stdout, stderr = process.communicate(timeout=INVOCATION_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = process.communicate()
+        stderr = (stderr or "") + (f"\ntimed out after {INVOCATION_TIMEOUT_S:g} s")
+    outcome = Outcome(stdout or "", stderr or "", process.returncode, timed_out)
+    if case.writer:
+        outcome.files = _files_under(fixture)
+    return outcome
+
+
+# --- comparison --------------------------------------------------------------
+
+
+@dataclass
+class Difference:
+    stream: str
+    old: str
+    new: str
+    binary: bool = False
+
+
+def _text(data: bytes) -> str | None:
+    """The file's text, or None when it is not text."""
+    if b"\0" in data:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def compare_outcomes(case: Case, old: Outcome, new: Outcome,
+                     scratch: Path) -> list[Difference]:
+    differences: list[Difference] = []
+    if old.timed_out or new.timed_out:
+        differences.append(Difference(
+            "timeout", f"OLD: {'timed out' if old.timed_out else 'finished'}",
+            f"NEW: {'timed out' if new.timed_out else 'finished'}"))
+    for stream in ("stdout", "stderr"):
+        before = normalise(getattr(old, stream), scratch)
+        after = normalise(getattr(new, stream), scratch)
+        if before != after:
+            differences.append(Difference(stream, before, after))
+    if old.code != new.code:
+        differences.append(Difference("exit", str(old.code), str(new.code)))
+    if case.writer and old.files is not None and new.files is not None:
+        for name in sorted(set(old.files) | set(new.files)):
+            before = old.files.get(name)
+            after = new.files.get(name)
+            if before == after:
+                continue
+            before_text = "" if before is None else _text(before)
+            after_text = "" if after is None else _text(after)
+            if before is None or after is None or before_text is None or after_text is None:
+                differences.append(Difference(
+                    f"file {name}",
+                    "<absent>" if before is None else f"<{len(before)} bytes>",
+                    "<absent>" if after is None else f"<{len(after)} bytes>",
+                    binary=True))
+            else:
+                differences.append(Difference(
+                    f"file {name}", normalise(before_text, scratch),
+                    normalise(after_text, scratch)))
+    return differences
+
+
+def _block(case: Case, difference: Difference) -> str:
+    lines = ["=" * 72, f"case: {case.label}",
+             f"command: {case.display()}",
+             f"stream: {difference.stream}"]
+    if difference.stream == "exit":
+        lines += [f"OLD exit: {difference.old}", f"NEW exit: {difference.new}"]
+    elif difference.binary:
+        lines += [f"OLD {difference.old}", f"NEW {difference.new}"]
+    else:
+        lines += list(difflib.unified_diff(
+            difference.old.splitlines(), difference.new.splitlines(),
+            fromfile="OLD", tofile="NEW", lineterm=""))
+    return "\n".join(lines)
+
+
+# --- the run -----------------------------------------------------------------
+
+
+def _usage(parser: argparse.ArgumentParser, argv: list[str] | None) -> argparse.Namespace:
+    parser.add_argument("old", nargs="?", metavar="OLD",
+                        help="a directory holding src/orcamon, or a git ref")
+    parser.add_argument("new", nargs="?", metavar="NEW",
+                        help="the same for the new tree (default: this checkout)")
+    parser.add_argument("--only", action="append", default=[], metavar="NAME",
+                        help="restrict the run to this command (repeatable)")
+    parser.add_argument("--list", action="store_true",
+                        help="print the matrix's command lines and exit")
+    parser.add_argument("--jobs", type=int, default=min(MAX_JOBS, os.cpu_count() or 1),
+                        metavar="N", help="parallel workers (default: %(default)s)")
+    args = parser.parse_args(argv)
+    known = set(MATRIX)
+    unknown = [name for name in args.only if name not in known]
+    if unknown:
+        parser.error(f"unknown command for --only: {unknown[0]}")
+    if not args.list and args.old is None:
+        parser.error("OLD is required unless --list is given")
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+    return args
+
+
+def _list_cases(cases: list[Case]) -> str:
+    lines = []
+    for case in cases:
+        if case.parser:
+            lines.append(f"parser       {case.display()}")
+            continue
+        if case.command == "view" and not case.remote:
+            kind = "tui"
+        else:
+            kind = "remote" if case.remote else "text"
+        if case.writer:
+            kind += "+files"
+        lines.append(f"{kind:12} {case.display()}")
+    return "\n".join(lines)
+
+
+def _start_helper() -> subprocess.Popen:
+    # A test may name its own helper through this variable, so it can tell its
+    # run's helper from a concurrently running one.
+    token = os.environ.get("ORCAMON_COMPARE_TUI_TOKEN") or TUI_HELPER_TOKEN
+    source = f"import time; time.sleep(3600)  # {token}"
+    return subprocess.Popen([sys.executable, "-c", source],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def _stop_helper(helper: subprocess.Popen) -> None:
+    try:
+        os.killpg(helper.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        helper.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(helper.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        helper.wait()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="compare_trees.py",
+        description="Compare every orcamon invocation between two trees.")
+    args = _usage(parser, argv)
+    selected = set(args.only) if args.only else None
+    cases = matrix_cases(selected)
+    if args.list:
+        print(_list_cases(cases))
+        return 0
+
+    scratch = Path(tempfile.mkdtemp(prefix="orcamon-compare-"))
+    helper = None
+    try:
+        old_tree = resolve_tree(args.old, scratch / "old")
+        new_tree = (resolve_tree(args.new, scratch / "new") if args.new
+                    else CHECKOUT)
+        template = build_fixtures(scratch / "fixtures")
+        standins = build_standins(scratch / "bin")
+        needs_tui = any(case.command == "view" and not case.remote and not case.parser
+                        for case in cases)
+        if needs_tui:
+            helper = _start_helper()
+        helper_pid = helper.pid if helper is not None else None
+        blocks: list[str] = []
+        invocations = len(cases)
+        differences = 0
+
+        def one(index_case):
+            index, case = index_case
+            work = scratch / f"case-{index}"
+            old = run_case(case, old_tree, template, work, standins,
+                           helper_pid, sorted(selected) if selected else None)
+            new = run_case(case, new_tree, template, work, standins,
+                           helper_pid, sorted(selected) if selected else None)
+            return compare_outcomes(case, old, new, scratch)
+
+        jobs = min(args.jobs, len(cases)) or 1
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            results = list(pool.map(one, enumerate(cases)))
+        for case, found in zip(cases, results):
+            for difference in found:
+                blocks.append(_block(case, difference))
+                differences += 1
+        if blocks:
+            print("\n".join(blocks))
+        print(f"{invocations} invocation(s), {differences} difference(s)")
+        return 1 if differences else 0
+    except UsageError as exc:
+        print(f"compare_trees: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if helper is not None:
+            _stop_helper(helper)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
