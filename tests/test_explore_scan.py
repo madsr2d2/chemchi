@@ -805,7 +805,7 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
         nested = [scan for scan in exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
-                  if scan["kind"] == "nested"]
+                  if scan.kind == "nested"]
         nested_folders = list((folder / "scans").glob("p1-nested-*"))
         check("the route exits 0", code == 0, f"{code} {(out + err)[-500:]}")
         check("exactly one Nested scan was planned and run",
@@ -1129,7 +1129,7 @@ def test_two_candidates_never_share_a_nested_folder():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "4")
         nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
-        names = [explanning.scan_folder_name(attempt) for attempt in nested]
+        names = [explanning.scan_folder_name(attempt.as_dict()) for attempt in nested]
         answers = {}
         for name in set(names):
             path = folder / "scans" / name / "answer.json"
@@ -1146,9 +1146,9 @@ def test_two_candidates_never_share_a_nested_folder():
         check("the route exits 0", code == 0, f"{code} {(out + err)[-400:]}")
         check("every Nested attempt has a folder of its own",
               bool(nested) and len(nested) == len(set(names)),
-              f"{[(a['answer'], name) for a, name in zip(nested, names)]}")
+              f"{[(a.answer, name) for a, name in zip(nested, names)]}")
         check("each folder's answer is the Candidate that planned it",
-              all(answers.get(name) == attempt["answer"]
+              all(answers.get(name) == attempt.answer
                   for attempt, name in zip(nested, names)),
               f"{answers}")
         check("no Nested folder is scanned twice in one run",
@@ -1821,8 +1821,8 @@ def test_a_reacted_peak_frame_is_refused_for_a_nested_scan():
         attempts = exrecords.read_nested(
             folder, exrecords.kept_for(folder)) or []
         nested = next(attempt for attempt in attempts
-                      if attempt["kind"] == "nested")
-        nested_name = explanning.scan_folder_name(nested)
+                      if attempt.kind == "nested")
+        nested_name = explanning.scan_folder_name(nested.as_dict())
         pose_text = (folder / "scans" / nested_name / "scan"
                      / "pose.xyz").read_text()
         check("the route exits 0", code == 0, f"{code} {(out + err)[-400:]}")

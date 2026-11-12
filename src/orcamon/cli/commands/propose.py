@@ -77,8 +77,10 @@ def add_arguments(p) -> None:
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `propose`'s command line asks for, as plain values."""
+class ProposeRequest:
+    """What `propose` was asked for: the partners or the file to read, the
+    bounds, the output, and the root jobs are looked for under."""
+    opts: object
     partners: tuple
     mapped: str | None
     product: str | None
@@ -94,8 +96,15 @@ class _Flags:
     out: str | None
 
 
-def _read(args) -> _Flags:
-    return _Flags(partners=tuple(args.partners),
+@dataclass(frozen=True)
+class ProposeAnswer:
+    """`propose`'s answer: the set or Candidates document and its lines."""
+    document: dict
+    lines: list
+
+
+def _read(args) -> ProposeRequest:
+    return ProposeRequest(opts=read_common(args), partners=tuple(args.partners),
                   mapped=args.mapped, product=args.product,
                   resolve=args.resolve, enumerate=args.enumerate,
                   pick=args.pick, candidates=args.candidates,
@@ -613,7 +622,7 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
     return documents
 
 
-def _product_bounds(sets: list, flags: _Flags) -> dict:
+def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
     """The enumeration's bounds, raised to the smallest set that reaches the
     product: its formed and broken counts, and no lower than the person's."""
     formed = max(sum(1 for change in document["changes"]
@@ -625,7 +634,7 @@ def _product_bounds(sets: list, flags: _Flags) -> dict:
             "max_changes": flags.max_changes}
 
 
-def _product_candidates(partners: list, flags: _Flags,
+def _product_candidates(partners: list, flags: ProposeRequest,
                         progress=None) -> tuple[dict, int | None, int]:
     """The Candidates a given product's enumeration leaves, ranked fewest
     changes first, the count without the Search region, and the refused count
@@ -656,7 +665,7 @@ def _product_candidates(partners: list, flags: _Flags,
     return document, None, 0
 
 
-def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None, int]:
+def _mapped_candidates(partners: list, flags: ProposeRequest) -> tuple[dict, None, int]:
     """A given mapped reaction as the one Candidate."""
     from ...build import enumeration
 
@@ -682,7 +691,7 @@ def _mapped_candidates(partners: list, flags: _Flags) -> tuple[dict, None, int]:
     return document, None, 0
 
 
-def _product_set(document: dict, flags: _Flags) -> dict:
+def _product_set(document: dict, flags: ProposeRequest) -> dict:
     """The smallest enumerated Candidate as an ordinary set file."""
     candidate = document["candidates"][0]
     return {
@@ -737,7 +746,7 @@ def _search_region(partners: list, tokens) -> tuple | None:
     return tuple(atoms)
 
 
-def _bounds(flags: _Flags, single: bool = False) -> dict:
+def _bounds(flags: ProposeRequest, single: bool = False) -> dict:
     """The enumeration's bounds, refused when a count cannot mean anything.
     With one partner a set need form no bond, so `--max-form 0` is allowed."""
     least = 0 if single else 1
@@ -760,7 +769,7 @@ def _nonbond_count(partners: list) -> int:
     return atoms * (atoms - 1) // 2 - bonds
 
 
-def _enumerated(partners: list, flags: _Flags,
+def _enumerated(partners: list, flags: ProposeRequest,
                 progress=None, charge=None) -> tuple[dict, int | None, int]:
     """The Candidates document the partners enumerate, the count without the
     Search region, and how many sets the charge rule refused. A run with a
@@ -819,7 +828,7 @@ def _enumerate_lines(document: dict, without_region: int | None,
     return lines
 
 
-def _picked(flags: _Flags) -> dict:
+def _picked(flags: ProposeRequest) -> dict:
     """Candidate N of the Candidates file as an ordinary set."""
     try:
         document = explore_records.read_candidates(flags.candidates)
@@ -831,7 +840,7 @@ def _picked(flags: _Flags) -> dict:
         raise UsageError(f"--pick: {exc}") from None
     return {
         "schema": bondset.SCHEMA,
-        "partners": document["partners"],
+        "partners": document.partners,
         "changes": item["changes"],
         "source": candidates.source(document),
         "resolved": None,
@@ -847,8 +856,8 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
         document = explore_records.read_set(set_path)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
-    if document["resolved"] is not None:
-        raise UsageError(f"{set_path} is already resolved to {document['resolved']['job']}: "
+    if document.resolved is not None:
+        raise UsageError(f"{set_path} is already resolved to {document.resolved['job']}: "
                          "--resolve takes a partner set")
     job = load_job(opts, argument)
     atoms = requested_point(job, Address()).atoms
@@ -867,13 +876,13 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
             raise UsageError(f"{argument} already holds the set's product")
         raise UsageError(f"{argument}: {_why_not_the_partners(document, plan, observed, atoms)}")
 
-    copy = dict(document)
+    copy = document.as_dict()
     copy["resolved"] = {"job": argument,
                         "changes": [list(pair) for pair in found.changes]}
     return copy
 
 
-def _why_not_the_partners(document: dict, plan, observed, atoms: list) -> str:
+def _why_not_the_partners(document, plan, observed, atoms: list) -> str:
     """Why an encounter complex's bond graph is not the two partners', naming
     the bond that differs when one bond does."""
     if len(plan) != len(observed):
@@ -909,7 +918,7 @@ def _why_not_the_partners(document: dict, plan, observed, atoms: list) -> str:
             f"{sum(len(item) for item in plan.edges.values()) // 2}")
 
 
-def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
+def _reacted(document, bonds: list, atoms: list) -> str | None:
     """The bonds a reacted encounter complex formed and broke, against the two
     partners laid end to end in its own atom order: a docked complex holds the
     host's atoms, then the guest's, each in its partner's own order, so either
@@ -917,7 +926,7 @@ def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
     whose bonds differ least is taken; None when neither order's elements
     are, and the complex's numbering says nothing of the partners'."""
     best = None
-    for order in (document["partners"], document["partners"][::-1]):
+    for order in (document.partners, document.partners[::-1]):
         elements = [element for item in order for element in item["elements"]]
         if elements != [atom[0] for atom in atoms]:
             continue
@@ -944,12 +953,11 @@ def _reacted(document: dict, bonds: list, atoms: list) -> str | None:
 # --- the command ------------------------------------------------------------
 
 
-def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
-    """Write the reaction's Bond-change set and print it as the step-1
-    question shows it, or enumerate the pair's Candidates and print their
-    count."""
-    flags = _read(args)
-    opts = read_common(args)
+def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR0912, PLR0915
+    """The set, or the Candidates, the request asks for, written and printed
+    as the step-1 question shows it."""
+    flags = request
+    opts = request.opts
     out = flags.out or ("candidates.json" if flags.enumerate else "set.json")
     if flags.pick is not None:
         if flags.partners:
@@ -967,8 +975,8 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         replaced = explore_records.write_set(out, document)
         lines = bondset.lines(document)
         lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-        return Result(doc={"path": out, "replaced": replaced, "set": document},
-                      lines=lines, kind=Kind.UNCAPPED)
+        return ProposeAnswer({"path": out, "replaced": replaced, "set": document},
+                             lines)
     if flags.resolve is not None:
         if flags.partners:
             raise UsageError("--resolve takes the encounter complex, not partner jobs: "
@@ -1031,9 +1039,8 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             replaced = explore_records.write_candidates(out, document)
             lines = _enumerate_lines(document, without_region, pruned)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-            return Result(doc={"path": out, "replaced": replaced,
-                               "candidates": document},
-                          lines=lines, kind=Kind.UNCAPPED)
+            return ProposeAnswer({"path": out, "replaced": replaced,
+                                  "candidates": document}, lines)
         if flags.mapped is not None:
             if flags.atoms:
                 raise UsageError("--atoms is the Search region for --enumerate: "
@@ -1051,9 +1058,18 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     if flags.resolve is None:
         lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
-    return Result(doc={"path": out, "replaced": replaced, "set": document},
-                  lines=lines, kind=Kind.UNCAPPED)
+    return ProposeAnswer({"path": out, "replaced": replaced, "set": document}, lines)
 
 
+
+def _render(answer: ProposeAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, kind=Kind.UNCAPPED)
+
+
+def handler(args) -> Result:
+    """Write the reaction's Bond-change set and print it as the step-1
+    question shows it, or enumerate the pair's Candidates and print their
+    count."""
+    return _render(propose_set(_read(args)))
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, remote_refused=True)

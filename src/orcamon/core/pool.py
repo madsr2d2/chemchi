@@ -40,16 +40,20 @@ DEFAULT_STARTS = 2
 SINGLE_STARTS = 3
 
 
-def starts(document: dict, asked: int | None = None) -> int:
+def starts(document, asked: int | None = None) -> int:
     """The run's starts: `asked` when given, else the value the document
     stored, else 3 for one molecule and 2 for two partners, never below
     one."""
+    from .explore_records import as_candidates
+
+    document = as_candidates(document)
     if asked is not None:
         return max(1, int(asked))
-    stored = document.get("starts")
+    stored = getattr(document, "starts", None)
     if stored is not None:
         return max(1, int(stored))
-    return SINGLE_STARTS if len(document.get("partners") or []) == 1 else DEFAULT_STARTS
+    partners = getattr(document, "partners", None) or []
+    return SINGLE_STARTS if len(partners) == 1 else DEFAULT_STARTS
 @dataclass(frozen=True)
 class Pose:
     """One pool pose as the rules need it: the number it is read under, its
@@ -112,22 +116,23 @@ def _internal_contacts(atoms, mapped: list) -> tuple:
     return tuple(sorted((key, tuple(sorted(values))) for key, values in by_pair.items()))
 
 
-def _contacts(document: dict, atoms, found: list) -> tuple:
+def _contacts(document, atoms, found: list) -> tuple:
     """The heavy-atom distances the duplicate rule compares, sorted within
     each element pair. With two partners they are partner-to-partner
     distances; the mapping says which pose atom is which partner atom, so a
     pose whose atoms came guest-first is read the same. With one molecule
     they are every distance inside it."""
+    document = bondset.record(document)
     index, _labels = bondset.numbering(document)
     mapped = []
-    for item in document["partners"]:
+    for item in document.partners:
         mapped.append([found[index[(item["label"], position)]]
                        for position in range(len(item["elements"]))])
-    if len(document["partners"]) == 1:
+    if len(document.partners) == 1:
         return _internal_contacts(atoms, mapped[0])
     by_pair: dict = {}
-    for first in range(len(document["partners"])):
-        for second in range(first + 1, len(document["partners"])):
+    for first in range(len(document.partners)):
+        for second in range(first + 1, len(document.partners)):
             for i in mapped[first]:
                 if atoms[i][0] == "H":
                     continue
@@ -140,7 +145,7 @@ def _contacts(document: dict, atoms, found: list) -> tuple:
     return tuple(sorted((key, tuple(sorted(values))) for key, values in by_pair.items()))
 
 
-def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
+def resolve(document, atoms, bonds=None) -> Resolved | None:
     """The set mapped onto `atoms` by the symmetry choice `propose --resolve`
     makes: the one that puts the set's forming pairs closest, counting a bond
     formed inside a partner as well as one between partners. None when the
@@ -156,11 +161,12 @@ def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
     `bonds` is the pose's bond graph when the caller already has it; without
     it the edit bond rule reads one from the atoms. Scoring runs here, in
     process: every pose of the pool is mapped without a process per pose."""
+    document = bondset.record(document)
     observed = (graphs.graph(_elements(atoms), [(i, j, "") for i, j in bonds])
                 if bonds is not None else _pose_graph(atoms))
     plan = bondset.partner_graph(document)
     index, _labels = bondset.numbering(document)
-    if len(document.get("partners") or []) == 1:
+    if len(document.partners or []) == 1:
         if not graphs.identity_isomorphism(plan, observed):
             return None
         found_mappings = [list(range(len(plan)))]
@@ -173,9 +179,9 @@ def resolve(document: dict, atoms, bonds=None) -> Resolved | None:
     best = None
     for found in found_mappings:
         chosen = [[found[index[tuple(atom)]] for atom in change["atoms"]]
-                  for change in document["changes"]]
+                  for change in document.changes]
         total = sum(distance(*pair)
-                    for pair, change in zip(chosen, document["changes"])
+                    for pair, change in zip(chosen, document.changes)
                     if change["kind"] == graphs.FORMED)
         key = (total, tuple(found))
         if best is None or key < best[0]:

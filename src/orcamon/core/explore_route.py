@@ -28,7 +28,8 @@ from .units import EH_TO_KJ_PER_MOL
 from . import explore_shared as shared
 from .explore_shared import every_kept, BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
 from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
-from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, read_answers,
+from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, as_saddle,
+                              read_answers,
                               read_passes, read_reference, read_saddles, read_set,
                               route_scan_entries, saddle_members, saddle_path,
                               write_answer, write_nested, write_pass, write_saddle)
@@ -438,9 +439,10 @@ def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # 
     document = as_candidates(document)
     rank = candidate["rank"]
     for record in saddles:
-        if not record.get("verified"):
+        record = as_saddle(record)
+        if not record.verified:
             continue
-        name = record.get("scan")
+        name = record.scan
         reaction = _record_reaction(tree, record)[0]
         if reaction is None:
             continue
@@ -725,11 +727,11 @@ class RouteRun:
         accepted = []
         for pass_record in sorted(
                 nested_passes,
-                key=lambda item: (item["energy_eh"], item["scan"])):
+                key=lambda item: (item.energy_eh, item.scan)):
             same = [record for record in [*existing, *accepted]
                     if _same_saddle(pass_record, record)]
             if same:
-                if any(record.get("scan") == pass_record["scan"]
+                if any(record.scan == pass_record.scan
                        for record in same):
                     accepted.append(pass_record)
                 continue
@@ -929,24 +931,24 @@ class RouteRun:
         existing = read_saddles(self.tree, self.kept_set())
         kept = []
         merged_into = {}
-        for candidate in sorted(self.passes, key=lambda item: (item["energy_eh"],
-                                                              item["scan"])):
+        for candidate in sorted(self.passes, key=lambda item: (item.energy_eh,
+                                                              item.scan)):
             same = [record for record in existing
                     if _same_saddle(candidate, record)]
             if same:
                 # A saddle an earlier run recorded stays that one, even when
                 # this pass is slightly lower. The scan that
                 # recorded it keeps its pass so a missing IRC can still run.
-                if any(record.get("scan") == candidate["scan"]
+                if any(record.scan == candidate.scan
                        for record in same):
                     kept.append(candidate)
                 else:
-                    merged_into[candidate["scan"]] = same[0].get("scan")
+                    merged_into[candidate.scan] = same[0].scan
                 continue
             absorbed = next((known for known in kept
                              if _same_saddle(candidate, known)), None)
             if absorbed is not None:
-                merged_into[candidate["scan"]] = absorbed.get("scan")
+                merged_into[candidate.scan] = absorbed.scan
                 continue
             kept.append(candidate)
         self._record_merges(merged_into)
@@ -971,7 +973,7 @@ class RouteRun:
 
     def _record_unverified(self) -> None:
         for pass_record in self.kept:
-            scan = self._entry(pass_record["scan"])
+            scan = self._entry(pass_record.scan)
             path = saddle_path(self.tree, scan)
             if path.is_file():
                 try:
@@ -982,14 +984,14 @@ class RouteRun:
                     # `--no-irc` after a verified run keeps the saddle.
                     continue
             record = {
-                "scan": pass_record["scan"], "kind": scan["kind"],
+                "scan": pass_record.scan, "kind": scan["kind"],
                 "answer": scan["answer"],
-                "job": f"scans/{pass_record['scan']}/full",
-                "energy_eh": pass_record["energy_eh"],
-                "imaginary": pass_record["imaginary"],
-                "imaginary_modes": pass_record["imaginary_modes"],
+                "job": f"scans/{pass_record.scan}/full",
+                "energy_eh": pass_record.energy_eh,
+                "imaginary": pass_record.imaginary,
+                "imaginary_modes": pass_record.imaginary_modes,
                 "height_kj": (None if self.reference is None else
-                              (pass_record["energy_eh"] - self.reference.energy_eh)
+                              (pass_record.energy_eh - self.reference.energy_eh)
                               * EH_TO_KJ_PER_MOL),
                 "verified": False, "no_irc": True, "reaction": None,
                 "ends": None, "rc_energy_eh": None, "pc_energy_eh": None,
@@ -1017,7 +1019,7 @@ class RouteRun:
     def run_irc(self, pass_record: dict) -> None:
         if self.stop.is_set():
             return
-        name = pass_record["scan"]
+        name = pass_record.scan
         scan = self._entry(name)
         if self._already_verified(scan):
             return
@@ -1082,15 +1084,15 @@ class RouteRun:
 
     def _irc_record(self, scan: dict, pass_record: dict, ends: dict,
                     reaction) -> dict:
-        name = pass_record["scan"]
+        name = pass_record.scan
         reference = self.reference
         return {
             "scan": name, "kind": scan["kind"], "answer": scan["answer"],
-            "job": f"scans/{name}/full", "energy_eh": pass_record["energy_eh"],
-            "imaginary": pass_record["imaginary"],
-            "imaginary_modes": pass_record["imaginary_modes"],
+            "job": f"scans/{name}/full", "energy_eh": pass_record.energy_eh,
+            "imaginary": pass_record.imaginary,
+            "imaginary_modes": pass_record.imaginary_modes,
             "height_kj": (None if reference is None else
-                          (pass_record["energy_eh"] - reference.energy_eh)
+                          (pass_record.energy_eh - reference.energy_eh)
                           * EH_TO_KJ_PER_MOL),
             "verified": reaction is not None,
             "no_irc": False,
@@ -1102,7 +1104,7 @@ class RouteRun:
             "rc_energy_eh": ends["F"]["energy_eh"],
             "pc_energy_eh": ends["B"]["energy_eh"],
             "barrier_kj": (None if ends["F"]["energy_eh"] is None else
-                           (pass_record["energy_eh"] - ends["F"]["energy_eh"])
+                           (pass_record.energy_eh - ends["F"]["energy_eh"])
                            * EH_TO_KJ_PER_MOL),
         }
 

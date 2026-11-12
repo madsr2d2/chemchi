@@ -2096,7 +2096,7 @@ def test_the_set_file_keys_are_stable():
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[OH-]"), ("B", "C=O")])
         code, out, err = _propose_mapped(root, reaction)
-        document = explore_records.read_set(root / "set.json")
+        document = explore_records.read_set(root / "set.json").as_dict()
         check("the two partner drafts were written", failed is None, f"{failed}")
         check("the set's top-level keys are exactly these",
               list(document) == SET_TOP_KEYS and document["schema"] == 2,
@@ -3248,8 +3248,8 @@ def test_a_merged_candidates_set_can_be_the_hit():
                 for row in exstatus.read_status(folder, document)["candidates"]}
         saddle = saddles[0] if saddles else {}
         check("the record sits on c2's scan",
-              code == 0 and len(saddles) == 1 and saddle.get("scan") == two,
-              f"{code} len {len(saddles)} {[s.get('scan') for s in saddles]} "
+              code == 0 and len(saddles) == 1 and saddle.scan == two,
+              f"{code} len {len(saddles)} {[s.scan for s in saddles]} "
               f"of {one},{two}")
         check("c1 reads a hit from its merged guess",
               rows[1]["stage"] == "hit", f"{rows[1]}")

@@ -3293,23 +3293,23 @@ def test_the_route_finds_the_c9_hydration_saddle():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
-        own = [record for record in saddles if record.get("verified")]
+        own = [record for record in saddles if record.verified]
         table = (folder / "explore.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
         check("the route exits 0 and records a verified proton-transfer saddle",
-              code == 0 and any(record.get("kind") == "proton-transfer"
+              code == 0 and any(record.kind == "proton-transfer"
                                 for record in own),
-              f"{code} {[(r.get('kind'), r.get('verified')) for r in saddles]} "
+              f"{code} {[(r.kind, r.verified) for r in saddles]} "
               f"{(out + err)[-500:]}")
         check("the saddle's reaction is the c9 set",
-              any(record.get("reaction") is not None
+              any(record.reaction is not None
                   and sorted(tuple(sorted(pair)) for pair in
-                             record["reaction"]["formed"]) == [("C", "C"), ("C", "H")]
+                             record.reaction["formed"]) == [("C", "C"), ("C", "H")]
                   and sorted(tuple(sorted(pair)) for pair in
-                             record["reaction"]["broken"]) == [("C", "H")]
+                             record.reaction["broken"]) == [("C", "H")]
                   for record in own),
-              f"{[record.get('reaction') for record in own]}")
+              f"{[record.reaction for record in own]}")
         check("explore.md has the scan column and a proton-transfer row",
               "| saddle | scan | candidate |" in table
               and "| proton-transfer |" in table, table[:800])
@@ -3605,8 +3605,8 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
         saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
         check("three guesses within the rule's distance are two saddles",
               code == 0 and len(saddles) == 2
-              and saddles[0]["imaginary"] == -460.0,
-              f"{code} {[(s['scan'], s['imaginary']) for s in saddles]} "
+              and saddles[0].imaginary == -460.0,
+              f"{code} {[(s.scan, s.imaginary) for s in saddles]} "
               f"{(out + err)[:400]}")
         check("only the two distinct saddles ran an IRC",
               len(ircs) == 2, f"{ircs}")
@@ -4107,7 +4107,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
         check("the second guess of one saddle gets no second IRC",
               t_code == 0 and code == 0 and t2_code == 0
               and not (folder / "scans" / other / "irc").exists(),
-              f"{[s['scan'] for s in saddles]} {(t_out + t_err + t2_out + t2_err)[-300:]}")
+              f"{[s.scan for s in saddles]} {(t_out + t_err + t2_out + t2_err)[-300:]}")
         check("the table counts one saddle", len(saddles) == 1,
               f"{len(saddles)} saddles")
 
@@ -4141,10 +4141,10 @@ def test_a_merged_ts_stays_readable_in_explore_md():
         passes = exrecords.read_passes(folder, exrecords.kept_for(folder))
         text = ((folder / "explore.md").read_text()
                 if (folder / "explore.md").is_file() else "")
-        kept = saddles[0]["scan"] if saddles else None
+        kept = saddles[0].scan if saddles else None
         folded = next((name for name, _record in passes if name != kept), None)
         check("the guesses wrote one saddle", code == 0 and len(saddles) == 1,
-              f"{code} {[s['scan'] for s in saddles]} {(out + err)[-400:]}")
+              f"{code} {[s.scan for s in saddles]} {(out + err)[-400:]}")
         check("explore.md holds both TS jobs",
               kept is not None and f"scans/{kept}/full" in text
               and folded is not None and f"scans/{folded}/full" in text,
@@ -4183,7 +4183,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
             code, out, err = _route_ts(root, folder, standins, xtb)
         saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
         passes = exrecords.read_passes(folder, exrecords.kept_for(folder))
-        kept = {record["scan"] for record in saddles}
+        kept = {record.scan for record in saddles}
         folded = [name for name, _record in passes if name not in kept]
         ordered = [name for name, _value in sorted(full.items(),
                                                    key=lambda item: item[1][0])]
@@ -4192,7 +4192,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         lines = [line for line in text.splitlines() if "merged into" in line]
         check("the run keeps two saddles and folds the other two passes",
               code == 0 and len(saddles) == 2 and len(folded) == 2,
-              f"{code} {[s['scan'] for s in saddles]} {folded} "
+              f"{code} {[s.scan for s in saddles]} {folded} "
               f"{(out + err)[-400:]}")
         check("each folded pass is named on exactly one line",
               len(lines) == 2

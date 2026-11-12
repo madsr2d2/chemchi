@@ -52,12 +52,20 @@ class SetFileError(ValueError):
     does not know."""
 
 
-def partner(document: dict, label: str) -> dict:
+def record(document):
+    """The set as its typed record, whether the caller holds the record or the
+    mapping it built."""
+    from .explore_records import as_set
+
+    return as_set(document)
+
+
+def partner(document, label: str) -> dict:
     """The partner whose `label` is `label`."""
-    return next(item for item in document["partners"] if item["label"] == label)
+    return next(item for item in record(document).partners if item["label"] == label)
 
 
-def element(document: dict, atom) -> str:
+def element(document, atom) -> str:
     """The element of a `[label, index]` atom pair."""
     label, index = atom
     return partner(document, label)["elements"][index]
@@ -74,7 +82,7 @@ def change_key(change: dict) -> tuple:
     return (change_atoms(change), change["kind"])
 
 
-def chosen_change(document: dict) -> int:
+def chosen_change(document) -> int:
     """The index in `document["changes"]` of the change a writer puts first:
     the bond formed between the partners that involves no hydrogen, ties to
     the lowest A atom then B atom; a bond to H only when every bond formed
@@ -86,7 +94,8 @@ def chosen_change(document: dict) -> int:
     """
     from .graph import FORMED
 
-    formed = [change for change in document["changes"] if change["kind"] == FORMED]
+    document = record(document)
+    formed = [change for change in document.changes if change["kind"] == FORMED]
     between = [change for change in formed
                if change["atoms"][0][0] != change["atoms"][1][0]]
     if not between:
@@ -104,34 +113,36 @@ def chosen_change(document: dict) -> int:
         return (first[1], second[1])
 
     chosen = min(candidates, key=key)
-    return document["changes"].index(chosen)
+    return document.changes.index(chosen)
 
 
-def numbering(document: dict) -> tuple:
+def numbering(document) -> tuple:
     """Every partner atom's number in partner numbering -- A's atoms, then
     B's -- and the element list that numbering gives: `({(label, atom):
     number}, elements)`."""
+    document = record(document)
     index: dict = {}
     labels: list = []
-    for item in document["partners"]:
+    for item in document.partners:
         for position, element in enumerate(item["elements"]):
             index[(item["label"], position)] = len(labels)
             labels.append(element)
     return index, labels
 
 
-def partner_graph(document: dict):
+def partner_graph(document):
     """The two partners as one labelled graph over partner numbering, which
     is the graph an encounter complex's own bond graph must match."""
     from . import graph as graphs
 
+    document = record(document)
     index, labels = numbering(document)
     bonds = [(index[(item["label"], first)], index[(item["label"], second)], "")
-             for item in document["partners"] for first, second in item["bonds"]]
+             for item in document.partners for first, second in item["bonds"]]
     return graphs.graph(labels, bonds)
 
 
-def planned_graph(document: dict):
+def planned_graph(document):
     """The planned reaction as a condensed graph over the partners' atoms:
     every partner bond is kept unless the set breaks it, every formed change
     is a formed bond, and every broken change a broken bond.
@@ -142,11 +153,12 @@ def planned_graph(document: dict):
     """
     from . import graph as graphs
 
+    document = record(document)
     index, labels = numbering(document)
     before = {tuple(sorted((index[(item["label"], first)], index[(item["label"], second)])))
-              for item in document["partners"] for first, second in item["bonds"]}
+              for item in document.partners for first, second in item["bonds"]}
     formed, broken = set(), set()
-    for change in document["changes"]:
+    for change in document.changes:
         pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
         (formed if change["kind"] == graphs.FORMED else broken).add(pair)
     return graphs.cgr(labels, before, (before - broken) | formed)
@@ -160,7 +172,7 @@ def covalent_sum(first: str, second: str) -> float:
     return COVALENT_RADII[first] + COVALENT_RADII[second]
 
 
-def constraints(document: dict, stage: str, elements: list) -> list:
+def constraints(document, stage: str, elements: list) -> list:
     """The distance constraints a resolved set asks for at one stage, as
     `(i, j, value)` triples in the encounter complex's numbering. `elements`
     is that complex's element list, in the numbering `resolved.changes` names.
@@ -171,9 +183,10 @@ def constraints(document: dict, stage: str, elements: list) -> list:
     not, at its sum x `TARGET_FORMED`, and each broken bond at its sum x
     `TARGET_BROKEN`.
     """
+    document = record(document)
     rows = []
-    for index, change in enumerate(document["changes"]):
-        first, second = document["resolved"]["changes"][index]
+    for index, change in enumerate(document.changes):
+        first, second = document.resolved["changes"][index]
         between = change["atoms"][0][0] != change["atoms"][1][0]
         length = covalent_sum(elements[first], elements[second])
         if stage == "aligned":
@@ -186,20 +199,21 @@ def constraints(document: dict, stage: str, elements: list) -> list:
     return rows
 
 
-def lines(document: dict) -> list:
+def lines(document) -> list:
     """The set as the step-1 question shows it: one line per change, every
     atom with its label, number and element, then the line naming the set's
     source. A resolved copy shows each change's encounter-complex numbers
     beside the partners'."""
+    document = record(document)
     parts = []
-    for index, change in enumerate(document["changes"]):
+    for index, change in enumerate(document.changes):
         first, second = change["atoms"]
         text = (f"{KIND_WORDS.get(change['kind'], change['kind'])} "
                 f"{first[0]}{first[1]}({element(document, first)})"
                 f"–{second[0]}{second[1]}({element(document, second)})")
-        if document.get("resolved"):
-            ec_first, ec_second = document["resolved"]["changes"][index]
+        if document.resolved:
+            ec_first, ec_second = document.resolved["changes"][index]
             text += f" [EC {ec_first}–{ec_second}]"
         parts.append(text)
     return [" · ".join(parts),
-            f"source: {SOURCE_WORDS.get(document['source']['kind'], document['source']['kind'])}"]
+            f"source: {SOURCE_WORDS.get(document.source['kind'], document.source['kind'])}"]

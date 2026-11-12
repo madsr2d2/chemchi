@@ -223,13 +223,16 @@ def symmetry_images(document: dict) -> dict:
     a group: the same key is the same Candidate up to the partner's symmetry.
     The key is `_symmetry_key`, computed once per Candidate in a group that
     could hold an image, never while the enumeration runs."""
-    partners = document.get("partners") or []
+    from ..core.explore_records import as_candidates
+
+    document = as_candidates(document)
+    partners = document.partners or []
     if len(partners) != 1:
         return {}
     partner = partners[0]
     before = {tuple(sorted(pair)) for pair in partner["bonds"]}
     groups: dict = {}
-    for candidate in document.get("candidates") or []:
+    for candidate in document.candidates or []:
         groups.setdefault(_change_signature(candidate), []).append(candidate)
     first: dict = {}
     images: dict = {}

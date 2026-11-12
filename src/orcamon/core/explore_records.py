@@ -6,9 +6,9 @@ nested rows stay the lists and mappings the planner and the build tier build:
 a scan's keys are in a different order for each kind, and the plan and route
 read a row by the keys its kind names.
 
-`Document`'s mapping methods let the callers outside the exploration core
-that build and walk these files as dictionaries keep doing so; the
-exploration reads the fields.
+A reader that holds a record reads its fields; a caller that built the
+mapping itself hands it to the reader's `as_*` function, and the record's
+`as_dict()` is what the writer takes.
 """
 from __future__ import annotations
 
@@ -38,39 +38,14 @@ MISSING = Missing()
 
 
 class Document:
-    """A typed record that still reads like the JSON document it was read
-    from, for the callers outside the exploration core that walk these files
-    as mappings."""
+    """A typed record of one of the exploration's files. Its fields are the
+    document's keys, in the writer's order; a caller reads them by name,
+    never as a mapping."""
 
-    def __getitem__(self, key):
-        value = getattr(self, key, MISSING)
-        if value is MISSING:
-            raise KeyError(key)
-        return value
-
-    def __setitem__(self, key, value) -> None:
-        setattr(self, key, value)
-
-    def __iter__(self):
-        return iter(self.keys())
-
-    def __len__(self) -> int:
-        return len(self.keys())
-
-    def keys(self) -> tuple:
-        return tuple(item.name for item in fields(self)
-                     if getattr(self, item.name) is not MISSING
-                     and not item.metadata.get("derived"))
-
-    def items(self) -> tuple:
-        return tuple((key, self[key]) for key in self)
-
-    def values(self) -> tuple:
-        return tuple(self[key] for key in self)
-
-    def get(self, key, default=None):
-        value = getattr(self, key, MISSING)
-        return default if value is MISSING else value
+    def as_dict(self) -> dict:
+        """The record as the plain JSON document the writer emits: what a
+        caller that edits a document copies before changing it."""
+        return _json(self)
 
 
 def _json(value):

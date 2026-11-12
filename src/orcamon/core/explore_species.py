@@ -14,9 +14,10 @@ from .explore_planning import _partner_offsets, plan_for, pool_poses
 from .explore_records import (as_candidates, as_set, as_saddle, read_answers,
                               read_passes, read_set, saddle_members)
 
-def _saddle_end(tree, record: dict, side: str):
+def _saddle_end(tree, record, side: str):
     """One IRC end of a saddle: its elements, bond graph and species."""
-    ends = record.get("ends") or {}
+    record = as_saddle(record)
+    ends = record.ends or {}
     name = ends.get(side)
     if not name:
         return None
@@ -37,7 +38,7 @@ def _lone_h(species) -> bool:
     return any(len(labels) == 1 and labels[0] == "H"
                for labels, _bonds in species.molecules)
 
-def _record_reaction(tree, record: dict):
+def _record_reaction(tree, record):
     rc, pc = _saddle_end(tree, record, "rc"), _saddle_end(tree, record, "pc")
     if rc is None or pc is None:
         return None, rc, pc
@@ -52,12 +53,13 @@ def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PL
     document = as_candidates(document)
     if reaction is None:
         return False
+    record = as_saddle(record)
     if members is None:
         kept = kept_sets(document, None, True)
-        members = saddle_members(document, [as_saddle(record)],
+        members = saddle_members(document, [record],
                                  answers or read_answers(tree, kept),
                                  read_passes(tree, kept)).get(
-            record.get("scan")) or set()
+            record.scan) or set()
     for rank in members:
         candidate = next((candidate for candidate in document.candidates
                           if candidate.get("rank") == rank), None)

@@ -1078,11 +1078,11 @@ def test_propose_region_prints_no_total():
         {"label": "B", "smiles": "C=O", "elements": ["C", "O", "H", "H"],
          "bonds": [[0, 1], [0, 2], [0, 3]]},
     ]
-    flags = propose._Flags(partners=(), mapped=None, product=None,
-                           resolve=None, enumerate=True, pick=None,
-                           candidates="candidates.json", max_form=2,
-                           max_break=3, max_changes=5, atoms=("a0", "b0"),
-                           set="set.json", out=None)
+    flags = propose.ProposeRequest(opts=None, partners=(), mapped=None, product=None,
+                                   resolve=None, enumerate=True, pick=None,
+                                   candidates="candidates.json", max_form=2,
+                                   max_break=3, max_changes=5, atoms=("a0", "b0"),
+                                   set="set.json", out=None)
     calls = []
     original = enumeration.enumerate_sets
 
@@ -1142,7 +1142,7 @@ def test_propose_pick_writes_candidate_n_as_a_set():
             "propose", "--pick", "1", "--candidates", str(root / "candidates.json"),
             "--out", str(picked)])
         try:
-            set_document = explore_records.read_set(picked)
+            set_document = explore_records.read_set(picked).as_dict()
         except bondset.SetFileError as exc:
             set_document = None
             message = str(exc)
@@ -2067,14 +2067,14 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
                                       "--cores", "1")
         nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
         dropped_work = [attempt for attempt in nested
-                        if attempt["answer"] == 2]
+                        if attempt.answer == 2]
         check("the replan keeps only c1",
               code == 0
               and sorted({scan["answer"] for scan in plan["scans"]}) == [1],
               f"{code} {plan['scans']} {(out + err)[-300:]}")
         check("the dropped Candidate gets no Nested scan",
               not dropped_work,
-              f"{[(a['answer'], explanning.scan_folder_name(a)) for a in nested]}")
+              f"{[(a.answer, explanning.scan_folder_name(a.as_dict())) for a in nested]}")
 
 
 def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
@@ -3756,8 +3756,8 @@ def test_a_failed_plan_keeps_its_conformer_cap():
         jobs = _plan_job_names(folder)
         check("the dead plan wrote the request with its own keys",
               request is not None
-              and tuple(request) == exshared.REQUEST_KEYS
-              and request["conformers"] == 4,
+              and tuple(request.as_dict()) == exshared.REQUEST_KEYS
+              and request.conformers == 4,
               f"{request}")
         check("the later plan docks at the cap it was given",
               first[0] != 0 and second[0] == 0 and len(jobs) <= 6,
@@ -4370,8 +4370,8 @@ def test_propose_resolves_a_set_onto_an_encounter_complex():
               document is not None
               and list(document) == SET_TOP_KEYS and document["schema"] == 2
               and document["resolved"]["job"] == "ec"
-              and document["partners"] == explore_records.read_set(root / "set.json")["partners"]
-              and document["changes"] == explore_records.read_set(root / "set.json")["changes"],
+              and document["partners"] == explore_records.read_set(root / "set.json").partners
+              and document["changes"] == explore_records.read_set(root / "set.json").changes,
               f"{document and list(document)}")
         check("the printed set shows each change's EC numbers beside the partners'",
               code == 0 and "[EC 2–6]" in out and "[EC 0–3]" in out

@@ -153,7 +153,11 @@ def add_arguments(p) -> None:
 
 
 @dataclass
-class _OrcaRequest:
+class DeriveOrcaRequest:
+    """`derive`'s ORCA draft: the point, the template and everything the
+    written input and its checks need."""
+    job: object
+    loader: object
     point: object
     template: object
     inhess: tuple | None
@@ -185,7 +189,10 @@ class _OrcaRequest:
 
 
 @dataclass
-class _CrestRequest:
+class DeriveCrestRequest:
+    """`derive --crest`: the point and the CREST run's own settings."""
+    job: object
+    loader: object
     point: object
     rt: str
     method: str
@@ -206,7 +213,9 @@ class _CrestRequest:
 
 
 @dataclass
-class _Outcome:
+class DeriveAnswer:
+    """`derive`'s answer: the draft's document, its text lines and the check
+    findings the exit code comes from."""
     doc: dict
     lines: list
     findings: object
@@ -528,8 +537,8 @@ def _push_constraints(args, opts: Common, atoms: list, document: dict,  # noqa: 
     formed bonds between the partners, so a row is told broken by its pair."""
     elements = [atom[0] for atom in atoms]
     start = _push_start(opts, elements, args.push_start)
-    broken = {tuple(pair) for change, pair in zip(document["changes"],
-                                                  document["resolved"]["changes"])
+    broken = {tuple(pair) for change, pair in zip(document.changes,
+                                                  document.resolved["changes"])
               if change["kind"] == "broken"}
     rows = []
     for i, j, length in target:
@@ -610,7 +619,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C
         document = explore_records.read_set(args.from_set)
     except bondset.SetFileError as exc:
         raise UsageError(str(exc)) from None
-    if document["resolved"] is None:
+    if document.resolved is None:
         raise UsageError(f"{args.from_set} is a partner set: resolve it with "
                          "`propose --resolve` first")
     _resolved_is_the_source(opts, document, atoms)
@@ -624,7 +633,7 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C
 def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
     """Refuse a resolved set whose encounter complex is not the geometry
     `derive` is writing: the two must be the same atoms in the same order."""
-    argument = document["resolved"]["job"]
+    argument = document.resolved["job"]
     try:
         job = load_job(opts, argument)
     except ResolveError as exc:
@@ -639,7 +648,7 @@ def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
                              f"{one[0]}: atom {index} here is {other[0]}")
 
 
-def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912, PLR0915
+def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one for an ORCA job: read and validate the flags into plain values.
     A CREST or xtb source has no ORCA input, so it gives the geometry and the
     charge and multiplicity only and the `!` line must come from `--keywords`
@@ -833,7 +842,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
                 else template.input.mult
             qm_lines.append(f"warning: the * line's charge {charge} and multiplicity {mult} "
                             "are the QM region's; QMAtoms changed, so check them")
-    return _OrcaRequest(point=point, template=template, inhess=inhess, inhess_doc=inhess_doc,
+    return DeriveOrcaRequest(job=job, loader=loader, point=point, template=template, inhess=inhess, inhess_doc=inhess_doc,
                         keywords=args.keywords, single_point=args.single_point, irc=irc,
                         irc_doc=irc_doc, irc_lines=irc_lines, scan=scan, scan_tuple=scan_tuple,
                         scan_lines=scan_lines, neb=neb, neb_doc=neb_doc, neb_lines=neb_lines,
@@ -845,8 +854,9 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
                         own_note=args.note)
 
 
-def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR0915
+def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
     """Step two for an ORCA job: write the draft or replace the seed."""
+    job, loader = req.job, req.loader
     point = req.point
     template = req.template
     if req.replace:
@@ -891,7 +901,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
                 f"the old {job.out_path.name} still describes the previous run: "
                 f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
-        return _Outcome(doc, text, found)
+        return DeriveAnswer(doc, text, found)
     if os.path.exists(req.draft):
         raise UsageError(f"{req.draft} exists: a draft never goes into an existing directory")
     note = f"{job.label} · {describe_point(point) or 'latest'}"
@@ -946,10 +956,10 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return _Outcome(doc, text, found)
+    return DeriveAnswer(doc, text, found)
 
 
-def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR0915
+def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one for `--crest RUNTYPE` (D7-D10): read and validate the flags."""
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
@@ -1044,7 +1054,7 @@ def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR09
     force = cresttoml.HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
     threads = args.threads or os.cpu_count() or 1
     md_temp = args.md_temp if args.md_temp is not None else MD_TEMP_DEFAULT
-    return _CrestRequest(point=point, rt=rt, method=args.method, solvent=args.solvent,
+    return DeriveCrestRequest(job=job, loader=loader, point=point, rt=rt, method=args.method, solvent=args.solvent,
                          charge=charge, mult=mult, hold=hold, force=force, threads=threads,
                          md_length=args.md_length, md_temp=md_temp, orca_cmd=orca_cmd,
                          orca_template=orca_template, md_method=args.md_method,
@@ -1052,8 +1062,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR09
                          no_focus=args.no_focus)
 
 
-def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
+def _work_crest(req: DeriveCrestRequest) -> DeriveAnswer:
     """Step two for `--crest`: write the CREST input file."""
+    job, loader = req.job, req.loader
     note = f"{job.label} · {describe_point(req.point) or 'latest'}"
     try:
         written = cresttoml.write_crest_job(
@@ -1088,7 +1099,32 @@ def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return _Outcome(doc, text, found)
+    return DeriveAnswer(doc, text, found)
+
+
+def _read(args, job):
+    """The flags into the request: the ORCA draft or, with --crest, the
+    CREST one."""
+    opts = read_common(args)
+    if (args.neb_images is not None or args.neb_ts_guess is not None) \
+            and args.neb_ts is None:
+        raise UsageError("--neb-images and --neb-ts-guess work with --neb-ts")
+    loader = draft_loader(opts)
+    if args.crest is not None:
+        return _read_crest(args, opts, job, loader)
+    return _read_orca(args, opts, job, loader)
+
+
+def derive_draft(request):
+    """The draft a request asks for, as its answer."""
+    if isinstance(request, DeriveCrestRequest):
+        return _work_crest(request)
+    return _work_orca(request)
+
+
+def _render(answer) -> Result:
+    return Result(doc=answer.doc, lines=answer.lines,
+                  code=draft_exit(answer.findings), kind=Kind.UNCAPPED)
 
 
 def handler(args, job) -> Result:
@@ -1141,20 +1177,7 @@ def handler(args, job) -> Result:
     `--neb-images N` and `--neb-ts-guess FILE` add to that `%neb` block: the
     image count and a TS guess, whose first record is copied beside the draft
     as `tsguess.xyz`. Either flag without `--neb-ts` is refused."""
-    opts = read_common(args)
-    if (args.neb_images is not None or args.neb_ts_guess is not None) \
-            and args.neb_ts is None:
-        raise UsageError("--neb-images and --neb-ts-guess work with --neb-ts")
-    loader = draft_loader(opts)
-    if args.crest is not None:
-        req = _read_crest(args, opts, job)
-        outcome = _work_crest(job, req, loader)
-    else:
-        req = _read_orca(args, opts, job)
-        outcome = _work_orca(job, req, loader)
-    return Result(doc=outcome.doc, lines=outcome.lines,
-                  code=draft_exit(outcome.findings), kind=Kind.UNCAPPED)
-
+    return _render(derive_draft(_read(args, job)))
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
                   remote_refused=True)

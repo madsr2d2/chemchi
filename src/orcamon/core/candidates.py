@@ -163,53 +163,65 @@ def _job_charge(tree, partner: dict) -> int | None:
     return document.charge
 
 
-def charge_free(document: dict, candidate: dict, tree=None) -> bool:
+def _record(document):
+    """The document as its typed record, whether the caller holds the record
+    or the mapping it built."""
+    from .explore_records import as_candidates
+
+    return as_candidates(document)
+
+
+def charge_free(document, candidate: dict, tree=None) -> bool:
     """Whether a Candidate's product's Charge separation does not exceed the
     partners' own: a bonded pair of opposite charges counts as none, a
     separated ion pair or a remote zwitterion counts in full. The charge is
     read from the document's own SMILES, so the core needs no chemistry
     toolkit; a one-molecule partner with no SMILES reads it from
     its job input."""
+    document = _record(document)
     products = sum(charge_separation(product.get("smiles") or "")
                    for product in candidate.get("products") or [])
     partners = 0
-    for partner in document.get("partners") or []:
+    for partner in document.partners or []:
         smiles = partner.get("smiles") or ""
         charge = charge_separation(smiles) if smiles else _job_charge(tree, partner)
         partners += abs(charge or 0)
     return products <= partners
 
 
-def candidate(document: dict, rank: int) -> dict:
+def candidate(document, rank: int) -> dict:
     """The Candidate of `rank`, or a `CandidatesFileError` naming the range
     the document has."""
-    for item in document["candidates"]:
+    document = _record(document)
+    for item in document.candidates:
         if item["rank"] == rank:
             return item
-    count = len(document["candidates"])
+    count = len(document.candidates)
     raise CandidatesFileError(
         f"rank {rank}: the document has {count} Candidate"
         f"{'s' if count != 1 else ''} (1-{count})" if count else
         f"rank {rank}: the document has no Candidates")
 
 
-def source(document: dict) -> dict:
+def source(document) -> dict:
     """The set source of a Candidate the enumeration wrote: the presentation
     asked for, or the enumeration and the bounds and region it was run with."""
-    found = document.get("source") or {"kind": "enumerated"}
+    document = _record(document)
+    found = document.source or {"kind": "enumerated"}
     if found.get("kind") != "enumerated":
         return {"kind": found["kind"], "value": found.get("value")}
-    bounds = document["bounds"]
+    bounds = document.bounds
     value = (f"form<={bounds['max_form']} break<={bounds['max_break']} "
              f"changes<={bounds['max_changes']}")
-    if document["region"] is not None:
-        atoms = " ".join(f"{label}{index}" for label, index in document["region"])
+    if document.region is not None:
+        atoms = " ".join(f"{label}{index}" for label, index in document.region)
         value += f" region {atoms}"
     return {"kind": "enumeration", "value": value}
 
 
-def is_mapped(document: dict) -> bool:
+def is_mapped(document) -> bool:
     """Whether a given mapped reaction made this document: one Candidate, the
     one consent point `explore` gives it."""
-    return (document.get("source") or {}).get("kind") == "mapped"
+    document = _record(document)
+    return (document.source or {}).get("kind") == "mapped"
 
