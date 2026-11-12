@@ -68,9 +68,7 @@ from support.fixtures import (
     _propose_enumerate,
     _propose_enumerate_one,
     _rc_geometry,
-    _read_helper_pair,
-    _read_helper_report,
-    _read_helper_tree,
+    reader_tree,
     _route_env,
     _route_folder,
     _route_plan,
@@ -79,7 +77,6 @@ from support.fixtures import (
     _route_table_folder,
     _route_ts,
     _runs_tree,
-    _same_reply,
     _select,
     _settle,
     _status_cost_folder,
@@ -214,6 +211,120 @@ def test_barrier_chooses_or_refuses_the_temperature():
         code, out, err = t.run(*args, "--temperature", "300")
         check("a temperature no job computed is refused",
               code == 2 and "300" in err, f"{code} {out} {err}")
+
+
+def test_the_chains_reads_answer_what_the_commands_print():
+    print("\n#458: chain.Reader calls each read's core function in-process "
+          "and answers the document the command prints")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = reader_tree(Path(tmp).resolve())
+        reader = chain.Reader(exroute.Arm(None, dict(os.environ)), tree)
+        cases = [
+            ("show", ("show", "opt"), reader.show("opt")),
+            ("input", ("input", "opt"), reader.input("opt")),
+            ("geom", ("geom", "opt"), reader.geom("opt")),
+            ("freqs", ("freqs", "opt"), reader.freqs("opt")),
+            ("freqs of a mode", ("freqs", "opt", "--mode", "6"),
+             reader.freqs("opt", mode=6)),
+            ("energies", ("energies", "scan"), reader.energies("scan")),
+            ("sites", ("sites", "opt", "--no-fukui"), reader.sites("opt")),
+        ]
+        for name, argv, document in cases:
+            code, printed, err = run_json(["--root", str(tree), *argv])
+            if printed is not None:
+                printed.pop("schema", None)
+            check(f"{name}: the command's own document",
+                  document is not None and document == printed,
+                  f"exit {code} {err[-200:]}\nreader {str(document)[:300]}\n"
+                  f"printed {str(printed)[:300]}")
+        check("a job the tree does not hold reads as None",
+              reader.show("nothing here") is None
+              and reader.freqs("nothing here", mode=7) is None,
+              f"{reader.show('nothing here')}")
+
+
+def test_a_relative_tree_reads_the_jobs_in_it():
+    print("\n#458: `orcamon explore FOLDER` from the parent: a relative tree "
+          "reads the jobs in it")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        tree = reader_tree(root)
+        here = os.getcwd()
+        os.chdir(root)
+        try:
+            reader = chain.Reader(exroute.Arm(None, dict(os.environ)), Path(tree.name))
+            shown = reader.input("opt")
+            os.chdir(here)
+            again = reader.input("opt")
+        finally:
+            os.chdir(here)
+        check("the relative tree's job is read",
+              (shown or {}).get("input") is not None, f"{shown}")
+        check("and a later change of the working folder moves nothing",
+              again == shown, f"{again} {shown}")
+
+
+def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_the_link_names():
+    print("\n#458: `link/../rxn` follows the link, as a working-folder change "
+          "does and as collapsing the text would not")
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        (root / "elsewhere" / "sub").mkdir(parents=True)
+        tree = reader_tree(root / "elsewhere")
+        (root / "work").mkdir()
+        (root / "work" / "link").symlink_to(root / "elsewhere" / "sub")
+        decoy = root / "work" / tree.name
+        (decoy / "opt").mkdir(parents=True)
+        (decoy / "opt" / "job.inp").write_text(
+            "! XTB1 Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        here = os.getcwd()
+        os.chdir(root / "work")
+        try:
+            arm = exroute.Arm(None, dict(os.environ))
+            for label, path in (("relative", Path("link") / ".." / tree.name),
+                                ("absolute", root / "work" / "link" / ".." / tree.name)):
+                shown = chain.Reader(arm, path).input("opt")
+                check(f"{label}: the folder the link names",
+                      shown is not None and "XTB1" not in str(shown), f"{shown}")
+        finally:
+            os.chdir(here)
+
+
+def test_a_tree_that_has_gone_reads_as_nothing():
+    print("\n#458: a tree removed under a reader answers None, as a command "
+          "that failed to find the job did")
+    import os
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = reader_tree(Path(tmp).resolve())
+        reader = chain.Reader(exroute.Arm(None, dict(os.environ)), tree)
+        shutil.rmtree(tree)
+        check("show, input and geom read as None",
+              reader.show("opt") is None and reader.input("opt") is None
+              and reader.geom("opt") is None, "")
 
 
 def test_ls_filters_and_groups_by_method():
@@ -3660,179 +3771,6 @@ def test_the_status_sort_ranks_by_status_alone():
         asyncio.run(drive(t))
 
 
-def test_a_read_that_is_neither_declared_nor_a_step_is_refused():
-    print("\n#326: Reader refuses a command name its read and step lists do "
-          "not hold, so a new read cannot skip the identity check")
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        tree = root / "tree"
-        tree.mkdir()
-        with exroute.launcher() as (bin_dir, env):
-            reader = chain.Reader(exroute.Arm(bin_dir, env), tree)
-            try:
-                reader.command("standin", tree)
-            except ValueError as exc:
-                said = str(exc)
-            else:
-                said = "no error"
-        check("a stand-in command is named in the refusal",
-              "standin" in said and "neither a read nor a step" in said, said)
-        check("the declared reads and steps cover every name Reader sends",
-              "show" in chain.READ_COMMANDS and "stop" in chain.PROCESS_COMMANDS,
-              f"{chain.READ_COMMANDS} {chain.PROCESS_COMMANDS}")
-
-
-def test_a_relative_tree_reads_as_a_process_does():
-    print("\n#326 review: `orcamon explore FOLDER` from the parent: a relative "
-          "tree reads the jobs in it")
-    import os
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp).resolve()
-        tree = _read_helper_tree(root)
-        here = os.getcwd()
-        os.chdir(root)
-        try:
-            with exroute.launcher() as (bin_dir, env):
-                pidfile = root / "helper.pid"
-                arm = exroute.Arm(bin_dir, dict(env,
-                                                ORCAMON_READ_HELPER_PID=str(pidfile)))
-                relative = Path(tree.name)
-                reader = chain.Reader(arm, relative)
-                for argv in (("input", "opt", "--json"), ("show", "opt", "--json")):
-                    helper, real = _read_helper_pair(
-                        reader, bin_dir, arm.check_env(relative), relative, *argv)
-                    check(f"{argv[0]}: the same reply as a process",
-                          helper.returncode == 0 and _same_reply(helper, real),
-                          _read_helper_report(argv[0], helper, real))
-                check("and the helper answered", pidfile.is_file(), "no helper")
-                reader.close()
-        finally:
-            os.chdir(here)
-
-
-def test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does():
-    print("\n#326 review: `link/../rxn` follows the link, as a process's chdir "
-          "does and as text would not")
-    import os
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp).resolve()
-        (root / "elsewhere" / "sub").mkdir(parents=True)
-        tree = _read_helper_tree(root / "elsewhere")
-        (root / "work").mkdir()
-        (root / "work" / "link").symlink_to(root / "elsewhere" / "sub")
-        decoy = root / "work" / tree.name
-        (decoy / "opt").mkdir(parents=True)
-        (decoy / "opt" / "job.inp").write_text(
-            "! XTB1 Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
-        here = os.getcwd()
-        os.chdir(root / "work")
-        try:
-            with exroute.launcher() as (bin_dir, env):
-                arm = exroute.Arm(bin_dir, env)
-                for label, path in (("relative", Path("link") / ".." / tree.name),
-                                    ("absolute", root / "work" / "link" / ".." / tree.name)):
-                    reader = chain.Reader(arm, path)
-                    helper, real = _read_helper_pair(
-                        reader, bin_dir, arm.check_env(path), path,
-                        "input", "opt", "--json")
-                    check(f"{label}: the folder the process reads",
-                          _same_reply(helper, real) and "XTB1" not in helper.stdout,
-                          _read_helper_report(label, helper, real))
-                    reader.close()
-        finally:
-            os.chdir(here)
-
-
-def test_a_tree_that_has_gone_fails_as_a_process_does():
-    print("\n#326 review: a folder renamed under a running helper raises what a "
-          "process raises, and does not read as a missing job")
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        tree = _read_helper_tree(root)
-        with exroute.launcher() as (bin_dir, env):
-            arm = exroute.Arm(bin_dir, env)
-            reader = chain.Reader(arm, tree)
-            reader.command("input", "opt", "--json")
-            tree.rename(root / "moved")
-            try:
-                done = reader.command("input", "opt", "--json")
-                outcome = f"exit {done.returncode}"
-            except FileNotFoundError:
-                outcome = "FileNotFoundError"
-            check("the caller gets FileNotFoundError",
-                  outcome == "FileNotFoundError", outcome)
-            reader.close()
-
-
-def test_a_read_that_cannot_finish_normally_is_the_real_processs_answer():
-    print("\n#326 review: text and failures the helper cannot reproduce are "
-          "byte-identical too: a bad folder name, a locale, a carriage return")
-    import os
-    import shutil
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        tree = _read_helper_tree(root)
-        bad = os.fsencode(tree) + b"/caf\xe9"
-        os.mkdir(bad)
-        shutil.copy(tree / "opt" / "job.inp", os.fsdecode(bad) + "/job.inp")
-        (tree / "crlf").mkdir()
-        (tree / "crlf" / "job.inp").write_bytes(
-            b"! XTB2 Opt\r\n# a comment\rmore\r\n* xyz 0 1\r\nH 0 0 0\r\nH 0 0 0.74\r\n*\r\n")
-        with exroute.launcher() as (bin_dir, env):
-            arm = exroute.Arm(bin_dir, env)
-            cases = (["input", os.fsdecode(b"caf\xe9")],
-                     ["input", "crlf"],
-                     ["show", "no\rsuch"],
-                     ["show", "opt", "--bogus"],
-                     ["show", "nøpe"])
-            check_env = arm.check_env(tree)
-            import subprocess
-            for argv in cases:
-                # A reply that cannot be decoded ends a reader's helper, so each
-                # case gets its own, and the later ones still reach a helper.
-                reader = chain.Reader(arm, tree)
-                helper = _reply_or_decode_error(reader.command, *argv)
-                reader.close()
-                real = _reply_or_decode_error(
-                    subprocess.run, [str(bin_dir / "orcamon"), *argv], cwd=tree,
-                    env=check_env, capture_output=True, text=True)
-                # A traceback names the script it ran from, here the same shim.
-                check(f"{argv!r}: the real process's reply", _same_reply(helper, real),
-                      _read_helper_report(repr(argv), helper, real))
-            reader = chain.Reader(arm, tree)
-            request = dict(check_env, LC_ALL="C")
-            helper = reader.command("show", "nøpe", env=request)
-            real = subprocess.run([str(bin_dir / "orcamon"), "show", "nøpe"],
-                                  cwd=tree, env=request, capture_output=True, text=True)
-            check("a request's own locale: the real process's reply",
-                  _same_reply(helper, real), _read_helper_report("locale", helper, real))
-            reader.close()
-
 def test_the_declared_machine_reaches_a_child_process():
     print("\nthe environment's declared machine reaches a child: check's core "
           "and memory verdicts")
@@ -4136,11 +4074,10 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = []
 
 TESTS = [
-    "test_a_read_that_is_neither_declared_nor_a_step_is_refused",
-    "test_a_relative_tree_reads_as_a_process_does",
-    "test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_a_process_does",
-    "test_a_tree_that_has_gone_fails_as_a_process_does",
-    "test_a_read_that_cannot_finish_normally_is_the_real_processs_answer",
+    "test_the_chains_reads_answer_what_the_commands_print",
+    "test_a_relative_tree_reads_the_jobs_in_it",
+    "test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_the_link_names",
+    "test_a_tree_that_has_gone_reads_as_nothing",
     "test_ls_filters_and_groups_by_method",
     "test_ls_says_where_an_irc_is",
     "test_show_and_ls_agree",

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import explore_planning as explanning
 from .explore_records import read_reference, write_candidates
-from .explore_route import Arm, launcher
+from .explore_route import Arm, step_environment
 from .explore_session import (
     ExploreRequest, cores, environment, latest_atoms, load_job, solvent, xtb_binary,
 )
@@ -236,7 +236,6 @@ def run_screen(options: ExploreRequest, document: dict, path: Path) -> dict | No
     `explore.md` from what the folder holds and return `reference.json`."""
     _screen(options, document, path)
     reference = read_reference(path.parent)
-    with launcher() as found:
-        render_summary(Arm(found[0], found[1]), path.parent, document, 1,
-                       reference=reference)
+    render_summary(Arm(None, step_environment()), path.parent, document, 1,
+                   reference=reference)
     return reference

@@ -1,7 +1,7 @@
 """The chain's read commands: one request, one answer and one function each.
 
-A command in `chain.READ_COMMANDS` may be called in-process by the core, which
-may not import the command tier. So the work of each of those commands lives
+The chain (`chain.Reader`) calls these commands in-process, and the core may
+not import the command tier. So the work of each of those commands lives
 here, as a function from a typed request to a typed answer: the request carries
 everything the work may look at -- the jobs it reports on, and, where the work
 resolves a binary or an environment value, the working folder and the

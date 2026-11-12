@@ -4,16 +4,14 @@ need, the route runner and one tier's steps.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import math
 import os
 import re
-import shlex
 import signal
 import socket
 import subprocess
-import sys
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -310,7 +308,7 @@ def _job_converged(view, job: str) -> bool:
     `opt_converged`. A TS-active stage that ran out of cycles is no guess: its
     last geometry can be the product, and the full stage would start there."""
     try:
-        shown = view.reader.json("show", job, "--json") or {}
+        shown = view.reader.show(job) or {}
     except Exception:  # an unreadable job is no convergence
         return False
     return bool((shown.get("job") or {}).get("opt_converged"))
@@ -824,11 +822,7 @@ class RouteRun:
         prior = self._active_stage(name, scan, folder)
         if prior is None:
             return
-        view = prior[0]
-        try:
-            passed = self._full_stage(name, scan, folder, prior)
-        finally:
-            view.reader.close()
+        passed = self._full_stage(name, scan, folder, prior)
         if passed is None:
             return
         record = self._pass_record(name, scan, passed)
@@ -868,8 +862,7 @@ class RouteRun:
                 f"{name}: the TS-active stage did not converge, so the "
                 "full stage starts from the scan's top frame")
         try:
-            final = (view.reader.json(
-                         "geom", str(active.relative_to(self.tree)), "--json")
+            final = (view.reader.geom(str(active.relative_to(self.tree)))
                      or {} if converged else {})
         except Exception:  # a job without a geometry is no geometry
             final = {}
@@ -905,8 +898,7 @@ class RouteRun:
         pairs = [tuple(change["bond"]) for change in scan["changes"]]
         if not chain.gate(view, str(full.relative_to(self.tree)), pairs):
             return None
-        geometry = view.reader.json(
-            "geom", str(full.relative_to(self.tree)), "--json") or {}
+        geometry = view.reader.geom(str(full.relative_to(self.tree))) or {}
         full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
         if full_atoms:
             (full / "ts.xyz").write_text(
@@ -1185,21 +1177,17 @@ def pair_charge_mult(arm, tree, document: dict) -> tuple:
     molecule's own."""
     document = as_candidates(document)
     reader = chain.Reader(arm, tree)
-    try:
-        if len(document.partners) == 1:
-            found = reader.json("input", partner_jobs(document)["A"],
-                                "--json") or {}
-            data = found.get("input") or {}
-            return int(data.get("charge") or 0), max(1, int(data.get("mult") or 1))
-        charge, mult = 0, 1
-        for name, job in sorted(partner_jobs(document).items()):
-            found = reader.json("input", job, "--json") or {}
-            data = found.get("input") or {}
-            charge += int(data.get("charge") or 0)
-            mult += int(data.get("mult") or 1) - 1
-        return charge, max(1, mult)
-    finally:
-        reader.close()
+    if len(document.partners) == 1:
+        found = reader.input(partner_jobs(document)["A"]) or {}
+        data = found.get("input") or {}
+        return int(data.get("charge") or 0), max(1, int(data.get("mult") or 1))
+    charge, mult = 0, 1
+    for name, job in sorted(partner_jobs(document).items()):
+        found = reader.input(job) or {}
+        data = found.get("input") or {}
+        charge += int(data.get("charge") or 0)
+        mult += int(data.get("mult") or 1) - 1
+    return charge, max(1, mult)
 
 def _normal_termination(path) -> bool:
     try:
@@ -1226,11 +1214,7 @@ def irc_end(folder, side: str):
 def _job_span(arm, tree, job) -> tuple[float, float] | None:
     """The job's own start and end as epoch seconds, from its `show`
     record's wall time and last output age, or None when it has neither."""
-    view = chain.View(chain.Reader(arm, tree))
-    try:
-        document = view.reader.json("show", str(job), "--json") or {}
-    finally:
-        view.reader.close()
+    document = chain.Reader(arm, tree).show(str(job)) or {}
     info = document.get("job") or {}
     wall, age = info.get("wall_time_s"), info.get("last_output_age_s")
     if not isinstance(wall, (int, float)) or not isinstance(age, (int, float)):
@@ -1238,7 +1222,7 @@ def _job_span(arm, tree, job) -> tuple[float, float] | None:
     end = time.time() - age
     return end - wall, end
 
-def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0912, PLR0913
+def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0913
                   retry: bool = False,
                   on_start=None) -> tuple[str | None, bool]:
     """Start and wait for one route job through the arm's own `orcamon`.
@@ -1249,53 +1233,48 @@ def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0912, PLR0913
     route retries a failed IRC on the next `--ts`."""
     tree = Path(tree)
     view = chain.View(chain.Reader(arm, tree))
-    try:
-        end = chain.job_end(view, job)
-        if end.kind == "finished":
-            return None, False
-        # A job that stopped without an answer is resumed; one that failed is
-        # this guess's answer and starts again only when the caller asks (an
-        # IRC retry). A job still running is stopped first: this tier owns it.
-        restart = retry or end.kind in ("killed", "running", "never run",
-                                        "absent")
-        if end.kind == "running":
-            chain.execute(arm, tree, env, f"orcamon stop {job} --grace 1")
-        if end.kind == "failed" and not retry:
-            return f"failed: {end.status or 'ended'}", False
-        if (tree / job / "job.out").is_file() and not restart:
-            return f"failed: {end.status or 'ended'}", False
-        # A short settle: the route starts many small jobs, and a program
-        # that died at once is still seen through run's own exit (ADR-0040).
-        line = f"orcamon run {job} --no-focus --settle 1"
-        if restart and (tree / job / "job.out").is_file():
-            line += " --rerun"
-        if on_start is not None:
-            on_start(str(job))
-        done = chain.execute(arm, tree, env, line)
-        if done is None:
-            return "stopped", False
-        if done.returncode < 0 or done.returncode == INTERRUPTED:
-            return "stopped", True
-        if done.returncode != 0:
-            text = (done.stdout + done.stderr).strip()[-300:]
-            if done.returncode == USAGE:
-                return f"refused: {text or 'refused'}", False
-            return f"failed: {text or 'failed'}", True
-        wait = chain.execute(
-            arm, tree, env,
-            f"orcamon wait {job} --until done --interval 1 "
-            f"--timeout {shared.STEP_TIMEOUT_S}")
-        if wait is None:
-            return "stopped", True
-        if wait.returncode < 0 or wait.returncode == INTERRUPTED:
-            return "stopped", True
-        status = view.status(str(job))
-        if status == "finished":
-            return None, True
-        text = (wait.stdout + wait.stderr).strip()[-300:]
-        return f"failed: {text or status}", True
-    finally:
-        view.reader.close()
+    end = chain.job_end(view, job)
+    if end.kind == "finished":
+        return None, False
+    # A job that stopped without an answer is resumed; one that failed is
+    # this guess's answer and starts again only when the caller asks (an
+    # IRC retry). A job still running is stopped first: this tier owns it.
+    restart = retry or end.kind in ("killed", "running", "never run",
+                                    "absent")
+    if end.kind == "running":
+        chain.execute(arm, tree, env, chain.Stop(job))
+    if end.kind == "failed" and not retry:
+        return f"failed: {end.status or 'ended'}", False
+    if (tree / job / "job.out").is_file() and not restart:
+        return f"failed: {end.status or 'ended'}", False
+    # A short settle: the route starts many small jobs, and a program
+    # that died at once is still seen through run's own exit (ADR-0040).
+    step = chain.Run(job, settle=1,
+                     rerun=restart and (tree / job / "job.out").is_file())
+    if on_start is not None:
+        on_start(str(job))
+    done = chain.execute(arm, tree, env, step)
+    if done is None:
+        return "stopped", False
+    if done.returncode < 0 or done.returncode == INTERRUPTED:
+        return "stopped", True
+    if done.returncode != 0:
+        text = (done.stdout + done.stderr).strip()[-300:]
+        if done.returncode == USAGE:
+            return f"refused: {text or 'refused'}", False
+        return f"failed: {text or 'failed'}", True
+    wait = chain.execute(
+        arm, tree, env,
+        chain.Wait(job, shared.STEP_TIMEOUT_S, interval=1))
+    if wait is None:
+        return "stopped", True
+    if wait.returncode < 0 or wait.returncode == INTERRUPTED:
+        return "stopped", True
+    status = view.status(str(job))
+    if status == "finished":
+        return None, True
+    text = (wait.stdout + wait.stderr).strip()[-300:]
+    return f"failed: {text or status}", True
 
 
 
@@ -1303,12 +1282,13 @@ def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0912, PLR0913
 # Running the chain's lines
 # --------------------------------------------------------------------------
 class Arm:
-    """What `core.chain` needs of a caller: the folder its `orcamon` is in,
-    and the environment a step runs with. `orcamon explore` builds one around
-    a launcher for this checkout."""
+    """What `core.chain` needs of a caller: the environment a step runs with,
+    and, for a caller that runs another installed tree's code (a benchmark
+    arm), the folder its `orcamon` is in. Without one a step starts as
+    `python -m orcamon` under this interpreter (`chain.process_command`)."""
 
     def __init__(self, bin_dir, environment: dict):
-        self.bin = Path(bin_dir)
+        self.bin = None if bin_dir is None else Path(bin_dir)
         self.environment = dict(environment)
 
     def check_env(self, tree) -> dict:
@@ -1320,37 +1300,25 @@ class Arm:
     def root_env(self, tree, driver: str) -> dict:
         return self.check_env(tree)
 
-@contextlib.contextmanager
-def launcher():
-    """A folder holding an `orcamon` that runs this checkout's code, and the
-    environment its children inherit. `core.chain` starts a step as a real
-    process and reads through a helper started from this same code, so both
-    need a real executable and this checkout on `PYTHONPATH`."""
-    with tempfile.TemporaryDirectory(prefix="orcamon_explore_") as scratch:
-        bin_dir = Path(scratch) / "bin"
-        bin_dir.mkdir()
-        source = str(Path(__file__).resolve().parents[2])
-        script = bin_dir / "orcamon"
-        script.write_text(f"#!{sys.executable}\n"
-                          "import sys\n"
-                          "from orcamon.cli import main\n"
-                          "raise SystemExit(main(sys.argv[1:]))\n")
-        script.chmod(0o755)
-        env = dict(os.environ)
-        existing = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
-        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-        yield bin_dir, env
+def step_environment() -> dict:
+    """The environment an `orcamon` step runs with: this process's, with this
+    checkout's source first on `PYTHONPATH`, so `python -m orcamon` imports
+    the code that runs the exploration."""
+    env = dict(os.environ)
+    source = str(Path(__file__).resolve().parents[2])
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
+    return env
 
 def stop_jobs(arm, tree, env, jobs, grace: float = 1) -> None:
     """Stop the jobs this run started, by their folder and only those,
     through what `orcamon stop` does. `chain.stop_children`
     has already stopped the run's own `orcamon` children, so this starts the
     stop command directly rather than through that (stopped) child table."""
-    command = str(Path(arm.bin) / "orcamon")
     for job in sorted({str(item) for item in jobs if item}):
         try:
-            subprocess.run([command, "stop", job, "--grace", f"{grace:g}"],
+            subprocess.run([*chain.process_command(arm),
+                            *chain.Stop(job, grace).words()],
                            cwd=tree, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True)
         except OSError:
@@ -1377,12 +1345,10 @@ def _preexisting(tree) -> set:
             found.add(str(path.parent.relative_to(tree)))
     return found
 
-def _refuse(tree, line, done) -> str:
+def _refuse(tree, step, done) -> str:
     """`propose` refused a set: write its message beside the set it could not
     write, where the table's miss stage reads it."""
-    argv = shlex.split(line)
-    out = argv[argv.index("--out") + 1] if "--out" in argv else "set.json"
-    path = Path(tree) / out
+    path = Path(tree) / step.out
     text = "" if done is None else (done.stdout + done.stderr).strip()[-300:]
     path.parent.mkdir(parents=True, exist_ok=True)
     (path.parent / "set.refused").write_text(text + "\n")
@@ -1406,10 +1372,10 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
                        else "stopped", kind="killed")
     return None
 
-def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PLR0912, PLR0913, PLR0915
+def drive(arm, tree, env, view, steps: list, preexisting: set,  # noqa: C901, PLR0912, PLR0913, PLR0915
           progress=None, on_start=None, chunked=None, on_chunk=None) -> Failure | None:
-    """Run a chain's printed lines, resuming what the tree holds. Returns the
-    line whose job ended badly as a `Failure`, or None when every line ran. A
+    """Run a chain's steps, resuming what the tree holds. Returns the
+    step whose job ended badly as a `Failure`, or None when every step ran. A
     cut wait and a wait that timed out with its job still running raise
     `Stopped` (the whole command stops); a `run` or `derive` the program
     refused raises `Refused` (that EC ends): neither records a failure.
@@ -1423,46 +1389,43 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PL
                          for path, entry in liveness.ProcessProbe()
                          .snapshot().items() if entry.alive}
                         if on_start is not None else set())
-    for line in lines:
-        if line.startswith(("mkdir ", "mv ")):
+    for step in steps:
+        line = step.line()
+        if isinstance(step, (chain.Mkdir, chain.Move)):
             try:
-                chain.execute(arm, tree, env, line)
+                chain.execute(arm, tree, env, step)
             except OSError as exc:
                 return Failure(line, str(exc))
             continue
-        if not line.startswith("orcamon "):
-            continue
-        argv = shlex.split(line)
-        verb = argv[1]
-        job = chain._job_of(line)
+        verb = step.words()[0]
+        job = getattr(step, "job", "")
+        derived = isinstance(step, chain.DeriveCrest)
         if verb == "run" and progress is not None:
             progress(f"job: {job}")
-        if verb in ("derive", "displace"):
-            draft = chain._draft_of(line)
-            if draft:
-                (Path(tree) / Path(draft).parent).mkdir(parents=True,
-                                                          exist_ok=True)
+        if derived:
+            draft = step.draft
+            (Path(tree) / Path(draft).parent).mkdir(parents=True, exist_ok=True)
             if draft in preexisting and not view.finished(draft):
-                # The interrupted run wrote this draft; the run line after it
+                # The interrupted run wrote this draft; the run step after it
                 # starts it again.
                 continue
         if verb == "run" and job in preexisting and not view.finished(job) \
-                and "--rerun" not in line:
+                and not step.rerun:
             # The tree's unfinished job is started again, as a rerun of a
             # stopped or killed arm does.
-            line += " --rerun"
+            step = dataclasses.replace(step, rerun=True)
         if verb == "run" and on_start is not None:
             # Record only a job this run starts: one already running is the
             # tree's, and the run line refuses it.
             if (Path(tree) / job).resolve() not in running_at_start:
                 on_start(job)
         if verb == "propose":
-            done = chain.execute(arm, tree, env, line)
+            done = chain.execute(arm, tree, env, step)
             if done is not None and done.returncode != 0:
-                return Failure("", _refuse(tree, line, done))
+                return Failure("", _refuse(tree, step, done))
             continue
-        draft = chain._draft_of(line) if verb in ("derive", "displace") else ""
-        done = chain.execute(arm, tree, env, line)
+        draft = step.draft if derived else ""
+        done = chain.execute(arm, tree, env, step)
         if verb == "wait" and job in (chunked or ()):
             chunks = 0
             while done is not None and done.returncode == TIMEOUT \
@@ -1473,14 +1436,14 @@ def drive(arm, tree, env, view, lines: list, preexisting: set,  # noqa: C901, PL
                 if on_chunk is not None:
                     on_chunk(f"{job}: still running · chunk {chunks} · "
                              "waiting again")
-                done = chain.execute(arm, tree, env, line)
+                done = chain.execute(arm, tree, env, step)
         if done is None:
             raise Stopped(f"{job or line}: the run was stopped")
         if done.returncode < 0 or done.returncode == INTERRUPTED:
             raise Stopped(f"{job or line}: the run was interrupted")
         if done.returncode != 0:
             text = (done.stdout + done.stderr).strip()[-300:]
-            if verb in ("derive", "displace"):
+            if derived:
                 # `derive` refused the draft (a folder in its way, a blocked
                 # path): this EC ends with the note.
                 raise Refused(f"{draft or job or line}: {text or 'refused'}")
@@ -1536,6 +1499,5 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
         if held is not None and held.changes == candidate.get("changes"):
             return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = (f"orcamon propose --pick {candidate['rank']} --candidates "
-            f"candidates.json --out c{candidate['rank']}/set.json")
-    return drive(arm, tree, env, view, [line], _preexisting(tree))
+    return drive(arm, tree, env, view, [chain.Pick(candidate["rank"])],
+                 _preexisting(tree))

@@ -83,9 +83,6 @@ from support.fixtures import (
     _proton_entry,
     _push_lengths,
     _push_lines,
-    _read_helper_pair,
-    _read_helper_report,
-    _read_helper_tree,
     _route_env,
     _route_folder,
     _route_plan,
@@ -95,7 +92,6 @@ from support.fixtures import (
     _route_table_folder,
     _route_ts,
     _same_heavy_bonds_entry,
-    _same_reply,
     _scan,
     _heavy_pair_atoms,
     _two_heavy_entry,
@@ -3847,15 +3843,14 @@ def test_explore_reference_not_ready_says_why():
             {"label": "A", "job": "partners/A", "smiles": "OCc1ccccc1"},
             {"label": "B", "job": "partners/B", "smiles": "C"}],
             "solvent": None}
-        with exroute.launcher() as launcher:
-            arm = exroute.Arm(launcher[0], launcher[1])
-            env = arm.check_env(folder)
-            try:
-                _make_reference(arm, folder, document,
-                                        {"xtb": "/bin/false"}, env)
-                message = None
-            except _ReferenceNotReady as exc:
-                message = str(exc)
+        arm = exroute.Arm(None, exroute.step_environment())
+        env = arm.check_env(folder)
+        try:
+            _make_reference(arm, folder, document,
+                                    {"xtb": "/bin/false"}, env)
+            message = None
+        except _ReferenceNotReady as exc:
+            message = str(exc)
         check("an unfinished CREST job says which job is not there",
               message is not None and "crest/A" in message,
               f"{message}")
@@ -6567,38 +6562,6 @@ def test_sites_pairs_lists_candidate_forming_pairs():  # noqa: PLR0915
               f"{[l for l in help_text.splitlines() if '--pairs' in l]}")
 
 
-def test_an_exception_during_a_read_never_shifts_the_next_reply():
-    print("\n#326 review: an exception between a request and its reply drops the "
-          "helper, so the next read cannot get the earlier reply")
-    # The exception has to land between two statements of the exchange, which no
-    # caller can time from outside: only patching `select` can put it there. The
-    # invariant pinned is the reply a caller reads next.
-    import tempfile
-    from pathlib import Path
-    from unittest import mock
-
-    from orcamon.core import chain
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        tree = _read_helper_tree(root)
-        with exroute.launcher() as (bin_dir, env):
-            arm = exroute.Arm(bin_dir, env)
-            reader = chain.Reader(arm, tree)
-            reader.command("input", "opt", "--json")
-            raised = False
-            with mock.patch.object(chain.select, "select", side_effect=SystemExit(143)):
-                try:
-                    reader.command("input", "opt", "--json")
-                except SystemExit:
-                    raised = True
-            check("the exception reaches the caller", raised, "it did not")
-            helper, real = _read_helper_pair(reader, bin_dir, arm.check_env(tree), tree,
-                                             "geom", "opt", "--json")
-            check("the next read gets its own reply", _same_reply(helper, real),
-                  _read_helper_report("next", helper, real))
-            reader.close()
-
 BLACK_BOX_TESTS = [
     'test_a_numerical_hessian_job_reports_progress',
     'test_ls_lists_every_job_boundedly',
@@ -6654,7 +6617,6 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
-    "test_an_exception_during_a_read_never_shifts_the_next_reply",
     "test_a_numerical_hessian_job_reports_progress",
     "test_only_orca_inputs_are_jobs",
     "test_ls_lists_every_job_boundedly",

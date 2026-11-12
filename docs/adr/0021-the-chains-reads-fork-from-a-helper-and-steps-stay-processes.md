@@ -1,4 +1,5 @@
 # The chain reads through a forking helper, and steps stay real processes
+Superseded by ADR 0049: the chain reads in-process, with the working folder and the environment passed as request fields, so the read helper and its fork protocol are gone. Steps that start, wait on or stop a job stay processes.
 
 `core.chain.Reader` used to read a run's tree by starting `orcamon` for every
 read: `show`, `input`, `connectivity --list`, `geom`, `freqs`, `freqs --mode`,

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from . import cgr
@@ -34,7 +35,6 @@ from . import cgr
 # complex's stage classification is the replaced chain's, which the package no
 # longer reads: it lives in `benchmark.stages`, beside the scorer that asks it.
 from orcamon.core import bondset
-from orcamon.core.chain import Reader as ChainReader
 
 from .stages import (  # noqa: F401 -- re-exported as scorer.<name>
     JOB_FAILED, LIMIT, OUT_OF_SCOPE, STAGES, ec_stage, rank,
@@ -44,7 +44,72 @@ _EC_DIR = re.compile(r"^ec-(\d+)$")
 _CANDIDATE_DIR = re.compile(r"^c(\d+)$")
 
 
-class Reader(ChainReader):
+class ProcessReader:
+    """One tree, read through an arm's own `orcamon`.
+
+    An arm is a separate installed tree, scored by its own code, never by the
+    code of the session that scores it: each read is the arm's command, run
+    as a process with `--json`. It answers what `chain.Reader` answers, so
+    `chain.View` and the chain's rules read either; a read the command
+    refuses answers None."""
+
+    def __init__(self, arm, tree, timeout: int = 300, no_cache: bool = False):
+        self.arm = arm
+        self.tree = Path(tree)
+        self.timeout = timeout
+        self.no_cache = no_cache
+        self.env = arm.check_env(self.tree)
+
+    def command(self, *argv, cwd=None, env=None) -> subprocess.CompletedProcess:
+        """The arm's `orcamon` run with `argv`, in the tree by default."""
+        prefix = ["--no-cache"] if self.no_cache else []
+        return subprocess.run([str(self.arm.bin / "orcamon"), *prefix, *argv],
+                              cwd=Path(cwd) if cwd is not None else self.tree,
+                              env=dict(env) if env is not None else self.env,
+                              capture_output=True, text=True, timeout=self.timeout)
+
+    def json(self, *argv):
+        """A command's JSON document, or None when the command answers
+        nothing readable (a missing job, or one with no geometry yet)."""
+        done = self.command(*argv)
+        try:
+            return json.loads(done.stdout)
+        except ValueError:
+            return None
+
+    def show(self, job: str):
+        return self.json("show", job, "--json")
+
+    def input(self, job: str):
+        return self.json("input", job, "--json")
+
+    def geom(self, job: str, point: int | None = None):
+        return self.json("geom", job, *(["--point", str(point)] if point is not None else []),
+                         "--json")
+
+    def freqs(self, job: str, mode: int | None = None):
+        return self.json("freqs", job, *(["--mode", str(mode)] if mode is not None else []),
+                         "--json")
+
+    def energies(self, job: str):
+        return self.json("energies", job, "--json")
+
+    def sites(self, job: str):
+        return self.json("sites", job, "--no-fukui", "--json")
+
+    def exists(self, job: str) -> bool:
+        return (self.tree / job / "job.inp").is_file()
+
+    def imaginary(self, job: str):
+        """The imaginary modes of a job, or None when it has no frequency
+        block (a missing job reads the same way)."""
+        document = self.freqs(job)
+        if document is None or document.get("imaginary") is None:
+            return None
+        return document["imaginary"]
+
+
+class Reader(ProcessReader):
     """A benchmark tree's reader: the removed chain's own reads.
 
     The package's `Reader` no longer offers them: only a tree the replaced

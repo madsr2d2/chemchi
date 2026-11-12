@@ -3211,7 +3211,7 @@ def test_crest_runs_gfnff_dynamics_and_gfn2_optimisation():
     print("\n#377: the CREST setup stays GFN-FF dynamics, GFN2 and --quick")
     from orcamon.core import chain
 
-    line = chain.crest_line("A", None, 4)
+    line = chain.DeriveCrest("A", None, 4).line()
     for piece in ("--crest imtd-gc", "--md-method gfnff",
                   "--method gfn2", "--quick-mode quick"):
         check(f"the CREST line carries {piece}", piece in line, line)

@@ -538,7 +538,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
 def crest_lowest(reader, job: str):
     """A CREST job's lowest conformer energy, read from the run's own
     `E lowest` (its report's final energy), or None when the job has none."""
-    document = reader.json("show", job, "--json") or {}
+    document = reader.show(job) or {}
     energy = (document.get("job") or {}).get("energy_eh")
     if not isinstance(energy, (int, float)):
         return None
@@ -596,7 +596,7 @@ def crest_record(name: str, identity: dict, reader, tree, state: str,  # noqa: P
     if reader is None:
         conformers, lowest = _crest_facts(tree, name, strict)
     else:
-        document = reader.json("show", job, "--json") or {}
+        document = reader.show(job) or {}
         info = document.get("job") or {}
         conformers = info.get("conformers")
         lowest = info.get("energy_eh")
@@ -983,8 +983,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     With `strict`, a record that exists but does not parse raises
     `StatusRecordError` naming it; a missing record is a normal absence.
     `arm`, `cores`, `records` and `reader` are accepted for callers
-    that still pass them and are unused: the status path builds no launcher
-    and no `Arm`."""
+    that still pass them and are unused: the status path builds no `Arm`."""
     document = as_candidates(document)
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document.candidates

@@ -20,15 +20,15 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from ...core import cache, envfile, remote
+from ...core import envfile, jobload, remote
 from ...core.discovery import JobRef
 from ...core.errors import UsageError
 from ...core.job import Job
-from ...core.liveness import LivenessProbe, lookup, make_probe
+from ...core.liveness import LivenessProbe, make_probe
 from ...core.points import Address
 from ...core.report import external_xtb_text as _external_xtb_text
 from ...core.report import external_xtb as _external_xtb
-from ...core.resolve import ResolveError, resolve
+from ...core.resolve import ResolveError
 from ...core.status import BAD, PROGRAM_NAMES, may_still_run
 from ...core.parser import Program
 from ..constants import (
@@ -417,24 +417,16 @@ def attach_remote(args) -> int | None:
     return None
 
 
+def _loading(opts: Common) -> jobload.Loading:
+    return jobload.Loading(opts.root, opts.quiet_after, opts.no_cache)
+
+
 def load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
-    job = Job.from_ref(ref, opts.root)
-    use_cache = not opts.no_cache
-    restored = use_cache and cache.restore(job.parser)
-    offset = job.state.offset
-    job.refresh(lookup(snapshot, probe, ref.path, ref.stem, program=job.state.program),
-                now=now, quiet_after=opts.quiet_after)
-    # Saved only when this call read something: an unchanged finished job
-    # costs one stat and one small entry read, and writes nothing.
-    if use_cache and (not restored or job.state.offset != offset):
-        cache.save(job.parser)
-    return job
+    return jobload.load_ref(ref, probe, snapshot, _loading(opts), now=now)
 
 
 def load_job(opts: Common, arg: str, exclude=()) -> Job:
-    ref = resolve(arg, opts.root, exclude=exclude)
-    probe = liveness_probe(opts)
-    return load_ref(ref, probe, probe.snapshot([ref.path]), opts)
+    return jobload.load_job(arg, _loading(opts), liveness_probe(opts), exclude=exclude)
 
 
 def draft_loader(opts: Common):

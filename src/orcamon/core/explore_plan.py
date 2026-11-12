@@ -51,17 +51,16 @@ def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
         raise ExploreError(f"explore --plan needs {wanted} ({exc})") from None
 
 
-def _plan_arm(options: ExploreRequest, binaries: dict, launcher):
+def _plan_arm(options: ExploreRequest, binaries: dict):
     """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
     since no ORCA job is started."""
-    bin_dir, env = launcher
-    env = dict(env)
+    env = exroute.step_environment()
     env["ORCAMON_XTB"] = str(binaries["xtb"])
     if binaries.get("CREST") is not None:
         env["ORCAMON_CREST"] = str(binaries["CREST"])
     _env_path, resolved = environment(options)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
-    return exroute.Arm(bin_dir, env)
+    return exroute.Arm(None, env)
 
 
 def _binaries(options: ExploreRequest, crest: bool = True) -> dict:
@@ -84,20 +83,19 @@ def _binaries(options: ExploreRequest, crest: bool = True) -> dict:
         raise ExploreError(f"an exploration's chain needs {wanted} ({exc})") from None
 
 
-def _arm(options: ExploreRequest, binaries: dict, launcher):
-    """The chain's arm: the launcher's `orcamon`, and an environment naming
-    the binaries the chain's steps run. `XTBEXE` is resolved in `run`'s order
-    -- the process, else the root's `.orcamon.env`, else the xtb binary -- so
-    a project's wrapper reaches an ORCA job's xtb."""
-    bin_dir, env = launcher
-    env = dict(env)
+def _arm(options: ExploreRequest, binaries: dict):
+    """The chain's arm: an environment naming the binaries the chain's steps
+    run. `XTBEXE` is resolved in `run`'s order -- the process, else the root's
+    `.orcamon.env`, else the xtb binary -- so a project's wrapper reaches an
+    ORCA job's xtb."""
+    env = exroute.step_environment()
     env["ORCAMON_ORCA"] = str(binaries["ORCA"])
     env["ORCAMON_XTB"] = str(binaries["xtb"])
     if binaries.get("CREST") is not None:
         env["ORCAMON_CREST"] = str(binaries["CREST"])
     _env_path, resolved = environment(options)
     env["XTBEXE"] = resolved.get("XTBEXE") or str(binaries["xtb"])
-    return exroute.Arm(bin_dir, env)
+    return exroute.Arm(None, env)
 
 
 def _plan_crew(document: dict, view, cores: int,
@@ -146,7 +144,7 @@ class _OneCrestPlan:
 def _crest_identity(plan: chain.Plan, name: str) -> dict:
     """The conformer search a plan would derive now for partner `name`: the
     partner's latest geometry, its charge and multiplicity, and what
-    `chain.crest_line` would write for the plan's solvent."""
+    `chain.DeriveCrest` would write for the plan's solvent."""
     draft = plan.drafts[name]
     if draft.charge is None or draft.mult is None:
         # A partner without an ORCA input (a standalone xtb job) has no charge
@@ -261,7 +259,7 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  
     It writes nothing itself: a refusal of the second search must leave the
     first one's consent unwritten too, so the consents to
     record come back to the caller, which writes them once every search is
-    decided. Returns `(command lines, report lines, plan.json records, searches
+    decided. Returns `(steps, report lines, plan.json records, searches
     to read after the wait, consents to write)`."""
     lines, reports, records, pending, consents = [], [], {}, [], []
     allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
@@ -279,7 +277,7 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  
             if name not in accepted:
                 raise ExploreError(_crest_consent(name, identity))
             archive = _free_crest_archive(folder, job)
-            lines.append(f"mv {job} {archive}")
+            lines.append(chain.Move(job, archive))
             reports.append(f"{job}: archived as {archive}")
             consents.append((name, identity_digest))
             # The draft this run's tree held is gone: the new derive must
@@ -306,9 +304,8 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  
                 continue
             # The search is this one and has not finished: resume it, never
             # derive it again, and ask nothing new.
-            lines += [f"orcamon run {job} --no-focus",
-                      f"orcamon wait {job} --until done --timeout "
-                      f"{plan.timeout('CREST_TIMEOUT')}"]
+            lines += [chain.Run(job),
+                      chain.Wait(job, plan.timeout('CREST_TIMEOUT'))]
             pending.append((name, identity, floor))
             continue
         # A first derive asks; a consent recorded for this identity answers
@@ -317,12 +314,11 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  
                 folder, name, identity_digest):
             raise ExploreError(_crest_consent(name, identity))
         consents.append((name, identity_digest))
-        lines += ["mkdir -p crest",
-                  chain.crest_line(name, plan.solvent, plan.cores,
-                                   job=plan.job(name)),
-                  f"orcamon run {job} --no-focus",
-                  f"orcamon wait {job} --until done --timeout "
-                  f"{plan.timeout('CREST_TIMEOUT')}"]
+        lines += [chain.Mkdir("crest"),
+                  chain.DeriveCrest(name, plan.solvent, plan.cores,
+                                    source=plan.job(name)),
+                  chain.Run(job),
+                  chain.Wait(job, plan.timeout('CREST_TIMEOUT'))]
         pending.append((name, identity, floor))
     return lines, reports, records, pending, consents
 
@@ -354,7 +350,7 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
         reports.append(exstatus.crest_line(name, record))
 
 
-def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
+def _plan_dock_steps(plan: chain.Plan, poses: int | None = None) -> list:
     """The xtb docking jobs: a dock line for the chosen conformers the folder
     does not hold yet, then a run and a wait for each `g<N>` or `h<N>` job
     that has not finished. A finished job docks nothing again, and a raised
@@ -370,27 +366,18 @@ def _plan_dock_lines(plan: chain.Plan, poses: int | None = None) -> list:
     missing = [name for name in wanted
                if not (base / name / "job.xtb").is_file()]
     if missing:
-        line = (f"orcamon dock {plan.dock_job(plan.host)} {plan.dock_job(plan.guest)}")
-        if guest_points and len(guest_points) > 1:
-            line += f" --guest-points {','.join(str(p) for p in guest_points)}"
-        if host_points:
-            line += f" --host-points {','.join(str(p) for p in host_points)}"
-        if plan.solvent:
-            line += f" --solvent {plan.solvent}"
-        if poses is not None:
-            line += f" --poses {poses}"
-        if base.exists():
-            line += " --add"
-        lines.append(line + f" --no-focus --draft {plan.dock}")
+        lines.append(chain.Dock(
+            plan.dock_job(plan.host), plan.dock_job(plan.guest), plan.dock,
+            guest_points=tuple(guest_points), host_points=tuple(host_points),
+            solvent=plan.solvent, poses=poses, add=base.exists()))
     jobs = [job for pattern in ("g*", "h*")
             for job in sorted(base.glob(pattern)) if job.is_dir()]
     for job in jobs:
         if not (job / "job.xtb").is_file() or _xtb_dock_finished(job):
             continue
         name = str(job.relative_to(folder))
-        lines.append(f"orcamon run {name} --no-focus")
-        lines.append(f"orcamon wait {name} --until done --timeout "
-                     f"{plan.timeout('DOCK_TIMEOUT')}")
+        lines.append(chain.Run(name))
+        lines.append(chain.Wait(name, plan.timeout('DOCK_TIMEOUT')))
     return lines
 
 
@@ -550,8 +537,8 @@ def _one_crest_flags(options: ExploreRequest) -> None:
 
 @dataclass
 class _PlanState:
-    """What a planning tier and its shared wrapper exchange: the launcher's
-    arm and environments, the view, the jobs this run started, and the
+    """What a planning tier and its shared wrapper exchange: the arm and
+    environments, the view, the jobs this run started, and the
     things the wrapper needs when a stop or an interrupt ends the tier."""
     started: set = field(default_factory=set)
     notes: list = field(default_factory=list)
@@ -569,10 +556,10 @@ class _PlanState:
 @contextlib.contextmanager
 def _plan_session(options: ExploreRequest, folder: Path, cores: int, document: dict,
                   prepare):
-    """The wrapper every `--plan` runs in: one launcher, one
+    """The wrapper every `--plan` runs in: one arm, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
-    timeout, a person's stop and an interrupt are handled. `prepare(launcher,
-    state)` resolves the binaries the tier needs and may read the drafts to
+    timeout, a person's stop and an interrupt are handled. `prepare(state)`
+    resolves the binaries the tier needs and may read the drafts to
     decide them; `body` is the code between the `with`'s colon.
 
     A stop is kept as a note and the table is rewritten from what finished;
@@ -581,40 +568,37 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int, document: d
     so the caller sees 130."""
     state = _PlanState()
     with exroute.interrupt_signals():
-        with exroute.launcher() as launcher:
-            binaries = prepare(launcher, state)
-            state.binaries = binaries
-            state.arm = _plan_arm(options, binaries, launcher)
-            state.env = state.arm.check_env(folder)
-            state.job_env = {**state.env, "OMP_NUM_THREADS": str(cores),
-                             "MKL_NUM_THREADS": str(cores),
-                             "OMP_STACKSIZE": "1G"}
-            state.view = chain.View(chain.Reader(state.arm, folder))
+        binaries = prepare(state)
+        state.binaries = binaries
+        state.arm = _plan_arm(options, binaries)
+        state.env = state.arm.check_env(folder)
+        state.job_env = {**state.env, "OMP_NUM_THREADS": str(cores),
+                         "MKL_NUM_THREADS": str(cores),
+                         "OMP_STACKSIZE": "1G"}
+        state.view = chain.View(chain.Reader(state.arm, folder))
+        try:
             try:
-                try:
-                    yield state
-                finally:
-                    state.view.reader.close()
-                    state.view = None
-            except exshared.Refused as stop:
-                raise ExploreError(f"explore --plan: {stop}") from None
-            except exshared.TimedOut as stop:
-                # The launcher is still here, so its `orcamon` can stop the
-                # jobs this run started.
-                exroute.stop_jobs(state.arm, folder, state.job_env or {},
-                                  state.started)
-                raise ExploreError(f"explore --plan: {stop}") from None
-            except exshared.Stopped as stop:
-                state.notes.append(str(stop))
-                state.stopped = str(stop)
-                render_summary(state.arm, folder, document, cores,
-                                chosen=state.kept, reference=state.reference)
-            except KeyboardInterrupt:
-                exroute.stop_jobs(state.arm, folder, state.job_env or {},
-                                  state.started)
-                render_summary(state.arm, folder, document, cores,
-                                chosen=state.kept, reference=state.reference)
-                raise
+                yield state
+            finally:
+                state.view = None
+        except exshared.Refused as stop:
+            raise ExploreError(f"explore --plan: {stop}") from None
+        except exshared.TimedOut as stop:
+            # The jobs this run started are stopped through `orcamon stop`.
+            exroute.stop_jobs(state.arm, folder, state.job_env or {},
+                              state.started)
+            raise ExploreError(f"explore --plan: {stop}") from None
+        except exshared.Stopped as stop:
+            state.notes.append(str(stop))
+            state.stopped = str(stop)
+            render_summary(state.arm, folder, document, cores,
+                            chosen=state.kept, reference=state.reference)
+        except KeyboardInterrupt:
+            exroute.stop_jobs(state.arm, folder, state.job_env or {},
+                              state.started)
+            render_summary(state.arm, folder, document, cores,
+                            chosen=state.kept, reference=state.reference)
+            raise
 
 
 def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
@@ -664,8 +648,8 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
     merged, fresh, poses = [], 0, []
     bound = 0
 
-    def prepare(launcher, state):
-        reader_arm = exroute.Arm(launcher[0], launcher[1])
+    def prepare(state):
+        reader_arm = exroute.Arm(None, exroute.step_environment())
         try:
             drafts = explanning.drafts_for(reader_arm, folder, document)
         except exshared.ExploreError as exc:
@@ -959,15 +943,15 @@ def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view,
     one_plan = _OneCrestPlan(draft, document.solvent, cores)
     preexisting = exroute._preexisting(folder)
     old_plan = exrecords.read_plan(folder)
-    (crest_lines, found_reports, found_records, pending,
+    (crest_steps, found_reports, found_records, pending,
      consents) = _plan_crest(options, one_plan, folder, view, preexisting,
                              old_plan)
     reports.extend(found_reports)
     records.update(found_records)
     for name, identity_digest in consents:
         crestsearch.write_consent(folder, name, identity_digest)
-    if crest_lines:
-        failure = exroute.drive(arm, folder, job_env, view, crest_lines,
+    if crest_steps:
+        failure = exroute.drive(arm, folder, job_env, view, crest_steps,
                                 preexisting, on_start=started.add,
                                 chunked={"crest/A"},
                                 on_chunk=_crest_progress)
@@ -1061,7 +1045,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
     crest_reports: list = []
     crest_records: dict = {}
     with _plan_session(options, folder, core_count, document,
-                       lambda launcher, state: binaries) as state:
+                       lambda state: binaries) as state:
         arm, env, job_env = state.arm, state.env, state.job_env
         view = state.view
         notes = state.notes
@@ -1082,7 +1066,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         # a plan stopped in the long search still resumes with
         # the cap it was asked for.
         preexisting = exroute._preexisting(folder)
-        (crest_lines, crest_reports, crest_records,
+        (crest_steps, crest_reports, crest_records,
          crest_pending, crest_consents) = _plan_crest(
             options, plan, folder, view, preexisting, old_plan)
         # Every search is decided: only now does the plan
@@ -1094,9 +1078,9 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                                       identity_digest)
         exrecords.write_request(folder / plan.dock, conformers,
                               dock_poses, charged_concerted)
-        if crest_lines:
+        if crest_steps:
             failure = exroute.drive(arm, folder, job_env, view,
-                                    crest_lines, preexisting,
+                                    crest_steps, preexisting,
                                     on_start=started.add,
                                     chunked={f"crest/{name}"
                                              for name in
@@ -1144,7 +1128,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
             document, ceiling, reference) - before)
         dock_failures = []
         for _step in range(2):
-            lines = _plan_dock_lines(plan, dock_poses)
+            lines = _plan_dock_steps(plan, dock_poses)
             if not lines:
                 break
             failure = exroute.drive(
@@ -1263,48 +1247,45 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
 
     document = as_candidates(document)
     reader = chain.Reader(arm, folder)
-    try:
-        drafts = explanning.drafts_for(arm, folder, document)
-        jobs = explanning.partner_jobs(document)
-        partners = []
-        for position, item in enumerate(document.partners):
-            name = "A" if position == 0 else "B"
-            if drafts[name].rigid:
-                try:
-                    forms = _partner_forms(item, chemistry)
-                except ExploreError as exc:
-                    raise _ReferenceNotReady(str(exc)) from None
-                results = [_optimise(binaries["xtb"], found,
-                                     document.solvent, env)
-                           for found in forms]
-                kept = [result for result in results
-                        if result is not None and result["converged"]
-                        and result["energy"] is not None]
-                if not kept:
-                    # An xtb cut at its cycle limit still prints a total
-                    # energy; it must not become the run's zero.
-                    if all(result is not None and result["energy"] is not None
-                           for result in results):
-                        raise _ReferenceNotReady(
-                            f"partner {item['label']} did not converge")
+    drafts = explanning.drafts_for(arm, folder, document)
+    jobs = explanning.partner_jobs(document)
+    partners = []
+    for position, item in enumerate(document.partners):
+        name = "A" if position == 0 else "B"
+        if drafts[name].rigid:
+            try:
+                forms = _partner_forms(item, chemistry)
+            except ExploreError as exc:
+                raise _ReferenceNotReady(str(exc)) from None
+            results = [_optimise(binaries["xtb"], found,
+                                 document.solvent, env)
+                       for found in forms]
+            kept = [result for result in results
+                    if result is not None and result["converged"]
+                    and result["energy"] is not None]
+            if not kept:
+                # An xtb cut at its cycle limit still prints a total
+                # energy; it must not become the run's zero.
+                if all(result is not None and result["energy"] is not None
+                       for result in results):
                     raise _ReferenceNotReady(
-                        f"partner {item['label']} could not be optimised")
-                partners.append({"label": item["label"], "job": jobs[name],
-                                 "source": "xtb",
-                                 "energy_eh": min(result["energy"]
-                                                  for result in kept)})
-            else:
-                crest = f"crest/{name}"
-                if not chain.View(reader).finished(crest):
-                    raise _ReferenceNotReady(
-                        f"{crest} is not finished, so its lowest conformer is "
-                        "not there")
-                energy = exstatus.crest_lowest(reader, crest)
-                if energy is None:
-                    raise _ReferenceNotReady(f"{crest} has no lowest conformer")
-                partners.append({"label": item["label"], "job": crest,
-                                 "source": "crest", "energy_eh": energy})
-        return exrecords.write_reference(
-            folder, exrecords.reference_record(document, partners))
-    finally:
-        reader.close()
+                        f"partner {item['label']} did not converge")
+                raise _ReferenceNotReady(
+                    f"partner {item['label']} could not be optimised")
+            partners.append({"label": item["label"], "job": jobs[name],
+                             "source": "xtb",
+                             "energy_eh": min(result["energy"]
+                                              for result in kept)})
+        else:
+            crest = f"crest/{name}"
+            if not chain.View(reader).finished(crest):
+                raise _ReferenceNotReady(
+                    f"{crest} is not finished, so its lowest conformer is "
+                    "not there")
+            energy = exstatus.crest_lowest(reader, crest)
+            if energy is None:
+                raise _ReferenceNotReady(f"{crest} has no lowest conformer")
+            partners.append({"label": item["label"], "job": crest,
+                             "source": "crest", "energy_eh": energy})
+    return exrecords.write_reference(
+        folder, exrecords.reference_record(document, partners))

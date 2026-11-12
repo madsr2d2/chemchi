@@ -168,13 +168,13 @@ def drafts_for(arm, tree, document: dict) -> dict:
     found = {}
     for name, partner in zip(("A", "B"), document.partners):
         job = jobs[name]
-        shown = reader.json("geom", job, "--json") or {}
+        shown = reader.geom(job) or {}
         atoms = [(atom[0], atom[1], atom[2], atom[3])
                  for atom in shown.get("atoms") or []]
         if not atoms:
             raise ExploreError(f"{job}: the partner's geometry cannot be read")
-        data = (reader.json("input", job, "--json") or {}).get("input") or {}
-        sites = reader.json("sites", job, "--no-fukui", "--json") or {}
+        data = (reader.input(job) or {}).get("input") or {}
+        sites = reader.sites(job) or {}
         rigid = bool((sites.get("flexibility") or {}).get("rigid", True))
         found[name] = chain.Draft(name, partner.get("smiles") or "",
                                   data.get("charge"), data.get("mult"), atoms,
@@ -386,8 +386,7 @@ def pool_poses(plan) -> list:
         energy = row.get("energy_eh")
         if point is None or energy is None:
             continue
-        document = plan.view.reader.json("geom", plan.dock, "--point",
-                                         str(point), "--json") or {}
+        document = plan.view.reader.geom(plan.dock, point=point) or {}
         atoms = tuple(tuple(atom) for atom in document.get("atoms") or [])
         if atoms:
             poses.append(pool.Pose(int(point), atoms, float(energy)))

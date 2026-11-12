@@ -26,7 +26,7 @@ from pathlib import Path
 from . import cresttoml
 from .geometry import read_xyz_frames
 
-# What `chain.crest_line` derives: its defaults are these constants, so the
+# What `chain.DeriveCrest` derives: its defaults are these constants, so the
 # identity a plan compares against cannot drift from the line it prints.
 RUNTYPE = "imtd-gc"
 OPT_METHOD = "gfn2"

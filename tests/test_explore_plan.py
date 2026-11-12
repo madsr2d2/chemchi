@@ -2977,7 +2977,7 @@ def test_the_plans_dock_line_parses_as_orcamon_dock():
 
     from orcamon.cli import build_parser
     from orcamon.core import chain
-    from orcamon.core.explore_plan import _plan_dock_lines
+    from orcamon.core.explore_plan import _plan_dock_steps
 
     class Draft:
         rigid = False
@@ -3001,7 +3001,7 @@ def test_the_plans_dock_line_parses_as_orcamon_dock():
         plan = chain.Plan({"solvent": "water"}, {},
                           {"A": Draft(20), "B": Draft(3)}, View(), 1,
                           conformers=4)
-        lines = _plan_dock_lines(plan, poses=7)
+        lines = [step.line() for step in _plan_dock_steps(plan, poses=7)]
         dock_lines = [line for line in lines if line.startswith("orcamon dock")]
         check("the plan prints one dock line", len(dock_lines) == 1, f"{lines}")
         line = dock_lines[0] if dock_lines else ""
@@ -4306,17 +4306,17 @@ def test_explore_arm_resolves_xtbexe_like_run():
         saved = os.environ.get("XTBEXE")
         try:
             os.environ["XTBEXE"] = "/process/xtb_wrapper"
-            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries)
             check("the process's XTBEXE wins",
                   arm.environment["XTBEXE"] == "/process/xtb_wrapper",
                   arm.environment["XTBEXE"])
             os.environ.pop("XTBEXE")
-            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries)
             check("the env file's XTBEXE is second",
                   arm.environment["XTBEXE"] == "/file/xtb_wrapper",
                   arm.environment["XTBEXE"])
             (root / ".orcamon.env").unlink()
-            arm = explore_arm(flags, binaries, (root, dict(os.environ)))
+            arm = explore_arm(flags, binaries)
             check("the xtb binary is the fallback",
                   arm.environment["XTBEXE"] == "/x/xtb",
                   arm.environment["XTBEXE"])

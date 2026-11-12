@@ -1678,20 +1678,6 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     return prepared
 
 
-class ReadHelperArm:
-    """The arm `core.chain` needs: a folder with an `orcamon`, and the
-    environment a read runs in."""
-
-    def __init__(self, bin_dir, environment):
-        from pathlib import Path
-        self.bin = Path(bin_dir)
-        self.environment = dict(environment)
-
-    def check_env(self, tree):
-        return dict(self.environment, PWD=str(tree))
-
-
-
 # Helpers shared by more than one split test file.
 from orcamon.core.parser import JobState, Parser as _Parser
 from orcamon.core.xtblog import XtbParser, XtbState
@@ -4141,7 +4127,7 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
 
 
 def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
-    """The `job.toml` `chain.crest_line` derives for partner `name`: both
+    """The `job.toml` `chain.DeriveCrest` derives for partner `name`: both
     levels, the dynamics level marked active, and the quick-mode flag."""
     lines = [
         f"# orcamon crest job: partners/{name} · input geometry, job.xyz",
@@ -4177,7 +4163,7 @@ def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
 
 def _crest_job(folder, name="crest/B", lowest=-12.51, finished=True,  # noqa: PLR0913
                charge=0, mult=1, conformers=7):
-    """A stand-in CREST job whose own inputs are what `chain.crest_line`
+    """A stand-in CREST job whose own inputs are what `chain.DeriveCrest`
     derives for `name`: its partner's geometry, both levels, the quick flag,
     and a log whose last `E lowest` is `lowest` and whose conformer count is
     `conformers`. An unfinished one lacks the termination line, as a run
@@ -4581,7 +4567,7 @@ def bench_irc10(root, name, distances, pair=(0, 5)):
     return job
 
 
-_READ_HELPER_ATOMS = [
+READER_TREE_ATOMS = [
     ("C", 0.0, 0.0, 0.0),
     ("H", 1.09, 0.0, 0.0),
     ("H", -0.36, 1.03, 0.0),
@@ -4602,7 +4588,7 @@ def _age_into_the_future(tree):
         os.utime(path, (stamp, stamp))
 
 
-def _read_helper_tree(root):
+def reader_tree(root):
     """A tree with a job for every read command: geometry, frequency and
     normal-mode blocks, a scan, three finished endpoints and a set file."""
     import json
@@ -4613,20 +4599,20 @@ def _read_helper_tree(root):
     values = [0.0] * 6 + [-150.0, 30.0, 40.0, 50.0, 60.0, 70.0,
                           80.0, 90.0, 100.0]
     modes = {6: [0.01 * (index + 1)
-                 for index in range(3 * len(_READ_HELPER_ATOMS))]}
-    bench_opt(tree, "opt", _READ_HELPER_ATOMS, values=values, modes=modes)
+                 for index in range(3 * len(READER_TREE_ATOMS))]}
+    bench_opt(tree, "opt", READER_TREE_ATOMS, values=values, modes=modes)
     bench_opt(tree, "target", [(element, x + 0.15, y, z)
-                                for element, x, y, z in _READ_HELPER_ATOMS],
+                                for element, x, y, z in READER_TREE_ATOMS],
                energy=-74.9)
     bench_scan(tree, "scan", [-75.0, -74.99, -74.98],
-                atoms=_READ_HELPER_ATOMS, steps=3)
+                atoms=READER_TREE_ATOMS, steps=3)
     for name, energy in (("ts", -74.95), ("rc", -75.0), ("pc", -75.05)):
-        bench_opt(tree, name, _READ_HELPER_ATOMS, energy=energy)
+        bench_opt(tree, name, READER_TREE_ATOMS, energy=energy)
     document = {
         "schema": 2,
         "partners": [{
             "label": "A", "job": "opt", "smiles": "C",
-            "elements": [atom[0] for atom in _READ_HELPER_ATOMS],
+            "elements": [atom[0] for atom in READER_TREE_ATOMS],
             "bonds": [[0, 1], [0, 2], [0, 3], [0, 4]],
         }],
         "changes": [{"atoms": [["A", 1], ["A", 2]],
@@ -4637,29 +4623,6 @@ def _read_helper_tree(root):
     (tree / "set.json").write_text(json.dumps(document))
     _age_into_the_future(tree)
     return tree
-
-
-def _read_helper_report(label, helper, real):
-    return (f"{label}: exit {helper.returncode} vs {real.returncode}\n"
-            f"helper out {helper.stdout[-200:]!r}\n"
-            f"real   out {real.stdout[-200:]!r}\n"
-            f"helper err {helper.stderr[-200:]!r}\n"
-            f"real   err {real.stderr[-200:]!r}")
-
-
-def _read_helper_pair(reader, bin_dir, env, tree, *argv):
-    """One read through the helper and the same read through a real process."""
-    import subprocess
-
-    helper = reader.command(*argv)
-    real = subprocess.run([str(bin_dir / "orcamon"), *argv], cwd=tree, env=env,
-                          capture_output=True, text=True)
-    return helper, real
-
-
-def _same_reply(helper, real):
-    return ((helper.returncode, helper.stdout, helper.stderr)
-            == (real.returncode, real.stdout, real.stderr))
 
 
 def skill_body() -> str:

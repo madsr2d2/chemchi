@@ -356,11 +356,9 @@ The tree is read only through the arm's `orcamon` commands
 (`connectivity --list --json` for the complexes' bonds, `freqs --json` for
 the gate, `energies --json` for a path's rows, `input --json` for a draft's
 charge and multiplicity, `changes --against` for the Target and IRC checks),
-so no ORCA starts. A read starts the arm's own read helper — its revision's
-`core.readhelper`, imported from that arm's `src` under that arm's
-interpreter — so comparing two revisions still compares their code. A
-revision before the helper module keeps real processes and gives the same
-replies. It also reads `ec-G/set.json`, the set resolved to that
+so no ORCA starts. Each read is that arm's own command run as a process
+(`benchmark.scorer.ProcessReader`), so comparing two revisions still compares
+their code, never the scoring session's (ADR 0049). It also reads `ec-G/set.json`, the set resolved to that
 EC's atoms, because the gate's atoms come from its `resolved.changes`, and
 `ec-G/set.refused` for a `propose --resolve` that refused: an EC that already
 holds the set's product is `barrierless, product reached`, one that reacted

@@ -2662,13 +2662,12 @@ def test_a_stopped_job_reads_as_orcamon_stop_leaves_it():
                     "run", name, "--orca", str(standins["orca"]),
                     "--settle", "0.5", "--local", "--no-focus"])
                 assert code == 0, (out, err)
-            with exroute.launcher() as launcher:
-                arm = exroute.Arm(launcher[0], launcher[1])
-                run_env = arm.check_env(root)
-                # The run's own stop, and the stop command a person gives.
-                exroute.stop_jobs(arm, root, run_env, ["one"])
-                run_orcamon(["--root", str(root), "--liveness", "process",
-                          "--no-cache", "stop", "two"])
+            arm = exroute.Arm(None, exroute.step_environment())
+            run_env = arm.check_env(root)
+            # The run's own stop, and the stop command a person gives.
+            exroute.stop_jobs(arm, root, run_env, ["one"])
+            run_orcamon(["--root", str(root), "--liveness", "process",
+                      "--no-cache", "stop", "two"])
             for mode in ("auto", "process", "mtime"):
                 statuses = {}
                 for name in ("one", "two"):
@@ -2896,11 +2895,10 @@ def test_one_function_says_how_a_job_ended():
             "abnormal termination of xtb\n")
         standins = bench_arm_standins(root)
         with _explore_chain_env(root, folder, prepared):
-            with exroute.launcher() as launcher:
-                arm = exroute.Arm(launcher[0], launcher[1])
-                view = chain.View(chain.Reader(arm, folder))
-                ends = {name: chain.job_end(view, f"c1/ec-1/{name}")
-                        for name in (*cases, "target", "absent")}
+            arm = exroute.Arm(None, exroute.step_environment())
+            view = chain.View(chain.Reader(arm, folder))
+            ends = {name: chain.job_end(view, f"c1/ec-1/{name}")
+                    for name in (*cases, "target", "absent")}
         del standins
         check("an input with no output is never run",
               ends["never"].kind == "never run", f"{ends['never']}")
@@ -3667,8 +3665,8 @@ def test_a_long_attention_message_keeps_the_job_rows():
         asyncio.run(drive(root))
 
 
-def test_run_wait_stop_and_derive_keep_real_processes():
-    print("\n#326: run, wait, stop and derive are real processes; a read is not")
+def test_run_wait_stop_and_derive_are_processes_and_a_read_is_not():
+    print("\n#458: run, wait, stop and derive are real processes; a read is not")
     import tempfile
     from pathlib import Path
 
@@ -3686,31 +3684,91 @@ def test_run_wait_stop_and_derive_keep_real_processes():
                         f'echo "$@" >> {str(log)!r}\n'
                         "exit 0\n")
         shim.chmod(0o755)
-        pidfile = root / "helper.pid"
-        with exroute.launcher() as (_real_bin, launcher_env):
-            environment = {**child_environment(), **launcher_env,
-                           "ORCAMON_READ_HELPER_PID": str(pidfile)}
-            arm = exroute.Arm(bin_dir, environment)
-        reader = chain.Reader(arm, tree)
-        for name in ("run", "wait", "stop", "derive"):
-            done = reader.command(name, "job")
-            check(f"{name} ran as a real process",
-                  done.returncode == 0, f"{name} exited {done.returncode}")
+        arm = exroute.Arm(bin_dir, child_environment())
+        env = arm.check_env(tree)
+        steps = [chain.Run("job"), chain.Wait("job", "10"), chain.Stop("job"),
+                 chain.DeriveCrest("A", None, 1)]
+        for step in steps:
+            done = chain.execute(arm, tree, env, step)
+            check(f"{step.words()[0]} ran as a real process",
+                  done is not None and done.returncode == 0,
+                  f"{step.words()[0]}: {done}")
         calls = log.read_text().splitlines() if log.is_file() else []
-        check("the four steps reached the arm's own executable",
-              len(calls) == 4
-              and all(line.startswith(name) for line, name in
-                      zip(calls, ("run", "wait", "stop", "derive"))),
+        check("the four steps reached the arm's own executable, with the words "
+              "their lines print",
+              [line.split()[0] for line in calls]
+              == ["run", "wait", "stop", "derive"]
+              and all(call == " ".join(step.words())
+                      for call, step in zip(calls, steps)),
               f"{calls}")
-        check("and none of them started the helper", not pidfile.exists(),
-              pidfile.read_text() if pidfile.exists() else "")
-        reader.command("show", "missing", "--json")
+        reader = chain.Reader(arm, tree)
+        reader.show("missing")
         calls = log.read_text().splitlines() if log.is_file() else []
         check("a read does not reach the arm's executable",
               len(calls) == 4, f"{calls}")
-        check("it started the helper", pidfile.is_file(),
-              pidfile.read_text() if pidfile.exists() else "no pid file")
-        reader.close()
+
+
+def test_the_chains_stop_is_a_process_and_ends_the_stand_in_orca():
+    print("\n#458: a job started and stopped through the chain: the stand-in "
+          "ORCA's own process ends, and a process did it")
+    import sys
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from orcamon.core import chain, runner
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        standins = bench_arm_standins(root)
+        tree = root / "tree"
+        job = tree / "one"
+        job.mkdir(parents=True)
+        (job / "job.inp").write_text(
+            "! XTB Opt\n* xyz 0 1\nH 0 0 0\nH 0 0 0.74\n*\n")
+        log = root / "calls.log"
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "orcamon"
+        shim.write_text("#!/bin/sh\n"
+                        f'echo "$$ $@" >> {str(log)!r}\n'
+                        f'exec {sys.executable} -P -m orcamon "$@"\n')
+        shim.chmod(0o755)
+        environment = {**exroute.step_environment(),
+                       "ORCAMON_ORCA": str(standins["orca"]),
+                       "ORCAMON_TEST_SLEEP": "30"}
+        arm = exroute.Arm(bin_dir, environment)
+        env = arm.check_env(tree)
+        pid = None
+        try:
+            started = chain.execute(arm, tree, env, chain.Run("one", settle=1))
+            pidfile = runner.pidfile_path(job, "job", "orca")
+            try:
+                pid = int(pidfile.read_text().split()[0])
+            except (OSError, ValueError, IndexError):
+                pid = None
+            check("the run step started the stand-in ORCA",
+                  started is not None and started.returncode == 0
+                  and pid is not None and runner.alive(pid),
+                  f"{started and (started.returncode, started.stderr[-200:])} {pid}")
+            stopped = chain.execute(arm, tree, env, chain.Stop("one"))
+            deadline = time.time() + 20
+            while pid is not None and runner.alive(pid) and time.time() < deadline:
+                time.sleep(0.2)
+            check("the stop step exited cleanly",
+                  stopped is not None and stopped.returncode == 0,
+                  f"{stopped and (stopped.returncode, stopped.stderr[-200:])}")
+            check("the stand-in ORCA's own pid is gone",
+                  pid is not None and not runner.alive(pid), f"{pid}")
+            calls = log.read_text().splitlines() if log.is_file() else []
+            stops = [line for line in calls if " stop " in f" {line} "]
+            check("an `orcamon stop` process did it, not this one",
+                  len(stops) == 1 and stops[0].split()[0] != str(os.getpid()),
+                  f"{calls}")
+        finally:
+            if pid is not None and runner.alive(pid):
+                runner.stop_tree([pid], 0.5)
+
 
 BLACK_BOX_TESTS = [
     'test_a_job_argument_names_one_job',
@@ -3747,7 +3805,8 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
-    "test_run_wait_stop_and_derive_keep_real_processes",
+    "test_run_wait_stop_and_derive_are_processes_and_a_read_is_not",
+    "test_the_chains_stop_is_a_process_and_ends_the_stand_in_orca",
     "test_a_job_argument_names_one_job",
     "test_a_finished_freq_job_with_no_frequencies_is_flagged",
     "test_a_docker_job_shows_the_docked_complex",

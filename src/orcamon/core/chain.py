@@ -1,37 +1,37 @@
 """The exploration's shared step machinery: the read seam, one run's plan,
-the TS gate and one printed line run.
+the TS gate and the typed steps a chain runs.
 
-`orcamon explore` drives this module: `Reader` reads a tree through the
-person's own `orcamon`, `Plan` holds a run's partners, the conformers to dock
-and the set's own paths, `gate` decides whether a TS is one the route keeps,
-and `execute` runs a line of the plan. It starts no ORCA, xtb or CREST of its
-own.
+`orcamon explore` drives this module: `Reader` reads a tree by calling each
+read command's core function in this process (`core.reads`), `Plan` holds a
+run's partners, the conformers to dock and the set's own paths, `gate`
+decides whether a TS is one the route keeps, and `execute` runs a step. A step
+that starts, waits on or stops a job is a real `orcamon` process: `Run`,
+`Wait`, `Stop`, `Dock`, `DeriveCrest` and `Pick` each render to the `orcamon
+...` line they print, and `execute` starts that command. This module starts no
+ORCA, xtb or CREST of its own.
 
 Standard library only, so the package keeps the command tier installable with
-nothing else. A read goes through a forking helper that has imported the CLI
-once (`core.readhelper`) and a step runs as a real `orcamon` process; the
-`Reader` seam and its reply are the same either way. The benchmark's arm
-imports this module, and keeps the reads the replaced chain needs beside
-itself (`benchmark.oldchain`, `benchmark.stages`).
+nothing else. The benchmark's arm imports this module, and keeps the reads the
+replaced chain needs beside itself (`benchmark.oldchain`, `benchmark.stages`).
 """
 from __future__ import annotations
 
-import base64
-import io
+import glob
 import json
 import math
 import os
-import select
-import shlex
-import signal
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import crestsearch
+from . import crestsearch, jobload, reads
+from .errors import UsageError
+from .liveness import make_probe
+from .points import Address
+from .resolve import ResolveError
+from .status import QUIET_AFTER_S
 
 # A loose complex's soft mode: an imaginary frequency at or below this is a
 # mode the set's own atoms do not move.
@@ -55,248 +55,91 @@ def stiff_modes(imaginary) -> list:
     return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
 
 
-# The commands a chain sends through `Reader` to read the tree. They go to
-# the read helper (`core.readhelper`), which forks a fresh child per request.
-# A name outside both sets is refused, so a new read cannot skip the
-# helper's identity test by being neither declared nor routed.
-READ_COMMANDS = frozenset({
-    "show", "input", "connectivity", "geom", "freqs", "energies", "measure",
-    "changes", "sites", "barrier",
-})
-# The commands that change or wait on a job. They keep a real process: a
-# stopped job must see the signal it always did, and a wait has a job to
-# follow, not a tree to read.
-PROCESS_COMMANDS = frozenset({"run", "wait", "stop", "derive"})
-
-
-def _arm_python(arm) -> list:
-    """The interpreter the arm's own `orcamon` starts with, from its shebang,
-    so the helper imports the arm's code under the arm's interpreter;
-    `sys.executable` when the launcher is not a script."""
-    try:
-        with open(Path(arm.bin) / "orcamon", encoding="utf-8",
-                  errors="replace") as script:
-            first = script.readline().strip()
-    except OSError:
-        return [sys.executable]
-    if first.startswith("#!"):
-        # As the kernel splits it: a quote is an ordinary character in a path.
-        parts = first[2:].split()
-        words = parts[1:] if parts and Path(parts[0]).name == "env" else parts
-        if words and "python" in Path(words[0]).name.lower():
-            return parts
-    return [sys.executable]
-
-
-def _decoded(encoded: str) -> str:
-    """A reply's stream as `subprocess.run(text=True)` reads a process's: the
-    locale's encoding, strict, with universal newlines."""
-    return io.TextIOWrapper(io.BytesIO(base64.b64decode(encoded))).read()
-
-
-class _Unserved(Exception):
-    """The helper is fine, but this read is the real process's to answer."""
-
-
-# What a process takes from its environment at start: a helper started once
-# cannot apply them to one request, so a request that changes them is a process.
-_START_VARIABLES = ("LC_ALL", "LC_CTYPE", "LANG")
-
-
-def _start_values(env) -> dict:
-    return {key: value for key, value in env.items()
-            if key in _START_VARIABLES or key.startswith("PYTHON")}
+def process_command(arm) -> list:
+    """The words that start `orcamon` as a process for an arm: the arm's own
+    executable when it has one (a benchmark arm is a separate installed tree,
+    run by its own code), else this interpreter's `-m orcamon`. `-P` keeps the
+    tree the step runs in off `sys.path`, as an installed script's would."""
+    bin_dir = getattr(arm, "bin", None)
+    if bin_dir is not None:
+        return [str(Path(bin_dir) / "orcamon")]
+    return [sys.executable, "-P", "-m", "orcamon"]
 
 
 class Reader:
-    """One tree, read through one arm's `orcamon`.
+    """One tree, read in this process.
 
-    Reads go to a single-threaded helper started from the arm's own code
-    (`core.readhelper`): it imports the CLI once and forks for each request,
-    which costs about a fifth of a fresh process. A helper that cannot start,
-    dies or stops answering within the timeout is dropped and the read runs as
-    a real process, so the tree is read either way. The requests are
-    serialised: the chain reads a tree from several threads, and a helper forks
-    one child at a time.
-    """
+    A read builds the command's typed request from the tree and the arm's
+    environment and calls its core function (`core.reads`): the jobs are
+    loaded under the tree, never the process's working folder, and the
+    environment an env-file `XTBEXE` is resolved in is the request's field, so
+    the threads that share a reader share no process state. A read that finds
+    no job, or one it cannot read, answers None; a document is the one the
+    command's `--json` prints, lists for tuples and string keys."""
 
-    def __init__(self, arm, tree, timeout: int = 300, no_cache: bool = False):
+    def __init__(self, arm, tree, no_cache: bool = False):
         self.arm = arm
         self.tree = Path(tree)
-        self.timeout = timeout
         self.no_cache = no_cache
         self.env = arm.check_env(self.tree)
-        self._lock = threading.Lock()
-        self._helper = None
-        self._helper_buffer = b""
-        self._broken = False
-        self._closed = False
+        # Where the tree is from here, joined and not collapsed: `link/..`
+        # names the folder the link points past, as a working-folder change
+        # would read it. A later change of the process's folder moves nothing.
+        self._where = Path(os.path.join(os.getcwd(), self.tree))
 
-    # -- the one way the tree is read -------------------------------------
+    def _loading(self) -> jobload.Loading:
+        return jobload.Loading(self._where, QUIET_AFTER_S, self.no_cache)
 
-    def command(self, *argv, cwd=None, env=None) -> subprocess.CompletedProcess:
-        """Read the tree with the command `argv`. A read goes to the helper;
-        a step (`run`, `wait`, `stop`, `derive`) keeps a real process. `cwd`
-        and `env` default to this reader's tree and environment, and take
-        effect for this request alone. A reader built with `no_cache` never
-        uses the helper, so every read parses from zero."""
-        name = str(argv[0]) if argv else ""
-        if self.no_cache:
-            return self._process(argv, cwd, env)
-        if name in PROCESS_COMMANDS:
-            return self._process(argv, cwd, env)
-        if name not in READ_COMMANDS:
-            raise ValueError(f"Reader: {name!r} is neither a read nor a step")
-        if env is not None and _start_values(env) != _start_values(self.env):
-            return self._process(argv, cwd, env)
-        with self._lock:
-            if self._helper is None and not self._broken and not self._closed:
-                self._start_helper()
-            if self._helper is not None:
-                try:
-                    return self._ask(argv, cwd, env)
-                except _Unserved:
-                    pass
-                except Exception:  # whatever the exchange did
-                    # The helper died or did not answer in time, which from
-                    # here a slow read also looks like: this read, and every
-                    # later one, runs as a real process, whose timeout is the
-                    # caller's answer to a read that is really slow.
-                    self._stop_helper(kill=True)
-                    self._broken = True
-                except BaseException:
-                    # A reply may still be on its way, and the next read must
-                    # not take it for its own.
-                    self._stop_helper(kill=True)
-                    self._broken = True
-                    raise
-        return self._process(argv, cwd, env)
+    def _probe(self):
+        return make_probe("auto", quiet_after=QUIET_AFTER_S)
 
-    def _process(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
-        prefix = ["--no-cache"] if self.no_cache else []
-        return subprocess.run([str(self.arm.bin / "orcamon"), *prefix, *argv],
-                              cwd=Path(cwd) if cwd is not None else self.tree,
-                              env=dict(env) if env is not None else self.env,
-                              capture_output=True, text=True, timeout=self.timeout)
+    def _job(self, ref: str, exclude=()):
+        return jobload.load_job(str(ref), self._loading(), self._probe(),
+                                exclude=exclude, cwd=self._where)
 
-    def _start_helper(self) -> None:
-        """Start the helper from the arm's own interpreter and code. A helper
-        that cannot start is no error: the read falls back to a process."""
-        # -P: `-m` would otherwise put the tree first on `sys.path`, and a real
-        # read imports nothing from the folder it reads.
-        argv = [*_arm_python(self.arm), "-P", "-m", "orcamon.core.readhelper"]
+    def _read(self, ref: str, build, work):
+        """The document `work` answers for the job `ref` names, or None."""
         try:
-            self._helper = subprocess.Popen(
-                argv, cwd=self.tree, env=dict(self.env),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
-            os.set_blocking(self._helper.stdin.fileno(), False)
-        except (OSError, ValueError):
-            self._helper = None
-            self._broken = True
-
-    def _ask(self, argv, cwd=None, env=None) -> subprocess.CompletedProcess:
-        # Absolute here, where a real process's relative folder would be read
-        # from: the helper is already inside the tree. Joined, not `abspath`:
-        # collapsing `link/..` as text would read another folder than chdir does.
-        request = json.dumps({
-            "argv": [str(word) for word in argv],
-            "cwd": os.path.join(os.getcwd(), cwd if cwd is not None else self.tree),
-            "env": {str(key): str(value) for key, value
-                    in (env if env is not None else self.env).items()},
-        }).encode("utf-8") + b"\n"
-        deadline = time.monotonic() + self.timeout
-        stdin = self._helper.stdin.fileno()
-        written = 0
-        while written < len(request):
-            self._wait_for([], [stdin], deadline, argv)
-            written += os.write(stdin, request[written:])
-        fd = self._helper.stdout.fileno()
-        while b"\n" not in self._helper_buffer:
-            self._wait_for([fd], [], deadline, argv)
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                raise EOFError("the read helper ended")
-            self._helper_buffer += chunk
-        line, _, self._helper_buffer = self._helper_buffer.partition(b"\n")
-        reply = json.loads(line.decode("ascii"))
-        if reply.get("unserved"):
-            raise _Unserved
-        return subprocess.CompletedProcess(list(argv), reply["returncode"],
-                                           _decoded(reply["stdout"]),
-                                           _decoded(reply["stderr"]))
-
-    def _wait_for(self, read, write, deadline, argv) -> None:
-        """Until the helper's pipe is ready, or `TimeoutExpired` at the deadline."""
-        remaining = deadline - time.monotonic()
-        if remaining > 0 and any(select.select(read, write, [], remaining)):
-            return
-        raise subprocess.TimeoutExpired(
-            [str(self.arm.bin / "orcamon"), *argv], self.timeout)
-
-    def _stop_helper(self, kill: bool = False) -> None:
-        helper, self._helper = self._helper, None
-        self._helper_buffer = b""
-        if helper is None:
-            return
-        for stream in (helper.stdin, helper.stdout):
-            try:
-                stream.close()
-            except (OSError, ValueError):
-                pass
-        if helper.poll() is None:
-            self._signal(helper, signal.SIGKILL if kill else signal.SIGTERM)
-        try:
-            helper.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self._signal(helper, signal.SIGKILL)
-            try:
-                helper.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-
-    @staticmethod
-    def _signal(helper, number) -> None:
-        """Signal the helper's whole process group: the forked child is in it,
-        so no read is left running."""
-        try:
-            os.killpg(helper.pid, number)
-        except OSError:
-            try:
-                helper.send_signal(number)
-            except OSError:
-                pass
-
-    def close(self) -> None:
-        """Stop the helper, if one is running. Idempotent; a reader used after
-        it reads through real processes."""
-        with self._lock:
-            self._closed = True
-            self._stop_helper()
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:  # interpreter shutdown
-            pass
-
-    def json(self, *argv):
-        """A command's JSON document, or None when the command answers
-        nothing readable (a missing job, or one with no geometry yet)."""
-        done = self.command(*argv)
-        try:
-            return json.loads(done.stdout)
-        except ValueError:
+            return json.loads(json.dumps(work(build(self._job(ref))).document))
+        except (ResolveError, UsageError, OSError):
             return None
+
+    def show(self, job: str):
+        return self._read(job, lambda found: reads.ShowRequest(
+            root=self._where, environment=dict(self.env), job=found), reads.read_show)
+
+    def input(self, job: str):
+        return self._read(job, lambda found: reads.InputRequest(job=found),
+                          reads.read_input)
+
+    def geom(self, job: str, point: int | None = None):
+        return self._read(job, lambda found: reads.GeomRequest(
+            job=found, where=Address(point=point)), reads.read_geom)
+
+    def freqs(self, job: str, mode: int | None = None):
+        return self._read(job, lambda found: reads.FreqsRequest(job=found, mode=mode),
+                          reads.read_freqs)
+
+    def energies(self, job: str):
+        return self._read(job, lambda found: reads.EnergiesRequest(job=found),
+                          reads.read_energies)
+
+    def sites(self, job: str):
+        """`sites --no-fukui`: the flexibility, which needs no xtb."""
+        def load(ref: str, exclude: tuple) -> object:
+            return self._job(ref, tuple(glob.escape(name) for name in exclude))
+
+        return self._read(job, lambda found: reads.SitesRequest(
+            job=found, root=self._where, environment=dict(self.env), load=load,
+            no_fukui=True), reads.read_sites)
 
     def exists(self, job: str) -> bool:
         return (self.tree / job / "job.inp").is_file()
 
-
     def imaginary(self, job: str):
         """The imaginary modes of a job, or None when it has no frequency
         block (a missing job reads the same way, as `freq_missing` does)."""
-        document = self.json("freqs", job, "--json")
+        document = self.freqs(job)
         if document is None or document.get("imaginary") is None:
             return None
         return document["imaginary"]
@@ -393,18 +236,143 @@ def pal_keyword(cores: int, chains: int) -> str:
     return f" PAL{value}" if value is not None else ""
 
 
-def crest_line(name: str, solvent, cores: int, job: str | None = None) -> str:
-    """The `derive` line of partner `name`'s conformer search, from its job
-    (`partners/<name>` by default). It runs alone with every CPU, so CREST
-    takes the run's cores as its threads, as the ORCA jobs take PALn:
+@dataclass(frozen=True)
+class Step:
+    """One step of a chain. A step renders to the line the plan prints and
+    runs as the `orcamon` command that line names. A step about a job has a
+    `job` field or property, which a failure's message names."""
+
+    def words(self) -> list:
+        """The command's words after `orcamon`."""
+        raise NotImplementedError
+
+    def line(self) -> str:
+        return " ".join(["orcamon", *self.words()])
+
+
+@dataclass(frozen=True)
+class Mkdir(Step):
+    """A folder of the tree the plan's later steps write into."""
+    path: str
+
+    def line(self) -> str:
+        return f"mkdir -p {self.path}"
+
+
+@dataclass(frozen=True)
+class Move(Step):
+    """A finished search the tree keeps under another name."""
+    source: str
+    target: str
+
+    def line(self) -> str:
+        return f"mv {self.source} {self.target}"
+
+
+@dataclass(frozen=True)
+class Run(Step):
+    """`orcamon run`: start a job. `settle` is the seconds a program that
+    dies at once is watched for, and `rerun` keeps the old output."""
+    job: str
+    settle: int | None = None
+    rerun: bool = False
+
+    def words(self) -> list:
+        return ["run", str(self.job), "--no-focus",
+                *(["--settle", str(self.settle)] if self.settle is not None else []),
+                *(["--rerun"] if self.rerun else [])]
+
+
+@dataclass(frozen=True)
+class Wait(Step):
+    """`orcamon wait`: block until a job is done."""
+    job: str
+    timeout: str
+    interval: int | None = None
+
+    def words(self) -> list:
+        return ["wait", str(self.job), "--until", "done",
+                *(["--interval", str(self.interval)] if self.interval is not None else []),
+                "--timeout", str(self.timeout)]
+
+
+@dataclass(frozen=True)
+class Stop(Step):
+    """`orcamon stop`: end a job a step started."""
+    job: str
+    grace: float = 1
+
+    def words(self) -> list:
+        return ["stop", str(self.job), "--grace", f"{self.grace:g}"]
+
+
+@dataclass(frozen=True)
+class Dock(Step):
+    """`orcamon dock`: write the docking jobs of a host and a guest. `job` is
+    the host, the first job the line names."""
+    job: str
+    guest: str
+    draft: str
+    guest_points: tuple = ()
+    host_points: tuple = ()
+    solvent: str | None = None
+    poses: int | None = None
+    add: bool = False
+
+    def words(self) -> list:
+        return ["dock", str(self.job), str(self.guest),
+                *(["--guest-points", ",".join(str(p) for p in self.guest_points)]
+                  if len(self.guest_points) > 1 else []),
+                *(["--host-points", ",".join(str(p) for p in self.host_points)]
+                  if self.host_points else []),
+                *(["--solvent", str(self.solvent)] if self.solvent else []),
+                *(["--poses", str(self.poses)] if self.poses is not None else []),
+                *(["--add"] if self.add else []),
+                "--no-focus", "--draft", str(self.draft)]
+
+
+@dataclass(frozen=True)
+class DeriveCrest(Step):
+    """`orcamon derive --crest`: the conformer search of partner `name`, from
+    its job (`partners/<name>` by default). It runs alone with every CPU, so
+    CREST takes the run's cores as its threads, as the ORCA jobs take PALn:
     left to itself it takes the machine's CPUs."""
-    source = job or f"partners/{name}"
-    return (f"orcamon derive {source} --crest {crestsearch.RUNTYPE} "
-            f"--md-method {crestsearch.DYNAMICS_METHOD} "
-            f"--method {crestsearch.OPT_METHOD} "
-            f"--quick-mode {crestsearch.QUICK.removeprefix('--')}"
-            + (f" --solvent {solvent}" if solvent else "")
-            + f" --threads {max(1, cores)} --no-focus --draft crest/{name}")
+    name: str
+    solvent: str | None
+    cores: int
+    source: str | None = None
+
+    @property
+    def job(self) -> str:
+        return self.source or f"partners/{self.name}"
+
+    @property
+    def draft(self) -> str:
+        return f"crest/{self.name}"
+
+    def words(self) -> list:
+        return ["derive", self.job, "--crest", crestsearch.RUNTYPE,
+                "--md-method", crestsearch.DYNAMICS_METHOD,
+                "--method", crestsearch.OPT_METHOD,
+                "--quick-mode", crestsearch.QUICK.removeprefix("--"),
+                *(["--solvent", str(self.solvent)] if self.solvent else []),
+                "--threads", str(max(1, self.cores)), "--no-focus",
+                "--draft", self.draft]
+
+
+@dataclass(frozen=True)
+class Pick(Step):
+    """`orcamon propose --pick`: write Candidate `rank`'s partner set into
+    its own folder."""
+    rank: int
+
+    def words(self) -> list:
+        return ["propose", "--pick", str(self.rank), "--candidates",
+                "candidates.json", "--out", f"c{self.rank}/set.json"]
+
+    @property
+    def out(self) -> str:
+        return f"c{self.rank}/set.json"
 
 
 class Draft:
@@ -427,15 +395,11 @@ class Draft:
 
 
 class View:
-    """One run's tree, read through the arm's `orcamon`."""
+    """One run's tree, read through a reader."""
 
     def __init__(self, reader):
         self.reader = reader
         self.tree = Path(reader.tree)
-
-    def close(self) -> None:
-        """Stop the reader's helper, if one is running."""
-        self.reader.close()
 
     def exists(self, job: str) -> bool:
         folder = self.tree / job
@@ -445,7 +409,7 @@ class View:
     def status(self, job: str) -> str:
         if not self.exists(job):
             return "absent"
-        document = self.reader.json("show", job, "--json")
+        document = self.reader.show(job)
         return ((document or {}).get("job") or {}).get("status") or "absent"
 
     def finished(self, job: str) -> bool:
@@ -453,14 +417,14 @@ class View:
 
 
     def scan(self, job: str) -> list:
-        document = self.reader.json("energies", job, "--json")
+        document = self.reader.energies(job)
         return (document or {}).get("rows") or []
 
 
     def final_energy(self, job: str):
         """A job's final single point energy as `show` reads it: for a
         NEB-TS the optimised saddle, not the last image of its path."""
-        document = self.reader.json("show", job, "--json") or {}
+        document = self.reader.show(job) or {}
         energy = (document.get("job") or {}).get("energy_eh")
         return float(energy) if isinstance(energy, (int, float)) else None
 
@@ -488,7 +452,7 @@ def job_end(view, job: str) -> JobEnd:
     """Classify a chain job. One `show` answers it."""
     if view is None or not view.exists(job):
         return JobEnd("absent")
-    document = view.reader.json("show", job, "--json") or {}
+    document = view.reader.show(job) or {}
     info = document.get("job") or {}
     status = info.get("status") or "absent"
     flags = {flag.get("code"): flag.get("message") or ""
@@ -631,14 +595,9 @@ def gate(view: View, job: str, pairs) -> bool:
     stiff = stiff_modes(imaginary)
     if imaginary is None or len(stiff) != 1:
         return False
-    document = view.reader.json("freqs", job, "--mode", str(stiff[0]["mode"]), "--json")
+    document = view.reader.freqs(job, mode=stiff[0]["mode"])
     rows = ((document or {}).get("mode") or {}).get("atoms") or []
     return mode_moves_the_set(rows, pairs)
-
-
-def _job_of(line: str) -> str:
-    argv = shlex.split(line)
-    return argv[2] if len(argv) > 2 else ""
 
 
 class Children:
@@ -702,42 +661,15 @@ def stop_children() -> None:
     CHILDREN.stop()
 
 
-def execute(arm, tree, env, line: str):
-    """One printed line, run: a mkdir, or an `orcamon` command with the
-    `geom > FILE` redirect the plan prints. None for a line that runs
-    nothing."""
+def execute(arm, tree, env, step: Step):
+    """One step, run: a mkdir or a move in the tree, or the `orcamon` command
+    the step names as a process. None for a step that runs nothing, or once
+    the run was stopped."""
     tree = Path(tree)
-    if line.startswith("mkdir "):
-        (tree / line.split(None, 2)[2]).mkdir(parents=True, exist_ok=True)
+    if isinstance(step, Mkdir):
+        (tree / step.path).mkdir(parents=True, exist_ok=True)
         return None
-    if line.startswith("mv "):
-        source, target = shlex.split(line)[1:3]
-        (tree / source).rename(tree / target)
+    if isinstance(step, Move):
+        (tree / step.source).rename(tree / step.target)
         return None
-    argv = shlex.split(line)
-    if not argv or argv[0] != "orcamon":
-        return None
-    target = None
-    if ">" in argv:
-        position = argv.index(">")
-        target = argv[position + 1]
-        argv = argv[:position]
-    done = CHILDREN.run([str(arm.bin / "orcamon"), *argv[1:]], cwd=tree, env=env)
-    if done is None:
-        return None
-    if target is not None:
-        path = tree / target
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(done.stdout)
-    return done
-
-
-def _draft_of(line: str) -> str:
-    """The draft a writer line would write, or "" when it names none."""
-    argv = shlex.split(line)
-    if "--draft" not in argv:
-        return ""
-    position = argv.index("--draft") + 1
-    return argv[position] if position < len(argv) else ""
-
-
+    return CHILDREN.run([*process_command(arm), *step.words()], cwd=tree, env=env)

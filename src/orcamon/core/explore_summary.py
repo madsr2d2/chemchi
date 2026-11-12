@@ -42,7 +42,7 @@ def write_route_table(folder: Path, document: dict, plan: dict,
     else:
         try:
             docking = exspecies.docking_reactions(
-                arm or exroute.Arm(Path(folder), dict(os.environ)), folder,
+                arm or exroute.Arm(None, dict(os.environ)), folder,
                 document)
         except Exception:  # a pool that cannot be read is no reaction
             docking = []

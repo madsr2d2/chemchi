@@ -31,10 +31,13 @@ def _candidates(labels: list[str]) -> str:
     return shown + (f"\n  ... and {more} more" if more > 0 else "")
 
 
-def resolve(arg: str, root: Path, exclude=()) -> JobRef:
+def resolve(arg: str, root: Path, exclude=(), cwd: Path | None = None) -> JobRef:
+    """The job `arg` names under `root`. A relative path is tried from `cwd`
+    -- the process's working folder unless the caller reads in another one --
+    and then from `root`."""
     root = root.resolve()
     path_error = None
-    for base in (Path.cwd(), root):
+    for base in (Path.cwd() if cwd is None else cwd, root):
         path = (base / arg) if not Path(arg).is_absolute() else Path(arg)
         if path.exists():
             try:

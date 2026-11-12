@@ -34,28 +34,27 @@ def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) 
     core_count = cores(options)
     notes: list = []
     interrupted = False
-    with exroute.launcher() as launcher:
-        arm = _arm(options, binaries, launcher)
-        env = arm.check_env(folder)
-        try:
-            result = exroute.run_route(exroute.RouteInputs(
-                arm=arm, tree=folder, env=env, document=document,
-                plan=plan, binaries=binaries, cores=core_count,
-                no_irc=options.no_irc,
-                progress=lambda text: print(text, file=sys.stderr)))
-            notes = result["notes"]
-        except KeyboardInterrupt:
-            interrupted = True
-            notes = ["interrupted: the run was stopped"]
-        saddles = write_route_table(folder, document, plan, notes, arm=arm)
-        saddles = [saddle.as_dict() for saddle in saddles]
-        guesses = (0 if interrupted else result["guesses"])
-        scans = (len(plan.scans or []) if interrupted
-                 else result["scans"])
-        if interrupted:
-            # The table is written; the interrupt still ends the command the
-            # way it began, so a caller sees 130 and resumes next time.
-            raise KeyboardInterrupt
+    arm = _arm(options, binaries)
+    env = arm.check_env(folder)
+    try:
+        result = exroute.run_route(exroute.RouteInputs(
+            arm=arm, tree=folder, env=env, document=document,
+            plan=plan, binaries=binaries, cores=core_count,
+            no_irc=options.no_irc,
+            progress=lambda text: print(text, file=sys.stderr)))
+        notes = result["notes"]
+    except KeyboardInterrupt:
+        interrupted = True
+        notes = ["interrupted: the run was stopped"]
+    saddles = write_route_table(folder, document, plan, notes, arm=arm)
+    saddles = [saddle.as_dict() for saddle in saddles]
+    guesses = (0 if interrupted else result["guesses"])
+    scans = (len(plan.scans or []) if interrupted
+             else result["scans"])
+    if interrupted:
+        # The table is written; the interrupt still ends the command the
+        # way it began, so a caller sees 130 and resumes next time.
+        raise KeyboardInterrupt
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
              f"\u00b7 {scans} scans",

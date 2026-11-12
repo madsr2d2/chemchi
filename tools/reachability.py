@@ -30,15 +30,13 @@ import sys
 from pathlib import Path
 
 # Files under the package that are entry points: the package's `python -m`
-# entries, the two children it starts (`readhelper`) or ships and runs on
-# another machine (`remote_helper`), the command registration list and the
-# TUI's entry.
+# entries, the child it ships and runs on another machine (`remote_helper`),
+# the command registration list and the TUI's entry.
 ENTRY_FILES = (
     "__main__.py",
     "validate.py",
     "cli/commands/__init__.py",
     "tui/app.py",
-    "core/readhelper.py",
     "core/remote_helper.py",
 )
 
