@@ -743,14 +743,21 @@ class RouteRun:
         notes and the scan's folder.
 
         The marker speaks only for a start geometry the folder now holds as
-        the pose: a folder a route left with the reacted frame is not claimed
-        as a fallback it never made."""
+        the pose: a finished scan a route left on the reacted frame is not
+        claimed as a fallback it never made, while an unfinished one has its
+        start and input cleared so it runs from the pose."""
         marker = job.parent / HELD_FALLBACK_MARKER
         if scan["kind"] not in ("proton-transfer", "nested"):
             marker.unlink(missing_ok=True)
             return pose.atoms, None, False
         geometry, held_value, held_auto, refused = _held_geometry(
             self.tree, self.entries, scan, pose)
+        finished = ((job / "job.out").is_file()
+                    and _normal_termination(job / "job.out"))
+        if (refused and not finished and (job / "pose.xyz").is_file()
+                and not _pose_file_is(pose, job)):
+            for name in ("pose.xyz", "scan.inp", "job.out", "xtbscan.log"):
+                (job / name).unlink(missing_ok=True)
         landing = not (job / "pose.xyz").is_file()
         claimed = refused and (landing or _pose_file_is(pose, job))
         if claimed:

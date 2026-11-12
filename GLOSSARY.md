@@ -534,15 +534,17 @@ _Avoid_: primary reaction, entry step
 
 **Later step**:
 An exploration step with one end in a species another connected step already
-reaches, named by that step's number. Connection is read through chains, so a
-later step's own later step is still connected.
+reaches. Connection is read through chains, so a later step's own later step
+is still connected. Its start is not the partners, so the table prints its
+IRC-local barrier and no height from the partners, with `Later step` as a mark.
 _Avoid_: secondary reaction, downstream step
 
 **Not connected**:
 An exploration step neither end of which is the reactants or an end of a
 connected step. It is a saddle between two minima the partners' reaction
-network does not link, so its height reads on the common scale but its route
-is not one the partners can take.
+network does not link, so its route is not one the partners can take: the
+table prints its IRC-local barrier and no height from the partners, with
+`Not connected` as a mark.
 _Avoid_: unrelated reaction, side reaction
 
 **Reactant complex (RC)**:

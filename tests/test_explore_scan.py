@@ -1725,6 +1725,54 @@ def test_a_reacted_held_frame_falls_back_to_the_pose():
               "starts from the pose" in out, out[-500:])
 
 
+def test_an_unfinished_scan_left_on_a_reacted_frame_restarts_from_the_pose():
+    print("\n#451: an unfinished held scan whose folder holds the reacted frame "
+          "an earlier route wrote is restarted from the pose, with the note")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
+        frames = _collapsed_proton_frames(distances)
+        _write_one_bond_profile(folder, plan, [0, 5], distances, frames)
+        low = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "proton-transfer"
+                   and abs(scan["held_separation"] - 1.82) < 1e-6)
+        name = explanning.scan_folder_name(low)
+        job = folder / "scans" / name / "scan"
+        job.mkdir(parents=True)
+        reacted = frames[7][0]
+        (job / "pose.xyz").write_text(exroute.scan_xyz(reacted, "old start"))
+        (job / "scan.inp").write_text("$constrain\n  distance: 1, 6, auto\n$end\n")
+        modes = {explanning.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = explore_route(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        pose_text = (job / "pose.xyz").read_text()
+        pose = bench_pair_at(2.0)
+        check("the route exits 0", code == 0, f"{code} {(out + err)[:300]}")
+        check("the unfinished scan restarts from the pose",
+              f"H {pose[1][1]:.8f} {pose[1][2]:.8f}" in pose_text
+              and f"H {reacted[1][1]:.8f} {reacted[1][2]:.8f}" not in pose_text,
+              pose_text.splitlines()[2:4])
+        check("its input is rewritten for the pose's start",
+              "distance: 1, 6, auto" not in (job / "scan.inp").read_text()
+              and "$scan" in (job / "scan.inp").read_text(),
+              (job / "scan.inp").read_text()[:200])
+        check("the run names the scan and the fallback",
+              f"note: {name}: the held frame is not the pose's species; "
+              "starts from the pose" in out, out[-500:])
+
+
 def test_a_reacted_peak_frame_is_refused_for_a_nested_scan():
     print("\n#451: a Nested scan's held peak frame gets the same species guard, "
           "so it starts from the pose")
@@ -2689,6 +2737,7 @@ TESTS = [
     "test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton",
     "test_the_proton_scan_starts_from_the_nearest_one_bond_frame",
     "test_a_reacted_held_frame_falls_back_to_the_pose",
+    "test_an_unfinished_scan_left_on_a_reacted_frame_restarts_from_the_pose",
     "test_a_reacted_peak_frame_is_refused_for_a_nested_scan",
     "test_a_held_frame_that_is_still_the_pose_is_used",
     "test_status_names_a_scan_that_fell_back",

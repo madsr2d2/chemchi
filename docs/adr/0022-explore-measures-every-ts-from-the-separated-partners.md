@@ -49,7 +49,9 @@ headline is the lowest, over connected routes from the reactants, of the
 route's highest TS height, and products sort by it; a product with no
 connected route comes last, with no headline. A step shows both ends'
 complex energies against the partners (the screen's separated-products
-energy stands beside its product), the step's height and IRC-local barrier,
+energy stands beside its product), the step's IRC-local barrier, its height
+for a first step only (a later or not-connected step's start is not the
+partners, so its height is hidden and its state stands as a mark; ADR 0031),
 and every distinct TS with all its imaginary modes, its Candidate and its
 Seed set. Species are named by enumeration's bond-order assignment's SMILES,
 computed by the CLI because the core never imports `build`, or by formula
