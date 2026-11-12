@@ -186,8 +186,8 @@ go back.
 
 ## Read next
 
-Read the whole file named for the task first. An elemental file owns one
-operation's mechanics; a composite one names the owner instead of its numbers:
+Read the whole file named for the task first. Elemental files own one operation's mechanics: monitoring, new-jobs, docking, editing, building, crest.
+Composite ones name that owner instead of its numbers: explore, barrier, ts-multilevel, host-relax, canonical-layout.
 
 | task | file |
 |---|---|

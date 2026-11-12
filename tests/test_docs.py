@@ -257,23 +257,21 @@ def _skill_owned_facts():
     """The skill's ownership registry: an owner file -> the literals it owns.
     Each literal is built from the code that states it, so a code change moves
     the text the test looks for, and the skill must move with it."""
-    import inspect
     import re
 
     from orcamon.cli import build_parser, subcommands
     from orcamon.cli.commands import derive
     from orcamon.core.chain import XTB_DOCK_BUILD
-    from orcamon.core.cresttoml import write_crest_job
+    from orcamon.core.cresttoml import HOLD_FORCE_DEFAULT
 
     dock = subcommands(build_parser())["dock"]
     nfinal = next(action.default for action in dock._actions
                   if "--poses" in action.option_strings)
     build = re.fullmatch(r"xtb (\S+) or a build containing PR #(\d+)", XTB_DOCK_BUILD)
-    force = inspect.signature(write_crest_job).parameters["force"].default
     return {
         "docking.md": (f"xtb {build.group(1)}", f"PR #{build.group(2)}",
                        f"default {nfinal}"),
-        "crest.md": (f"default {force} Eh/bohr²",
+        "crest.md": (f"default {HOLD_FORCE_DEFAULT} Eh/bohr²",
                      f"default {derive.MD_TEMP_DEFAULT}"),
     }
 

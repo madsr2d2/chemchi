@@ -31,8 +31,7 @@ from ._shared import (
 NAME = "derive"
 HELP = "write a new job from one of a job's geometries, optionally with new keywords"
 EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
-# The two CREST writer defaults the skill states.
-HOLD_FORCE_DEFAULT = 0.5
+# The MD temperature a CREST job writes when none is given; crest.md states it.
 MD_TEMP_DEFAULT = 298.15
 
 
@@ -54,7 +53,7 @@ def add_arguments(p) -> None:
                         "(ORCA 0-based ranges)")
     p.add_argument("--hold-force", type=float, metavar="K",
                    help="the $constrain force constant, Eh/bohr² "
-                        f"(default: {HOLD_FORCE_DEFAULT})")
+                        f"(default: {cresttoml.HOLD_FORCE_DEFAULT})")
     p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
                    help="with --crest: the GFN method, or orca for a level that calls ORCA, "
                         "as the person chooses (required)")
@@ -1048,7 +1047,7 @@ def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR09
             hold = selection.parse_ranges(args.hold, len(point.atoms))
         except ValueError as exc:
             raise UsageError(str(exc)) from None
-    force = HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
+    force = cresttoml.HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
     threads = args.threads or os.cpu_count() or 1
     md_temp = args.md_temp if args.md_temp is not None else MD_TEMP_DEFAULT
     return _CrestRequest(point=point, rt=rt, method=args.method, solvent=args.solvent,

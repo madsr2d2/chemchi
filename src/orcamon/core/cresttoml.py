@@ -347,6 +347,11 @@ def toml_input(doc: dict) -> JobInput:
     )
 
 
+# The hold force a CREST job writes when none is given, in Eh/bohr²; derive's
+# --hold-force help and crest.md state this one value.
+HOLD_FORCE_DEFAULT = 0.5
+
+
 def orca_template_text(line: str) -> str:
     """The ORCA template `derive --method orca --orca-input` writes (D1): the
     one `!` line CREST passes to ORCA, to which CREST adds EnGrad and the
@@ -356,7 +361,7 @@ def orca_template_text(line: str) -> str:
 
 def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # noqa: C901, PLR0912, PLR0913
                     charge: int, mult: int, threads: int, solvent: str | None = None,
-                    hold=None, force: float = 0.5, md_length_ps: float | None = None,
+                    hold=None, force: float = HOLD_FORCE_DEFAULT, md_length_ps: float | None = None,
                     md_temp_k: float | None = None, orca_cmd: str | None = None,
                     orca_template: str | None = None, md_method: str | None = None,
                     quick_mode: str | None = None) -> Draft:

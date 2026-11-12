@@ -226,7 +226,7 @@ The person's three approvals are:
    and claim no wall-clock estimate. The plan itself prints the same settings when it
    stops for consent: `--crest-ok A`, `--crest-ok B` or `--crest-ok all` is the
    acceptance, recorded beside the plan, so a resume neither asks again nor escalates to
-   a more expensive search. The plan's own paragraph says when a search is reused and
+   a more expensive search. [The plan](#the-plan) says when a search is reused and
    when a change asks again, and carries `--refresh-crest` and `--crest-floor`. A rigid
    one molecule starts no search: state its `conf/` RDKit ensemble and ask for no search
    approval. A supplied pool starts no search either: state the search it came from on
