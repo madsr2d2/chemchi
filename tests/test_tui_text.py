@@ -212,7 +212,7 @@ class _Terminal:
 
 def _frame_rows(pane):
     """A fresh render of the pane's current view and size, as cells."""
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     size = pane.content_size
     atoms = pane._atoms
@@ -402,7 +402,7 @@ def test_the_tui_starts_one_text_pane():
                       f"{geometry.border_title!r}")
         asyncio.run(drive())
 
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     text = geometry_text.render(water, 20, 10).plain
@@ -432,7 +432,7 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
@@ -489,7 +489,7 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
     from pathlib import Path
 
 
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import MonitorApp
 
     def rate(frames, since, seconds):
@@ -881,7 +881,7 @@ def test_the_text_palette_never_swallows_a_colour():
     from orcamon.core.geometry import (
         ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import TextGeometry, pickable_themes
 
     async def drive():
@@ -933,7 +933,7 @@ def test_the_text_pane_sends_only_the_cells_that_changed():
     from pathlib import Path
 
 
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import TextGeometry
 
     def spans(old, new):

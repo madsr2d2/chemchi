@@ -97,7 +97,7 @@ def _bresenham(x0, y0, x1, y1):
 def test_text_draws_the_environment_as_thin_desaturated_bonds():
     print("\nD6, gates 7: the environment is thin desaturated bonds and nothing else")
     from orcamon.core.geometry import View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0),                      # environment, unbonded
              ("C", -2.5, 0.0, 0.9), ("C", -2.5, 0.0, -0.9),  # a QM bond behind it
@@ -134,7 +134,7 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
 def test_vdw_draws_no_bond_sticks_in_text():
     print("\nD7: vdW is drawn in text, with no bond sticks, framed so its spheres never clip")
     from orcamon.core.geometry import BALL_BOND_RGB, View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, -0.9, 0.0), ("C", 0.0, 0.9, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
@@ -164,7 +164,7 @@ def test_vdw_keeps_the_environment_in_text():
     print("\nD6/D7: vdW drops the QM bond sticks in text, not the "
           "environment's thin desaturated sticks")
     from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0),          # QM
              ("C", 0.0, 4.0, 0.0), ("C", 1.5, 4.0, 0.0), ("C", 3.0, 4.0, 0.0)]
@@ -204,7 +204,7 @@ def test_vdw_keeps_the_environment_in_text():
 def test_text_vdw_framing_agrees_with_picking():
     print("\nD7: in vdW the drawing is screen_positions' rule, so drawing and "
           "picking agree")
-    import orcamon.tui.geometry_text as _text
+    import orcamon.shared.geometry_text as _text
     from orcamon.core.geometry import View, atom_radius, screen_positions
 
     atoms = geometry_fixture()
@@ -253,7 +253,7 @@ def test_text_vdw_framing_agrees_with_picking():
 def test_text_see_through_ghosts_the_environment():
     print("\nD8: x ghosts the environment and hands the dot to the QM atom behind it")
     from orcamon.core.geometry import SEE_THROUGH_ALPHA, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),            # QM, behind the host bond
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond in front
@@ -299,7 +299,7 @@ def test_text_see_through_ghosts_the_environment():
 def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
     print("\nD9: l writes the visible, unpicked QM atoms' numbers")
     from orcamon.core.geometry import LABEL_RGB, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 2.0, 0.0, 0.0),      # 0: near, picked
              ("C", -2.0, 0.0, 0.0),     # 1: hidden directly behind 0
@@ -335,7 +335,7 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
     print("\ndistances: each visible QM-QM bond's length, two decimals, centred on "
           "its midpoint")
     from orcamon.core.geometry import DISTANCE_RGB, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     cells = (60, 30)
 
@@ -431,7 +431,7 @@ def test_a_pick_is_ringed_and_labelled_in_text():
         BALL_SCALE, DEFAULT_VDW_RADIUS, LABEL_RGB, SELECTION_RGB,
         SELECTION_RING_SCALE, VDW_RADII, View,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     for hidden in (False, True):
@@ -464,7 +464,7 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
     print("\nD11/D14: a pick's ring paints over the frame, it takes no dot in "
           "the owner map")
     from orcamon.core.geometry import SELECTION_RGB, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom, at the back
              ("O", 2.0, 0.0, 0.62)]   # 1: nearer, under the pick's ring
@@ -500,7 +500,7 @@ def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
     print("\ntext mode: a pick's ring owns every cell it touches, so its cyan "
           "never repaints the picture it crosses")
     from orcamon.core.geometry import SELECTION_RGB, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     def cyan_cells(frame):
         """`{cell: the colours of its inked dots}` for every cyan cell."""
@@ -549,7 +549,7 @@ def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
 def test_the_group_tints_an_environment_atoms_bonds():
     print("\nD11: an environment atom in the group has its bond halves tinted")
     from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 0.0, 3.0, 0.0), ("O", 0.0, 4.4, 0.0)]
     qm = {0}
@@ -569,7 +569,7 @@ def test_the_group_tints_once_with_see_through():
     print("\nD11/D8: a group atom's dots get one GROUP_TINT mix, after the "
           "see-through composite")
     from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),           # QM, behind the host bond
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond
@@ -604,7 +604,7 @@ def test_the_text_palette_is_one_shared_contrast_rule():
     from orcamon.core.geometry import (
         MIN_CONTRAST_LUMA, View, element_color, luma,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     source = Path(HERE).parent / "src" / "orcamon"
     stale = []
@@ -678,7 +678,7 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     print("\nD15: an order is one reading, drawn as the lines it names")
     from orcamon.core.bondorders import BondOrders, lines
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, -0.8, 0.0), ("O", 0.0, 0.8, 0.0)]
     view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -748,7 +748,7 @@ def test_bond_orders_come_from_the_core():
     print("\nD15: the renderer owns no rule for reading an order")
     import re
     source = Path(HERE).parent / "src" / "orcamon"
-    body = (source / "tui" / "geometry_text.py").read_text()
+    body = (source / "shared" / "geometry_text.py").read_text()
     found = [definition for definition in re.findall(r"def (\w+)", body)
              if "order" in definition]
     check("no order-to-drawing function lives in the renderer", not found, f"{found}")
@@ -761,7 +761,7 @@ def test_a_dot_aspect_keeps_a_rings_shape():
     import math
 
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0)]
     # Dots are 120x160 here, so the width frames the ring at both aspects and
@@ -790,7 +790,7 @@ def test_a_dot_aspect_keeps_a_rings_shape():
 def test_the_default_dot_aspect_draws_the_stage_four_frame():
     print("\nD13: no aspect is byte-for-byte the 2x4 cell's frame")
     from orcamon.core.geometry import REPRESENTATIONS, View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     layer = geometry_qm_region(atoms)
@@ -811,7 +811,7 @@ def test_no_atom_leaves_the_pane_at_any_dot_aspect():
     import math
 
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     cells = (60, 30)
@@ -839,7 +839,7 @@ def test_no_atom_leaves_the_pane_at_any_dot_aspect():
 def test_picking_follows_the_dot_aspect():
     print("\nD13: the fallback pick follows the aspect the frame was drawn with")
     from orcamon.core.geometry import View, pick_atom, screen_positions
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     # World z is screen y at elev 0, azim 0, and these hydrogens are about a
     # dot and a half across here, so each is a couple of braille dots.
@@ -869,7 +869,7 @@ def test_a_label_never_writes_over_a_picks_number():
     print("\nD4/D11: picks draw last, so with `l` on no neighbour's label "
           "writes over a pick's number")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     cells = (60, 30)
     view = View(elev=0, azim=0, show_labels=True, fog=False, selected=(12,))
@@ -910,7 +910,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
     print("\nD11/D9: a glyph outside the pane's columns is dropped, and one "
           "that runs past the right edge is clipped")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     cells = (30, 12)
     atoms = [("C", 1.5 * k, 1.5 * k, 0.0) for k in range(-6, 7)]
@@ -953,7 +953,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
 def test_the_text_owner_map_picks_the_atom_it_drew():
     print("\nD14: the dot owner map names the atom drawn under the click")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     view = View(show_labels=False)
@@ -1002,7 +1002,7 @@ def test_a_click_picks_the_atom_under_it():
     from orcamon.core.geometry import (
         REPRESENTATIONS, View, pick_atom, screen_positions, toggle_selection,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     molecules = [("C", 0.1, 0.2, 0.3), ("O", 1.3, -0.4, 0.2), ("H", -0.9, 0.8, -0.5),
                  ("N", 0.4, 1.5, 1.1), ("K", -1.2, -1.0, 0.6)]

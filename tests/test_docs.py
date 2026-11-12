@@ -1016,10 +1016,15 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
     import tempfile
     from pathlib import Path
 
+    from orcamon.cli import build_parser
+    from orcamon.cli.commands import tui as tui_command
     from orcamon.tui.app import MonitorApp
 
     async def drive(root):
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        # The app is built the way `orcamon tui` builds it: with the files the
+        # command hands it.
+        files = tui_command.skill_files(build_parser().parse_args(["tui"]))
+        app = MonitorApp(root, liveness="mtime", notify_mode="off", skill_files=files)
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.15)
             shown = app.query_one("#job_table").border_subtitle or ""
@@ -1054,6 +1059,53 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
             shown, severity, resting = asyncio.run(drive(current_root))
         check("with a current copy the status line at start is the root alone",
               shown == str(current_root.resolve()) and severity == "", shown)
+
+
+def test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line():
+    print("\nthe command starts the TUI with the shipped skill files; without them there is no line")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli import build_parser, skill
+    from orcamon.cli.commands import tui as tui_command
+    from orcamon.tui import app as tui_app
+
+    async def shown_without_files(root):
+        app = tui_app.MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await pilot.pause(0.15)
+            return app.query_one("#job_table").border_subtitle or ""
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        home = base / "home"
+        home.mkdir()
+        root = home / "tree"
+        root.mkdir()
+        _water_job(root, "water")
+        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        handed = []
+        real_run = tui_app.run
+        tui_app.run = lambda root, args=None, skill_files=None: handed.append(skill_files)
+        try:
+            with _skill_home(home, base / "state"):
+                args = build_parser().parse_args(["--root", str(root), "tui"])
+                answer = tui_command.start_tui(tui_command.TuiRequest(
+                    opts=tui_command.read_common(args), tui_root=None, terminal=True, args=args))
+                shown = asyncio.run(shown_without_files(root))
+        finally:
+            tui_app.run = real_run
+        check("the command starts the application", answer.code == 0 and len(handed) == 1,
+              f"{answer} {len(handed)}")
+        check("it hands over every file this orcamon ships, the reference included",
+              handed and handed[0] == skill.all_files(build_parser()), f"{sorted(handed[0] or {})}")
+        check("an app built without them shows no stale-skill line",
+              "0.0.1" not in shown, shown)
+        with _skill_home(home, base / "state_off"):
+            os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+            check("with the check turned off the command hands over nothing",
+                  tui_command.skill_files(args) is None, "")
 
 
 def test_the_skill_names_every_command():
@@ -1107,7 +1159,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
     print("\nevery inline `orcamon` command in the shipped skill runs past argument checking")
     import re
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
     # The classifier is pinned directly: no command-level observable sees why
     # an answer counts as a usage error, only whether it does.
@@ -1129,7 +1181,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
 
     # The extractor is pinned directly too: no command's answer shows how its
     # span was split, and the turn-1 line is the one span that carries five.
-    turn_one = next(span for span in re.findall(r"`([^`]+)`", _skill_prose(skill.files()["explore.md"]))
+    turn_one = next(span for span in re.findall(r"`([^`]+)`", _skill_prose(skillcheck.files()["explore.md"]))
                     if "mkdir -p PARTNER_A-PARTNER_B" in span)
     turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
     check("the extractor splits explore.md's turn-1 line into its five commands",
@@ -1142,7 +1194,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           redirected == ["show JOB", "tail JOB --grep REGEX"],
           f"{redirected}")
 
-    files = skill.files()
+    files = skillcheck.files()
     check("the inline commands come from all twelve hand-written files",
           len(files) == 12, f"{sorted(files)}")
     extracted = set()
@@ -1334,9 +1386,9 @@ def _sequence_report(failure):
 
 def test_the_skill_sequences_play_in_order():
     print("\nevery `sh sequence` block in the skill plays in order from an empty folder")
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
-    sequences = [(name, block) for name, text in skill.files().items()
+    sequences = [(name, block) for name, text in skillcheck.files().items()
                  for block in _skill_sequences(text)]
     check("the skill marks at least two sequences", len(sequences) >= 2,
           f"{len(sequences)}")
@@ -1353,9 +1405,9 @@ def test_the_skill_sequences_play_in_order():
 def test_a_sequence_missing_its_setup_line_fails():
     print("\na sequence without its mkdir line fails at the orcamon new line, "
           "and argument checking still accepts it")
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
-    text = skill.files()["explore.md"]
+    text = skillcheck.files()["explore.md"]
     one = next((block for block in _skill_sequences(text)
                 if any("--draft partners/A" in line for line in block)), None)
     check("explore.md has the one-molecule sequence", one is not None)
@@ -1376,7 +1428,7 @@ def test_a_sequence_missing_its_setup_line_fails():
     fenced = "```sh sequence\n" + "\n".join(mutated) + "\n```"
     accepted = set(_skill_inline_commands(fenced))
     known = set()
-    for body in skill.files().values():
+    for body in skillcheck.files().values():
         known.update(_skill_inline_commands(body))
     check("argument checking takes the same lines: every command is one it already runs",
           accepted and accepted <= known, f"{sorted(accepted - known)}")
@@ -1751,8 +1803,9 @@ def test_the_skill_is_general():
 def test_the_skill_names_only_markdown_files_it_ships():
     print("\nevery `.md` name a skill file mentions is a file the skill ships")
     from orcamon.cli import build_parser, skill
+    from orcamon.shared import skillcheck
 
-    files = skill.files()
+    files = skillcheck.files()
     shipped = set(skill.all_files(build_parser()))
     mentions = {source: _skill_md_mentions(text) for source, text in files.items()}
     stray = [f"{source}:{number}: `{name}`: {line}"
@@ -1772,8 +1825,9 @@ def test_the_skill_follows_the_authoring_guide():
     print("\nthe skill is split into a short SKILL.md and topic files")
     import re
     from orcamon.cli import build_parser, skill
+    from orcamon.shared import skillcheck
 
-    files = skill.files()
+    files = skillcheck.files()
     all_files = skill.all_files(build_parser())
     skill_md = files["SKILL.md"]
     counts = {name: len(text.splitlines()) for name, text in files.items()}
@@ -1812,9 +1866,9 @@ def test_the_skill_follows_the_authoring_guide():
 
 def test_a_skill_fact_has_one_owner():
     print("\na fact the skill states stands in its elemental file and nowhere else")
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
-    files = skill.files()
+    files = skillcheck.files()
     flat = {name: _skill_flat(text) for name, text in files.items()}
     problems = []
     for owner, literals in _SKILL_OWNED_FACTS.items():
@@ -1842,9 +1896,9 @@ def test_a_skill_fact_has_one_owner():
 def test_the_skill_explores_two_partners():
     print("\nthe skill has an exploration topic: two partners to a table of reactions")
     import re
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
-    files = skill.files()
+    files = skillcheck.files()
     skill_md = files["SKILL.md"]
     text = files.get("explore.md", "")
     check("explore.md is a hand-written skill file", bool(text), f"{sorted(files)}")
@@ -2155,14 +2209,14 @@ def test_the_docs_name_group_selection():
     print("\nthe README points at editing.md, which says how to select groups of atoms")
     from pathlib import Path
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
     check("the README keeps the section and points at editing.md",
           "## Selecting groups of atoms" in readme and "editing.md" in section,
           "the section or its pointer is missing")
-    editing = skill.files()["editing.md"]
+    editing = skillcheck.files()["editing.md"]
     check("the skill's editing topic names the command, ctrl+click, --clean-cuts "
           "and focus --group",
           "orcamon select" in editing and "--clean-cuts" in editing
@@ -2179,19 +2233,19 @@ def test_the_docs_name_group_moves():
     print("\nthe README points at the skill, which describes moving a group and QMAtoms")
     from pathlib import Path
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
     check("the README keeps the section and points at editing.md",
           "## Selecting groups of atoms" in readme and "editing.md" in section,
           "the section or its pointer is missing")
-    editing = skill.files()["editing.md"]
+    editing = skillcheck.files()["editing.md"]
     terms = ["--move-group", "--until-clear", "partial"]
     check("the skill's editing topic names moving a group and the bond-order warning",
           all(term in editing for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in editing))
-    new_jobs = skill.files()["new-jobs.md"]
+    new_jobs = skillcheck.files()["new-jobs.md"]
     terms = ["--remove-qm", "qm_parity"]
     check("the skill's new-jobs topic names the QMAtoms rewrite",
           all(term in new_jobs for term in terms),
@@ -2208,7 +2262,7 @@ def test_the_docs_name_compares_file_side():
     import re
     from pathlib import Path
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Saving a structure")[2].split("\n## ", 1)[0]
@@ -2221,7 +2275,7 @@ def test_the_docs_name_compares_file_side():
 
     terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
              "takes no geometry selection", "names the file"]
-    monitoring = skill.files()["monitoring.md"]
+    monitoring = skillcheck.files()["monitoring.md"]
     passage = monitoring.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
     check("the skill's monitoring topic names the file case, the no-selection rule "
           "and the mismatch refusal",
@@ -2231,7 +2285,7 @@ def test_the_docs_name_compares_file_side():
           not re.search(r"each side is a job", monitoring, re.I),
           "monitoring.md still says each side is a job")
 
-    crest = skill.files()["crest.md"]
+    crest = skillcheck.files()["crest.md"]
     check("the skill's crest topic compares a copied crest_best.xyz with the job, "
           "not the job's own file",
           "compare DIR path/to/crest_best.xyz" in crest
@@ -2246,7 +2300,7 @@ def test_the_docs_name_the_job_workflow():
     print("\nthe README points at the skill, which describes the new job workflow")
     from pathlib import Path
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## A new job from an existing one")[2].split("\n## ", 1)[0]
@@ -2257,7 +2311,7 @@ def test_the_docs_name_the_job_workflow():
     check("the README still names the hessian flag, schema 4 and pidfile liveness",
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
-    new_jobs = skill.files()["new-jobs.md"]
+    new_jobs = skillcheck.files()["new-jobs.md"]
     terms = ["orcamon derive", "--inhess", "--replace", "orcamon clean", "orcamon files"]
     check("the skill's new-jobs topic names deriving, replacing, cleaning and files",
           all(term in new_jobs for term in terms),
@@ -2294,9 +2348,9 @@ def test_the_docs_describe_the_barrier():
     print("\nthe shipped skill describes the barrier workflow")
     from pathlib import Path
 
-    from orcamon.cli import skill
+    from orcamon.shared import skillcheck
 
-    files = skill.files()
+    files = skillcheck.files()
     text = files.get("barrier.md", "")
     check("the skill has a barrier.md", bool(text), f"{sorted(files)}")
     terms = ["orcamon barrier", "RC", "PC", "single point", "IRC", "Wigner"]
@@ -2319,6 +2373,7 @@ def test_the_docs_describe_building():
     from pathlib import Path
 
     from orcamon.cli import build_parser, skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Building a molecule")[2].split("\n## ", 1)[0]
@@ -2327,7 +2382,7 @@ def test_the_docs_describe_building():
           all(term in readme for term in terms) and "building.md" in section,
           "missing: " + ", ".join(term for term in terms if term not in readme)
           + ("" if "building.md" in section else ", building.md"))
-    building = skill.files()["building.md"]
+    building = skillcheck.files()["building.md"]
     check("the skill's building topic says RDKit is a dependency and names the SMILES caveats",
           "RDKit" in building and "dependency" in building
           and "ETKDGv3" in building and "MMFF94" in building,
@@ -2847,6 +2902,7 @@ def test_the_docs_describe_running_xtb_and_crest():
     from pathlib import Path
 
     from orcamon.cli import build_parser, skill
+    from orcamon.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Running CREST")[2].split("\n## ", 1)[0]
@@ -2857,7 +2913,7 @@ def test_the_docs_describe_running_xtb_and_crest():
     check("the shipped skill names the CREST, hold and method flags",
           "--crest" in text and "--hold" in text and "--method" in text,
           "one of the flags is missing")
-    crest = skill.files()["crest.md"]
+    crest = skillcheck.files()["crest.md"]
     check("the skill's crest topic names job.toml and the $constrain block",
           "job.toml" in crest and "$constrain" in crest,
           "the job file or the block is missing")
@@ -3023,6 +3079,7 @@ SLOW_TESTS = [
 
 TESTS = [
     "test_the_tui_shows_the_stale_skill_line_at_start",
+    "test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line",
     "test_the_skill_names_every_command",
     "test_the_skill_examples_run",
     "test_every_inline_skill_command_passes_argument_checking",

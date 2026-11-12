@@ -67,6 +67,11 @@ def build_parser(description: str, version: str) -> argparse.ArgumentParser:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"orcamon {version}")
     common(parser, suppress=False)
+    # A command that needs the whole parser (the skill's reference, rendered
+    # from it) reads it off its own arguments: importing the module that builds
+    # the parser from a module the parser imports would close an import cycle
+    # (ADR 0054).
+    parser.set_defaults(parser=parser)
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     for cmd in COMMANDS:
         add_command(sub, cmd)

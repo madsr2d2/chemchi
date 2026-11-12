@@ -2,7 +2,7 @@
 how big its ball is, how the balls are lit, where the camera points, and what
 one view of a molecule is.
 
-This is the drawing vocabulary the geometry renderer (`tui/geometry_text.py`)
+This is the drawing vocabulary the geometry renderer (`shared/geometry_text.py`)
 and the `snapshot` command share. Pure Python, so the renderer needs no third
 party package for any of it: the camera, the colours, the radii, the lighting
 terms and the `View` live here, and `screen_positions` is the projection every
@@ -96,7 +96,7 @@ VDW_RADII = {
 DEFAULT_VDW_RADIUS = 1.70
 
 # The geometry pane's shared visual facts: one assignment each, read by the
-# text renderer (`tui/geometry_text.py`) and by `orcamon snapshot`, so the pane
+# text renderer (`shared/geometry_text.py`) and by `orcamon snapshot`, so the pane
 # and a saved structure cannot drift into different colours, radii or fog.
 BALL_SCALE = 0.28                     # ball radius = BALL_SCALE * vdW radius
 BALL_BOND_RGB = (184, 184, 184)       # CPK bonds: light grey

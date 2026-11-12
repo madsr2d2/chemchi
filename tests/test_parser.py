@@ -1274,7 +1274,7 @@ def test_the_view_is_not_mirrored():
 
 def test_text_mode_draws_the_right_enantiomer():
     print("\ntext mode draws the molecule's own enantiomer, not its mirror")
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("N", 0.0, 1.0, 0.0), ("S", 0.0, 0.0, 1.0)]
     # Atoms are numbers now (D9), so the enantiomer is read from where each
@@ -1293,7 +1293,7 @@ def test_the_selection_is_ringed_and_labelled():
     print("\npicked atoms are ringed and labelled, whatever the options say")
     from rich.color import ColorTriplet
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     w = [("O", 0.2, 0.0, 0.0), ("H", 1.16, 0.0, 0.0), ("H", -0.04, 0.93, 0.0)]
 
@@ -1324,7 +1324,7 @@ def test_the_selection_is_ringed_and_labelled():
 def test_a_group_is_drawn_tinted():
     print("\na group is tinted amber, and a pick wins its cell (D13)")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
 
@@ -1379,7 +1379,7 @@ def test_a_group_is_drawn_tinted():
 def test_a_light_background_redraws_the_molecule():
     print("\na light pane background darkens H (D8)")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
 
@@ -1404,7 +1404,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
     print("\nP2: the pane's radii, colours, tints and fog live once, in the core")
     import re
     from orcamon.core import geometry
-    import orcamon.tui.geometry_text as text_renderer
+    import orcamon.shared.geometry_text as text_renderer
 
     names = sorted(
         "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
@@ -1465,7 +1465,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
 def test_text_atoms_are_outline_circles_sized_by_radius():
     print("\nD1: an atom is a ring sized by its radius, and zoom doubles it")
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", 0.0, -1.2, 0.0), ("H", 0.0, 1.2, 0.0)]
     # Zoomed out half, so both rings stay inside the pane when the zoom
@@ -1507,7 +1507,7 @@ def test_text_atoms_are_outline_circles_sized_by_radius():
 def test_text_draws_every_atom_as_braille_however_small():
     print("\nD2: an atom of any size is braille dots, never a glyph")
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     lone = [("C", 0.0, 0.0, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
@@ -1542,7 +1542,7 @@ def test_text_draws_every_atom_as_braille_however_small():
 def test_text_depth_hides_what_lies_behind():
     print("\nD3/D4: a nearer atom's ring and inside win the dots; a bond behind it is not drawn")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     atoms = [("C", 1.0, 0.0, 0.0), ("C", -1.0, 0.6, 0.0)]
@@ -1604,7 +1604,7 @@ def test_text_cells_keep_one_atom():  # noqa: C901
     print("\ntext mode: a cell is one colour, so the atom that owns most of it "
           "keeps it and the other atom's dots in it are left out")
     from orcamon.core.geometry import View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     def cells(frame):
         """`{(col, row): ([(owner, colour)], cell colour)}` for inked cells."""
@@ -1678,7 +1678,7 @@ def test_text_cells_keep_one_atom():  # noqa: C901
 def test_the_text_fill_inks_every_dot_inside_a_ring():
     print("\n#182: a filled atom inks every dot it owns inside its ring")
     from orcamon.core.geometry import View, atom_radius, bonds
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
@@ -1713,7 +1713,7 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
 def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
     print("\n#187: every inked fill dot is one of its own atom's four tones")
     from orcamon.core.geometry import View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
@@ -1740,7 +1740,7 @@ def test_a_fill_dots_tone_follows_its_own_normal():
     print("\n#187: on a lone ball each dot's tone follows its own surface normal, "
           "so a ramp runs across the ball and the highlight sits upper left")
     from orcamon.core.geometry import LIGHT, View, atom_radius, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     cells = (40, 20)
@@ -1816,7 +1816,7 @@ def test_a_fill_dots_tone_follows_its_own_normal():
 def test_a_ball_of_four_dots_is_still_shaded():
     print("\n#187: there is no size threshold: the smallest filled ball is shaded too")
     from orcamon.core.geometry import View, atom_radius, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     cells = (40, 20)
@@ -1839,7 +1839,7 @@ def test_a_ball_at_the_panes_edge_is_shaded_too():
     print("\n#187: an atom whose disc leaves the pane is shaded by the dot-buffer "
           "path as well as by the inlined one")
     from orcamon.core.geometry import View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, zoom=2.0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
@@ -1854,7 +1854,7 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
     print("\n#187: a distant ball takes the fog and is still shaded from its own "
           "fogged colour")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = [("C", -2.5, 0.0, 0.0), ("C", 2.5, 0.0, 0.0)]
     frame = geometry_text.render_dots(
@@ -1881,7 +1881,7 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
 def test_a_stretched_cell_keeps_the_light_upper_left():
     print("\n#187: a pane whose dots are not square keeps the light upper left")
     from orcamon.core.geometry import View, atom_radius, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     for aspect in (0.6, 1.7):
         view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -1915,7 +1915,7 @@ def test_a_stretched_cell_keeps_the_light_upper_left():
 def test_the_text_fill_keeps_the_spheres_surface_depth():
     print("\n#182: a fill dot's depth is the sphere's surface there")
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
@@ -1936,7 +1936,7 @@ def test_the_text_fill_keeps_the_spheres_surface_depth():
 def test_an_atom_crossing_the_edge_fills_its_on_screen_inside():
     print("\n#182: an atom crossing the pane's border fills the part on screen")
     from orcamon.core.geometry import View, atom_radius
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False, zoom=2.0)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
@@ -1957,7 +1957,7 @@ def test_an_atom_crossing_the_edge_fills_its_on_screen_inside():
 def test_the_text_fill_picking_answers_the_atom_drawn():
     print("\n#182: with filled atoms, every click answers an atom the cell draws")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
@@ -1995,7 +1995,7 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
           "screen, and every cell draws exactly the dots inked in it, with "
           "see-through off as well as on")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     def wrong_cells(frame):
         """Cells whose braille bits are not exactly their inked dots' bits,
@@ -2045,7 +2045,7 @@ def test_the_text_fill_respects_the_pick_and_the_group():
     from orcamon.core.geometry import (
         GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View, element_color,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     picked = geometry_text.render_dots(
@@ -2087,7 +2087,7 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
     from orcamon.core.geometry import (
         GROUP_RGB, GROUP_TINT, View, element_color,
     )
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     atoms = geometry_fixture()
     group = frozenset({10, 11, 12})
@@ -2143,7 +2143,7 @@ def test_a_ghost_cell_keeps_its_ghosted_mix():
     print("\n#188: a cell holding a host stick's dot in front of a QM ball keeps "
           "the unsnapped mean of its ink, so the ghost survives")
     from orcamon.core.geometry import View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     scene = [("C", -2.0, 0.0, 0.0),
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
@@ -2178,7 +2178,7 @@ def test_a_ghost_cell_keeps_its_ghosted_mix():
 def test_a_stick_only_cell_keeps_the_sticks_colour():
     print("\n#188: a cell whose ink is bond sticks only keeps the stick's own colour")
     from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
     frame = geometry_text.render_dots(
@@ -2210,7 +2210,7 @@ def test_a_stick_only_cell_keeps_the_sticks_colour():
 def test_text_fog_mixes_by_depth_third():
     print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
     from orcamon.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]

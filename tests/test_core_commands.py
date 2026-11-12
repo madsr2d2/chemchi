@@ -879,7 +879,7 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
     selected."""
     import time as _time
 
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
     app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1507,7 +1507,7 @@ def test_the_line_is_printed_once_a_day():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli import skill as skill_check
+    from orcamon.shared import skillcheck as skill_check
     from orcamon import __version__
 
     with tempfile.TemporaryDirectory() as tmp:

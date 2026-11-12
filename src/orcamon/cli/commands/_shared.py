@@ -179,6 +179,14 @@ def runner_for(cmd: Command) -> Callable:
     return run
 
 
+def subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    """Subcommand name -> its parser, in registration order."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return dict(action.choices)
+    return {}
+
+
 def add_command(sub, cmd: Command) -> argparse.ArgumentParser:
     """One subcommand parser, built from its module's declaration. Its own
     copy of the shared options defaults to SUPPRESS."""

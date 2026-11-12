@@ -574,7 +574,7 @@ def tone_ramp(base):
     rather than from the renderer's own ladder, so a private copy of the
     shading terms in the text pane fails here."""
     from orcamon.core.geometry import AMBIENT, DIFFUSE
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     full = tuple(base)
     return (tuple(c * AMBIENT for c in full),
@@ -2648,12 +2648,13 @@ def _write_installed_skill(directory, *, version=None, edit=None, stamp=True):
 
     from orcamon import __version__
     from orcamon.cli import build_parser, skill
+    from orcamon.shared import skillcheck
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     for name, text in skill.all_files(build_parser()).items():
         if name == "SKILL.md" and stamp:
-            text = skill.stamped(text)
+            text = skillcheck.stamped(text)
             if version is not None:
                 text = text.replace(f"orcamon_version: {__version__}",
                                     f"orcamon_version: {version}")
@@ -4790,8 +4791,8 @@ def reader_tree(root):
 
 def skill_body() -> str:
     """Every hand-written skill file's text, joined, in the package's order."""
-    from orcamon.cli import skill
-    return "\n".join(skill.files().values())
+    from orcamon.shared import skillcheck
+    return "\n".join(skillcheck.files().values())
 
 
 def skill_full_text(parser) -> str:

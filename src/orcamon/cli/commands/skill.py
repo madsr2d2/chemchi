@@ -1,12 +1,14 @@
 """`orcamon skill`: print the agent skill, or install it. Everything about
-this command lives here. The skill's own text module stays `orcamon.cli.skill`
-and is imported, not moved."""
+this command lives here. The skill's reference text, rendered from argparse, is
+`orcamon.cli.skill`; the skill's files and the stale-skill check are
+`orcamon.shared.skillcheck`."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
 from ... import __version__
+from ...shared import skillcheck
 from .. import skill
 from ..constants import EXIT_USAGE
 from ._shared import Answer, Command, Result, Kind
@@ -51,7 +53,7 @@ class SkillAnswer(Answer):
 
 
 def _front(text: str) -> str:
-    m = skill.FRONTMATTER_RE.match(text)
+    m = skillcheck.FRONTMATTER_RE.match(text)
     return m.group(1) if m else ""
 
 
@@ -69,14 +71,14 @@ def _install(path: Path, force: bool, parser) -> SkillAnswer:
             current = path.read_text(encoding="utf-8")
         except OSError as exc:
             return SkillAnswer(code=EXIT_USAGE, error=f"cannot read {path}: {exc}")
-        if not skill.VERSION_RE.search(_front(current)):
+        if not skillcheck.VERSION_RE.search(_front(current)):
             return SkillAnswer(code=EXIT_USAGE,
                           error=f"{path} exists and was not written by orcamon skill install; "
                                 "--force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
     shipped = skill.all_files(parser)
     for name, text in shipped.items():
-        (path.parent / name).write_text(skill.stamped(text) if name == "SKILL.md" else text,
+        (path.parent / name).write_text(skillcheck.stamped(text) if name == "SKILL.md" else text,
                                         encoding="utf-8")
     removed = _stale(path.parent, set(shipped))
     for stale in removed:
@@ -94,7 +96,7 @@ def _check(path: Path, parser) -> SkillAnswer:
                       code=EXIT_USAGE)
     except OSError as exc:
         return SkillAnswer(lines=[f"cannot read {path}: {exc}"], code=EXIT_USAGE)
-    m = skill.VERSION_RE.search(_front(installed))
+    m = skillcheck.VERSION_RE.search(_front(installed))
     if not m:
         return SkillAnswer(lines=[f"{path} was not written by orcamon skill install"], code=1)
     if m.group(1) != __version__:
@@ -103,7 +105,7 @@ def _check(path: Path, parser) -> SkillAnswer:
     shipped = skill.all_files(parser)
     for name, text in shipped.items():
         file_path = path.parent / name
-        expected = skill.stamped(text) if name == "SKILL.md" else text
+        expected = skillcheck.stamped(text) if name == "SKILL.md" else text
         try:
             current = file_path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -122,9 +124,7 @@ def _check(path: Path, parser) -> SkillAnswer:
 
 
 def _read(args) -> SkillRequest:
-    from .. import build_parser
-
-    return SkillRequest(path=skill.target(args.project), parser=build_parser(),
+    return SkillRequest(path=skillcheck.target(args.project), parser=args.parser,
                         file=args.file, check=args.check, action=args.action,
                         force=args.force)
 

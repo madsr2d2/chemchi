@@ -167,7 +167,7 @@ def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PL
     # The renderer is the `tui` extra, and the CLI must run without it, so
     # the import is here and not at module level.
     try:
-        from ...tui import geometry_text
+        from ...shared import geometry_text
     except ImportError:
         return SnapshotAnswer(code=EXIT_USAGE,
                               error="snapshot needs the tui extra: pip install 'orcamon[tui]'")

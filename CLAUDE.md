@@ -13,8 +13,8 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 107 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 107 files under src/orcamon"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 122 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 122 files under src/orcamon"
 ```
 
 The last three run both in CI and in the pre-commit hook. `ruff`'s
@@ -111,6 +111,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   in `build/`, so the boundary between parsing/route logic and RDKit is
   explicit; it is an organizational boundary, not an install one. Textual
   belongs to `tui/`.
+- **Imports run one way**: the root package, then `core` and `build`, then
+  `shared`, then `cli` and `tui` beside each other, then `__main__` and
+  `validate` (ADR 0054); `tests/test_layers.py` fails on an import, lazy or
+  not, that goes the other way or closes a cycle.
 - **A TUI task starts in the module that owns the behaviour**: the
   application is `tui/app.py` (chronology, painting, the workers), the jobs
   list is `tui/jobslist.py` (its state and its rows), the row layout is

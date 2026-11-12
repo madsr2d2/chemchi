@@ -20,9 +20,11 @@ import os
 import sys
 
 from .. import __version__
-from . import skill  # re-exported for `orcamon.cli.skill`
+from . import skill
 from ..core import remote
+from ..shared import skillcheck
 from .commands import attach_remote, build_parser as _build_parser
+from .commands._shared import subcommands
 from .constants import EXIT_INTERRUPTED
 
 # Options (on the main parser and every subcommand) that take a value, so
@@ -35,14 +37,6 @@ def build_parser() -> argparse.ArgumentParser:
     The global help's description is this module's own docstring, so it does
     not move."""
     return _build_parser(__doc__, __version__)
-
-
-def subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
-    """Subcommand name -> its parser, in registration order."""
-    for action in parser._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return dict(action.choices)
-    return {}
 
 
 def _first_positional(argv: list[str]) -> int | None:
@@ -87,11 +81,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
             and getattr(args, "file", None) is None
             and (getattr(args, "check", False)
                  or getattr(args, "action", None) == "install")):
-        acting = skill.target(getattr(args, "project", None)).parent
-    if getattr(args, "command", None) != "tui" and not skill.disabled():
+        acting = skillcheck.target(getattr(args, "project", None)).parent
+    if getattr(args, "command", None) != "tui" and not skillcheck.disabled():
         try:
             root = None if remote.parse_spec(args.root) is not None else args.root
-            skill.warn_on_stderr(root, parser, acting)
+            skillcheck.warn_on_stderr(root, skill.all_files(parser), acting)
         except Exception:  # a failed check never fails a command
             pass
     try:

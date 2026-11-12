@@ -1024,12 +1024,15 @@ def test_the_tui_warns_on_every_start_unless_silenced():
     import tempfile
     from pathlib import Path
 
+    from orcamon.cli import build_parser
+    from orcamon.cli.commands import tui as tui_command
     from orcamon.tui.app import MonitorApp
 
     async def drive(root, silenced=False):
         if silenced:
             os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        files = tui_command.skill_files(build_parser().parse_args(["tui"]))
+        app = MonitorApp(root, liveness="mtime", notify_mode="off", skill_files=files)
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.15)
             return app.query_one("#job_table").border_subtitle or ""
@@ -3224,7 +3227,7 @@ def test_the_tui_picks_atoms_by_click():  # noqa: C901, PLR0915
                 old form clicked the atom's projected centre, which the pane
                 now gives to a nearer atom drawn over it (D14)."""
                 from orcamon.core.geometry import atom_radius
-                from orcamon.tui import geometry_text
+                from orcamon.shared import geometry_text
 
                 atoms_drawn, _view, drawn = geometry._pick_map
                 cx, cy = drawn.projected[i][0], drawn.projected[i][1]
@@ -3316,7 +3319,7 @@ def test_the_tui_shares_its_group_with_an_agent():  # noqa: C901, PLR0915
                 """A cell where the text pane draws atom `i` itself (see
                 `test_the_tui_picks_atoms_by_click`)."""
                 from orcamon.core.geometry import atom_radius
-                from orcamon.tui import geometry_text
+                from orcamon.shared import geometry_text
 
                 atoms_drawn, _view, drawn = geometry._pick_map
                 cx, cy = drawn.projected[i][0], drawn.projected[i][1]

@@ -58,7 +58,8 @@ from ..core.report import (
 )
 from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
-from . import geometry_text, jobtree, notify, pairview, settings
+from ..shared import geometry_text, skillcheck
+from . import jobtree, notify, pairview, settings
 from .editsession import PAIR_REFUSAL, EditSession, Outcome
 from .jobslist import JobsList
 
@@ -2942,6 +2943,7 @@ class MonitorApp(App):
         exclude: tuple[str, ...] = (), use_cache: bool = True,
         notify_mode: str = "off", on_event: str | None = None,
         mirror: remote.Mirror | None = None,
+        skill_files: dict[str, str] | None = None,
     ):
         super().__init__()
         # D6: the theme chosen last time is applied before the first frame;
@@ -2957,6 +2959,10 @@ class MonitorApp(App):
         # timer and on `r`, off the main thread, and reads its liveness from
         # the remote's last sync.
         self.mirror = mirror
+        # The files this orcamon ships as its skill, for the stale-skill line.
+        # `orcamon tui` hands them in (ADR 0054); an app built without them
+        # has nothing to compare an installed copy to and shows no line.
+        self.skill_files = skill_files
         self.exclude = tuple(exclude)
         self.use_cache = use_cache
         self.notify_mode = notify_mode
@@ -3313,10 +3319,11 @@ class MonitorApp(App):
         the warning severity the app's other warnings use; the CLI's
         once-a-day cap does not apply to the TUI. A remote root checks the
         user install only, and two copies are joined on the one line."""
+        if self.skill_files is None:
+            return
         try:
-            from ..cli import build_parser, skill
             root = None if self.mirror is not None else self.root
-            lines = skill.warning_lines(root, build_parser())
+            lines = skillcheck.warning_lines(root, self.skill_files)
         except Exception:  # a failed check never breaks the TUI
             return
         if lines:
@@ -5019,9 +5026,10 @@ class MonitorApp(App):
         self._write_border(geometry, self._geometry_label)
 
 
-def run(root: Path, args=None) -> None:
+def run(root: Path, args=None, skill_files: dict[str, str] | None = None) -> None:
     """Watch every ORCA job (every `<stem>.inp`) under `root`. `args` is the
-    parsed `orcamon tui` command line, when there is one."""
+    parsed `orcamon tui` command line, when there is one; `skill_files` is
+    what the command hands the stale-skill check."""
     app = MonitorApp(
         root,
         liveness=getattr(args, "liveness", "auto"),
@@ -5031,5 +5039,6 @@ def run(root: Path, args=None) -> None:
         notify_mode=getattr(args, "notify", "off"),
         on_event=getattr(args, "on_event", None),
         mirror=getattr(args, "mirror", None),
+        skill_files=skill_files,
     )
     app.run()

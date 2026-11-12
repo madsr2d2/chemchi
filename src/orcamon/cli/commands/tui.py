@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import remote
+from ...shared import skillcheck
+from .. import skill
 from ..constants import EXIT_USAGE, TUI_MISSING
 from ._shared import Answer, Command, Common, Result, read_common, Kind
 
@@ -84,8 +86,22 @@ def start_tui(request: TuiRequest) -> TuiAnswer:
     root = mirror.root if mirror is not None else (
         Path(tui_root).expanduser() if tui_root else opts.root)
     # The TUI application reads its own options from the parsed command line.
-    run(root, request.args)
+    run(root, request.args, skill_files(request.args))
     return TuiAnswer()
+
+
+def skill_files(args) -> dict[str, str] | None:
+    """The files this orcamon ships as its skill, which the TUI compares an
+    installed copy to: the hand-written ones and `reference.md`, rendered from
+    the parser the command line was parsed by. None when the person turned the
+    check off or there is no parser."""
+    parser = getattr(args, "parser", None)
+    if parser is None or skillcheck.disabled():
+        return None
+    try:
+        return skill.all_files(parser)
+    except Exception:  # a failed check never breaks the TUI
+        return None
 
 
 def handler(args) -> Result:

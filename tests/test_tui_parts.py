@@ -966,6 +966,7 @@ def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
     root = Path(__file__).resolve().parents[1]
     forbidden = re.compile(r"^[ \t]*(?:import|from)[ \t]+(numpy|PIL)\b", re.MULTILINE)
     files = sorted((root / "src" / "orcamon" / "tui").glob("*.py"))
+    files += sorted((root / "src" / "orcamon" / "shared").glob("*.py"))
     files.append(root / "src" / "orcamon" / "cli" / "commands" / "snapshot.py")
     check("the scan covers the pane's modules and the snapshot handler",
           len(files) >= 5
@@ -1061,7 +1062,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
     from pathlib import Path
 
     from orcamon.core import bondorders as bondorders_module
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
     from orcamon.tui.app import MonitorApp, RotatableGeometryImage, TextGeometry
 
     check("the pane reads its orders through the shared pane method",
@@ -1216,7 +1217,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
 def test_text_fog_mixes_only_the_far_third():
     print("\ntext fog mixes each depth third toward the background, and nothing is dim")
     from orcamon.core.geometry import FOG, View, element_color
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
@@ -1240,7 +1241,7 @@ def test_text_fog_mixes_only_the_far_third():
 def test_text_fog_holds_still_under_rotation():
     print("\ntext fog mixes a cell by its depth, not by the frame's own depth range")
     from orcamon.core.geometry import View
-    from orcamon.tui import geometry_text
+    from orcamon.shared import geometry_text
 
     # The sulfur sits at depth 0 from both views (eye on +x, then on -x).
     # The carbons put the frame's own depth range at [-1, 3] from the first
@@ -3504,7 +3505,7 @@ def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
                 """A cell where the text pane draws atom `i` itself (see
                 `test_the_tui_picks_atoms_by_click`)."""
                 from orcamon.core.geometry import atom_radius
-                from orcamon.tui import geometry_text
+                from orcamon.shared import geometry_text
 
                 atoms_drawn, _view, drawn = geometry._pick_map
                 cx, cy = drawn.projected[i][0], drawn.projected[i][1]
