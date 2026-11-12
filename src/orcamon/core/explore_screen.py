@@ -17,7 +17,7 @@ from . import explore_planning as explanning
 from .explore_records import read_reference, write_candidates
 from .explore_route import Arm, launcher
 from .explore_session import (
-    Options, cores, environment, latest_atoms, load_job, solvent, xtb_binary,
+    ExploreRequest, cores, environment, latest_atoms, load_job, solvent, xtb_binary,
 )
 from .explore_shared import ExploreError
 from .explore_summary import render_summary
@@ -80,7 +80,7 @@ def _optimise(binary, species, solvent: str | None, env: dict) -> dict:
                 "bonds": observed}
 
 
-def _molecule_form(options: Options, item: dict, chemistry, folder: Path):
+def _molecule_form(options: ExploreRequest, item: dict, chemistry, folder: Path):
     """One molecule's own geometry, as the screen's provisional base: its job
     geometry at its job input's charge and multiplicity, never a guessed
     SMILES. The job is resolved relative to the Reaction folder being
@@ -145,7 +145,7 @@ def _lowest_converged(results) -> float | None:
                 and result["energy"] is not None]
     return min(energies) if energies else None
 
-def _screen(options: Options, document: dict, path: Path) -> None:  # noqa: C901, PLR0912
+def _screen(options: ExploreRequest, document: dict, path: Path) -> None:  # noqa: C901, PLR0912
     """The product screen: optimise every distinct product species of the
     Candidates not yet screened, then record each one's result."""
     from ..build import screen as chemistry
@@ -231,7 +231,7 @@ def _screen(options: Options, document: dict, path: Path) -> None:  # noqa: C901
     write_candidates(path, document)
 
 
-def run_screen(options: Options, document: dict, path: Path) -> dict | None:
+def run_screen(options: ExploreRequest, document: dict, path: Path) -> dict | None:
     """The screen tier: optimise what is not screened yet, then write
     `explore.md` from what the folder holds and return `reference.json`."""
     _screen(options, document, path)

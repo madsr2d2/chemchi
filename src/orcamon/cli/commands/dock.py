@@ -14,7 +14,7 @@ from ...core.chain import XTB_DOCK_BUILD
 from ...core.paths import PathPoint
 from ...core.report import describe_point
 from ...core.parser import Program
-from ._shared import (Kind, Command, Result, UsageError, draft_exit, draft_loader, load_job, draft_target, no_focus, output, read_common)
+from ._shared import (Answer, Common, Kind, Command, Result, UsageError, draft_exit, draft_loader, load_job, draft_target, no_focus, output, read_common)
 from ...core.points import Address, point_doc, requested_point
 
 NAME = "dock"
@@ -71,8 +71,10 @@ def add_arguments(p) -> None:
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `dock`'s command line asks for, as plain values."""
+class DockRequest:
+    """What `dock` was asked for: the options its two jobs are loaded by, the
+    two jobs and the points taken, the bias and the folder to write."""
+    opts: Common
     host: str
     guest: str
     host_atom: int | None
@@ -91,8 +93,18 @@ class _Flags:
     own_note: str | None
 
 
-def _read(args) -> _Flags:
-    return _Flags(host=args.host, guest=args.guest, host_atom=args.host_atom,
+@dataclass(frozen=True)
+class DockAnswer(Answer):
+    """`dock`'s answer: the written docking as a document and as lines."""
+
+
+def _render(answer: DockAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  kind=Kind.UNCAPPED)
+
+
+def _read(args) -> DockRequest:
+    return DockRequest(opts=read_common(args), host=args.host, guest=args.guest, host_atom=args.host_atom,
                   guest_atom=args.guest_atom, host_point=args.host_point,
                   host_points=args.host_points, guest_points=args.guest_points,
                   add=args.add, method=args.method,
@@ -114,15 +126,15 @@ def _points(text: str) -> list:
         raise UsageError(f"--guest-points {text}: the points are whole numbers") from None
 
 
-def _lowest(flags: _Flags, job, label: str):
+def _lowest(request: DockRequest, job, label: str):
     """A partner's lowest conformer: the point the run means when no explicit
     point list names it -- a CREST job's conformer 1, else its latest
     geometry. `--host-point` still picks the host's own geometry."""
-    if label == "host" and flags.host_point is not None:
+    if label == "host" and request.host_point is not None:
         try:
-            return requested_point(job, Address(point=flags.host_point))
+            return requested_point(job, Address(point=request.host_point))
         except UsageError as exc:
-            raise UsageError(f"--host-point {flags.host_point}: {exc}") from None
+            raise UsageError(f"--host-point {request.host_point}: {exc}") from None
     if job.state.program == Program.CREST:
         try:
             return requested_point(job, Address(point=1))
@@ -131,33 +143,33 @@ def _lowest(flags: _Flags, job, label: str):
     return requested_point(job)
 
 
-def _host_point(flags: _Flags, host):
+def _host_point(request: DockRequest, host):
     """HOST's geometry: --host-point, else a CREST job's lowest conformer, else
     its latest geometry."""
-    return _lowest(flags, host, "host")
+    return _lowest(request, host, "host")
 
 
-def _guest_frames(flags: _Flags, guest):
+def _guest_frames(request: DockRequest, guest):
     """The guest geometries to dock and the point numbers they came from:
     --guest-points, else GUEST's lowest geometry."""
-    if flags.guest_points is None:
-        point = _lowest(flags, guest, "guest")
+    if request.guest_points is None:
+        point = _lowest(request, guest, "guest")
         numbers = [point.index] if isinstance(point, PathPoint) else []
         return numbers, [point.atoms]
-    numbers = _points(flags.guest_points)
+    numbers = _points(request.guest_points)
     frames = []
     for n in numbers:
         try:
             frames.append(requested_point(guest, Address(point=n)).atoms)
         except UsageError as exc:
-            raise UsageError(f"--guest-points {flags.guest_points}: {exc}") from None
+            raise UsageError(f"--guest-points {request.guest_points}: {exc}") from None
     return numbers, frames
 
 
-def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # noqa: C901, PLR0913
+def _write_xtb(request: DockRequest, host_frames, host_numbers, host_comment: str,  # noqa: C901, PLR0913
                guest_frames, guest_numbers, host_charge: int, host_mult: int,
                guest_charge: int, guest_mult: int,
-               host_lowest, guest_lowest) -> Result:
+               host_lowest, guest_lowest) -> DockAnswer:
     """Write one `xtb dock` job per docked conformer, as a command job so a
     person can also run or watch it. The guest's conformers go under
     `<draft>/g<N>/`, each against the host's lowest; the host's conformers
@@ -167,9 +179,9 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # n
     multiplicity and `--alpb` when a solvent is given, and holds no
     `$directed` and no `%DOCKER` block. `--add` writes only the jobs
     the folder does not hold yet; without it the folder must not exist."""
-    base = Path(flags.draft)
+    base = Path(request.draft)
     if base.exists():
-        if not flags.add:
+        if not request.add:
             raise UsageError(f"{base} exists: a draft never goes into an existing "
                              "directory")
         if not base.is_dir():
@@ -197,10 +209,10 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # n
         (job_dir / "guest.xyz").write_text(
             draft.xyz_text(guest_atoms, f"{guest_charge} {guest_mult}"))
         command = ["xtb", "dock", "host.xyz", "guest.xyz", "--gfn2",
-                   "--nfinal", str(flags.poses), "--chrg", str(charge),
+                   "--nfinal", str(request.poses), "--chrg", str(charge),
                    "--uhf", str(mult - 1)]
-        if flags.solvent is not None:
-            command += ["--alpb", flags.solvent.strip()]
+        if request.solvent is not None:
+            command += ["--alpb", request.solvent.strip()]
         header = f"# orcamon dock: {label}\n# needs {XTB_DOCK_BUILD}\n"
         (job_dir / "job.xtb").write_text(header + shlex.join(command) + "\n")
         return True
@@ -217,7 +229,7 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # n
     # --host-point names the host geometry itself, not an ensemble: it writes
     # only the guest jobs, as on the base. --host-points is
     # the request for host conformers.
-    if flags.host_points is not None:
+    if request.host_points is not None:
         for number, atoms in zip(host_labels, host_frames):
             if number == 1:
                 # The lowest host conformer is already in every guest job, so
@@ -227,20 +239,19 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # n
             if write(job_dir, atoms, guest_lowest,
                      f"host {number} docked onto the guest"):
                 jobs.append(job_dir)
-    return Result(doc={
-        "host": {"job": flags.host, "atoms": len(host_frames[0]),
+    return DockAnswer(document={
+        "host": {"job": request.host, "atoms": len(host_frames[0]),
                  "points": host_labels, "charge": host_charge, "mult": host_mult},
-        "guest": {"job": flags.guest, "points": guest_labels,
+        "guest": {"job": request.guest, "points": guest_labels,
                   "charge": guest_charge, "mult": guest_mult},
-        "poses": flags.poses, "charge": charge, "mult": mult,
+        "poses": request.poses, "charge": charge, "mult": mult,
         "draft": {"directory": str(base), "jobs": [str(job) for job in jobs]},
         "build": XTB_DOCK_BUILD,
     }, lines=[f"wrote xtb docking job {job}: job.xtb, host.xyz, guest.xyz "
-              f"(needs {XTB_DOCK_BUILD})" for job in jobs],
-        code=0, kind=Kind.UNCAPPED)
+              f"(needs {XTB_DOCK_BUILD})" for job in jobs])
 
 
-def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
+def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR0915
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
@@ -253,34 +264,34 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     atom, and the guest atom as the host's atom count plus the guest pick --
     and writes them into the draft's Note, so the mapping survives in
     `orcamon notes`. Every refusal comes before a directory exists."""
-    opts, flags = read_common(args), _read(args)
-    if not flags.orca_docker:
+    opts = request.opts
+    if not request.orca_docker:
         refused = [name for name, given in (
-            ("--host-atom", flags.host_atom is not None),
-            ("--guest-atom", flags.guest_atom is not None),
-            ("--method", flags.method is not None),
-            ("--no-topology-check", not flags.topology_check)) if given]
+            ("--host-atom", request.host_atom is not None),
+            ("--guest-atom", request.guest_atom is not None),
+            ("--method", request.method is not None),
+            ("--no-topology-check", not request.topology_check)) if given]
         if refused:
             raise UsageError(f"{', '.join(refused)}: an xtb docking docks unbiased: "
                              "give --orca-docker for a DOCKER job")
-        if flags.poses < 1:
+        if request.poses < 1:
             raise UsageError("--poses takes at least 1")
-        if flags.host_point is not None and flags.host_points is not None:
+        if request.host_point is not None and request.host_points is not None:
             raise UsageError("--host-point and --host-points: give one, or neither")
-    if flags.orca_docker and (flags.host_atom is None) != (flags.guest_atom is None):
+    if request.orca_docker and (request.host_atom is None) != (request.guest_atom is None):
         raise UsageError("--host-atom and --guest-atom: give both, for a docking biased "
                          "toward the pair, or neither for one with no bias")
-    if flags.orca_docker and (flags.add or flags.host_points is not None):
+    if request.orca_docker and (request.add or request.host_points is not None):
         raise UsageError("--add and --host-points: the xtb docking's flags; "
                          "--orca-docker writes one DOCKER job")
-    if flags.solvent is not None:
-        if not flags.solvent.strip():
+    if request.solvent is not None:
+        if not request.solvent.strip():
             raise UsageError("--solvent: name a solvent, e.g. water")
-        if "(" in flags.solvent or ")" in flags.solvent:
+        if "(" in request.solvent or ")" in request.solvent:
             raise UsageError(
-                f"--solvent {flags.solvent}: a plain solvent name, without a model: "
+                f"--solvent {request.solvent}: a plain solvent name, without a model: "
                 "ALPB is DOCKER's only solvation model")
-    host, guest = load_job(opts, flags.host), load_job(opts, flags.guest)
+    host, guest = load_job(opts, request.host), load_job(opts, request.guest)
     host_charge, host_mult = host.charge_and_mult()
     if host_charge is None or host_mult is None:
         raise UsageError(f"{host.label}: its charge and multiplicity are not known, so "
@@ -290,12 +301,12 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         raise UsageError(f"{guest.label}: its charge and multiplicity are not known, so "
                          "the guest's comment lines cannot be written")
 
-    guest_points, frames = _guest_frames(flags, guest)
-    if not flags.orca_docker:
-        guest_lowest = _lowest(flags, guest, "guest").atoms
-        host_lowest = _host_point(flags, host).atoms
-        if flags.host_points is not None:
-            host_numbers = _points(flags.host_points)
+    guest_points, frames = _guest_frames(request, guest)
+    if not request.orca_docker:
+        guest_lowest = _lowest(request, guest, "guest").atoms
+        host_lowest = _host_point(request, host).atoms
+        if request.host_points is not None:
+            host_numbers = _points(request.host_points)
             host_frames, places = [], []
             for number in host_numbers:
                 point = requested_point(host, Address(point=number))
@@ -303,36 +314,36 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                 places.append(describe_point(point) or str(number))
             host_where = ", ".join(places)
         else:
-            host_point = _host_point(flags, host)
+            host_point = _host_point(request, host)
             host_frames = [host_point.atoms]
             host_numbers = [getattr(host_point, "index", 1)]
             host_where = describe_point(host_point) or "latest"
-        return _write_xtb(flags, host_frames, host_numbers,
+        return _write_xtb(request, host_frames, host_numbers,
                           f"{host.label} · {host_where}",
                           frames, guest_points, host_charge, host_mult,
                           guest_charge, guest_mult, host_lowest, guest_lowest)
-    host_point = _host_point(flags, host)
+    host_point = _host_point(request, host)
     host_atoms = host_point.atoms
     host_where = describe_point(host_point) or "latest"
     n_host = len(host_atoms)
-    if flags.host_atom is not None and not 0 <= flags.host_atom < n_host:
-        raise UsageError(f"--host-atom {flags.host_atom} is out of range: {host.label}'s "
+    if request.host_atom is not None and not 0 <= request.host_atom < n_host:
+        raise UsageError(f"--host-atom {request.host_atom} is out of range: {host.label}'s "
                          f"geometry has {n_host} atoms (0-{n_host - 1})")
     n_guest = len(frames[0]) if frames else 0
-    if flags.guest_atom is not None and not 0 <= flags.guest_atom < n_guest:
-        raise UsageError(f"--guest-atom {flags.guest_atom} is out of range: {guest.label}'s "
+    if request.guest_atom is not None and not 0 <= request.guest_atom < n_guest:
+        raise UsageError(f"--guest-atom {request.guest_atom} is out of range: {guest.label}'s "
                          f"geometry has {n_guest} atoms (0-{n_guest - 1})")
 
-    keywords = "! " + ("XTB" if (flags.method or "gfn2") == "gfn2" else "GFN-FF")
-    if flags.solvent is not None:
-        keywords += f" ALPB({flags.solvent.strip()})"
-    biased = flags.host_atom is not None
-    ec_atoms = [flags.host_atom, n_host + flags.guest_atom] if biased else []
+    keywords = "! " + ("XTB" if (request.method or "gfn2") == "gfn2" else "GFN-FF")
+    if request.solvent is not None:
+        keywords += f" ALPB({request.solvent.strip()})"
+    biased = request.host_atom is not None
+    ec_atoms = [request.host_atom, n_host + request.guest_atom] if biased else []
     guest_where = (f"structure {guest_points[0]}" if len(guest_points) == 1
                    else "structures " + ", ".join(str(n) for n in guest_points)
                    if guest_points else "latest")
-    bias_text = (f" under a bond bias toward host atom {flags.host_atom} and guest atom "
-                 f"{flags.guest_atom}" if biased else ", with no bond bias")
+    bias_text = (f" under a bond bias toward host atom {request.host_atom} and guest atom "
+                 f"{request.guest_atom}" if biased else ", with no bond bias")
     note = (f"the docking job: {guest.label} · {guest_where} docked onto "
             f"{host.label} · {host_where}{bias_text}")
     provenance = (f"{host.label} · {host_where} · {guest.label} · {guest_where}")
@@ -340,12 +351,12 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         written = draft.write_dock(
             host_atoms, f"{host.label} · {host_where}", frames,
             f"{guest_charge} {guest_mult}", keywords, host_charge, host_mult,
-            flags.host_atom, flags.guest_atom, ec_atoms, provenance, note,
-            Path(flags.draft), own_note=flags.own_note,
-            topology_check=flags.topology_check)
+            request.host_atom, request.guest_atom, ec_atoms, provenance, note,
+            Path(request.draft), own_note=request.own_note,
+            topology_check=request.topology_check)
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
-    focus = None if flags.no_focus else draft.FocusIntent()
+    focus = None if request.no_focus else draft.FocusIntent()
     outcome = draft.finish_draft(written, draft_loader(opts), focus)
     found = outcome.findings
     doc = {
@@ -353,9 +364,9 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                  "charge": host_charge, "mult": host_mult},
         "guest": {"job": guest.label, "points": guest_points, "atoms": n_guest,
                   "charge": guest_charge, "mult": guest_mult},
-        "bias": ({"host_atom": flags.host_atom, "guest_atom": flags.guest_atom}
+        "bias": ({"host_atom": request.host_atom, "guest_atom": request.guest_atom}
                  if biased else None),
-        "topology_check": flags.topology_check,
+        "topology_check": request.topology_check,
         "ec_atoms": ec_atoms,
         "draft": {
             "directory": str(written.directory),
@@ -366,23 +377,29 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             "focus_queued": outcome.queued,
         },
     }
-    text = [f"wrote DOCKER job {flags.draft}: {written.input.name}, "
+    text = [f"wrote DOCKER job {request.draft}: {written.input.name}, "
             f"{written.geometry.name} ({n_host} atoms), {written.guest_file.name} "
             f"({len(frames)} structure{'s' if len(frames) != 1 else ''})"]
     if biased:
-        text += [f"bias       guest atom {flags.guest_atom} to host atom {flags.host_atom}",
+        text += [f"bias       guest atom {request.guest_atom} to host atom {request.host_atom}",
                  f"EC atoms   {ec_atoms[0]} {ec_atoms[1]} "
-                 f"(host atom {flags.host_atom}, guest atom {flags.guest_atom} at "
-                 f"{n_host} + {flags.guest_atom})"]
+                 f"(host atom {request.host_atom}, guest atom {request.guest_atom} at "
+                 f"{n_host} + {request.guest_atom})"]
     else:
         text.append("bias       none: DOCKER docks without a bias")
-    if not flags.topology_check:
+    if not request.topology_check:
         text.append("topology   not checked: a pose whose bonds changed is kept")
     text += [f"warning: {w}" for w in written.warnings]
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
+    return DockAnswer(document=doc, lines=text, code=draft_exit(found))
+
+
+def handler(args) -> Result:
+    """Write a docking job from HOST and GUEST: an ORCA DOCKER job or, without
+    `--orca-docker`, one `xtb dock` job per conformer."""
+    return _render(dock_pair(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, remote_refused=True)

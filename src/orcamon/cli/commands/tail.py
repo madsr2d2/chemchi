@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
+from ...core.job import Job
 from ...core.parser import READ_CHUNK_BYTES
 from ..constants import TAIL_CAP
-from ._shared import Command, Result, UsageError, job_exit, job_argument, output, Kind
+from ._shared import Answer, Command, Result, UsageError, job_exit, job_argument, output, Kind
 
 NAME = "tail"
 HELP = "the last lines of the output, optionally filtered"
@@ -70,9 +72,31 @@ def grep_lines(path: Path, rx: "re.Pattern[str]", keep: int) -> list[str]:
     return list(kept)
 
 
-def handler(args, job) -> Result:
-    count, pattern = args.n, args.grep
+@dataclass(frozen=True)
+class TailRequest:
+    """`tail`: the job, the line count and the pattern lines must match."""
+    job: Job
+    count: int
+    pattern: str | None
 
+
+class TailAnswer(Answer):
+    """`tail`'s answer: the lines, as a document and as text."""
+
+
+def _read(args, job: Job) -> TailRequest:
+    return TailRequest(job=job, count=args.n, pattern=args.grep)
+
+
+def _render(answer: TailAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  kind=Kind.UNCAPPED)
+
+
+def tail_lines(request: TailRequest) -> TailAnswer:
+    """The last lines of the job's output, or the last lines matching the
+    pattern."""
+    job, count, pattern = request.job, request.count, request.pattern
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
@@ -86,8 +110,12 @@ def handler(args, job) -> Result:
         lines = grep_lines(job.out_path, rx, n) if n else []
     else:
         lines = last_lines(job.out_path, n)
-    return Result(doc={"job": job.label, "lines": lines}, lines=lines,
-                  code=job_exit(job), kind=Kind.UNCAPPED)
+    return TailAnswer(document={"job": job.label, "lines": lines}, lines=lines,
+                      code=job_exit(job))
+
+
+def handler(args, job) -> Result:
+    return _render(tail_lines(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

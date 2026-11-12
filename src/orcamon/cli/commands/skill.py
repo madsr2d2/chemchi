@@ -3,12 +3,13 @@ this command lives here. The skill's own text module stays `orcamon.cli.skill`
 and is imported, not moved."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ... import __version__
 from .. import skill
 from ..constants import EXIT_USAGE
-from ._shared import Command, Result, Kind
+from ._shared import Answer, Command, Result, Kind
 
 NAME = "skill"
 HELP = "print the agent skill, or install it for Claude Code"
@@ -29,6 +30,26 @@ def add_arguments(p) -> None:
     p.add_argument("--force", action="store_true", help="replace a SKILL.md orcamon did not write")
 
 
+@dataclass(frozen=True)
+class SkillRequest:
+    """`skill`: where the skill is installed, the parser its reference is
+    generated from, and the one action the flags ask for."""
+    path: Path
+    parser: object
+    file: str | None
+    check: bool
+    action: str | None
+    force: bool
+
+
+@dataclass(frozen=True)
+class SkillAnswer(Answer):
+    """`skill`'s answer: a file's text verbatim, or the lines and exit code
+    of a check or an install, or a refusal printed without its prefix."""
+    text: str | None = None
+    unprefixed: bool = False
+
+
 def _front(text: str) -> str:
     m = skill.FRONTMATTER_RE.match(text)
     return m.group(1) if m else ""
@@ -42,14 +63,14 @@ def _stale(directory: Path, known: set[str]) -> list[Path]:
     return sorted(path for path in directory.glob("*.md") if path.name not in known)
 
 
-def _install(path: Path, force: bool, parser) -> Result:
+def _install(path: Path, force: bool, parser) -> SkillAnswer:
     if path.exists() and not force:
         try:
             current = path.read_text(encoding="utf-8")
         except OSError as exc:
-            return Result(code=EXIT_USAGE, error=f"cannot read {path}: {exc}")
+            return SkillAnswer(code=EXIT_USAGE, error=f"cannot read {path}: {exc}")
         if not skill.VERSION_RE.search(_front(current)):
-            return Result(code=EXIT_USAGE,
+            return SkillAnswer(code=EXIT_USAGE,
                           error=f"{path} exists and was not written by orcamon skill install; "
                                 "--force to replace it")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,24 +81,24 @@ def _install(path: Path, force: bool, parser) -> Result:
     removed = _stale(path.parent, set(shipped))
     for stale in removed:
         stale.unlink()
-    return Result(lines=[str(path)]
+    return SkillAnswer(lines=[str(path)]
                         + [f"removed {stale.name}: this orcamon does not ship it"
                            for stale in removed])
 
 
-def _check(path: Path, parser) -> Result:
+def _check(path: Path, parser) -> SkillAnswer:
     try:
         installed = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return Result(lines=[f"no orcamon skill installed at {path}: run `orcamon skill install`"],
+        return SkillAnswer(lines=[f"no orcamon skill installed at {path}: run `orcamon skill install`"],
                       code=EXIT_USAGE)
     except OSError as exc:
-        return Result(lines=[f"cannot read {path}: {exc}"], code=EXIT_USAGE)
+        return SkillAnswer(lines=[f"cannot read {path}: {exc}"], code=EXIT_USAGE)
     m = skill.VERSION_RE.search(_front(installed))
     if not m:
-        return Result(lines=[f"{path} was not written by orcamon skill install"], code=1)
+        return SkillAnswer(lines=[f"{path} was not written by orcamon skill install"], code=1)
     if m.group(1) != __version__:
-        return Result(lines=[f"installed skill is {m.group(1)}, orcamon is {__version__}: "
+        return SkillAnswer(lines=[f"installed skill is {m.group(1)}, orcamon is {__version__}: "
                              "run `orcamon skill install`"], code=1)
     shipped = skill.all_files(parser)
     for name, text in shipped.items():
@@ -86,40 +107,57 @@ def _check(path: Path, parser) -> Result:
         try:
             current = file_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return Result(lines=[f"{file_path} is missing: run `orcamon skill install`"], code=1)
+            return SkillAnswer(lines=[f"{file_path} is missing: run `orcamon skill install`"], code=1)
         except OSError as exc:
-            return Result(lines=[f"cannot read {file_path}: {exc}"], code=1)
+            return SkillAnswer(lines=[f"cannot read {file_path}: {exc}"], code=1)
         if current != expected:
-            return Result(lines=[f"{file_path} differs from what orcamon {__version__} prints "
+            return SkillAnswer(lines=[f"{file_path} differs from what orcamon {__version__} prints "
                                  "(edited, or a stale build): run `orcamon skill install`"], code=1)
     stale = _stale(path.parent, set(shipped))
     if stale:
-        return Result(lines=["not shipped by orcamon " + __version__ + ": "
+        return SkillAnswer(lines=["not shipped by orcamon " + __version__ + ": "
                              + ", ".join(item.name for item in stale)
                              + ": run `orcamon skill install`"], code=1)
-    return Result(lines=[f"{path} is current (orcamon {__version__})"])
+    return SkillAnswer(lines=[f"{path} is current (orcamon {__version__})"])
 
 
-def handler(args) -> Result:
+def _read(args) -> SkillRequest:
     from .. import build_parser
 
-    file, check, action, force = args.file, args.check, args.action, args.force
-    path = skill.target(args.project)
+    return SkillRequest(path=skill.target(args.project), parser=build_parser(),
+                        file=args.file, check=args.check, action=args.action,
+                        force=args.force)
 
-    parser = build_parser()
+
+def _render(answer: SkillAnswer) -> Result:
+    if answer.text is not None:
+        return Result(kind=Kind.TEXT, text=answer.text)
+    return Result(kind=Kind.UNPREFIXED_ERROR if answer.unprefixed else Kind.CAPPED,
+                  lines=answer.lines, code=answer.code, error=answer.error)
+
+
+def run_skill(request: SkillRequest) -> SkillAnswer:
+    """Print a skill file, check the installed skill or install it."""
+    file, check, action, force = request.file, request.check, request.action, request.force
+    path, parser = request.path, request.parser
     if file is not None:
         names = skill.all_files(parser)
         if file not in names:
-            return Result(kind=Kind.UNPREFIXED_ERROR, code=EXIT_USAGE,
-                          error=f"no skill file {file!r}: {', '.join(names)}")
-        return Result(kind=Kind.TEXT, text=names[file])
+            return SkillAnswer(unprefixed=True, code=EXIT_USAGE,
+                               error=f"no skill file {file!r}: {', '.join(names)}")
+        return SkillAnswer(text=names[file])
     if check:
         return _check(path, parser)
     if action is None:
-        return Result(kind=Kind.TEXT, text=skill.skill_md())
+        return SkillAnswer(text=skill.skill_md())
     if action == "install":
         return _install(path, force, parser)
-    return Result(code=EXIT_USAGE, error=f"unknown skill action {action!r}")
+    return SkillAnswer(code=EXIT_USAGE, error=f"unknown skill action {action!r}")
+
+
+def handler(args) -> Result:
+    """Print a skill file, check the installed skill or install it."""
+    return _render(run_skill(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

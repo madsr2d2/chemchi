@@ -2,9 +2,9 @@
 Everything about this command lives here.
 
 Its handler is three steps in order: `_read` reads and validates the flags
-into a plain `_Start`, `_work` makes every check and starts the process (or
-only plans it for `--dry-run`), and `_result` builds the document and the
-lines. What the command prints before it refuses, and the refusal itself, come
+into a `RunRequest`, `start_run` answers it -- `_work` makes every check and
+starts the process (or only plans it for `--dry-run`), and `_answer` builds the
+document and the lines -- and `_render` builds the `Result`. What the command prints before it refuses, and the refusal itself, come
 out as they did."""
 from __future__ import annotations
 
@@ -18,10 +18,10 @@ from ...core import cache, commandjob, envfile, inputcheck, runner, steer
 from ...core.chain import XTB_DOCK_BUILD
 from ...core.resolve import ResolveError
 from ...core.status import Status
-from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
+from ..constants import EXIT_JOB_BAD, EXIT_USAGE
 from ...core.parser import Program
 from ._shared import (
-    Kind,
+    Answer, Kind,
     Command, Common, Result, UsageError, load_job, job_argument, no_focus, output, read_common,
 )
 
@@ -77,7 +77,7 @@ def add_arguments(p) -> None:
 
 
 @dataclass
-class _Start:
+class RunRequest:
     program: str
     stem: str
     tokens: list | None
@@ -100,8 +100,15 @@ class _Start:
     error_lines: list | None = None
 
 
+@dataclass(frozen=True)
+class RunAnswer(Answer):
+    """`run`'s answer: the started or planned run as a document and as lines,
+    or the check errors of a refused run, which print in both modes."""
+    refused: bool = False
+
+
 @dataclass
-class _Outcome:
+class _Started:
     dry_run: bool = False
     pid: int | None = None
     exited: int | None = None
@@ -119,7 +126,7 @@ def _first_free_output(out_path, stem: str) -> int:
     return n
 
 
-def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
+def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values, and refuse a
     run that must not start before anything is written."""
     program = job.state.program
@@ -174,7 +181,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
     error_lines = [f"error: {finding.message}" for finding in result.errors]
     if result.errors:
         n = len(result.errors)
-        return _Start(program=program, stem=stem, tokens=tokens, label=job.label,
+        return RunRequest(program=program, stem=stem, tokens=tokens, label=job.label,
                       path=job.state.path, file=(job.inp_path if program == Program.ORCA else job.file), binary=binary,
                       env_source=env_source, env_keys=env_keys, env=env, out=None, free=None,
                       previous=None, warnings=[], dry_run=bool(args.dry_run),
@@ -199,17 +206,17 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
             raise UsageError(f"{stem}.out exists: --rerun moves it to "
                              f"{stem}.out.{free} and runs again")
         previous = str(out.with_name(f"{stem}.out.{free}"))
-    return _Start(program=program, stem=stem, tokens=tokens, label=job.label,
+    return RunRequest(program=program, stem=stem, tokens=tokens, label=job.label,
                   path=job.state.path, file=(job.inp_path if program == Program.ORCA else job.file), binary=binary,
                   env_source=env_source, env_keys=env_keys, env=env, out=out, free=free,
                   previous=previous, warnings=warnings, dry_run=bool(args.dry_run),
                   settle=args.settle, no_focus=args.no_focus, loader=loader)
 
 
-def _work(req: _Start) -> _Outcome:  # noqa: C901
+def _work(req: RunRequest) -> _Started:  # noqa: C901
     """Step two: plan the run (`--dry-run`) or start the process."""
     if req.dry_run:
-        return _Outcome(dry_run=True, tail=[])
+        return _Started(dry_run=True, tail=[])
     runner.clear_stopped_marker(req.path, req.stem)
     # A new run may get the old output's inode back after a folder is made
     # again: an entry from the previous run would then count its offset into
@@ -239,8 +246,8 @@ def _work(req: _Start) -> _Outcome:  # noqa: C901
                 done = None
             if (done is not None and done.label == req.label
                     and done.status is Status.FINISHED):
-                return _Outcome(exited=code, tail=tail, finished=True)
-        return _Outcome(exited=code, tail=tail)
+                return _Started(exited=code, tail=tail, finished=True)
+        return _Started(exited=code, tail=tail)
     runner.write_pidfile(req.path, req.stem, pid, req.program)
     focus_pid = None
     if not req.no_focus:
@@ -250,11 +257,11 @@ def _work(req: _Start) -> _Outcome:  # noqa: C901
             if file.is_relative_to(view["root"]):
                 steer.write_focus(view, file)
                 focus_pid = view["pid"]
-    return _Outcome(pid=pid, tail=tail, focus_pid=focus_pid)
+    return _Started(pid=pid, tail=tail, focus_pid=focus_pid)
 
 
-def _result(req: _Start, outcome: _Outcome) -> Result:
-    """Step three: build the document and the text lines from plain values."""
+def _answer(req: RunRequest, outcome: _Started) -> RunAnswer:
+    """Build the document and the text lines from plain values."""
     name = "ORCA" if req.program == Program.ORCA else req.program
     doc = {
         "job": req.label, "dry_run": bool(req.dry_run),
@@ -282,12 +289,12 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
         else:
             lines.append(f"would start: {req.binary} {shlex.join(req.tokens[1:])} "
                          f"in {req.path}")
-        return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+        return RunAnswer(document=doc, lines=lines)
     lines += outcome.tail or []
     if outcome.finished:
         lines.append(f"{name} finished within {req.settle:g} s: "
                      f"orcamon show {req.label} has the result")
-        return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+        return RunAnswer(document=doc, lines=lines)
     if outcome.exited is not None:
         message = (f"{name} exited with status {outcome.exited} within "
                    f"{req.settle:g} s; the output's last lines are above")
@@ -297,8 +304,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
             # without the fix, and the message names the requirement.
             message = (f"{name}'s docking was killed by signal "
                        f"{-outcome.exited}: it needs {XTB_DOCK_BUILD}")
-        return Result(doc=doc, lines=lines, kind=Kind.UNCAPPED, code=EXIT_JOB_BAD,
-                      error=message)
+        return RunAnswer(document=doc, lines=lines, code=EXIT_JOB_BAD, error=message)
     if req.program == Program.ORCA:
         lines.append(f"started {req.label}: pid {outcome.pid}, {req.binary} "
                      f"{req.stem}.inp, output {req.out}")
@@ -307,7 +313,25 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
                      f"{req.binary} {shlex.join(req.tokens[1:])}, output {req.out}")
     if outcome.focus_pid is not None:
         lines.append(f"queued for the TUI (pid {outcome.focus_pid})")
-    return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+    return RunAnswer(document=doc, lines=lines)
+
+
+def start_run(req: RunRequest) -> RunAnswer:
+    """Start the run the request asks for, or plan it for `--dry-run`, and
+    answer with what happened. A refused run answers with its check errors
+    and the refusal."""
+    if req.refusal is not None:
+        # The check errors go to standard output whatever `--json` says; the
+        # refusal goes to standard error. No document is written.
+        return RunAnswer(lines=req.error_lines, error=req.refusal, code=EXIT_USAGE,
+                         refused=True)
+    return _answer(req, _work(req))
+
+
+def _render(answer: RunAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error,
+                  kind=Kind.LINES_IN_JSON if answer.refused else Kind.UNCAPPED)
 
 
 def handler(args, job) -> Result:
@@ -321,13 +345,7 @@ def handler(args, job) -> Result:
     process is detached from this shell, and a program that dies within
     `--settle` seconds is reported with its output's tail: exit 1, or exit 0
     when it exited 0 and the job then reads `finished` (D3)."""
-    req = _read(args, job)
-    if req.refusal is not None:
-        # The check errors go to standard output whatever `--json` says; the
-        # refusal goes to standard error. No document is written.
-        return Result(kind=Kind.LINES_IN_JSON, lines=req.error_lines, error=req.refusal,
-                      code=EXIT_USAGE)
-    return _result(req, _work(req))
+    return _render(start_run(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

@@ -10,13 +10,13 @@ from pathlib import Path
 from . import explore_records as exrecords
 from . import explore_shared as exshared
 from .explore_plan import _arm, _binaries, run_plan
-from .explore_session import Options, cores
+from .explore_session import ExploreRequest, cores
 from .explore_shared import ExploreError
 from .explore_summary import write_route_table
 from . import explore_route as exroute
 
 
-def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tuple:
+def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
     stages, the gate, the merge and one IRC per distinct saddle.
     A SIGTERM during the tier still writes `explore.md` from what finished,
@@ -65,7 +65,7 @@ def route_tier(options: Options, document: dict, path: Path, plan: dict) -> tupl
                    "saddles": saddles, "verified": verified, "notes": notes}
 
 
-def run_ts(options: Options, document: dict, path: Path) -> tuple:
+def run_ts(options: ExploreRequest, document: dict, path: Path) -> tuple:
     """The route's TS tier. A folder with no `plan.json` runs the planning
     tier's steps first, so `--ts` on a screened folder needs no separate
     `--plan` call. A flag that changes the plan replans first, and the

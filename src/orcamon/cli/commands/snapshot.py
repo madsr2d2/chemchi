@@ -10,10 +10,11 @@ import sys
 from dataclasses import dataclass
 
 from ...core import vibrations
+from ...core.job import Job
 from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
-from ._shared import (Kind, Command, Result, UsageError, job_exit, geometry_address, job_argument)
+from ._shared import (Answer, Kind, Command, Result, UsageError, job_exit, geometry_address, job_argument)
 from ...core.points import path_point
 
 NAME = "snapshot"
@@ -54,8 +55,12 @@ def add_arguments(p) -> None:
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `snapshot`'s command line asks for, as plain values."""
+class SnapshotRequest:
+    """What `snapshot` was asked for: the job, the geometry and the mode, the
+    drawing's size and look, where it goes and whether standard output is a
+    terminal."""
+    job: Job
+    colour: bool
     point: int | None
     mode: int | None
     phase: float
@@ -70,8 +75,25 @@ class _Flags:
     distances: bool
 
 
-def _read(args) -> _Flags:
-    return _Flags(
+@dataclass(frozen=True)
+class SnapshotAnswer(Answer):
+    """`snapshot`'s answer: the drawing as verbatim text, or the summary line
+    of a written file, or the refusal for a missing extra."""
+    text: str | None = None
+
+
+def _render(answer: SnapshotAnswer) -> Result:
+    if answer.text is not None:
+        return Result(kind=Kind.TEXT, text=answer.text, code=answer.code)
+    if answer.error is not None:
+        return Result(kind=Kind.UNPREFIXED_ERROR, code=answer.code, error=answer.error)
+    return Result(lines=answer.lines, code=answer.code, kind=Kind.UNCAPPED)
+
+
+def _read(args, job: Job) -> SnapshotRequest:
+    return SnapshotRequest(
+        job=job,
+        colour=sys.stdout.isatty(),
         point=args.point,
         mode=args.mode,
         phase=args.phase,
@@ -98,78 +120,83 @@ def _coloured(text, cols: int) -> str:
     return stream.getvalue()
 
 
-def handler(args, job) -> Result:  # noqa: C901, PLR0912
+def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PLR0912
     """Render a job's latest geometry (or the geometry file it wrote) as text,
     with the same renderer the TUI's geometry pane draws with. With `-o`, the
     structure goes to that file in plain text and a one-line summary to
     standard output; without it, the structure itself is standard output,
     coloured only when that stream is a terminal. With --mode, the geometry is
     displaced along one mode's own pattern instead."""
-    flags = _read(args)
-
+    job = request.job
     state = job.state
-    if flags.point is not None:
-        if flags.mode is not None:
+    if request.point is not None:
+        if request.mode is not None:
             raise UsageError("--point cannot be combined with --mode")
-        point = path_point(job, flags.point)
+        point = path_point(job, request.point)
     else:
         # The whole-system geometry: the log's latest point, or the file the
         # input names when the log printed only a subsystem or nothing.
         point = vibrations.whole_system_point(job)
         if point is None or not point.atoms:
             raise UsageError("no geometry to draw")
-    match = re.fullmatch(r"(\d+)x(\d+)", flags.size)
+    match = re.fullmatch(r"(\d+)x(\d+)", request.size)
     if not match:
-        raise UsageError(f"bad --size {flags.size!r}: use COLSxROWS (e.g. 100x40)")
+        raise UsageError(f"bad --size {request.size!r}: use COLSxROWS (e.g. 100x40)")
     size = (int(match.group(1)), int(match.group(2)))
     if not all(1 <= side <= SNAPSHOT_MAX_SIDE for side in size):
-        raise UsageError(f"bad --size {flags.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} cells")
+        raise UsageError(f"bad --size {request.size!r}: each side must be 1 to {SNAPSHOT_MAX_SIDE} cells")
     atoms = point.atoms
     qm_atom_indices = job.qm_region()
-    if flags.mode is not None:
+    if request.mode is not None:
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
         # The one resolver the four mode callers share (D1): the structure the
         # command holds -- which may not be the Hessian's, since a multilayer
         # `.out` prints only its QM block -- the job's alternates, or a
         # refusal, never a mode moved against the wrong atoms.
-        resolution = vibrations.resolve_mode(job, flags.mode, point.atoms)
+        resolution = vibrations.resolve_mode(job, request.mode, point.atoms)
         if isinstance(resolution, vibrations.ModeRefusal):
             raise UsageError(resolution.message)
         mode = resolution.mode
         atoms, qm_atom_indices = resolution.atoms, resolution.qm_atom_indices
         offs = vibrations.offsets(atoms, qm_atom_indices, mode)
         if offs is None:
-            raise UsageError(f"no geometry in this job holds mode {flags.mode} "
+            raise UsageError(f"no geometry in this job holds mode {request.mode} "
                              f"({len(mode.vector) // 3} atoms)")
-        atoms = vibrations.displaced(atoms, offs, math.sin(math.radians(flags.phase)))
+        atoms = vibrations.displaced(atoms, offs, math.sin(math.radians(request.phase)))
     # The renderer is the `tui` extra, and the CLI must run without it, so
     # the import is here and not at module level.
     try:
         from ...tui import geometry_text
     except ImportError:
-        return Result(kind=Kind.UNPREFIXED_ERROR, code=EXIT_USAGE,
-                      error="snapshot needs the tui extra: pip install 'orcamon[tui]'")
-    view = View(elev=flags.elev, azim=flags.azim, representation=flags.representation,
-                fog=not flags.no_fog, see_through=flags.see_through,
-                show_distances=flags.distances, show_labels=not flags.no_labels)
+        return SnapshotAnswer(code=EXIT_USAGE,
+                              error="snapshot needs the tui extra: pip install 'orcamon[tui]'")
+    view = View(elev=request.elev, azim=request.azim, representation=request.representation,
+                fog=not request.no_fog, see_through=request.see_through,
+                show_distances=request.distances, show_labels=not request.no_labels)
     rendered = geometry_text.render(atoms, size[0], size[1], view,
                                     qm_atom_indices=qm_atom_indices)
     code = job_exit(job)
-    if flags.output is None:
+    if request.output is None:
         structure = rendered.plain + "\n"
-        if sys.stdout.isatty():
+        if request.colour:
             structure = _coloured(rendered, size[0]) + "\n"
-        return Result(kind=Kind.TEXT, text=structure, code=code)
+        return SnapshotAnswer(text=structure, code=code)
     try:
-        with open(flags.output, "w", encoding="utf-8") as f:
+        with open(request.output, "w", encoding="utf-8") as f:
             f.write(rendered.plain + "\n")
     except OSError as exc:
-        raise UsageError(f"cannot write {flags.output}: {exc}")
+        raise UsageError(f"cannot write {request.output}: {exc}")
     source = describe_point(point) or "latest geometry"
-    mode_text = f", mode {flags.mode} at {flags.phase:g} deg" if flags.mode is not None else ""
-    return Result(lines=[f"{flags.output}: {size[0]}x{size[1]}, {len(atoms)} atoms, "
-                         f"{source}{mode_text}"], code=code, kind=Kind.UNCAPPED)
+    mode_text = f", mode {request.mode} at {request.phase:g} deg" if request.mode is not None else ""
+    return SnapshotAnswer(lines=[f"{request.output}: {size[0]}x{size[1]}, {len(atoms)} atoms, "
+                                 f"{source}{mode_text}"], code=code)
+
+
+def handler(args, job) -> Result:
+    """Render a job's latest geometry as text, with the renderer the TUI's
+    geometry pane draws with."""
+    return _render(draw_snapshot(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

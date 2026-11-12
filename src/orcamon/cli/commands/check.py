@@ -3,10 +3,13 @@ runs. Everything about this command lives here. It prints every line -- a cap
 would hide the errors it exists to show -- so it does not take `--max-lines`."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ...core import commandjob, inputcheck
+from ...core.job import Job
 from ..constants import EXIT_JOB_BAD, EXIT_OK
 from ._shared import (
-    Kind,
+    Answer, Common, Kind,
     Command, Result, UsageError, external_xtb, external_xtb_text, orca_only, job_argument,
     output, read_common,
 )
@@ -21,7 +24,27 @@ def add_arguments(p) -> None:
     output(p, lines=False)
 
 
-def handler(args, job) -> Result:
+@dataclass(frozen=True)
+class CheckRequest:
+    """`check`: the job and the options its external xtb is looked up by."""
+    opts: Common
+    job: Job
+
+
+class CheckAnswer(Answer):
+    """`check`'s answer: the findings, as a document and as lines."""
+
+
+def _read(args, job: Job) -> CheckRequest:
+    return CheckRequest(opts=read_common(args), job=job)
+
+
+def _render(answer: CheckAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  kind=Kind.UNCAPPED)
+
+
+def check_job(request: CheckRequest) -> CheckAnswer:
     """What in the input would fail or mislead before it runs (D6): the
     geometry the atom checks need, the whole system's electron count against
     its multiplicity, every atom number the input names, a `PALn` ORCA has no
@@ -31,8 +54,7 @@ def handler(args, job) -> Result:
     checks, plus the constraint file and the geometry format the command
     names. Exit 1 on an error; a warning is not one, because the program
     would still start."""
-    opts = read_common(args)
-
+    opts, job = request.opts, request.job
     path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
     if job.state.program in ("xtb", "crest") and path.is_file():
         result = commandjob.check_command_job(job)
@@ -54,8 +76,14 @@ def handler(args, job) -> Result:
     lines = list(result.lines())
     if xtb is not None:
         lines.append(external_xtb_text(xtb))
-    return Result(doc=doc, lines=lines,
-                  code=EXIT_JOB_BAD if result.errors else EXIT_OK, kind=Kind.UNCAPPED)
+    return CheckAnswer(document=doc, lines=lines,
+                       code=EXIT_JOB_BAD if result.errors else EXIT_OK)
+
+
+def handler(args, job) -> Result:
+    """What in the input would fail or mislead before it runs; exit 1 on an
+    error."""
+    return _render(check_job(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

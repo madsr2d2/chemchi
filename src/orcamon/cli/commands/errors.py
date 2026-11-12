@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
+from ...core.job import Job
 from ...core.parser import (
     CRASH_RE, LOST_IMAGE_RE, OPT_MAXITER_RE, QM2_ERROR_RE, READ_CHUNK_BYTES,
 )
-from ._shared import Command, Result, UsageError, job_exit, orca_only, job_argument, output
+from ._shared import Answer, Command, Result, UsageError, job_exit, orca_only, job_argument, output
 
 NAME = "errors"
 HELP = "ORCA error and QM2-error lines with context"
@@ -100,9 +102,29 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
     return shown, n_crash, n_qm2
 
 
-def handler(args, job) -> Result:
-    context = args.context
+@dataclass(frozen=True)
+class ErrorsRequest:
+    """`errors`: the job and the lines of context around each match."""
+    job: Job
+    context: int
 
+
+class ErrorsAnswer(Answer):
+    """`errors`'s answer: the matches and their counts, as a document and as
+    lines."""
+
+
+def _read(args, job: Job) -> ErrorsRequest:
+    return ErrorsRequest(job=job, context=args.context)
+
+
+def _render(answer: ErrorsAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code)
+
+
+def find_errors(request: ErrorsRequest) -> ErrorsAnswer:
+    """The job's error lines with their context."""
+    job, context = request.job, request.context
     orca_only(job, "errors")
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
@@ -124,7 +146,11 @@ def handler(args, job) -> Result:
     hidden = n_crash + n_qm2 - len(matches)
     if hidden > 0:
         lines.append(f"({hidden} further matches not shown)")
-    return Result(doc=doc, lines=lines, code=job_exit(job))
+    return ErrorsAnswer(document=doc, lines=lines, code=job_exit(job))
+
+
+def handler(args, job) -> Result:
+    return _render(find_errors(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

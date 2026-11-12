@@ -5,11 +5,12 @@ opens the connection itself."""
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import remote
-from ..constants import EXIT_OK, EXIT_USAGE, TUI_MISSING
-from ._shared import Command, Result, read_common, Kind
+from ..constants import EXIT_USAGE, TUI_MISSING
+from ._shared import Answer, Command, Common, Result, read_common, Kind
 
 NAME = "tui"
 HELP = "the terminal UI: every job under ROOT, live"
@@ -31,14 +32,40 @@ def add_arguments(p) -> None:
                         "ORCAMON_STATUS and ORCAMON_MESSAGE set (e.g. to push to a phone)")
 
 
-def handler(args) -> Result:
-    """Bare `orcamon` is the TUI, and an agent or a script that types it has
-    no terminal: Textual would hang or fail there. Say what to use instead."""
-    opts, tui_root = read_common(args), args.tui_root
+@dataclass(frozen=True)
+class TuiRequest:
+    """`tui`: the root options, the directory asked for, whether a terminal is
+    there, and the parsed command line the application reads its own options
+    from."""
+    opts: Common
+    tui_root: str | None
+    terminal: bool
+    args: object
 
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return Result(code=EXIT_USAGE, error="the TUI needs a terminal; from a script or an agent "
-                                             "use `orcamon ls`, `orcamon show JOB` or `orcamon --help`")
+
+@dataclass(frozen=True)
+class TuiAnswer(Answer):
+    """`tui`'s answer: the exit once the TUI ends, or why it did not start."""
+    unprefixed: bool = False
+
+
+def _read(args) -> TuiRequest:
+    return TuiRequest(opts=read_common(args), tui_root=args.tui_root,
+                      terminal=sys.stdin.isatty() and sys.stdout.isatty(), args=args)
+
+
+def _render(answer: TuiAnswer) -> Result:
+    return Result(kind=Kind.UNPREFIXED_ERROR if answer.unprefixed else Kind.CAPPED,
+                  code=answer.code, error=answer.error)
+
+
+def start_tui(request: TuiRequest) -> TuiAnswer:
+    """Run the TUI, or say what to use where there is no terminal for it."""
+    opts, tui_root = request.opts, request.tui_root
+
+    if not request.terminal:
+        return TuiAnswer(code=EXIT_USAGE, error="the TUI needs a terminal; from a script or an agent "
+                                                "use `orcamon ls`, `orcamon show JOB` or `orcamon --help`")
     mirror = opts.mirror
     if mirror is not None:
         # D5: open the shared connection HERE, before Textual owns the
@@ -46,19 +73,25 @@ def handler(args) -> Result:
         # factor; the first sync then runs behind the opening screen.
         code = remote.connect(mirror.spec.host, interactive=True)
         if code != 0:
-            return Result(code=EXIT_USAGE,
-                          error=f"could not connect to {mirror.spec.host} (ssh exit {code})")
+            return TuiAnswer(code=EXIT_USAGE,
+                             error=f"could not connect to {mirror.spec.host} (ssh exit {code})")
     try:
         from ...tui.app import run
     except ImportError as exc:
         if exc.name and exc.name.split(".")[0] in {"textual", "textual_plotext", "plotext", "rich"}:
-            return Result(kind=Kind.UNPREFIXED_ERROR, code=EXIT_USAGE, error=TUI_MISSING)
+            return TuiAnswer(unprefixed=True, code=EXIT_USAGE, error=TUI_MISSING)
         raise
     root = mirror.root if mirror is not None else (
         Path(tui_root).expanduser() if tui_root else opts.root)
     # The TUI application reads its own options from the parsed command line.
-    run(root, args)
-    return Result(code=EXIT_OK)
+    run(root, request.args)
+    return TuiAnswer()
+
+
+def handler(args) -> Result:
+    """Bare `orcamon` is the TUI, and an agent or a script that types it has
+    no terminal: Textual would hang or fail there. Say what to use instead."""
+    return _render(start_tui(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

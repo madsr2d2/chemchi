@@ -74,6 +74,17 @@ class Result:
 
 
 @dataclass(frozen=True)
+class Answer:
+    """What a command's work returns before it is rendered: the JSON document
+    and the text lines, the two renderings of one answer, the exit code and a
+    refusal's message. A command whose answer holds more subclasses it."""
+    document: dict | None = None
+    lines: list | None = None
+    code: int = EXIT_OK
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class Command:
     """One command module's declaration. The parser builder walks a list of
     these; the shared runner calls the handler and emits its result."""

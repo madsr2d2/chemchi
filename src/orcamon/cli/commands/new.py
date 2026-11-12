@@ -10,7 +10,7 @@ from ...core import draft
 from ...core.geometry import read_structure, structure_suffix
 from ..constants import EXIT_USAGE
 from ._shared import (
-    Kind,
+    Answer, Kind,
     Command, Common, Result, draft_exit, draft_loader, draft_target, no_focus,
     output, read_common,
 )
@@ -22,9 +22,9 @@ EXAMPLE = "orcamon new mol.xyz --charge 0 --mult 1 --draft mol"
 # The usage error argparse wrote while --charge and --mult were required of
 # every source. With a SMILES they are read from it, so the handler makes the
 # same refusal for the source that still needs them.
-def _missing_charge_or_mult(flags: _Flags) -> str | None:
+def _missing_charge_or_mult(request: NewRequest) -> str | None:
     """The wording argparse used, naming only the flags FILE still needs."""
-    missing = [name for name, value in (("--charge", flags.charge), ("--mult", flags.mult))
+    missing = [name for name, value in (("--charge", request.charge), ("--mult", request.mult))
                if value is None]
     if not missing:
         return None
@@ -53,8 +53,9 @@ def add_arguments(p) -> None:
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `new`'s command line asks for, as plain values."""
+class NewRequest:
+    """What `new` was asked for: the structure file or the SMILES, the job's
+    keywords, charge and multiplicity, and the folder to write."""
     opts: Common
     file: str | None
     smiles: str | None
@@ -67,8 +68,19 @@ class _Flags:
     own_note: str | None
 
 
-def _read(args) -> _Flags:
-    return _Flags(
+@dataclass(frozen=True)
+class NewAnswer(Answer):
+    """`new`'s answer: the written job as a document and as lines, or the
+    refusal."""
+
+
+def _render(answer: NewAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error, kind=Kind.UNCAPPED)
+
+
+def _read(args) -> NewRequest:
+    return NewRequest(
         opts=read_common(args),
         file=args.file,
         smiles=args.smiles,
@@ -82,20 +94,20 @@ def _read(args) -> _Flags:
     )
 
 
-def _write(flags: _Flags, atoms, source: str, charge: int, mult: int):
+def _write(request: NewRequest, atoms, source: str, charge: int, mult: int):
     """Write and check the job both routes make: `<stem>.xyz` and `<stem>.inp`
     with the keywords line, the charge and the multiplicity given, `source`
     on the Provenance line (what the SMILES route adds to it is its own), and
     the draft shown in the person's TUI unless --no-focus. Returns the result
     and what was written, or the refusal and None."""
     try:
-        written = draft.write_new(atoms, Path(flags.draft), source,
-                                  flags.keywords, charge, mult, flags.stem,
-                                  own_note=flags.own_note)
+        written = draft.write_new(atoms, Path(request.draft), source,
+                                  request.keywords, charge, mult, request.stem,
+                                  own_note=request.own_note)
     except draft.DraftError as exc:
-        return Result(code=EXIT_USAGE, error=str(exc)), None
-    focus = None if flags.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, draft_loader(flags.opts), focus)
+        return NewAnswer(code=EXIT_USAGE, error=str(exc)), None
+    focus = None if request.no_focus else draft.FocusIntent()
+    outcome = draft.finish_draft(written, draft_loader(request.opts), focus)
     found = outcome.findings
     doc = {
         "source": source,
@@ -108,15 +120,15 @@ def _write(flags: _Flags, atoms, source: str, charge: int, mult: int):
             "focus_queued": outcome.queued,
         },
     }
-    text = [f"wrote job {flags.draft}: {written.input.name}, "
+    text = [f"wrote job {request.draft}: {written.input.name}, "
             f"{written.geometry.name} ({len(atoms)} atoms)"]
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED), written
+    return NewAnswer(document=doc, lines=text, code=draft_exit(found)), written
 
 
-def _from_smiles(flags: _Flags) -> Result:
+def _from_smiles(request: NewRequest) -> NewAnswer:
     """The SMILES route: RDKit lives in `build/`, imported only here and only
     when `--smiles` is given, so the CLI stays standard-library-only at module
     level. Its absence is a usage error naming the extra. The charge, the
@@ -125,28 +137,28 @@ def _from_smiles(flags: _Flags) -> Result:
     try:
         from ...build import smiles as source
     except ImportError:
-        return Result(code=EXIT_USAGE,
+        return NewAnswer(code=EXIT_USAGE,
                       error="orcamon new --smiles needs RDKit: pip install 'orcamon[build]'")
     try:
-        made = source.prepare(flags.smiles, flags.charge, flags.mult)
+        made = source.prepare(request.smiles, request.charge, request.mult)
     except BuildError as exc:
-        return Result(code=EXIT_USAGE, error=str(exc))
-    result, written = _write(flags, made.atoms, made.provenance(), made.charge, made.mult)
+        return NewAnswer(code=EXIT_USAGE, error=str(exc))
+    result, written = _write(request, made.atoms, made.provenance(), made.charge, made.mult)
     if written is None:
         return result
-    result.doc["source"] = "smiles"
-    result.doc["molecule"] = made.document()
+    result.document["source"] = "smiles"
+    result.document["molecule"] = made.document()
     lines = [result.lines[0],
              f"molecule {made.formula}, charge {made.charge}, multiplicity {made.mult}, "
              f"{made.force_field}"]
     lines += [f"warning: {warning}" for warning in made.warnings]
     if made.tautomer is not None:
         lines.append(f"tautomer RDKit's canonical tautomer is {made.tautomer}")
-    result.lines = lines + result.lines[1:]
-    return result
+    return NewAnswer(document=result.document, lines=lines + result.lines[1:],
+                     code=result.code)
 
 
-def handler(args) -> Result:
+def make_job(request: NewRequest) -> NewAnswer:
     """Write a NEW checked, not-run job (D9) from a structure file -- an
     `.xyz`, `.mol` or `.sdf` (V2000, its first record) -- or from a SMILES.
     `<stem>.xyz` plus `<stem>.inp` carry the keywords line given. With FILE,
@@ -157,26 +169,29 @@ def handler(args) -> Result:
     person's TUI unless --no-focus. `--note TEXT` gives the new job its own
     Note, one comment line per line of TEXT, after its own Provenance line
     (D5)."""
-    flags = _read(args)
-
-    if flags.file is not None and flags.smiles is not None:
-        return Result(code=EXIT_USAGE, error="FILE and --smiles are mutually exclusive")
-    if flags.smiles is not None:
-        return _from_smiles(flags)
-    if flags.file is None:
-        return Result(code=EXIT_USAGE, error="one of FILE or --smiles is required")
-    missing = _missing_charge_or_mult(flags)
+    if request.file is not None and request.smiles is not None:
+        return NewAnswer(code=EXIT_USAGE, error="FILE and --smiles are mutually exclusive")
+    if request.smiles is not None:
+        return _from_smiles(request)
+    if request.file is None:
+        return NewAnswer(code=EXIT_USAGE, error="one of FILE or --smiles is required")
+    missing = _missing_charge_or_mult(request)
     if missing is not None:
-        return Result(code=EXIT_USAGE, error=missing)
+        return NewAnswer(code=EXIT_USAGE, error=missing)
 
-    source = Path(flags.file)
+    source = Path(request.file)
     if structure_suffix(source) is None:
-        return Result(code=EXIT_USAGE, error=f"{flags.file}: orcamon new reads .xyz, .mol and .sdf files")
+        return NewAnswer(code=EXIT_USAGE, error=f"{request.file}: orcamon new reads .xyz, .mol and .sdf files")
     atoms = read_structure(source)
     if not atoms:
-        return Result(code=EXIT_USAGE, error=f"no atoms in {flags.file}")
-    result, _written = _write(flags, atoms, str(flags.file), flags.charge, flags.mult)
+        return NewAnswer(code=EXIT_USAGE, error=f"no atoms in {request.file}")
+    result, _written = _write(request, atoms, str(request.file), request.charge, request.mult)
     return result
+
+
+def handler(args) -> Result:
+    """Write a NEW checked, not-run job from a structure file or a SMILES."""
+    return _render(make_job(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler,

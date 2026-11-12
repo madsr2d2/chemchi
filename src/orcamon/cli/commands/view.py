@@ -3,12 +3,13 @@ command lives here."""
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 
 from ...core import remote, selection, steer
 from ...core.geometry import measurement_text
 from ...core.units import format_age
-from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import Command, Result, no_tui, output
+from ..constants import EXIT_USAGE
+from ._shared import Answer, Command, Result, no_tui, output
 
 NAME = "view"
 HELP = "what the person's orcamon TUI shows: job, geometry, picked atoms"
@@ -19,15 +20,36 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
+@dataclass(frozen=True)
+class ViewRequest:
+    """`view`: the document the person's TUI keeps of what it shows (None
+    when none runs) and the time it is read at."""
+    document: dict | None
+    now: float
+
+
+class ViewAnswer(Answer):
+    """`view`'s answer: what the TUI shows, as a document and as lines."""
+
+
+def _read(args) -> ViewRequest:
+    return ViewRequest(document=steer.current_view(), now=time.time())
+
+
+def _render(answer: ViewAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error)
+
+
+def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR0915
     """What the person's orcamon TUI shows: the job, the geometry and the
     number of atoms in it, the atoms they picked with their elements and the
     measurement between them, and the ready `orcamon measure` and `orcamon
     geom` commands for exactly that geometry."""
-    doc = steer.current_view()
+    doc = request.document
     if doc is None:
-        return Result(code=EXIT_USAGE, error=no_tui())
-    age = max(0.0, time.time() - doc.get("updated_unix_s", time.time()))
+        return ViewAnswer(code=EXIT_USAGE, error=no_tui())
+    age = max(0.0, request.now - doc.get("updated_unix_s", request.now))
     json_doc = {**doc, "age_s": round(age, 1)}
     where = doc["root"]
     mirror = remote.Mirror.containing(doc["root"])
@@ -38,7 +60,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     job = doc.get("job")
     if job is None:
         lines.append("job        none")
-        return Result(doc=json_doc, lines=lines, code=EXIT_OK)
+        return ViewAnswer(document=json_doc, lines=lines)
     lines.append(f"{'job':<11}{job['label']}")
     lines.append(f"{'file':<11}{job['file']}")
     #: the pair view names both jobs, and its picks carry each atom's
@@ -115,7 +137,12 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     # values are all None for it, and the geometry line already says why.
     if doc.get("as_xyz"):
         lines.append(f"{'as XYZ':<11}{doc['as_xyz']}")
-    return Result(doc=json_doc, lines=lines, code=EXIT_OK)
+    return ViewAnswer(document=json_doc, lines=lines)
+
+
+def handler(args) -> Result:
+    """What the person's orcamon TUI shows."""
+    return _render(read_view(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

@@ -4,8 +4,11 @@ handler and its two declared facts. It is refused on a remote root, because
 the mirror holds only inputs, outputs and `.xyz` files."""
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ...core import inventory
-from ._shared import Command, Result, job_exit, job_argument, output
+from ...core.job import Job
+from ._shared import Answer, Command, Result, job_exit, job_argument, output
 
 NAME = "files"
 HELP = "a job directory's files grouped by kind: counts and bytes"
@@ -17,9 +20,29 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def handler(args, job) -> Result:
+@dataclass(frozen=True)
+class FilesRequest:
+    """`files`: the job whose directory is grouped."""
+    job: Job
+
+
+class FilesAnswer(Answer):
+    """`files`'s answer: the groups' counts and bytes, as a document and as
+    lines."""
+
+
+def _read(args, job: Job) -> FilesRequest:
+    return FilesRequest(job=job)
+
+
+def _render(answer: FilesAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code)
+
+
+def list_files(request: FilesRequest) -> FilesAnswer:
     """The job's directory by family: counts and bytes, never a line per
     file. A numerical Hessian's thousands of `_D` gradients cost one line."""
+    job = request.job
     directory = job.state.path
     inv = inventory.group_files(directory)
     doc = {
@@ -37,7 +60,12 @@ def handler(args, job) -> Result:
         if path is not None and path.is_file():
             lines.append(f"{label:<10} {path.name}  "
                          f"{inventory.human_bytes(path.stat().st_size):>10}")
-    return Result(doc=doc, lines=lines, code=job_exit(job))
+    return FilesAnswer(document=doc, lines=lines, code=job_exit(job))
+
+
+def handler(args, job) -> Result:
+    """The job's directory by family: counts and bytes."""
+    return _render(list_files(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

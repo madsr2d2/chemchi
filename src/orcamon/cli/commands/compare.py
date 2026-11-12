@@ -11,7 +11,10 @@ from ...core.parser import GeometryPoint
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
-from ._shared import (BAD, Command, Result, UsageError, load_job, geometry_address, output, read_address, read_common)
+from ._shared import (
+    BAD, Answer, Command, Common, Result, UsageError, load_job, geometry_address, output,
+    read_address, read_common,
+)
 from ...core.points import Address, point_doc, requested_point
 
 NAME = "compare"
@@ -93,7 +96,35 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def handler(args) -> Result:
+@dataclass(frozen=True)
+class CompareRequest:
+    """`compare`: the two sides, each a job or a structure file with its
+    address, and how many atoms to list."""
+    opts: Common
+    a: str
+    b: str
+    a_where: Address
+    b_where: Address
+    top: int
+
+
+class CompareAnswer(Answer):
+    """`compare`'s answer: the RMSD and the atoms that moved most, as a
+    document and as lines, or the refusal."""
+
+
+def _read(args) -> CompareRequest:
+    return CompareRequest(opts=read_common(args), a=args.a, b=args.b,
+                          a_where=read_address(args, "a"),
+                          b_where=read_address(args, "b"), top=args.top)
+
+
+def _render(answer: CompareAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error)
+
+
+def compare_geometries(request: CompareRequest) -> CompareAnswer:
     """The RMSD and the atoms that moved most between two geometries (D8).
 
     Each side is a Job, optionally with its own geometry selection, or a
@@ -101,13 +132,12 @@ def handler(args) -> Result:
     given; the two must have the same atom count, because no atom mapping is
     attempted -- a mismatch is refused rather than reported as a meaningless
     number, and no alignment is done. The magnitudes are angstroms."""
-    opts, top_n = read_common(args), args.top
-    a_arg, b_arg, a_where, b_where = args.a, args.b, read_address(args, "a"), read_address(args, "b")
-
-    a, b = _load_side(opts, a_arg, "a", a_where), _load_side(opts, b_arg, "b", b_where)
+    opts, top_n = request.opts, request.top
+    a = _load_side(opts, request.a, "a", request.a_where)
+    b = _load_side(opts, request.b, "b", request.b_where)
     a_point, b_point = a.point, b.point
     if len(a_point.atoms) != len(b_point.atoms):
-        return Result(code=EXIT_USAGE, error=(
+        return CompareAnswer(code=EXIT_USAGE, error=(
             f"{a.label} has {len(a_point.atoms)} atoms and {b.label} has "
             f"{len(b_point.atoms)} atoms: compare needs the same atoms "
             f"(it does not map them)"))
@@ -136,7 +166,12 @@ def handler(args) -> Result:
     lines.append(f"{'atom':>5}  {'el':<2}  {'Å':>7}")
     for i, el, d in top:
         lines.append(f"{i:>5}  {el:<2}  {d:>7.4f}")
-    return Result(doc=doc, lines=lines, code=code)
+    return CompareAnswer(document=doc, lines=lines, code=code)
+
+
+def handler(args) -> Result:
+    """The RMSD and the atoms that moved most between two geometries."""
+    return _render(compare_geometries(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

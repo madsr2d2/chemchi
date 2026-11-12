@@ -28,12 +28,12 @@ from .chain import XTB_DOCK_BUILD
 from .explore_screen import SCREEN_TIMEOUT_S, _optimise, _partner_forms
 from .explore_records import (as_candidates, as_plan, read_set,
                               write_candidates)
-from .explore_session import Options, cores, environment
+from .explore_session import ExploreRequest, cores, environment
 from .explore_shared import DEFAULT_CEILING, ExploreError
 from .explore_summary import render_summary
 
 
-def _plan_binaries(options: Options, crest: bool = True) -> dict:
+def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
     """The xtb and, when the plan runs a search, CREST a planning tier runs.
     It starts no ORCA job, so an ORCA need not be installed for `--plan`;
     a rigid molecule resolves xtb only, so a host without CREST can
@@ -51,7 +51,7 @@ def _plan_binaries(options: Options, crest: bool = True) -> dict:
         raise ExploreError(f"explore --plan needs {wanted} ({exc})") from None
 
 
-def _plan_arm(options: Options, binaries: dict, launcher):
+def _plan_arm(options: ExploreRequest, binaries: dict, launcher):
     """The arm a planning tier runs with: xtb and CREST named, and no ORCA,
     since no ORCA job is started."""
     bin_dir, env = launcher
@@ -64,7 +64,7 @@ def _plan_arm(options: Options, binaries: dict, launcher):
     return exroute.Arm(bin_dir, env)
 
 
-def _binaries(options: Options, crest: bool = True) -> dict:
+def _binaries(options: ExploreRequest, crest: bool = True) -> dict:
     """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
     runs, by flag or by the person's own variables, as `run` resolves them. A
     one-molecule route starts no search, so it needs no CREST."""
@@ -84,7 +84,7 @@ def _binaries(options: Options, crest: bool = True) -> dict:
         raise ExploreError(f"an exploration's chain needs {wanted} ({exc})") from None
 
 
-def _arm(options: Options, binaries: dict, launcher):
+def _arm(options: ExploreRequest, binaries: dict, launcher):
     """The chain's arm: the launcher's `orcamon`, and an environment naming
     the binaries the chain's steps run. `XTBEXE` is resolved in `run`'s order
     -- the process, else the root's `.orcamon.env`, else the xtb binary -- so
@@ -247,7 +247,7 @@ def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
             f"{floor} (--refresh-crest {name} runs it again)")
 
 
-def _plan_crest(options: Options, plan: chain.Plan, folder: Path, view,  # noqa: PLR0913
+def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  # noqa: PLR0913
                 preexisting: set, old_plan: dict) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
 
@@ -541,7 +541,7 @@ def _build_conf_pool(folder: Path, draft, binaries: dict, env: dict,  # noqa: PL
         json.dumps(identity, indent=1) + "\n")
 
 
-def _one_crest_flags(options: Options) -> None:
+def _one_crest_flags(options: ExploreRequest) -> None:
     """A one-molecule folder has one search, A: a B-named consent or refresh
     is a usage error naming A."""
     _crest_flag_names(options.crest_ok, "--crest-ok", ("A",))
@@ -567,7 +567,7 @@ class _PlanState:
 
 
 @contextlib.contextmanager
-def _plan_session(options: Options, folder: Path, cores: int, document: dict,
+def _plan_session(options: ExploreRequest, folder: Path, cores: int, document: dict,
                   prepare):
     """The wrapper every `--plan` runs in: one launcher, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
@@ -617,7 +617,7 @@ def _plan_session(options: Options, folder: Path, cores: int, document: dict,
                 raise
 
 
-def _plan_one(options: Options, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """A one-molecule plan: its Start pool is its conformers. A rigid
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
@@ -853,7 +853,7 @@ def _row_atoms(rows) -> list:
     return atoms
 
 
-def _write_supplied_pool(options: Options, folder: Path, draft) -> bool:  # noqa: C901
+def _write_supplied_pool(options: ExploreRequest, folder: Path, draft) -> bool:  # noqa: C901
     """Copy the finished search `--pool` names into `pool/` as the folder's
     supplied pool, and record where it came from in `pool/provenance.json`:
     the search's path, frame count, lowest energy, the file's digest, the
@@ -948,7 +948,7 @@ def _write_supplied_pool(options: Options, folder: Path, draft) -> bool:  # noqa
     return previous != digest
 
 
-def _one_crest_pool(options: Options, document: dict, folder: Path, view, arm,  # noqa: PLR0913
+def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view, arm,  # noqa: PLR0913
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
@@ -984,7 +984,7 @@ def _one_crest_pool(options: Options, document: dict, folder: Path, view, arm,  
     return poses
 
 
-def run_plan(options: Options, document: dict, path: Path) -> tuple:
+def run_plan(options: ExploreRequest, document: dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too."""
     exroute.write_route_pid(path.parent, kind="plan")
@@ -994,7 +994,7 @@ def run_plan(options: Options, document: dict, path: Path) -> tuple:
         exroute.clear_route_pid(path.parent)
 
 
-def _plan_steps(options: Options, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
     It starts no ORCA job and writes `plan.json`.

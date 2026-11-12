@@ -1,9 +1,10 @@
 """`orcamon edit`: write a changed copy of a geometry. Everything about this
 command lives here.
 
-Its handler is three steps in order: `_read` turns the flags into a plain
-`_Request`, `_apply` does the edit, `_finish` writes the chosen destination
-(a file, a draft or a replaced seed) and builds the `Result`."""
+Its handler is three steps in order: `_read` turns the flags into an
+`EditRequest`, `edit_geometry` answers it -- `_apply` does the edit, `_finish`
+writes the chosen destination (a file, a draft or a replaced seed) -- and
+`_render` builds the `Result`."""
 from __future__ import annotations
 
 import os
@@ -12,9 +13,10 @@ from pathlib import Path
 
 from ...core import draft, edit, selection
 from ...core.geometry import check_in_range
+from ...core.job import Job
 from ...core.report import describe_point
-from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import (Kind, Command, Result, UsageError, draft_exit, draft_loader, orca_only, refuse_if_running, rerun_hint, confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, replace_target)
+from ..constants import EXIT_USAGE
+from ._shared import (Answer, Kind, Command, Result, UsageError, draft_exit, draft_loader, orca_only, refuse_if_running, rerun_hint, confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, replace_target)
 from ...core.points import point_doc, requested_point
 
 NAME = "edit"
@@ -65,7 +67,11 @@ def add_arguments(p) -> None:
 
 
 @dataclass
-class _Request:
+class EditRequest:
+    """`edit`: the job, the geometry and the edit asked for, and where the
+    result goes."""
+    job: Job
+    loader: object
     point: object
     n: int
     kind: str
@@ -85,15 +91,23 @@ class _Request:
     own_note: str | None
 
 
+@dataclass(frozen=True)
+class EditAnswer(Answer):
+    """`edit`'s answer: the edit's document and lines, and the exit code; the
+    refusal of a new bond prints capped, the written results whole."""
+    error: str | None = None
+    uncapped: bool = True
+
+
 @dataclass
-class _Outcome:
+class _Edited:
     result: object
     lines: list
     doc: dict
     action: str
 
 
-def _read(args, job) -> _Request:  # noqa: C901, PLR0912, PLR0915
+def _read(args, job) -> EditRequest:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values."""
     if args.draft is not None or args.replace:
         orca_only(job, "edit")
@@ -156,16 +170,16 @@ def _read(args, job) -> _Request:  # noqa: C901, PLR0912, PLR0915
         check_in_range(edit_atoms, n)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
-    return _Request(point=point, n=n, kind=kind, edit_atoms=edit_atoms, value=value,
-                    group=group, reference=reference, move=args.move, by=args.by,
-                    until_clear=args.until_clear, allow_new_bonds=args.allow_new_bonds,
-                    draft=args.draft, replace=args.replace, no_focus=args.no_focus,
-                    yes=args.yes, output=args.output, own_note=args.note)
+    return EditRequest(job=job, loader=draft_loader(read_common(args)), point=point, n=n, kind=kind, edit_atoms=edit_atoms, value=value,
+                        group=group, reference=reference, move=args.move, by=args.by,
+                        until_clear=args.until_clear, allow_new_bonds=args.allow_new_bonds,
+                        draft=args.draft, replace=args.replace, no_focus=args.no_focus,
+                        yes=args.yes, output=args.output, own_note=args.note)
 
 
-def _apply(job, req: _Request) -> _Outcome:  # noqa: C901, PLR0912
+def _apply(req: EditRequest) -> _Edited:  # noqa: C901, PLR0912
     """Step two: make the edit and build its document and its text lines."""
-    point, n, kind = req.point, req.n, req.kind
+    job, point, n, kind = req.job, req.point, req.n, req.kind
     try:
         if kind == "rotate-bond":
             result = edit.rotate_bond(point.atoms, *req.edit_atoms, req.value, move=req.move)
@@ -263,18 +277,19 @@ def _apply(job, req: _Request) -> _Outcome:  # noqa: C901, PLR0912
         "written": None,
         "draft": None,
     }
-    return _Outcome(result=result, lines=lines, doc=doc, action=action)
+    return _Edited(result=result, lines=lines, doc=doc, action=action)
 
 
-def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C901
-    """Step three: write the destination the flags chose and build the result."""
+def _finish(req: EditRequest, outcome: _Edited) -> EditAnswer:  # noqa: C901
+    """Step three: write the destination the flags chose and build the answer."""
+    job, loader = req.job, req.loader
     result, doc, lines = outcome.result, outcome.doc, outcome.lines
     n, point, kind, action = req.n, req.point, req.kind, outcome.action
     new = len(result.new_bonds)
     if new and not req.allow_new_bonds:
-        return Result(doc=doc, lines=lines, code=EXIT_USAGE,
-                      error=f"refused: the edit makes {new} new bond{'s' if new != 1 else ''}; "
-                            "nothing written (--allow-new-bonds writes it anyway)")
+        return EditAnswer(document=doc, lines=lines, code=EXIT_USAGE, uncapped=False,
+                          error=f"refused: the edit makes {new} new bond{'s' if new != 1 else ''}; "
+                                "nothing written (--allow-new-bonds writes it anyway)")
 
     comment = f"{job.label} · {describe_point(point) or 'latest'} · {action}"
     if req.replace:
@@ -306,7 +321,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
                 f"the old {job.out_path.name} still describes the previous run: "
                 f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
-        return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
+        return EditAnswer(document=doc, lines=text, code=draft_exit(found))
     if req.draft is not None:
         try:
             written = draft.write_draft(job, result.atoms, Path(req.draft), comment,
@@ -334,7 +349,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
         text += found.lines()
         if finish.queued:
             text.append(f"queued for the TUI (pid {finish.tui_pid})")
-        return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
+        return EditAnswer(document=doc, lines=text, code=draft_exit(found))
 
     try:
         with open(req.output, "w") as f:
@@ -342,8 +357,18 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
     except OSError as exc:
         raise UsageError(f"cannot write {req.output}: {exc}") from None
     doc["written"] = req.output
-    return Result(doc=doc, lines=[*lines, f"wrote {req.output} ({n} atoms)"],
-                  code=EXIT_OK, kind=Kind.UNCAPPED)
+    return EditAnswer(document=doc, lines=[*lines, f"wrote {req.output} ({n} atoms)"])
+
+
+def edit_geometry(request: EditRequest) -> EditAnswer:
+    """Make the edit and write the destination the flags chose."""
+    return _finish(request, _apply(request))
+
+
+def _render(answer: EditAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error,
+                  kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
 
 
 def handler(args, job) -> Result:
@@ -357,10 +382,7 @@ def handler(args, job) -> Result:
     `--replace` (D15) the source job's own seed is overwritten instead, after
     `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
     whatever the job's status: the file, not the job, is the result."""
-    req = _read(args, job)
-    loader = draft_loader(read_common(args))
-    outcome = _apply(job, req)
-    return _finish(loader, job, req, outcome)
+    return _render(edit_geometry(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

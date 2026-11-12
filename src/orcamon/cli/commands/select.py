@@ -9,12 +9,12 @@ from dataclasses import dataclass
 
 from ...core import bondorders, named, selection
 from ...core.geometry import bonds, check_in_range
+from ...core.job import Job
 from ...core.orca_input import qm_atoms
 from ...core.report import describe_point
 from ...core.status import PROGRAM_NAMES
-from ..constants import EXIT_OK
 from ...core.parser import Program
-from ._shared import (Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address)
+from ._shared import (Answer, Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address)
 from ...core.points import Address, point_doc, requested_point
 
 NAME = "select"
@@ -176,7 +176,7 @@ def _cuts_doc(atoms: list, found: list, bo=None) -> list[dict]:
     return rows
 
 
-def _select_list(job, key: str, where: Address) -> Result:
+def _select_list(job, key: str, where: Address) -> SelectAnswer:
     """`select --list`: this job's saved selections by name, with why one
     cannot be used on the geometry this command names. The geometry is read
     only here; a job with none still lists its selections, without
@@ -206,21 +206,23 @@ def _select_list(job, key: str, where: Address) -> Result:
             if reason:
                 line += f"  STALE: {reason}"
             lines.append(line)
-    return Result(doc=doc, lines=lines, code=EXIT_OK)
+    return SelectAnswer(document=doc, lines=lines)
 
 
-def _select_delete(job, key: str, name: str) -> Result:
+def _select_delete(job, key: str, name: str) -> SelectAnswer:
     """`select --delete NAME`: remove one saved selection, or exit 2 when the
     job has no selection under that name."""
     if not named.delete(key, name):
         raise UsageError(f"no selection named {name} for {job.label}")
-    return Result(doc={"job": job.label, "deleted": name},
-                  lines=[f"deleted {name}"], code=EXIT_OK, kind=Kind.UNCAPPED)
+    return SelectAnswer(document={"job": job.label, "deleted": name},
+                        lines=[f"deleted {name}"], uncapped=True)
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `select`'s command line asks for, as plain values."""
+class SelectRequest:
+    """What `select` was asked for: the job, the geometry address, the
+    selection steps and cuts, and whether to save, list or delete."""
+    job: Job
     where: Address
     steps: tuple
     cuts: tuple
@@ -229,9 +231,21 @@ class _Flags:
     delete: str | None
 
 
-def _read(args) -> _Flags:
-    return _Flags(
-        where=read_address(args),
+@dataclass(frozen=True)
+class SelectAnswer(Answer):
+    """`select`'s answer: the group, a listing or a deletion, as a document
+    and as lines; a listing or a deletion prints in the shape it is."""
+    uncapped: bool = False
+
+
+def _render(answer: SelectAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
+
+
+def _read(args, job: Job) -> SelectRequest:
+    return SelectRequest(
+        job=job, where=read_address(args),
         steps=tuple(args.steps),
         cuts=tuple(args.cuts),
         save=args.save,
@@ -240,15 +254,15 @@ def _read(args) -> _Flags:
     )
 
 
-def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
+def select_atoms(request: SelectRequest) -> SelectAnswer:  # noqa: C901, PLR0912, PLR0915
     """A group of atoms, built step by step in command-line order (D10) from
     ORCA's 0-based numbers, saved selections, the input's QMAtoms and walks
     over the bond graph. The bonds the group would cut as a QM or xtb layer
     are checked and named (D8), with the group's formula, electron count and
     parity (D9), and a ready `orcamon focus --group` command. The exit is 0
     whatever the job's status, like `edit`."""
-    flags = _read(args)
-
+    flags = request
+    job = flags.job
     key = named.job_key(job.state.path, job.state.stem)
     if flags.list or flags.delete is not None:
         if flags.steps:
@@ -337,7 +351,12 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
             geometry_flags += ["--cycle", str(flags.where.cycle)]
         lines.append(f"{'as focus':<11}" + shlex.join(
             ["orcamon", "focus", str(job.file), "--group", selection.cli_ranges(sel), *geometry_flags]))
-    return Result(doc=doc, lines=lines, code=EXIT_OK)
+    return SelectAnswer(document=doc, lines=lines)
+
+
+def handler(args, job) -> Result:
+    """A group of atoms, built step by step in command-line order."""
+    return _render(select_atoms(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

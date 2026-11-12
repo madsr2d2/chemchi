@@ -20,7 +20,7 @@ from .report import describe_point
 
 
 @dataclass(frozen=True)
-class Options:
+class ExploreRequest:
     """What `explore`'s command line asks for, as plain values."""
     root: Path
     liveness: str
@@ -51,7 +51,7 @@ class Options:
     cores: int | None
 
 
-def environment(options: Options) -> tuple[Path, dict[str, str]]:
+def environment(options: ExploreRequest) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
     `run` (ADR-0009): the nearest `.orcamon.env` at or above the root
     (ADR-0025), merged UNDER the process environment so the process still
@@ -65,7 +65,7 @@ def environment(options: Options) -> tuple[Path, dict[str, str]]:
     return path, {**(values or {}), **os.environ}
 
 
-def read_document(options: Options) -> dict:
+def read_document(options: ExploreRequest) -> dict:
     """The folder's Candidates document, or an error naming the file."""
     path = Path(options.folder) / "candidates.json"
     try:
@@ -74,7 +74,7 @@ def read_document(options: Options) -> dict:
         raise ExploreError(str(exc)) from None
 
 
-def cores(options: Options) -> int:
+def cores(options: ExploreRequest) -> int:
     """The physical cores an exploration divides between its single-core
     xtb processes: `--cores` when given, else the machine's."""
     if options.cores is not None:
@@ -86,7 +86,7 @@ def cores(options: Options) -> int:
     return physical_cores()
 
 
-def solvent(options: Options, document: dict) -> str | None:
+def solvent(options: ExploreRequest, document: dict) -> str | None:
     """The run's ALPB solvent, None for gas phase. The first screen must name
     it; a later screen reads it from the document and refuses a different
     one."""
@@ -110,7 +110,7 @@ def solvent(options: Options, document: dict) -> str | None:
     return document.solvent
 
 
-def xtb_binary(options: Options):
+def xtb_binary(options: ExploreRequest):
     """The xtb binary a screen runs, by flag or by the person's own
     variables."""
     env_path, env = environment(options)
@@ -121,7 +121,7 @@ def xtb_binary(options: Options):
         raise ExploreError(f"xtb is not available ({exc})") from None
 
 
-def load_job(options: Options, path: Path) -> Job:
+def load_job(options: ExploreRequest, path: Path) -> Job:
     """The job at `path`, read as `show` reads one: its cache entry restored,
     the output gained since parsed, and the entry saved again when this read
     changed it."""
@@ -161,7 +161,7 @@ def latest_atoms(job: Job) -> list:
     return list(point.atoms)
 
 
-def record_starts(options: Options, document: dict, path: Path) -> None:
+def record_starts(options: ExploreRequest, document: dict, path: Path) -> None:
     """Store `--starts N` in candidates.json before a tier reads it."""
     if options.starts is None:
         return

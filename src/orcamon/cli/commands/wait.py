@@ -19,7 +19,7 @@ from ...core.status import PROGRAM_NAMES, Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT
 from ...core.parser import Program
 from ._shared import (
-    BAD, Command, Common, Result, UsageError, liveness_probe, progress_text, job_argument, output, read_common,
+    BAD, Answer, Command, Common, Result, UsageError, liveness_probe, progress_text, job_argument, output, read_common,
 )
 
 NAME = "wait"
@@ -138,7 +138,7 @@ def _save_all(jobs, use_cache) -> None:
             cache.save(job.parser)
 
 
-def _wait_done(until: str, jobs, reports, hits, use_cache) -> Result:
+def _wait_done(until: str, jobs, reports, hits, use_cache) -> WaitAnswer:
     _save_all(jobs, use_cache)
     code = EXIT_JOB_BAD if any(reports[i].status in BAD for i in hits) else EXIT_OK
     doc = {"until": until, "met": [jobs[i].label for i in hits],
@@ -147,7 +147,7 @@ def _wait_done(until: str, jobs, reports, hits, use_cache) -> Result:
     for i in hits:
         lines.append("")
         lines.append(render_plain(reports[i]))
-    return Result(doc=doc, lines=lines, code=code)
+    return WaitAnswer(document=doc, lines=lines, code=code)
 
 
 def _wait_moved(first: JobReport, last: JobReport) -> str:
@@ -163,7 +163,7 @@ def _wait_moved(first: JobReport, last: JobReport) -> str:
     return "; ".join(parts) or "no new cycle, step or Hessian gradient"
 
 
-def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) -> Result:  # noqa: PLR0913
+def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) -> WaitAnswer:  # noqa: PLR0913
     _save_all(jobs, use_cache)
     doc = {"until": until, "met": [], "timed_out": True,
            "jobs": [r.to_dict() for r in reports]}
@@ -172,12 +172,13 @@ def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) 
         lines.append(f"  {r.status:<9} {progress_text(r):<14} {r.label}"
                      + (f" · phase {r.phase}" if r.phase else ""))
         lines.append(f"    during the wait: {_wait_moved(first, r)}")
-    return Result(doc=doc, lines=lines, code=EXIT_TIMEOUT)
+    return WaitAnswer(document=doc, lines=lines, code=EXIT_TIMEOUT)
 
 
 @dataclass(frozen=True)
-class _Flags:
-    """What `wait`'s command line asks for, as plain values."""
+class WaitRequest:
+    """What `wait` was asked for: the jobs, the condition, the poll interval
+    and the timeout, and the options the jobs are loaded by."""
     opts: Common
     job: tuple[str, ...]
     until: str | None
@@ -187,8 +188,18 @@ class _Flags:
     timeout: float
 
 
-def _read(args) -> _Flags:
-    return _Flags(
+@dataclass(frozen=True)
+class WaitAnswer(Answer):
+    """`wait`'s answer: the jobs that met the condition, or the state of every
+    job when it timed out or was only reported, as a document and as lines."""
+
+
+def _render(answer: WaitAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code)
+
+
+def _read(args) -> WaitRequest:
+    return WaitRequest(
         opts=read_common(args),
         job=tuple(args.job),
         until=args.until,
@@ -199,7 +210,7 @@ def _read(args) -> _Flags:
     )
 
 
-def _report_result(until: str | None, jobs, reports, hits, use_cache) -> Result:
+def _report_result(until: str | None, jobs, reports, hits, use_cache) -> WaitAnswer:
     """`wait --report`: one poll, one line per job in the form of the timeout
     summary, and the clean exit `show` gives -- never 4, whatever `--timeout`
     says. With `--until`, each line says whether that job meets it now."""
@@ -216,23 +227,23 @@ def _report_result(until: str | None, jobs, reports, hits, use_cache) -> Result:
             line += (f" · meets --until {until}" if i in hit
                      else f" · does not meet --until {until}")
         lines.append(line)
-    return Result(doc=doc, lines=lines,
-                  code=EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK)
+    return WaitAnswer(document=doc, lines=lines,
+                      code=EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK)
 
 
-def handler(args) -> Result:  # noqa: C901
-    flags = _read(args)
-
-    if flags.until is None and not flags.report:
+def wait_for(request: WaitRequest) -> WaitAnswer:  # noqa: C901
+    """Block until the jobs meet the condition (or the timeout), or report
+    once."""
+    if request.until is None and not request.report:
         raise UsageError(f"--until COND is required without --report: {_COND_NAMES}")
-    cond = _condition(flags.until) if flags.until is not None else None
-    if flags.report and cond is not None and cond.text.replace(" ", "") == "change":
+    cond = _condition(request.until) if request.until is not None else None
+    if request.report and cond is not None and cond.text.replace(" ", "") == "change":
         raise UsageError("--until change compares two polls, and --report makes one: "
                          "run it without --report, or report another condition")
-    root = flags.opts.root
-    refs = [resolve(a, root) for a in flags.job]
+    root = request.opts.root
+    refs = [resolve(a, root) for a in request.job]
 
-    probe = liveness_probe(flags.opts)
+    probe = liveness_probe(request.opts)
     jobs = [Job.from_ref(ref, root) for ref in refs]
     # A CREST condition reads a CREST run's own state; asked of another
     # program's job it is a usage error, before the first sleep.
@@ -240,15 +251,15 @@ def handler(args) -> Result:  # noqa: C901
         for job in jobs:
             if job.state.program != Program.CREST:
                 raise UsageError(
-                    f"--until {flags.until} needs a CREST run: {job.label} is a "
+                    f"--until {request.until} needs a CREST run: {job.label} is a "
                     f"{PROGRAM_NAMES[job.state.program]} job")
-    use_cache = not flags.opts.no_cache
+    use_cache = not request.opts.no_cache
     if use_cache:
         for job in jobs:
             cache.restore(job.parser)
     first: dict[int, JobReport] = {}
-    deadline = time.monotonic() + max(0.0, flags.timeout)
-    mirror = flags.opts.mirror
+    deadline = time.monotonic() + max(0.0, request.timeout)
+    mirror = request.opts.mirror
     sync_failed = False
 
     def poll() -> tuple[list[JobReport], list[int]]:
@@ -269,7 +280,7 @@ def handler(args) -> Result:  # noqa: C901
         for i, job in enumerate(jobs):
             job.refresh(lookup(snapshot, probe, job.state.path, job.state.stem,
                                program=job.state.program), now=now,
-                        quiet_after=flags.opts.quiet_after)
+                        quiet_after=request.opts.quiet_after)
             r = build_report(job, now=now)
             first.setdefault(i, r)
             reports.append(r)
@@ -277,26 +288,31 @@ def handler(args) -> Result:  # noqa: C901
             return reports, []
         return reports, [i for i, r in enumerate(reports) if cond.met(jobs[i].state, r, first[i])]
 
-    if flags.report:
+    if request.report:
         # The alternative to a `sleep` loop: one poll, no sleep, never exit 4.
         reports, hits = poll()
-        return _report_result(flags.until, jobs, reports, hits, use_cache)
+        return _report_result(request.until, jobs, reports, hits, use_cache)
 
     previous = _on_sigterm_interrupt()
     try:
         while True:
             reports, hits = poll()
-            if (flags.all_jobs and len(hits) == len(jobs)) or (not flags.all_jobs and hits):
-                return _wait_done(flags.until, jobs, reports, hits, use_cache)
+            if (request.all_jobs and len(hits) == len(jobs)) or (not request.all_jobs and hits):
+                return _wait_done(request.until, jobs, reports, hits, use_cache)
             left = deadline - time.monotonic()
             if left <= 0:
-                return _wait_timeout(flags.until, flags.timeout, jobs, reports, use_cache,
+                return _wait_timeout(request.until, request.timeout, jobs, reports, use_cache,
                                      [first[i] for i in range(len(jobs))])
             # The last sleep is cut short so the final poll lands on the
             # deadline rather than an interval past it.
-            time.sleep(min(max(0.01, flags.interval), left))
+            time.sleep(min(max(0.01, request.interval), left))
     finally:
         _restore_sigterm(previous)
+
+
+def handler(args) -> Result:
+    """Block until a job meets a condition, then show it."""
+    return _render(wait_for(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

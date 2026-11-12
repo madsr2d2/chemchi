@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.discovery import discover
@@ -12,7 +13,10 @@ from ...core.report import JobReport, build_report
 from ...core.status import Status
 from ...core.units import format_age
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
-from ._shared import BAD, Command, Result, UsageError, load_ref, liveness_probe, progress_text, read_common
+from ._shared import (
+    BAD, Answer, Command, Common, Result, UsageError, load_ref, liveness_probe, progress_text,
+    read_common,
+)
 
 NAME = "ls"
 HELP = "list every job under the root with its status and flags"
@@ -64,6 +68,40 @@ def _status_filter(text: str | None) -> set[str] | None:
     return wanted
 
 
+@dataclass(frozen=True)
+class LsRequest:
+    """`ls`: where to look and the filters and the order the list takes."""
+    opts: Common
+    statuses: set | None
+    since: float | None
+    method: str | None
+    attention: bool
+    exclude: list
+    sort: str
+    levels: bool
+    filtered: bool
+
+
+class LsAnswer(Answer):
+    """`ls`'s answer: the jobs or, with `--levels`, the methods, as a
+    document and as lines."""
+
+
+def _read(args) -> LsRequest:
+    return LsRequest(
+        opts=read_common(args), statuses=_status_filter(args.status),
+        since=_parse_duration(args.since) if args.since else None,
+        method=args.method.casefold() if args.method else None,
+        attention=args.attention, exclude=args.exclude, sort=args.sort,
+        levels=args.levels,
+        filtered=bool(args.status or args.attention or args.since or args.method))
+
+
+def _render(answer: LsAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  error=answer.error)
+
+
 def _levels(reports) -> list[dict]:
     """One row per method: its job count, its newest output's age and that
     job's label. Methods that differ only in case or spacing are one row."""
@@ -81,14 +119,14 @@ def _levels(reports) -> list[dict]:
     return levels
 
 
-def _ls_levels(root: Path, reports, code: int, filtered: bool) -> Result:
+def _ls_levels(root: Path, reports, code: int, filtered: bool) -> LsAnswer:
     """`ls --levels`: the rows `_levels` builds, as text and as JSON.
     `filtered` says a filter was asked for, so an empty answer names it."""
     levels = _levels(reports)
     doc = {"root": str(root.resolve()), "levels": levels}
     if not levels:
         lines = ["no jobs match" if filtered else f"no jobs under {root}"]
-        return Result(doc=doc, lines=lines, code=code)
+        return LsAnswer(document=doc, lines=lines, code=code)
     rows = [(str(level["jobs"]),
              "-" if level["newest_age_s"] is None else format_age(level["newest_age_s"]),
              level["method"] or "-", level["newest_job"]) for level in levels]
@@ -98,22 +136,17 @@ def _ls_levels(root: Path, reports, code: int, filtered: bool) -> Result:
     lines = [f"{head}  NEWEST JOB"]
     for *cells, label in rows:
         lines.append("  ".join(c.ljust(w) for c, w in zip(cells, widths)) + "  " + label)
-    return Result(doc=doc, lines=lines, code=code)
+    return LsAnswer(document=doc, lines=lines, code=code)
 
 
-def handler(args) -> Result:  # noqa: C901, PLR0912
+def list_jobs(request: LsRequest) -> LsAnswer:  # noqa: C901, PLR0912
     """One line per job: status, progress, energy, imaginary count, output
     age, label, and its attention flags after a `!`."""
-    opts = read_common(args)
-    statuses = _status_filter(args.status)
-    since = _parse_duration(args.since) if args.since else None
-    method = args.method.casefold() if args.method else None
-    attention, exclude, sort, levels = args.attention, args.exclude, args.sort, args.levels
-    filtered = bool(args.status or args.attention or args.since or args.method)
-
+    opts, statuses, since, method = request.opts, request.statuses, request.since, request.method
+    attention, exclude, sort, levels = request.attention, request.exclude, request.sort, request.levels
     root = opts.root
     if not root.is_dir():
-        return Result(code=EXIT_USAGE, error=f"no such directory: {root}")
+        return LsAnswer(code=EXIT_USAGE, error=f"no such directory: {root}")
     probe = liveness_probe(opts)
     refs = discover(root, exclude)
     snapshot = probe.snapshot([ref.path for ref in refs])
@@ -139,7 +172,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912
 
     code = EXIT_JOB_BAD if any(r.status in BAD for r in reports) else EXIT_OK
     if levels:
-        return _ls_levels(root, reports, code, filtered)
+        return _ls_levels(root, reports, code, request.filtered)
     jobs = []
     for r in reports:
         d = r.to_dict()
@@ -149,7 +182,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912
     if not reports:
         lines = ["no jobs" + (" match" if (statuses or attention or since or method)
                               else f" under {root}")]
-        return Result(doc=doc, lines=lines, code=code)
+        return LsAnswer(document=doc, lines=lines, code=code)
     # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's
     # modes are explained by `show`, not tallied as the result.
     rows = [(r.status, progress_text(r), _energy_cell(r),
@@ -166,7 +199,12 @@ def handler(args) -> Result:  # noqa: C901, PLR0912
         if r.attention:
             line += "  ! " + " ".join(r.flag_codes)
         lines.append(line)
-    return Result(doc=doc, lines=lines, code=code)
+    return LsAnswer(document=doc, lines=lines, code=code)
+
+
+def handler(args) -> Result:
+    """One line per job under the root."""
+    return _render(list_jobs(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

@@ -20,6 +20,7 @@ tier and renders its report.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import bondset, chain
@@ -31,8 +32,8 @@ from ...core import explore_screen as exscreen
 from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
-from ..constants import EXIT_OK
-from ._shared import Command, Result, UsageError, output, read_common, Kind
+from ...core.explore_session import ExploreRequest
+from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
 
 NAME = "explore"
 HELP = "run one tier of a Reaction folder's exploration, or report where it stands"
@@ -130,10 +131,10 @@ def add_arguments(p) -> None:
     output(p)
 
 
-def _read(args) -> exsession.Options:
-    """The command line as the plain values a tier runs with."""
+def _read(args) -> ExploreRequest:
+    """The command line as the request a tier runs with."""
     common = read_common(args)
-    return exsession.Options(root=common.root, liveness=common.liveness,
+    return ExploreRequest(root=common.root, liveness=common.liveness,
                              quiet_after=common.quiet_after,
                              no_cache=common.no_cache,
                              folder=args.folder, screen=args.screen,
@@ -285,11 +286,22 @@ def _ceiling_kj(document: dict):
     return None if value is None else round(value, 1)
 
 
-def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
-    """Run the tier the command line asks for: the product screen, the plan,
-    the TS search, or a report of where the folder stands."""
+@dataclass(frozen=True)
+class ExploreAnswer(Answer):
+    """`explore`'s answer: one tier's report, as a document and as lines; the
+    status prints capped, every other tier whole."""
+    uncapped: bool = True
+
+
+def _render(answer: ExploreAnswer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines, code=answer.code,
+                  kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
+
+
+def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912, PLR0915
+    """Run the tier the request asks for: the product screen, the plan, the
+    TS search, or a report of where the folder stands."""
     chain.reset_children()
-    flags = _read(args)
     try:
         if flags.push:
             raise UsageError("explore --push is gone: run --plan, then --ts")
@@ -330,10 +342,10 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             exsession.record_starts(flags, document, path)
         if flags.plan:
             lines, extra = explantier.run_plan(flags, document, path)
-            return Result(doc={"folder": str(Path(flags.folder)), "tier": "plan",
-                               "candidates": len(document.candidates),
-                               "ceiling": _ceiling_kj(document), **extra},
-                          lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+            return ExploreAnswer(document={"folder": str(Path(flags.folder)), "tier": "plan",
+                                           "candidates": len(document.candidates),
+                                           "ceiling": _ceiling_kj(document), **extra},
+                                 lines=lines)
         if flags.status:
             removed = exstatus.removed_chain_folder(Path(flags.folder))
             if removed is not None:
@@ -349,28 +361,34 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                 raise UsageError(str(exc)) from None
             lines = _status_lines(document, counts, flags.all_rows,
                                   Path(flags.folder))
-            return Result(doc={"schema": STATUS_SCHEMA,
-                               "folder": str(Path(flags.folder)), "tier": "status",
-                               "ceiling": _ceiling_kj(document), **counts},
-                          lines=lines, code=EXIT_OK)
+            return ExploreAnswer(document={"schema": STATUS_SCHEMA,
+                                           "folder": str(Path(flags.folder)), "tier": "status",
+                                           "ceiling": _ceiling_kj(document), **counts},
+                                 lines=lines, uncapped=False)
         if flags.ts:
             lines, extra = exrun.run_ts(flags, document, path)
-            return Result(doc={"folder": str(Path(flags.folder)), "tier": "ts",
-                               "candidates": len(document.candidates),
-                               "ceiling": _ceiling_kj(document), **extra},
-                          lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+            return ExploreAnswer(document={"folder": str(Path(flags.folder)), "tier": "ts",
+                                           "candidates": len(document.candidates),
+                                           "ceiling": _ceiling_kj(document), **extra},
+                                 lines=lines)
         reference = exscreen.run_screen(flags, document, path)
         lines = _screen_lines(document, reference)
-        return Result(doc={"folder": str(Path(flags.folder)),
-                           "tier": "screen",
-                           "candidates": len(document.candidates),
-                           "stable": sum(1 for candidate in document.candidates
-                                         if candidate["screen"]
-                                         and candidate["screen"]["stable"]),
-                           "ceiling": _ceiling_kj(document)},
-                      lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
+        return ExploreAnswer(document={"folder": str(Path(flags.folder)),
+                                       "tier": "screen",
+                                       "candidates": len(document.candidates),
+                                       "stable": sum(1 for candidate in document.candidates
+                                                     if candidate["screen"]
+                                                     and candidate["screen"]["stable"]),
+                                       "ceiling": _ceiling_kj(document)},
+                             lines=lines)
     except exshared.ExploreError as exc:
         raise UsageError(str(exc)) from None
+
+
+def handler(args) -> Result:
+    """Run the tier the command line asks for: the product screen, the plan,
+    the TS search, or a report of where the folder stands."""
+    return _render(explore_tier(_read(args)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler,
