@@ -249,11 +249,11 @@ def route_records(tree, document: dict) -> list:
     found = []
     for record in explore_records.read_saddles(
             tree, explore_records.kept_for(tree)):
-        if record.get("reaction") is None:
+        if record.reaction is None:
             continue
         marks = explore_status.route_marks(tree, document, record)
         if marks.get("reaction") is not None:
-            found.append({**record, "reaction": marks["reaction"]})
+            found.append({**record.as_dict(), "reaction": marks["reaction"]})
     return found
 
 

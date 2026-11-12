@@ -4815,7 +4815,9 @@ def test_the_benchmark_cleans_up_after_sigterm():
 
 def _bench_processes_naming(path):
     """[(pid, command line)] of every running process whose command line
-    names `path`."""
+    names `path`, or whose working folder is under it: a step runs as
+    `python -m orcamon` in the tree it works on."""
+    import os
     from pathlib import Path
 
     found = []
@@ -4827,7 +4829,11 @@ def _bench_processes_naming(path):
                 errors="replace")
         except OSError:
             continue
-        if str(path) in line:
+        try:
+            where = os.readlink(entry / "cwd")
+        except OSError:
+            where = ""
+        if str(path) in line or where == str(path) or where.startswith(f"{path}{os.sep}"):
             found.append((int(entry.name), line.strip()))
     return found
 
