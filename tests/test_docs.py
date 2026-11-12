@@ -59,7 +59,7 @@ _SHELL_OPERATORS = {">", ">>", "|", "&&", ";", "&", "2>&1"}
 _SKILL_EXCLUDED = {
     **{name: "a command-name mention, not an invocation" for name in (
         "barrier", "build", "check", "clean", "compare", "connectivity",
-        "derive", "edit", "energies", "errors", "files", "focus", "freqs",
+        "derive", "dock", "edit", "energies", "errors", "files", "focus", "freqs",
         "geom", "input", "ls", "measure", "new", "notes", "run", "select",
         "show", "sites", "snapshot", "stop", "view", "wait")},
     "tui": "it draws over the pane it runs in and blocks",
@@ -245,6 +245,40 @@ def _skill_edited_line(path):
 _SKILL_UNSHIPPED_FILES = {
     "TREE.md": "a project's own layout file at its root, which the skill asks for",
 }
+
+
+def _skill_flat(text):
+    """The text as the ownership registry searches it: case folded, with every
+    run of whitespace one space."""
+    return " ".join(text.split()).casefold()
+
+
+def _skill_owned_facts():
+    """The skill's ownership registry: an owner file -> the literals it owns.
+    Each literal is built from the code that states it, so a code change moves
+    the text the test looks for, and the skill must move with it."""
+    import inspect
+    import re
+
+    from orcamon.cli import build_parser, subcommands
+    from orcamon.cli.commands import derive
+    from orcamon.core.chain import XTB_DOCK_BUILD
+    from orcamon.core.cresttoml import write_crest_job
+
+    dock = subcommands(build_parser())["dock"]
+    nfinal = next(action.default for action in dock._actions
+                  if "--poses" in action.option_strings)
+    build = re.fullmatch(r"xtb (\S+) or a build containing PR #(\d+)", XTB_DOCK_BUILD)
+    force = inspect.signature(write_crest_job).parameters["force"].default
+    return {
+        "docking.md": (f"xtb {build.group(1)}", f"PR #{build.group(2)}",
+                       f"default {nfinal}"),
+        "crest.md": (f"default {force} Eh/bohr²",
+                     f"default {derive.MD_TEMP_DEFAULT}"),
+    }
+
+
+_SKILL_OWNED_FACTS = _skill_owned_facts()
 
 
 def _skill_md_mentions(text):
@@ -1251,8 +1285,8 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           f"{redirected}")
 
     files = skill.files()
-    check("the inline commands come from all eleven hand-written files",
-          len(files) == 11, f"{sorted(files)}")
+    check("the inline commands come from all twelve hand-written files",
+          len(files) == 12, f"{sorted(files)}")
     extracted = set()
     for text in files.values():
         extracted.update(_skill_inline_commands(text))
@@ -1665,6 +1699,8 @@ def test_the_skill_follows_the_authoring_guide():
     skill_md = files["SKILL.md"]
     counts = {name: len(text.splitlines()) for name, text in files.items()}
     check("SKILL.md is at most 300 lines", counts["SKILL.md"] <= 300, f"{counts['SKILL.md']}")
+    check("SKILL.md leaves room for a new row: at most 285 lines",
+          counts["SKILL.md"] <= 285, f"{counts['SKILL.md']}")
     longest = max(counts, key=counts.get)
     check("every file is at most 500 lines", counts[longest] <= 500,
           f"{longest}: {counts[longest]}")
@@ -1687,11 +1723,41 @@ def test_the_skill_follows_the_authoring_guide():
     check("the description is at most 1024 characters, in the third person",
           bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
           f"{len(text)} characters")
-    expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "editing.md",
-                "building.md", "crest.md", "barrier.md", "ts-multilevel.md",
-                "host-relax.md", "explore.md", "canonical-layout.md"}
+    expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "docking.md",
+                "editing.md", "building.md", "crest.md", "barrier.md",
+                "ts-multilevel.md", "host-relax.md", "explore.md",
+                "canonical-layout.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
+
+
+def test_a_skill_fact_has_one_owner():
+    print("\na fact the skill states stands in its elemental file and nowhere else")
+    from orcamon.cli import skill
+
+    files = skill.files()
+    flat = {name: _skill_flat(text) for name, text in files.items()}
+    problems = []
+    for owner, literals in _SKILL_OWNED_FACTS.items():
+        if owner not in files:
+            problems.append(f"{owner}: the owner file is not shipped")
+            continue
+        for literal in literals:
+            needle = _skill_flat(literal)
+            if needle not in flat[owner]:
+                problems.append(f"{owner}: does not state {literal!r}")
+            holders = sorted(name for name in files
+                             if name != owner and needle in flat[name])
+            if holders:
+                problems.append(f"{literal!r} is also stated by "
+                                f"{', '.join(holders)}, beside {owner}")
+    check("every owned literal stands in its owner and in no other hand-written file",
+          not problems, "\n  " + "\n  ".join(problems))
+    unpointed = sorted(name for name, text in flat.items()
+                       if "orcamon dock" in text and name != "docking.md"
+                       and "docking.md" not in text)
+    check("every file that names `orcamon dock` also names docking.md",
+          not unpointed, f"{unpointed}")
 
 
 def test_the_skill_explores_two_partners():
@@ -2241,6 +2307,7 @@ def test_the_readme_workflows_point_at_the_skill():
         "## Reaction paths": ["barrier.md", "explore.md", "ts-multilevel.md"],
         "## xtb and CREST": ["crest.md"],
         "## A new job from an existing one": ["new-jobs.md"],
+        "## Docking two jobs": ["docking.md"],
         "## Changing a geometry": ["editing.md"],
         "## Selecting groups of atoms": ["editing.md"],
         "## Building a molecule": ["building.md"],
@@ -2354,8 +2421,10 @@ def test_the_skill_consents_on_the_starts():
     flat = " ".join(text.split())
     check("the plan consent names --starts, default 2",
           "--starts N" in flat and "default 2" in flat, flat[:300])
-    check("the plan consent names --poses, default 15",
-          "--poses N" in flat and "default 15" in flat, flat[:300])
+    check("the plan consent names --poses and points at docking.md for its default",
+          "--poses N" in flat
+          and "`--poses N` sets the docking's `--nfinal`, whose default and point "
+              "rules are in `docking.md`" in flat, flat[:600])
 
 
 def test_the_skill_says_a_failed_irc_retries():
@@ -3298,6 +3367,7 @@ TESTS = [
     "test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
+    "test_a_skill_fact_has_one_owner",
     "test_the_skill_explores_two_partners",
     "test_the_skill_explore_short_path_names_every_tier",
     "test_the_skill_describes_the_product_table",

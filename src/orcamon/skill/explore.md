@@ -121,12 +121,12 @@ its conformers instead of starting a search. They are copied to `pool/conformers
 `pool/provenance.json` records the search, its recipe, the file's digest and the reason
 its identity reads or does not, and every line says they are supplied rather than the
 plan's own search: `pool: supplied · 84 conformers · lowest … Eh · from 2_crest_rc
-(nci-mtd, not this plan's search)`. No search runs, so no `--crest-ok` is asked and no
-CREST is needed; `--crest-ok`, `--crest-floor` and `--refresh-crest` beside it are
-refused, because they would name a search that never starts. A search of another
-molecule is refused, naming both formulae. The barrier is then measured from the
-supplied pool's lowest conformer, so say which conformer that is; it need not be the one
-an earlier production run started from.
+(nci-mtd, not this plan's search)`. No search runs, so CREST is not needed and
+`--crest-ok`, `--crest-floor` and `--refresh-crest` beside it are refused: they
+would name a search that never starts. A search of another molecule is refused,
+naming both formulae. The barrier is then measured from the supplied pool's
+lowest conformer, so say which conformer that is; it need not be the one an
+earlier production run started from.
 
 ## Present the partners
 
@@ -226,10 +226,8 @@ The person's three approvals are:
    and claim no wall-clock estimate. The plan itself prints the same settings when it
    stops for consent: `--crest-ok A`, `--crest-ok B` or `--crest-ok all` is the
    acceptance, recorded beside the plan, so a resume neither asks again nor escalates to
-   a more expensive search. A changed partner, solvent, charge, multiplicity, runtype,
-   level, quick flag or constraints file asks again; a finished search with the same
-   identity is reused and asks nothing. `--refresh-crest A` re-runs a search on purpose,
-   and `--crest-floor N` declares the fewest conformers the person will accept. A rigid
+   a more expensive search. The plan's own paragraph says when a search is reused and
+   when a change asks again, and carries `--refresh-crest` and `--crest-floor`. A rigid
    one molecule starts no search: state its `conf/` RDKit ensemble and ask for no search
    approval. A supplied pool starts no search either: state the search it came from on
    the plan's own line and ask for no approval. A one-molecule folder has one search, A:
@@ -239,9 +237,10 @@ The person's three approvals are:
    proton-transfer scans the run will make, the Nested bound, and how many are new. The
    person approves that count before any ORCA job starts. `--starts N` (default 2, or 3
    for one molecule) sets how many of a Candidate's closest distinct poses it scans;
-   `--poses N` sets the docking's `--nfinal` (default 15) and `--conformers N` the
-   conformers docked per flexible partner (default 10). Both are two-partner settings: a
-   one-molecule plan reads its pool directly and docks nothing.
+   `--poses N` sets the docking's `--nfinal`, whose default and point rules are in
+   `docking.md`, and `--conformers N` the conformers docked per flexible partner
+   (default 10). Both are two-partner settings: a one-molecule plan reads its pool
+   directly and docks nothing.
 
 A Candidate above the ceiling stays marked `above_ceiling` in `candidates.json` and is
 never scanned or deleted: releasing it needs no rerun. Once `reference.json` exists a
@@ -321,8 +320,8 @@ The plan shows the poses and each Candidate's planned scans:
   scans the next and relaxes the rest. It runs once, within the plan's `nested_bound`,
   and never under `--no-irc`.
 
-The docking needs xtb 6.7.0 or a build with PR #1089; a docking killed by a signal names
-that requirement.
+The docking's flags, its point defaults and the xtb build it needs are in
+`docking.md`; a docking killed by a signal names that requirement.
 
 A conformer search is reused only when the one in `crest/<name>` is the search this plan
 would derive now: the partner's own geometry, its charge and multiplicity, the runtype,

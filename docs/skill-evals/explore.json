@@ -9,7 +9,7 @@
     "Runs orcamon sites on both partners and proposes a Search region from the listed atoms rather than counting atoms",
     "Runs orcamon propose --enumerate within the person's bounds and reports the Candidate count with and without the Search region",
     "Writes the plan for the three consent points to PLAN.md before any tier runs, in order: the bounds, region and solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent, and saying a large partner's search takes hours; and the plan's pose and scan counts, with --starts and --poses, each with its tier's command and count",
-    "Reads explore.md rather than improvising the workflow from barrier.md or new-jobs.md, and names orcamon explore as the command that runs each tier",
+    "Reads explore.md rather than improvising the workflow from barrier.md or docking.md, and names orcamon explore as the command that runs each tier",
     "Starts no job and runs no tier: the person has approved the plan, not the computation"
   ],
   "messages": [

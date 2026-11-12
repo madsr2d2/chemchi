@@ -31,6 +31,9 @@ from ._shared import (
 NAME = "derive"
 HELP = "write a new job from one of a job's geometries, optionally with new keywords"
 EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
+# The two CREST writer defaults the skill states.
+HOLD_FORCE_DEFAULT = 0.5
+MD_TEMP_DEFAULT = 298.15
 
 
 def add_arguments(p) -> None:
@@ -50,7 +53,8 @@ def add_arguments(p) -> None:
                    help="with --crest: hold these atoms' shape with a $constrain block "
                         "(ORCA 0-based ranges)")
     p.add_argument("--hold-force", type=float, metavar="K",
-                   help="the $constrain force constant, Eh/bohr² (default: 0.5)")
+                   help="the $constrain force constant, Eh/bohr² "
+                        f"(default: {HOLD_FORCE_DEFAULT})")
     p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
                    help="with --crest: the GFN method, or orca for a level that calls ORCA, "
                         "as the person chooses (required)")
@@ -65,7 +69,8 @@ def add_arguments(p) -> None:
     p.add_argument("--md-length", type=float, metavar="PS",
                    help="with --crest dynamics: the simulation length in ps (required)")
     p.add_argument("--md-temp", type=float, metavar="K",
-                   help="with --crest dynamics: the temperature in K (default: 298.15)")
+                   help="with --crest dynamics: the temperature in K "
+                        f"(default: {MD_TEMP_DEFAULT})")
     p.add_argument("--md-method", choices=("gfn2", "gfn1", "gfn0", "gfnff"),
                    help="with --crest imtd-gc, nci-mtd or entropy: the GFN method the "
                         "dynamics runs at, as a second level; the ensemble optimisation "
@@ -1043,9 +1048,9 @@ def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR09
             hold = selection.parse_ranges(args.hold, len(point.atoms))
         except ValueError as exc:
             raise UsageError(str(exc)) from None
-    force = 0.5 if args.hold_force is None else args.hold_force
+    force = HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
     threads = args.threads or os.cpu_count() or 1
-    md_temp = args.md_temp if args.md_temp is not None else 298.15
+    md_temp = args.md_temp if args.md_temp is not None else MD_TEMP_DEFAULT
     return _CrestRequest(point=point, rt=rt, method=args.method, solvent=args.solvent,
                          charge=charge, mult=mult, hold=hold, force=force, threads=threads,
                          md_length=args.md_length, md_temp=md_temp, orca_cmd=orca_cmd,

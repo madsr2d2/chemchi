@@ -548,6 +548,14 @@ Both workflows, replacing the seed in place and the checks they run are in
 `new-jobs.md`; read it with `orcamon skill --file new-jobs.md`. The flags are
 in `## Command reference` and `orcamon derive --help` / `orcamon new --help`.
 
+## Docking two jobs
+
+`orcamon dock` writes a docking job from a host and a guest, having them
+docked with xtb or with ORCA-DOCKER.
+
+Its flags and point defaults, the folders it writes and the xtb build it
+needs are in `docking.md`; read it with `orcamon skill --file docking.md`.
+
 ## Changing a geometry
 
 `orcamon edit` changes one bond, angle, distance or group in a copy of a job's

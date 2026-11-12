@@ -3,6 +3,7 @@
 ## Contents
 
 - Looking closer
+- When the TUI is slow
 - The log is for monitoring
 - When the commands do not answer
 
@@ -143,6 +144,20 @@ what its author wrote about the job -- mechanism, atom roles -- and its
 Provenance lines: the drafts or new jobs its geometry came from) and
 `orcamon connectivity JOB --list` (every bond of its geometry) rather than
 reading the raw input or measuring pairs one by one.
+
+## When the TUI is slow
+
+When the person asks why the TUI is slow, read the newest live TUI's scan
+file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`, or
+`~/.local/state/orcamon/` when that variable is unset) and name the jobs with
+the largest `parse_s`; its `pass_s` is how long the last scan took. A scan
+every few seconds reads in full only the job the person opened and the jobs
+that are running; every other row takes its status from the end of the job's
+log. `last_full` holds the last full pass -- the walk at start or one `r`
+asks for -- and its `discover_s` is how long finding the jobs in the tree
+took; between full passes a directory is re-listed when its modification
+time changed, and again while that change is still recent. No profiler is
+needed.
 
 ## The log is for monitoring
 

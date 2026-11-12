@@ -89,7 +89,7 @@ ask them before reporting it stopped.
 | `freq_missing` | a finished job that asked for frequencies has no final frequency block (the negative-eigenvalue count is the optimizer's) | `orcamon show JOB`, `orcamon freqs JOB` |
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `orcamon errors JOB` |
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `orcamon errors JOB` |
-| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (new-jobs.md) |
+| `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `orcamon dock --no-topology-check` (docking.md) |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `orcamon show JOB` |
 
 Imaginary modes are counted, and every one is reported, however small. Whether a
@@ -172,18 +172,6 @@ TUI's view file, ignoring a pid that no longer exists. It exits 2 when no TUI
 is running for this user on this machine: then ask which job and atoms they
 mean, and work from their answer.
 
-When the person asks why the TUI is slow, read the newest live TUI's scan
-file (`scan-<host>-<pid>.json` under `$XDG_STATE_HOME/orcamon/`, or
-`~/.local/state/orcamon/` when that variable is unset) and name the jobs with
-the largest `parse_s`; its `pass_s` is how long the last scan took. A scan
-every few seconds reads in full only the job the person opened and the jobs
-that are running; every other row takes its status from the end of the job's
-log. `last_full` holds the last full pass -- the walk at start or one `r`
-asks for -- and its `discover_s` is how long finding the jobs in the tree
-took; between full passes a directory is re-listed when its modification
-time changed, and again while that change is still recent. No profiler is
-needed.
-
 `orcamon focus JOB` puts a job in front of the person: their TUI jumps to it,
 with `--atoms 129,55` ringed and measured, `--point`, `--step` or `--cycle`
 for one geometry, and `--mode N` animated. Use it to show what you are talking
@@ -198,12 +186,14 @@ go back.
 
 ## Read next
 
-Read the whole file named for the task before acting on it:
+Read the whole file named for the task first. An elemental file owns one
+operation's mechanics; a composite one names the owner instead of its numbers:
 
 | task | file |
 |---|---|
-| reading a job closely: convergence, energies, frequencies, geometries, paths, errors | [monitoring.md](monitoring.md) |
+| reading a job closely: convergence, energies, frequencies, geometries, paths, errors, or the TUI's scan file when it is slow | [monitoring.md](monitoring.md) |
 | a new ORCA job from a job or a structure, checking an input, running a job | [new-jobs.md](new-jobs.md) |
+| docking two jobs: `orcamon dock`'s flags and point defaults, the folders it writes and the xtb build it needs | [docking.md](docking.md) |
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
@@ -220,10 +210,6 @@ geometry came from: read it before reasoning about a job's mechanism, atom
 roles or where its geometry came from, instead of opening the raw `.inp`
 yourself.
 
-`orcamon dock HOST GUEST --draft DIR` writes one xtb docking job per guest
-conformer under `DIR/g<N>/`, or with `--orca-docker` an ORCA-DOCKER job. It
-needs xtb 6.7.0 or a build containing PR #1089, and `--no-topology-check`
-keeps a pose that reacts as it docks. Read [new-jobs.md](new-jobs.md).
 Before changing anything:
 - ask the person before `--replace`, and pass `--yes` only after their explicit yes;
 - let `orcamon edit` and `orcamon select` compute coordinates and assemble atom lists;
