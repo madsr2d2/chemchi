@@ -138,8 +138,8 @@ class Kept:
         self.known_signatures = frozenset(known_signatures)
         self.known_ranks = frozenset(known_ranks)
         # None when the caller built the set without a plan: a shared
-        # record's identity then falls back to the rank it names. A mapping
-        # is a ready set of identities; a callable works one out on demand.
+        # record's identity then falls back to the rank it names. Otherwise
+        # a callable that works one out on demand.
         self.scans = scans
 
     def holds(self, identity) -> bool:
@@ -170,12 +170,8 @@ class Kept:
         """The identity of the shared scan in folder `name`: its standing
         plan row's spec and the first Candidate in rank order that planned
         it, else the rank the record itself names."""
-        if callable(self.scans):
-            return self.scans(name, answer)
         if self.scans is not None:
-            found = self.scans.get(name)
-            if found is not None:
-                return found
+            return self.scans(name, answer)
         return ScanIdentity(answer=answer, name=name)
 
     def __bool__(self) -> bool:
@@ -268,13 +264,16 @@ def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0
 
 
 def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: PLR0913
-              plan=None, tree=None, sets=None, poses=None) -> Kept:
+              plan=None, tree=None, sets=None, poses=None,
+              by_screen: bool = False) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
     reader: the signatures and ranks of the Candidates `chosen` keeps, and
-    the scans the plan lists."""
+    the scans the plan lists. `by_screen` says the document's one Candidate
+    is kept by the screen alone (a mapped document), so `chosen` decides
+    even with no ceiling."""
     from .explore_planning import chosen
 
-    if ceiling is None:
+    if ceiling is None and not by_screen:
         # No ceiling has dropped anything: the folder's own document is the
         # plan that stands, and every Candidate in it is kept.
         kept = list(getattr(document, "candidates", []) or [])

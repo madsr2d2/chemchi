@@ -4719,6 +4719,69 @@ def test_a_dropped_candidates_saddle_stays_in_the_status():
                     os.environ[key] = value
 
 
+def test_a_mapped_candidate_the_screen_drops_has_no_nested_work():
+    print("\na mapped document's one Candidate the screen no longer keeps reads "
+          "no pending Nested attempt, as on the base branch")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    saved = {key: os.environ.get(key)
+             for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for key in saved:
+            os.environ[key] = str(root / key)
+        try:
+            stages = {}
+            for variant in ("open-shell", "unstable", "stable"):
+                base = root / variant
+                base.mkdir()
+                folder, _plan, standins, xtb = _route_folder(
+                    base, [{"rank": 1, "entry": _two_heavy_entry(),
+                            "product": {"smiles": "CC", "charge": 0,
+                                        "unpaired": 0}}],
+                    poses=[_heavy_pair_atoms(2.0)],
+                    partner_atoms=(_heavy_pair_atoms(2.0)[:5],
+                                   _heavy_pair_atoms(2.0)[5:]))
+                exrecords.write_nested(folder, [{
+                    "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
+                    "held": [0, 5], "scanned": [0, 1],
+                    "held_separation": 2.9, "answer": 1,
+                    "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
+                document = json.loads((folder / "candidates.json").read_text())
+                document["source"] = {"kind": "mapped"}
+                document["ceiling"] = None
+                if variant == "unstable":
+                    document["candidates"][0]["screen"]["stable"] = False
+                elif variant == "open-shell":
+                    # Planned with open shells allowed; the folder no longer
+                    # allows them.
+                    document["candidates"][0]["screen"]["open_shell"] = True
+                    document["open_shell"] = False
+                (folder / "candidates.json").write_text(
+                    json.dumps(document, indent=1))
+                arms = ["--orca", str(standins["orca"]), "--xtb", str(xtb),
+                        "--crest", str(standins["crest"]), "--cores", "1"]
+                with _route_env(base, folder, base / "prepared"):
+                    code, out, err = explore_route(base, folder, "--status",
+                                                   "--json", *arms)
+                stages[variant] = (code, json.loads(out)["candidates"][0]["stage"]
+                                   if code == 0 else (out + err)[-300:])
+            check("a Candidate the screen drops reads scans waiting, not its "
+                  "earlier Nested attempt",
+                  stages["open-shell"] == (0, "scans waiting")
+                  and stages["unstable"] == (0, "scans waiting"), f"{stages}")
+            check("a Candidate the screen keeps reads its Nested attempt",
+                  stages["stable"] == (0, "nested scan waiting"), f"{stages}")
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
 def test_a_killed_optts_reads_job_failed():
     from pathlib import Path
     print("\n#380: a killed OptTS with no process and no error line reads "
@@ -4923,9 +4986,9 @@ def test_a_known_reaction_reports_its_hit():
         _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80), other,
                       energy=-75.0002)
         groups = exstatus.route_groups(folder, document,
-                                      exrecords.read_saddles(folder, exrecords.kept_for(folder)))
+                                      exrecords.read_saddles(folder, exrecords.all_kept_for(folder)))
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, exrecords.all_kept_for(folder)), tree=folder)
         hits = [group for group in groups["reactions"] if group["hit"]]
         others = [group for group in groups["reactions"] if not group["hit"]]
         check("the set's own reaction is a hit", len(hits) == 1, f"{groups}")
@@ -6614,6 +6677,7 @@ TESTS = [
     "test_a_gone_candidate_is_not_answered_by_its_old_rank",
     "test_a_shared_scan_saddle_stays_after_its_first_candidate_drops",
     "test_a_dropped_candidates_saddle_stays_in_the_status",
+    "test_a_mapped_candidate_the_screen_drops_has_no_nested_work",
     "test_a_killed_optts_reads_job_failed",
     "test_a_second_tier_changes_nothing_while_a_route_runs",
     "test_a_second_ts_leaves_the_first_routes_record",

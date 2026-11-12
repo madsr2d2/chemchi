@@ -21,12 +21,10 @@ from .explore_records import (as_candidates, as_plan, _record_name, _same_saddle
 from .explore_route import _comment_energy, _normal_termination, _route_owner
 from .explore_species import _lone_h, _matches_answering_candidate, _record_reaction, _reverse_reaction, docking_answer, reactant_species, same_species
 
-def _kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
-          sets=None, poses=None):
+def _kept(tree, document, plan, *, sets=None, poses=None):
     """Every Candidate the document names and every scan the plan lists: the
     status, the funnel and the route table show what the base branch showed,
     so their readers are not filtered by a lower ceiling (see `every_kept`)."""
-    read_reference(tree, strict=strict)
     return every_kept(document, as_plan(plan), tree, sets=sets, poses=poses)
 
 
@@ -698,13 +696,12 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     return "failed"
 
 def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
-                     ranks: dict | None = None, saddles: list | None = None,
+                     *, saddles: list, answers: dict, nested: list,
+                     members: dict,
+                     ranks: dict | None = None,
                      marks: dict | None = None,
-                     answers: dict | None = None,
-                     members: dict | None = None,
                      sets: dict | None = None, poses: dict | None = None,
-                     bonds: dict | None = None,
-                     nested: list | None = None) -> dict:
+                     bonds: dict | None = None) -> dict:
     """One Candidate's route row: its scans and guesses, its saddles and the
     stage its own set's chemistry reads.
 
@@ -718,18 +715,8 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     plan = as_plan(plan)
     rank = candidate["rank"]
     all_scans = plan.scans or []
-    standing = None
-    if answers is None or saddles is None or nested is None:
-        standing = _kept(tree, document, plan, sets=sets, poses=poses)
-    if answers is None:
-        answers = read_answers(tree, standing)
     if ranks is None:
         ranks = answer_ranks(document, all_scans, answers)
-    if saddles is None:
-        saddles = read_saddles(tree, standing)
-    if members is None:
-        members = saddle_members(document, saddles, answers,
-                                 read_passes(tree, standing))
     scans = []
     for scan in all_scans:
         name = scan_folder_name(scan)
@@ -824,8 +811,6 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     # `stopped` keep their precedence. A Candidate the plan no longer keeps
     # gets no Nested work: `nested` was read with the ceiling's kept set, so
     # an attempt an earlier ceiling recorded is not pending work now.
-    if nested is None:
-        nested = read_nested(tree, standing)
     attempts = [attempt for attempt in (nested or [])
                 if attempt.get("answer") == rank]
     if attempts and stage != "hit":
@@ -905,7 +890,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         source = ((plan.pool or {}).get("source")) or "dock"
         pool_poses_list = source_poses(tree, source)
         poses = {pose.index: pose for pose in pool_poses_list}
-    kept = _kept(tree, document, plan, strict=strict, sets=sets, poses=poses)
+    kept = _kept(tree, document, plan, sets=sets, poses=poses)
     nested = read_nested(tree, _chosen_kept(tree, document, plan,
                                             strict=strict, sets=sets,
                                             poses=poses), strict=strict)

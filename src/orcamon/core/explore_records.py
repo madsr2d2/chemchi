@@ -19,7 +19,7 @@ from pathlib import Path
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
-from .explore_shared import every_kept, ScanIdentity, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import every_kept, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 class Missing:
@@ -603,12 +603,6 @@ class Pass(Document):
     merged_into: object = MISSING
     scan_set: object = field(default=MISSING, metadata={"derived": True})
 
-    @property
-    def identity(self):
-        if self.scan_set is not MISSING and self.scan_set is not None:
-            return SetIdentity(set_signature(self.scan_set))
-        return ScanIdentity(answer=self.answer, name=self.scan)
-
 
 @dataclass
 class Saddle(Document):
@@ -628,12 +622,6 @@ class Saddle(Document):
     pc_energy_eh: float | None
     barrier_kj: float | None
     scan_set: object = field(default=MISSING, metadata={"derived": True})
-
-    @property
-    def identity(self):
-        if self.scan_set is not MISSING and self.scan_set is not None:
-            return SetIdentity(set_signature(self.scan_set))
-        return ScanIdentity(answer=self.answer, name=self.scan)
 
 
 @dataclass
@@ -793,12 +781,16 @@ def as_saddle(record):
     return _saddle_from(record)
 
 
-def kept_for(tree, document=None, plan=None, *, strict: bool = False,  # noqa: PLR0913
+_UNREAD = object()
+
+
+def kept_for(tree, document=None, plan=_UNREAD, *, strict: bool = False,  # noqa: PLR0913
              sets=None, poses=None):
     """The kept set the folder's standing plan keeps, for a derived record's
     reader. A folder that holds no readable Candidates document keeps
     nothing. A caller that already read the document and plan passes them,
     so neither is read twice."""
+    from .explore_planning import one_consent
     from .explore_shared import kept_sets
 
     if document is None:
@@ -806,11 +798,11 @@ def kept_for(tree, document=None, plan=None, *, strict: bool = False,  # noqa: P
             document = read_candidates(Path(tree) / "candidates.json")
         except candidates.CandidatesFileError:
             return kept_sets(None, None, True)
-    if plan is None:
+    if plan is _UNREAD:
         plan = read_plan(tree, strict=strict)
     return kept_sets(document, document.ceiling, bool(document.open_shell),
                      read_reference(tree, strict=strict), plan=plan, tree=tree,
-                     sets=sets, poses=poses)
+                     sets=sets, poses=poses, by_screen=one_consent(document))
 
 
 def all_kept_for(tree):
