@@ -877,7 +877,14 @@ async def _write_draft_holding_read(app, pilot, root, hold_read_s):
         draft = Job(root / "qmx_qm", "job", root)
         draft.lock.acquire()
         started = _time.monotonic()
-        timer = threading.Timer(float(hold_read_s), draft.lock.release)
+        released = threading.Event()
+
+        def release():
+            draft.lock.release()
+            released.set()
+
+        timer = threading.Timer(float(hold_read_s), release)
+        timer.released = released
         timer.start()
         app.jobs.append(draft)
         app.refresh_all()
@@ -1047,11 +1054,12 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
                   f"{sorted(os.listdir(root / 'qmx'))}")
         finally:
             if timer is not None:
+                # Release the hold only if the timer never did: once it has,
+                # the lock may be the scan worker's, not the test's.
                 timer.cancel()
-                try:
+                timer.join()
+                if not timer.released.is_set():
                     draft.lock.release()
-                except RuntimeError:
-                    pass  # the timer released it first
 
 
 def test_g_moves_atoms_between_the_layers():
