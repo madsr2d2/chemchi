@@ -22,7 +22,8 @@ from pathlib import Path
 
 from ...core import bondset, candidates, explore_records, graph
 from ._shared import (
-    Address, Command, Result, UsageError, _load, _requested_point, output,
+    Kind,
+    Address, Command, Result, UsageError, load_job, requested_point, output,
     read_common,
 )
 
@@ -112,14 +113,14 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
     """One partner as the set file holds it: its elements and bonds in the
     job's own atom order, and the SMILES its lineage was built from."""
     from ...core.edit import bonded_pairs
-    from .sites import _provenance_smiles
+    from .sites import provenance_smiles
 
-    point = _requested_point(job, Address())
+    point = requested_point(job, Address())
     atoms = point.atoms
     return {
         "label": label,
         "job": argument,
-        "smiles": _provenance_smiles(job, opts, warnings),
+        "smiles": provenance_smiles(job, opts, warnings),
         "elements": [atom[0] for atom in atoms],
         "bonds": [list(pair) for pair in bonded_pairs(atoms)],
     }
@@ -847,8 +848,8 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
     if document["resolved"] is not None:
         raise UsageError(f"{set_path} is already resolved to {document['resolved']['job']}: "
                          "--resolve takes a partner set")
-    job = _load(opts, argument)
-    atoms = _requested_point(job, Address()).atoms
+    job = load_job(opts, argument)
+    atoms = requested_point(job, Address()).atoms
     bonds = bonded_pairs(atoms)
     observed = graph.graph([atom[0] for atom in atoms],
                            [(i, j, "") for i, j in bonds])
@@ -965,7 +966,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         lines = bondset.lines(document)
         lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
         return Result(doc={"path": out, "replaced": replaced, "set": document},
-                      lines=lines, capped=False)
+                      lines=lines, kind=Kind.UNCAPPED)
     if flags.resolve is not None:
         if flags.partners:
             raise UsageError("--resolve takes the encounter complex, not partner jobs: "
@@ -997,7 +998,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         if single and flags.product is not None:
             raise UsageError("--product explains a reaction of two partners: give "
                              "both PARTNER_A PARTNER_B")
-        jobs = [_load(opts, argument) for argument in flags.partners]
+        jobs = [load_job(opts, argument) for argument in flags.partners]
         warnings: list = []
         labels = ("A",) if single else ("A", "B")
         partners = [_partner_document(argument, job, label, opts, warnings)
@@ -1030,7 +1031,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return Result(doc={"path": out, "replaced": replaced,
                                "candidates": document},
-                          lines=lines, capped=False)
+                          lines=lines, kind=Kind.UNCAPPED)
         if flags.mapped is not None:
             if flags.atoms:
                 raise UsageError("--atoms is the Search region for --enumerate: "
@@ -1049,7 +1050,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
         lines += [f"warning: {warning}" for warning in warnings]
     lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
     return Result(doc={"path": out, "replaced": replaced, "set": document},
-                  lines=lines, capped=False)
+                  lines=lines, kind=Kind.UNCAPPED)
 
 
 

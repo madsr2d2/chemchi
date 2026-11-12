@@ -6,7 +6,8 @@ from __future__ import annotations
 from ...core import commandjob, inputcheck
 from ..constants import EXIT_JOB_BAD, EXIT_OK
 from ._shared import (
-    Command, Result, UsageError, _external_xtb, _external_xtb_text, _orca_only, job_argument,
+    Kind,
+    Command, Result, UsageError, external_xtb, external_xtb_text, orca_only, job_argument,
     output, read_common,
 )
 
@@ -36,11 +37,11 @@ def handler(args, job) -> Result:
     if job.state.program in ("xtb", "crest") and path.is_file():
         result = commandjob.check_command_job(job)
     else:
-        _orca_only(job, "check")
+        orca_only(job, "check")
         if job.input is None:
             raise UsageError(f"no readable input: {job.inp_path}")
         result = inputcheck.check_input(job)
-    xtb = _external_xtb(opts, job)
+    xtb = external_xtb(opts, job)
     doc = {
         "job": job.label, "atoms": result.atoms, "electrons": result.electrons,
         "charge": result.charge, "mult": result.mult,
@@ -52,9 +53,9 @@ def handler(args, job) -> Result:
         doc["external_xtb"] = xtb
     lines = list(result.lines())
     if xtb is not None:
-        lines.append(_external_xtb_text(xtb))
+        lines.append(external_xtb_text(xtb))
     return Result(doc=doc, lines=lines,
-                  code=EXIT_JOB_BAD if result.errors else EXIT_OK, capped=False)
+                  code=EXIT_JOB_BAD if result.errors else EXIT_OK, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

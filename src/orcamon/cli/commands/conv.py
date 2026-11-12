@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ...core.report import render_steps_plain, steps_rows
 from ...core.status import PROGRAM_NAMES
-from ._shared import Command, Result, _job_exit, job_argument, output
+from ._shared import Command, Result, job_exit, job_argument, output
 from ...core.parser import Program
 
 NAME = "conv"
@@ -31,7 +31,7 @@ def handler(args, job) -> Result:
         lines = [render_steps_plain(rows)]
         if rows:
             lines.append("(* = criterion met)")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

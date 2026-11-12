@@ -10,7 +10,8 @@ from ...core import draft
 from ...core.geometry import read_structure, structure_suffix
 from ..constants import EXIT_USAGE
 from ._shared import (
-    Command, Common, Result, _draft_exit, _draft_loader, draft_target, no_focus,
+    Kind,
+    Command, Common, Result, draft_exit, draft_loader, draft_target, no_focus,
     output, read_common,
 )
 
@@ -94,7 +95,7 @@ def _write(flags: _Flags, atoms, source: str, charge: int, mult: int):
     except draft.DraftError as exc:
         return Result(code=EXIT_USAGE, error=str(exc)), None
     focus = None if flags.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, _draft_loader(flags.opts), focus)
+    outcome = draft.finish_draft(written, draft_loader(flags.opts), focus)
     found = outcome.findings
     doc = {
         "source": source,
@@ -112,7 +113,7 @@ def _write(flags: _Flags, atoms, source: str, charge: int, mult: int):
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False), written
+    return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED), written
 
 
 def _from_smiles(flags: _Flags) -> Result:

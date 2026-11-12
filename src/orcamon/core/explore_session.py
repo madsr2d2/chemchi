@@ -143,7 +143,7 @@ def load_job(options: Options, path: Path) -> Job:
 def latest_atoms(job: Job) -> list:
     """The job's latest printed geometry as atoms, or the geometry file it
     wrote when the log printed none (a partial multilayer output is the whole
-    system the file holds). This is the point `_requested_point` names with no
+    system the file holds). This is the point `requested_point` names with no
     `--point`, `--step` or `--cycle`."""
     point = next((p for p in reversed(job.state.points) if p.atoms), None)
     if job.file_geometry is not None and job.geometry_is_partial():

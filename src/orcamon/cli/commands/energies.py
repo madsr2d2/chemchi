@@ -6,7 +6,7 @@ from ...core import paths
 from ...core.parser import HISTORY_LEN
 from ...core.report import scan_profile
 from ...core.units import EH_TO_KJ_PER_MOL
-from ._shared import Command, Result, _job_exit, job_argument, output
+from ._shared import Command, Result, job_exit, job_argument, output
 
 NAME = "energies"
 HELP = "the energy of every geometry, or of every scan step"
@@ -62,7 +62,7 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Res
                      f"({view.docked_label or view.docked})")
     if label and view.kind not in ("ensemble", "docker"):
         lines.append(f"energies are the {label} total")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 def handler(args, job) -> Result:  # noqa: C901, PLR0912
@@ -139,7 +139,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
             lines.append(f"{row['cycle']:>6}  {row['energy_eh']:>18.9f}  {row['dE_kj_mol']:>+12.2f}")
     if rows and label:
         lines.append(f"energies are the {label} total")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

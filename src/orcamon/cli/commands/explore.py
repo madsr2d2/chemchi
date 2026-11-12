@@ -32,7 +32,7 @@ from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
 from ..constants import EXIT_OK
-from ._shared import Command, Result, UsageError, output, read_common
+from ._shared import Command, Result, UsageError, output, read_common, Kind
 
 NAME = "explore"
 HELP = "run one tier of a Reaction folder's exploration, or report where it stands"
@@ -333,7 +333,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             return Result(doc={"folder": str(Path(flags.folder)), "tier": "plan",
                                "candidates": len(document.candidates),
                                "ceiling": _ceiling_kj(document), **extra},
-                          lines=lines, code=EXIT_OK, capped=False)
+                          lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
         if flags.status:
             removed = exstatus.removed_chain_folder(Path(flags.folder))
             if removed is not None:
@@ -358,7 +358,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             return Result(doc={"folder": str(Path(flags.folder)), "tier": "ts",
                                "candidates": len(document.candidates),
                                "ceiling": _ceiling_kj(document), **extra},
-                          lines=lines, code=EXIT_OK, capped=False)
+                          lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
         reference = exscreen.run_screen(flags, document, path)
         lines = _screen_lines(document, reference)
         return Result(doc={"folder": str(Path(flags.folder)),
@@ -368,7 +368,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                                          if candidate["screen"]
                                          and candidate["screen"]["stable"]),
                            "ceiling": _ceiling_kj(document)},
-                      lines=lines, code=EXIT_OK, capped=False)
+                      lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
     except exshared.ExploreError as exc:
         raise UsageError(str(exc)) from None
 

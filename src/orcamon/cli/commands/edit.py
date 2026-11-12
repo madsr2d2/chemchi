@@ -15,8 +15,9 @@ from ...core.geometry import check_in_range
 from ...core.report import describe_point
 from ..constants import EXIT_OK, EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _draft_exit, _draft_loader, _orca_only, _point_doc,
-    _refuse_if_running, _requested_point, _rerun_hint, confirm, draft_target, geometry_address,
+    Kind,
+    Command, Result, UsageError, draft_exit, draft_loader, orca_only, point_doc,
+    refuse_if_running, requested_point, rerun_hint, confirm, draft_target, geometry_address,
     job_argument, no_focus, output, read_address, read_common, replace_target,
 )
 
@@ -99,7 +100,7 @@ class _Outcome:
 def _read(args, job) -> _Request:  # noqa: C901, PLR0912, PLR0915
     """Step one: read and validate the flags into plain values."""
     if args.draft is not None or args.replace:
-        _orca_only(job, "edit")
+        orca_only(job, "edit")
     if args.note is not None and args.draft is None:
         raise UsageError("--note needs --draft: a new job's input carries it "
                          "(a replaced seed keeps its own Note)")
@@ -107,7 +108,7 @@ def _read(args, job) -> _Request:  # noqa: C901, PLR0912, PLR0915
         raise UsageError(f"{args.draft} exists: a draft never goes into an existing directory")
     if args.output is not None and os.path.exists(args.output):
         raise UsageError(f"{args.output} exists: orcamon edit never overwrites a file")
-    point = _requested_point(job, read_address(args))
+    point = requested_point(job, read_address(args))
     n = len(point.atoms)
 
     def number(text, cast):
@@ -248,7 +249,7 @@ def _apply(job, req: _Request) -> _Outcome:  # noqa: C901, PLR0912
 
     doc = {
         "job": job.label,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "edit": edit_doc,
         "before": None if result.before is None else round(result.before, 4),
         "after": None if result.after is None else round(result.after, 4),
@@ -284,7 +285,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
         if not req.yes:
             raise UsageError("--replace overwrites the seed; pass --yes only after "
                              "the person agreed")
-        _refuse_if_running(job, "--replace rewrites")
+        refuse_if_running(job, "--replace rewrites")
         try:
             written = draft.write_replace(job, result.atoms, comment)
         except draft.DraftError as exc:
@@ -298,7 +299,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
             "backups": [str(b) for b in written.backups],
             "warnings": written.warnings,
             "check": found.document(),
-            "next": _rerun_hint(job) if job.out_path.exists() else None,
+            "next": rerun_hint(job) if job.out_path.exists() else None,
         }
         text = [f"replaced {job.inp_path.name} "
                 f"(backup {written.backups[0].name}); {n} atoms"]
@@ -307,9 +308,9 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
         if job.out_path.exists():
             text.append(
                 f"the old {job.out_path.name} still describes the previous run: "
-                f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
+                f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
-        return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+        return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
     if req.draft is not None:
         try:
             written = draft.write_draft(job, result.atoms, Path(req.draft), comment,
@@ -337,7 +338,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
         text += found.lines()
         if finish.queued:
             text.append(f"queued for the TUI (pid {finish.tui_pid})")
-        return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+        return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
 
     try:
         with open(req.output, "w") as f:
@@ -346,7 +347,7 @@ def _finish(loader, job, req: _Request, outcome: _Outcome) -> Result:  # noqa: C
         raise UsageError(f"cannot write {req.output}: {exc}") from None
     doc["written"] = req.output
     return Result(doc=doc, lines=[*lines, f"wrote {req.output} ({n} atoms)"],
-                  code=EXIT_OK, capped=False)
+                  code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 def handler(args, job) -> Result:
@@ -361,7 +362,7 @@ def handler(args, job) -> Result:
     `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
     whatever the job's status: the file, not the job, is the result."""
     req = _read(args, job)
-    loader = _draft_loader(read_common(args))
+    loader = draft_loader(read_common(args))
     outcome = _apply(job, req)
     return _finish(loader, job, req, outcome)
 

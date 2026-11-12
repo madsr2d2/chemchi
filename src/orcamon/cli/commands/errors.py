@@ -9,7 +9,7 @@ from pathlib import Path
 from ...core.parser import (
     CRASH_RE, LOST_IMAGE_RE, OPT_MAXITER_RE, QM2_ERROR_RE, READ_CHUNK_BYTES,
 )
-from ._shared import Command, Result, UsageError, _job_exit, _orca_only, job_argument, output
+from ._shared import Command, Result, UsageError, job_exit, orca_only, job_argument, output
 
 NAME = "errors"
 HELP = "ORCA error and QM2-error lines with context"
@@ -103,7 +103,7 @@ def scan_errors(path: Path, context: int, keep: int = ERRORS_SHOWN) -> tuple[lis
 def handler(args, job) -> Result:
     context = args.context
 
-    _orca_only(job, "errors")
+    orca_only(job, "errors")
     if job.out_path is None:
         raise UsageError(f"no log found for {job.label}")
     if not job.out_path.exists():
@@ -124,7 +124,7 @@ def handler(args, job) -> Result:
     hidden = n_crash + n_qm2 - len(matches)
     if hidden > 0:
         lines.append(f"({hidden} further matches not shown)")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

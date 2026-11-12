@@ -10,8 +10,9 @@ from ...core import draft
 from ...core.report import describe_point
 from ..constants import EXIT_OK
 from ._shared import (
-    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader, _orca_only,
-    _point_doc, _requested_point, draft_target, geometry_address, job_argument, no_focus, output,
+    Kind,
+    Address, Command, Common, Result, UsageError, draft_exit, draft_loader, orca_only,
+    point_doc, requested_point, draft_target, geometry_address, job_argument, no_focus, output,
     read_address, read_common,
 )
 
@@ -75,7 +76,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     flags = _read(args)
 
     if flags.draft is not None:
-        _orca_only(job, "build --draft")
+        orca_only(job, "build --draft")
     if job.input is not None and job.input.multilayer:
         raise UsageError("build works on a single-layer job; set QMAtoms afterwards "
                          "with orcamon derive --qm-atoms")
@@ -90,7 +91,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         raise UsageError(f"{flags.output} exists: build never writes over a file")
     if flags.draft is not None and os.path.exists(flags.draft):
         raise UsageError(f"{flags.draft} exists: a draft never goes into an existing directory")
-    point = _requested_point(job, flags.where)
+    point = requested_point(job, flags.where)
     if job.input is None or job.input.charge is None:
         raise UsageError("the job's charge is not known: build reads bond orders at the job's charge")
     try:
@@ -122,7 +123,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
 
     doc = {
         "job": job.label,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "build": {
             "picks": list(flags.at),
             "fragment": flags.fragment,
@@ -151,7 +152,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
             raise UsageError(f"cannot write {flags.output}: {exc}") from None
         doc["build"]["output"] = str(flags.output)
         head = f"wrote {flags.output} ({n} atoms: {kept} kept, {n - kept} new)"
-        return Result(doc=doc, lines=[head, *lines], code=EXIT_OK, capped=False)
+        return Result(doc=doc, lines=[head, *lines], code=EXIT_OK, kind=Kind.UNCAPPED)
 
     try:
         written = draft.write_draft(job, built.atoms, Path(flags.draft), note,
@@ -160,7 +161,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if flags.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, _draft_loader(flags.opts), focus)
+    outcome = draft.finish_draft(written, draft_loader(flags.opts), focus)
     found = outcome.findings
     doc["build"]["output"] = str(written.directory)
     doc["build"]["check"] = found.document()
@@ -171,7 +172,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+    return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

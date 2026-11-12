@@ -7,7 +7,8 @@ import re
 from ...core.geometry import measure, measurement_text
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _point_doc, _requested_point, geometry_address,
+    Kind,
+    Command, Result, UsageError, job_exit, point_doc, requested_point, geometry_address,
     job_argument, output, read_address,
 )
 
@@ -48,7 +49,7 @@ def handler(args, job) -> Result:
                 raise UsageError(f"--group {spec!r}: atoms are whole numbers") from None
     else:
         groups = [atoms]
-    point = _requested_point(job, where)
+    point = requested_point(job, where)
     results = []
     for idx in groups:
         try:
@@ -61,9 +62,9 @@ def handler(args, job) -> Result:
              "unit": "angstrom" if kind == "distance" else "degree"}
             for idx, kind, value, elements in results]
     if len(docs) == 1:
-        doc = {"job": job.label, "point": _point_doc(point), **docs[0]}
+        doc = {"job": job.label, "point": point_doc(point), **docs[0]}
     else:
-        doc = {"job": job.label, "point": _point_doc(point), "measurements": docs}
+        doc = {"job": job.label, "point": point_doc(point), "measurements": docs}
     where = describe_point(point)
     lines = []
     for idx, kind, value, elements in results:
@@ -71,7 +72,7 @@ def handler(args, job) -> Result:
         if where:
             line += f" · {where}"
         lines.append(line)
-    return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
+    return Result(doc=doc, lines=lines, code=job_exit(job), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

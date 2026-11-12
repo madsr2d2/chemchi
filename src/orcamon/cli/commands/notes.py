@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ...core.orca_input import leading_notes
-from ._shared import Command, Result, UsageError, _job_exit, job_argument, output
+from ._shared import Command, Result, UsageError, job_exit, job_argument, output
 from ...core.parser import Program
 
 NAME = "notes"
@@ -38,7 +38,7 @@ def handler(args, job) -> Result:
     notes = leading_notes(text)
     doc = {"job": job.label, "input": Path(path).name, "notes": notes}
     lines = [(notes if notes else f"{Path(path).name}: no leading notes")]
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

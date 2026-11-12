@@ -8,7 +8,7 @@ from pathlib import Path
 from ... import __version__
 from .. import skill
 from ..constants import EXIT_USAGE
-from ._shared import Command, Result
+from ._shared import Command, Result, Kind
 
 NAME = "skill"
 HELP = "print the agent skill, or install it for Claude Code"
@@ -110,13 +110,13 @@ def handler(args) -> Result:
     if file is not None:
         names = skill.all_files(parser)
         if file not in names:
-            return Result(code=EXIT_USAGE, error_prefixed=False,
+            return Result(kind=Kind.UNPREFIXED_ERROR, code=EXIT_USAGE,
                           error=f"no skill file {file!r}: {', '.join(names)}")
-        return Result(text=names[file])
+        return Result(kind=Kind.TEXT, text=names[file])
     if check:
         return _check(path, parser)
     if action is None:
-        return Result(text=skill.skill_md())
+        return Result(kind=Kind.TEXT, text=skill.skill_md())
     if action == "install":
         return _install(path, force, parser)
     return Result(code=EXIT_USAGE, error=f"unknown skill action {action!r}")

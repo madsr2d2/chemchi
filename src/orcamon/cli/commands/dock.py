@@ -15,8 +15,9 @@ from ...core.paths import PathPoint
 from ...core.report import describe_point
 from ...core.parser import Program
 from ._shared import (
-    Address, Command, Result, UsageError, _draft_exit, _draft_loader, _load, _point_doc,
-    _requested_point, draft_target, no_focus, output, read_common,
+    Kind,
+    Address, Command, Result, UsageError, draft_exit, draft_loader, load_job, point_doc,
+    requested_point, draft_target, no_focus, output, read_common,
 )
 
 NAME = "dock"
@@ -122,15 +123,15 @@ def _lowest(flags: _Flags, job, label: str):
     geometry. `--host-point` still picks the host's own geometry."""
     if label == "host" and flags.host_point is not None:
         try:
-            return _requested_point(job, Address(point=flags.host_point))
+            return requested_point(job, Address(point=flags.host_point))
         except UsageError as exc:
             raise UsageError(f"--host-point {flags.host_point}: {exc}") from None
     if job.state.program == Program.CREST:
         try:
-            return _requested_point(job, Address(point=1))
+            return requested_point(job, Address(point=1))
         except UsageError as exc:
             raise UsageError(f"{job.label}: its lowest conformer cannot be taken: {exc}") from None
-    return _requested_point(job)
+    return requested_point(job)
 
 
 def _host_point(flags: _Flags, host):
@@ -150,7 +151,7 @@ def _guest_frames(flags: _Flags, guest):
     frames = []
     for n in numbers:
         try:
-            frames.append(_requested_point(guest, Address(point=n)).atoms)
+            frames.append(requested_point(guest, Address(point=n)).atoms)
         except UsageError as exc:
             raise UsageError(f"--guest-points {flags.guest_points}: {exc}") from None
     return numbers, frames
@@ -239,7 +240,7 @@ def _write_xtb(flags: _Flags, host_frames, host_numbers, host_comment: str,  # n
         "build": XTB_DOCK_BUILD,
     }, lines=[f"wrote xtb docking job {job}: job.xtb, host.xyz, guest.xyz "
               f"(needs {XTB_DOCK_BUILD})" for job in jobs],
-        code=0, capped=False)
+        code=0, kind=Kind.UNCAPPED)
 
 
 def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
@@ -282,7 +283,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             raise UsageError(
                 f"--solvent {flags.solvent}: a plain solvent name, without a model: "
                 "ALPB is DOCKER's only solvation model")
-    host, guest = _load(opts, flags.host), _load(opts, flags.guest)
+    host, guest = load_job(opts, flags.host), load_job(opts, flags.guest)
     host_charge, host_mult = host.charge_and_mult()
     if host_charge is None or host_mult is None:
         raise UsageError(f"{host.label}: its charge and multiplicity are not known, so "
@@ -300,7 +301,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
             host_numbers = _points(flags.host_points)
             host_frames, places = [], []
             for number in host_numbers:
-                point = _requested_point(host, Address(point=number))
+                point = requested_point(host, Address(point=number))
                 host_frames.append(point.atoms)
                 places.append(describe_point(point) or str(number))
             host_where = ", ".join(places)
@@ -348,10 +349,10 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if flags.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, _draft_loader(opts), focus)
+    outcome = draft.finish_draft(written, draft_loader(opts), focus)
     found = outcome.findings
     doc = {
-        "host": {"job": host.label, "point": _point_doc(host_point), "atoms": n_host,
+        "host": {"job": host.label, "point": point_doc(host_point), "atoms": n_host,
                  "charge": host_charge, "mult": host_mult},
         "guest": {"job": guest.label, "points": guest_points, "atoms": n_guest,
                   "charge": guest_charge, "mult": guest_mult},
@@ -384,7 +385,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
     text += found.lines()
     if outcome.queued:
         text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-    return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+    return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, remote_refused=True)

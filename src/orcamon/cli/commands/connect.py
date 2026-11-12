@@ -7,7 +7,7 @@ import sys
 
 from ...core import remote
 from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import Command, Result
+from ._shared import Command, Result, Kind
 
 NAME = "connect"
 HELP = "open the ssh connection a remote root uses, typing a password or second factor if asked"
@@ -27,14 +27,14 @@ def handler(args) -> Result:
 
     if check:
         if remote.connected(host):
-            return Result(lines=[f"connected to {host}"], code=EXIT_OK, capped=False)
+            return Result(lines=[f"connected to {host}"], code=EXIT_OK, kind=Kind.UNCAPPED)
         return Result(code=EXIT_USAGE,
                       error=f"no open connection to {host}: run `orcamon connect {host}` in a terminal")
     code = remote.connect(host, interactive=sys.stdin.isatty())
     if code == 0:
         return Result(lines=[f"connected to {host}: orcamon reuses this connection for "
                              f"{remote.CONTROL_PERSIST} after its last use"],
-                      code=EXIT_OK, capped=False)
+                      code=EXIT_OK, kind=Kind.UNCAPPED)
     return Result(code=EXIT_USAGE, error=f"could not connect to {host} (ssh exit {code})")
 
 

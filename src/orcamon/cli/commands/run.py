@@ -21,7 +21,8 @@ from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
 from ...core.parser import Program
 from ._shared import (
-    Command, Common, Result, UsageError, _load, job_argument, no_focus, output, read_common,
+    Kind,
+    Command, Common, Result, UsageError, load_job, job_argument, no_focus, output, read_common,
 )
 
 NAME = "run"
@@ -169,7 +170,7 @@ def _read(args, job) -> _Start:  # noqa: C901, PLR0912, PLR0915
         result = inputcheck.check_input(job)
     else:
         result = commandjob.check_command_job(job)
-    loader = lambda path: _load(opts, str(path))
+    loader = lambda path: load_job(opts, str(path))
     error_lines = [f"error: {finding.message}" for finding in result.errors]
     if result.errors:
         n = len(result.errors)
@@ -281,12 +282,12 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
         else:
             lines.append(f"would start: {req.binary} {shlex.join(req.tokens[1:])} "
                          f"in {req.path}")
-        return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+        return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
     lines += outcome.tail or []
     if outcome.finished:
         lines.append(f"{name} finished within {req.settle:g} s: "
                      f"orcamon show {req.label} has the result")
-        return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+        return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
     if outcome.exited is not None:
         message = (f"{name} exited with status {outcome.exited} within "
                    f"{req.settle:g} s; the output's last lines are above")
@@ -296,7 +297,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
             # without the fix, and the message names the requirement.
             message = (f"{name}'s docking was killed by signal "
                        f"{-outcome.exited}: it needs {XTB_DOCK_BUILD}")
-        return Result(doc=doc, lines=lines, capped=False, code=EXIT_JOB_BAD,
+        return Result(doc=doc, lines=lines, kind=Kind.UNCAPPED, code=EXIT_JOB_BAD,
                       error=message)
     if req.program == Program.ORCA:
         lines.append(f"started {req.label}: pid {outcome.pid}, {req.binary} "
@@ -306,7 +307,7 @@ def _result(req: _Start, outcome: _Outcome) -> Result:
                      f"{req.binary} {shlex.join(req.tokens[1:])}, output {req.out}")
     if outcome.focus_pid is not None:
         lines.append(f"queued for the TUI (pid {outcome.focus_pid})")
-    return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+    return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 def handler(args, job) -> Result:
@@ -324,7 +325,8 @@ def handler(args, job) -> Result:
     if req.refusal is not None:
         # The check errors go to standard output whatever `--json` says; the
         # refusal goes to standard error. No document is written.
-        return Result(lines=req.error_lines, error=req.refusal, code=EXIT_USAGE, capped=False)
+        return Result(kind=Kind.LINES_IN_JSON, lines=req.error_lines, error=req.refusal,
+                      code=EXIT_USAGE)
     return _result(req, _work(req))
 
 

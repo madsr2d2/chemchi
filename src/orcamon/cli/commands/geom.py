@@ -6,7 +6,8 @@ from __future__ import annotations
 from ...core import selection
 from ...core.report import describe_point
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _point_doc, _requested_point, geometry_address,
+    Kind,
+    Command, Result, UsageError, job_exit, point_doc, requested_point, geometry_address,
     job_argument, output, read_address,
 )
 
@@ -30,7 +31,7 @@ def handler(args, job) -> Result:
     where, region_asked, atoms_asked = read_address(args), args.region, args.atoms
 
     state = job.state
-    point = _requested_point(job, where)
+    point = requested_point(job, where)
 
     indices = list(range(len(point.atoms)))
     region = "all"
@@ -53,7 +54,7 @@ def handler(args, job) -> Result:
     where = describe_point(point)
     doc = {
         "job": job.label, "region": region,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "atoms": [[el, x, y, z] for el, x, y, z in atoms],
     }
     if atoms_asked is not None:
@@ -62,7 +63,7 @@ def handler(args, job) -> Result:
              + (" · QM1 region" if region == "qm" else "")
              + (f" · atoms {selection.format_ranges(indices, ',')}" if atoms_asked is not None else "")]
     lines += [f"{el:<2} {x:15.8f} {y:15.8f} {z:15.8f}" for el, x, y, z in atoms]
-    return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
+    return Result(doc=doc, lines=lines, code=job_exit(job), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

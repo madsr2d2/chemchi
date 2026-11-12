@@ -1409,7 +1409,7 @@ def test_the_env_file_is_found_above_the_root():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli.commands._shared import Common, _root_environment
+    from orcamon.cli.commands._shared import Common, root_environment
     from orcamon.core import envfile
 
     with tempfile.TemporaryDirectory(prefix="orcamon_cli_env_above_") as tmp:
@@ -1424,9 +1424,9 @@ def test_the_env_file_is_found_above_the_root():
               envfile.find(reaction) == project / ".orcamon.env",
               f"{envfile.find(reaction)}")
         check("the commands that are not `run` read the same file",
-              _root_environment(Common(reaction, "process", 1800, False, None))[0]
+              root_environment(Common(reaction, "process", 1800, False, None))[0]
               == project / ".orcamon.env",
-              f"{_root_environment(Common(reaction, 'process', 1800, False, None))[0]}")
+              f"{root_environment(Common(reaction, 'process', 1800, False, None))[0]}")
         (reaction / ".orcamon.env").write_text("XTBEXE=/reaction/xtb\n")
         check("the nearest file wins",
               envfile.find(reaction) == reaction / ".orcamon.env",

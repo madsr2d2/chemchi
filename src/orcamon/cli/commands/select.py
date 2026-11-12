@@ -15,7 +15,8 @@ from ...core.status import PROGRAM_NAMES
 from ..constants import EXIT_OK
 from ...core.parser import Program
 from ._shared import (
-    Address, Command, Result, UsageError, _point_doc, _requested_point, geometry_address,
+    Kind,
+    Address, Command, Result, UsageError, point_doc, requested_point, geometry_address,
     job_argument, output, read_address,
 )
 
@@ -186,7 +187,7 @@ def _select_list(job, key: str, where: Address) -> Result:
     saved = named.load_all(key)
     geometry = None
     try:
-        geometry = _requested_point(job, where).atoms
+        geometry = requested_point(job, where).atoms
     except UsageError:
         pass
     rows = [(name, saved[name], named.stale(saved[name], geometry) if geometry is not None else None)
@@ -217,7 +218,7 @@ def _select_delete(job, key: str, name: str) -> Result:
     if not named.delete(key, name):
         raise UsageError(f"no selection named {name} for {job.label}")
     return Result(doc={"job": job.label, "deleted": name},
-                  lines=[f"deleted {name}"], code=EXIT_OK, capped=False)
+                  lines=[f"deleted {name}"], code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 @dataclass(frozen=True)
@@ -261,7 +262,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     if not flags.steps:
         raise UsageError("say what to select: --atoms, --name or --input, then the steps that change it")
 
-    point = _requested_point(job, flags.where)
+    point = requested_point(job, flags.where)
     atoms = point.atoms
     pairs = bonds(atoms)
     _check_cuts(flags.cuts, atoms, pairs)
@@ -281,7 +282,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
 
     doc = {
         "job": job.label,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "atoms": sorted(sel),
         "count": len(sel),
         "formula": selection.formula(atoms, sel),

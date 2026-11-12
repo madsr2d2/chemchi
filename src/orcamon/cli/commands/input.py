@@ -3,7 +3,7 @@ lives here, including the CREST TOML branch."""
 from __future__ import annotations
 
 from ...core import commandjob, cresttoml
-from ._shared import Command, Result, UsageError, _job_exit, _orca_only, job_argument, output
+from ._shared import Command, Result, UsageError, job_exit, orca_only, job_argument, output
 from ...core.parser import Program
 
 NAME = "input"
@@ -75,7 +75,7 @@ def _crest_input(job, doc: dict, source: str, name: str | None = None) -> Result
         lines.append(f"frozen     {freeze}")
     if "length_ps" in dynamics and "temp" in dynamics:
         lines.append(f"dynamics   {dynamics['length_ps']} ps at {dynamics['temp']} K")
-    return Result(doc=json_doc, lines=lines, code=_job_exit(job))
+    return Result(doc=json_doc, lines=lines, code=job_exit(job))
 
 
 def handler(args, job) -> Result:  # noqa: C901, PLR0912
@@ -89,7 +89,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
             doc = cresttoml.read(path)
             if doc is not None:
                 return _crest_input(job, doc, "file", path.name)
-    _orca_only(job, "input")
+    orca_only(job, "input")
     inp = job.input
     if inp is None:
         raise UsageError(f"no readable input: {job.inp_path}")
@@ -144,7 +144,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
         lines.append(f"resources  {inp.nprocs or '?'} procs, {inp.maxcore_mb or '?'} MB/core")
     if job.state.orca.basis:
         lines.append(f"basis      {job.state.orca.basis}   (as ORCA reported it)")
-    return Result(doc={"job": job.label, "input": doc}, lines=lines, code=_job_exit(job))
+    return Result(doc={"job": job.label, "input": doc}, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

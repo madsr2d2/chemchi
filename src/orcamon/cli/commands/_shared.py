@@ -14,6 +14,7 @@ import os
 import shlex
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Callable
 
@@ -38,25 +39,39 @@ class UsageError(Exception):
     """Exit 2 with this message on stderr."""
 
 
+class Kind(Enum):
+    """How a result prints. A command picks one, so an answer's shape is a
+    named choice rather than a combination of flags two commands can make
+    differently."""
+    # The document under `--json`, else its lines cut to `--max-lines`.
+    CAPPED = "capped"
+    # The document under `--json`, else every line.
+    UNCAPPED = "uncapped"
+    # Text written verbatim, for an answer that is not a list of lines
+    # (`skill`'s skill text, `snapshot`'s structure).
+    TEXT = "text"
+    # The lines in both modes, for a refusal that has no document and must
+    # still be read under `--json` (`run`'s input errors).
+    LINES_IN_JSON = "lines in json"
+    # The error alone, with no `orcamon:` prefix: a missing extra (`tui`,
+    # `snapshot`) and `skill --file` with an unknown name.
+    UNPREFIXED_ERROR = "unprefixed error"
+    # The document and the lines as usual, but the error only in text mode:
+    # `focus` refuses a request in its document under `--json`.
+    QUIET_ERROR = "quiet error"
+
+
 @dataclass
 class Result:
-    """What a handler returns: the JSON document (or None), the text lines (or
-    None), the exit code, an optional error message printed after the lines,
-    and whether the text is subject to `--max-lines`."""
+    """What a handler returns: how it prints (`kind`), the JSON document (or
+    None), the text lines or verbatim text (or None), the exit code and an
+    optional error message printed after the body."""
+    kind: Kind = Kind.CAPPED
     doc: dict | None = None
     lines: list[str] | None = None
-    # Raw text printed verbatim, for a command whose text is not a list of
-    # lines the emitter may cap (`skill`).
     text: str | None = None
     code: int = EXIT_OK
     error: str | None = None
-    capped: bool = True
-    # Some refusals print only in text mode: `focus` emits its document under
-    # `--json` and says nothing on standard error.
-    error_in_json: bool = True
-    # A few messages are printed without the `orcamon:` prefix: a missing
-    # extra (`tui`, `snapshot`) and `skill --file` with an unknown name.
-    error_prefixed: bool = True
 
 
 @dataclass(frozen=True)
@@ -109,26 +124,26 @@ def error(message: str) -> int:
 
 
 def emit(args, result: Result) -> int:
-    """Print a handler's result: the document under `--json` when it has one,
-    otherwise the lines (with the line cap a result asks for); then the error
-    message on standard error. Returns the code.
-
-    A result with no document prints its lines even under `--json`: that is
-    what `run` does when its input has errors, and it must not change."""
-    showed_doc = getattr(args, "json", False) and result.doc is not None
-    if showed_doc:
-        emit_json(result.doc)
-    elif result.text is not None:
-        sys.stdout.write(result.text)
-    elif result.lines is not None:
-        cap = getattr(args, "max_lines", None) if result.capped else None
+    """Print a handler's result as its kind says: the document under `--json`
+    or its kind's text; then the error unless its kind keeps it out of the
+    document's mode. Returns the code."""
+    json_mode = getattr(args, "json", False)
+    kind = result.kind
+    doc = result.doc if json_mode else None
+    if kind is Kind.TEXT:
+        sys.stdout.write(result.text or "")
+    elif doc is not None:
+        emit_json(doc)
+    elif result.lines is not None and (not json_mode or kind is Kind.LINES_IN_JSON):
+        cap = getattr(args, "max_lines", None) if kind is Kind.CAPPED else None
         out = Out(cap)
         for line in result.lines:
             out(line)
         out.flush()
-    if result.error is not None and (not showed_doc or result.error_in_json):
-        print(f"orcamon: {result.error}" if result.error_prefixed else result.error,
-              file=sys.stderr)
+    if result.error is not None and not (
+            json_mode and doc is not None and kind is Kind.QUIET_ERROR):
+        prefix = "" if kind is Kind.UNPREFIXED_ERROR else "orcamon: "
+        print(f"{prefix}{result.error}", file=sys.stderr)
     return result.code
 
 
@@ -139,7 +154,7 @@ def runner_for(cmd: Command) -> Callable:
     def run(args) -> int:
         try:
             if cmd.takes_job:
-                job = _load(read_common(args), args.job)
+                job = load_job(read_common(args), args.job)
                 result = cmd.handler(args, job)
             else:
                 result = cmd.handler(args)
@@ -289,13 +304,13 @@ def read_common(args) -> Common:
                   args.no_cache, getattr(args, "mirror", None))
 
 
-def _probe(opts: Common) -> LivenessProbe:
+def liveness_probe(opts: Common) -> LivenessProbe:
     if opts.mirror is not None:
         return opts.mirror.probe(opts.liveness, opts.quiet_after)
     return make_probe(opts.liveness, quiet_after=opts.quiet_after)
 
 
-def _root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
+def root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
     `run` (ADR-0009): the nearest `.orcamon.env` at or above the root
     (ADR-0025), merged UNDER the process environment so the process still
@@ -310,7 +325,7 @@ def _root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
     return path, {**(values or {}), **os.environ}
 
 
-def _external_xtb(opts: Common, job: Job) -> dict | None:
+def external_xtb(opts: Common, job: Job) -> dict | None:
     """The environment ORCA would give a job's external xtb (D11): `{"value",
     "source"}` -- the process environment's `XTBEXE`, or the root's
     `.orcamon.env` one (`source` its path), or `{"value": None, "source":
@@ -336,7 +351,7 @@ def _external_xtb(opts: Common, job: Job) -> dict | None:
     return {"value": None, "source": None}
 
 
-def _external_xtb_text(info: dict, run: bool | None = None) -> str:
+def external_xtb_text(info: dict, run: bool | None = None) -> str:
     """The one informational line `check` and `show` print for an external
     xtb job. `run` is what the job's own output says its run did -- True (the
     output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner
@@ -430,7 +445,7 @@ def attach_remote(args) -> int | None:
     return None
 
 
-def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
+def load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
     job = Job.from_ref(ref, opts.root)
     use_cache = not opts.no_cache
     restored = use_cache and cache.restore(job.parser)
@@ -444,31 +459,31 @@ def _load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=Non
     return job
 
 
-def _load(opts: Common, arg: str, exclude=()) -> Job:
+def load_job(opts: Common, arg: str, exclude=()) -> Job:
     ref = resolve(arg, opts.root, exclude=exclude)
-    probe = _probe(opts)
-    return _load_ref(ref, probe, probe.snapshot([ref.path]), opts)
+    probe = liveness_probe(opts)
+    return load_ref(ref, probe, probe.snapshot([ref.path]), opts)
 
 
-def _draft_loader(opts: Common):
+def draft_loader(opts: Common):
     """The loader the command tier hands the core draft operation, so
     `--no-cache` and the liveness options are honoured when a written draft
     is loaded (D5)."""
-    return lambda path: _load(opts, str(path))
+    return lambda path: load_job(opts, str(path))
 
 
-def _draft_exit(findings) -> int:
+def draft_exit(findings) -> int:
     """The one rule for a written draft or a replaced seed: a check error
     exits 1 and the files are kept (D5)."""
     return EXIT_JOB_BAD if findings.errors else EXIT_OK
 
 
-def _seed_hessian(opts: Common, ref: str) -> tuple[Path, str]:
+def seed_hessian(opts: Common, ref: str) -> tuple[Path, str]:
     """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
     text: what `derive` and `displace` write into a draft's `%geom` block. A
     job with no `<stem>.hess`, or no such job, is a `UsageError`."""
     try:
-        hjob = _load(opts, ref)
+        hjob = load_job(opts, ref)
     except ResolveError as exc:
         raise UsageError(str(exc)) from None
     hess = hjob.state.path / f"{hjob.state.stem}.hess"
@@ -478,11 +493,11 @@ def _seed_hessian(opts: Common, ref: str) -> tuple[Path, str]:
     return hess.resolve(), str(hess)
 
 
-def _job_exit(job: Job) -> int:
+def job_exit(job: Job) -> int:
     return EXIT_JOB_BAD if job.status.value in BAD else EXIT_OK
 
 
-def _orca_only(job: Job, command: str) -> None:
+def orca_only(job: Job, command: str) -> None:
     """Refuse a command that reads or writes an ORCA input or ORCA's own
     error markers on another program's run (D11): there is no `<stem>.inp`
     to check or run, and no ORCA error line to scan. The message names the
@@ -499,7 +514,7 @@ def _orca_only(job: Job, command: str) -> None:
     raise UsageError(message)
 
 
-def _refuse_if_running(job: Job, what: str) -> None:
+def refuse_if_running(job: Job, what: str) -> None:
     """Refuse a write or a delete when the job may still be running; the rule
     is `status.may_still_run` (D18)."""
     if may_still_run(job):
@@ -509,7 +524,7 @@ def _refuse_if_running(job: Job, what: str) -> None:
             f"--liveness process reads this machine's processes)")
 
 
-def _rerun_hint(job: Job) -> str:
+def rerun_hint(job: Job) -> str:
     """The command that keeps a replaced job's old output as `.out.N`: the
     label is shell-quoted, a label may hold spaces. `edit` and `derive` both
     print it, in the text line and as the JSON `next` value, so an agent can
@@ -520,7 +535,7 @@ def _rerun_hint(job: Job) -> str:
 # --- helpers more than one command uses -------------------------------------
 
 
-def _progress(r) -> str:
+def progress_text(r) -> str:
     # An IRC's progress is its two directions, in points, and lives in the
     # parsed rows rather than in the job's cycle.
     if r._path_progress is not None:
@@ -559,7 +574,7 @@ def _range(values) -> str:
     return f"{values[0]}-{values[-1]}" if values else "none"
 
 
-def _path_point(job: Job, n: int):
+def path_point(job: Job, n: int):
     """The path point the signed IRC point, NEB image, ensemble conformer or
     DOCKER structure `n` names. Refused with the path's range when there is no
     path or no such point, and by label when its geometry has not been written
@@ -595,7 +610,7 @@ def read_address(args, side: str | None = None) -> Address:
     return Address(*(getattr(args, prefix + name, None) for name in ("cycle", "step", "point")))
 
 
-def _requested_point(job: Job, where: Address = Address(), whole_system: bool = True):
+def requested_point(job: Job, where: Address = Address(), whole_system: bool = True):
     """The point `geom`'s and `measure`'s flags name: `--point`, the
     `--step`/`--cycle` pair, or the latest the log printed -- falling back to
     the geometry file the job wrote or its input, never to another cycle's
@@ -606,7 +621,7 @@ def _requested_point(job: Job, where: Address = Address(), whole_system: bool = 
     if where.point is not None:
         if where.cycle is not None or where.step is not None:
             raise UsageError("--point cannot be combined with --cycle or --step")
-        point = _path_point(job, where.point)
+        point = path_point(job, where.point)
         asked = describe_point(point)
     else:
         point, asked = _find_point(state, where.step, where.cycle)
@@ -631,7 +646,7 @@ def _requested_point(job: Job, where: Address = Address(), whole_system: bool = 
     return point
 
 
-def _point_doc(point) -> dict:
+def point_doc(point) -> dict:
     """The JSON `point` block every command that reports a geometry shares."""
     return {"scan_step": point.scan_step, "cycle": point.cycle,
             "energy_eh": point.energy, "energy_label": point.energy_label,

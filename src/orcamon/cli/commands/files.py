@@ -5,7 +5,7 @@ the mirror holds only inputs, outputs and `.xyz` files."""
 from __future__ import annotations
 
 from ...core import inventory
-from ._shared import Command, Result, _job_exit, job_argument, output
+from ._shared import Command, Result, job_exit, job_argument, output
 
 NAME = "files"
 HELP = "a job directory's files grouped by kind: counts and bytes"
@@ -37,7 +37,7 @@ def handler(args, job) -> Result:
         if path is not None and path.is_file():
             lines.append(f"{label:<10} {path.name}  "
                          f"{inventory.human_bytes(path.stat().st_size):>10}")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

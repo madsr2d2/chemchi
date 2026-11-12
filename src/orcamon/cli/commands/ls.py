@@ -12,7 +12,7 @@ from ...core.report import JobReport, build_report
 from ...core.status import Status
 from ...core.units import format_age
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE
-from ._shared import BAD, Command, Result, UsageError, _load_ref, _probe, _progress, read_common
+from ._shared import BAD, Command, Result, UsageError, load_ref, liveness_probe, progress_text, read_common
 
 NAME = "ls"
 HELP = "list every job under the root with its status and flags"
@@ -114,13 +114,13 @@ def handler(args) -> Result:  # noqa: C901, PLR0912
     root = opts.root
     if not root.is_dir():
         return Result(code=EXIT_USAGE, error=f"no such directory: {root}")
-    probe = _probe(opts)
+    probe = liveness_probe(opts)
     refs = discover(root, exclude)
     snapshot = probe.snapshot([ref.path for ref in refs])
     now = time.time()
     reports = []
     for ref in refs:
-        job = _load_ref(ref, probe, snapshot, opts, now=now)
+        job = load_ref(ref, probe, snapshot, opts, now=now)
         r = build_report(job, now=now)
         if statuses is not None and r.status not in statuses:
             continue
@@ -152,7 +152,7 @@ def handler(args) -> Result:  # noqa: C901, PLR0912
         return Result(doc=doc, lines=lines, code=code)
     # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's
     # modes are explained by `show`, not tallied as the result.
-    rows = [(r.status, _progress(r), _energy_cell(r),
+    rows = [(r.status, progress_text(r), _energy_cell(r),
              "-" if r.imaginary_freqs is None or r.freq_cycle is not None else str(len(r.imaginary_freqs)),
              "-" if r.last_output_age_s is None else format_age(r.last_output_age_s),
              r) for r in reports]

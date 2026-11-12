@@ -10,7 +10,8 @@ from ...core import bondorders, edit, rings, selection
 from ...core.geometry import bonds
 from ...core.report import describe_point
 from ._shared import (
-    Address, Command, Result, UsageError, _job_exit, _path_point, _requested_point,
+    Kind,
+    Address, Command, Result, UsageError, job_exit, path_point, requested_point,
     geometry_address, job_argument, output, read_address,
 )
 
@@ -49,8 +50,8 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     flags = _read(args)
 
     if flags.where.point is not None:
-        first_point = _path_point(job, 0)
-        last_point = _requested_point(job, flags.where, whole_system=False)
+        first_point = path_point(job, 0)
+        last_point = requested_point(job, flags.where, whole_system=False)
         before_atoms, after_atoms = first_point.atoms, last_point.atoms
         first_name, last_name = first_point.label, last_point.label
         first_error = first_name
@@ -58,7 +59,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         if not job.state.start_atoms:
             raise UsageError("this output has printed no geometry yet: nothing to compare")
         before_atoms = job.state.start_atoms
-        last_point = _requested_point(job, flags.where, whole_system=False)
+        last_point = requested_point(job, flags.where, whole_system=False)
         after_atoms = last_point.atoms
         first_name = "first printed geometry"
         last_name = describe_point(last_point) or "latest"
@@ -148,7 +149,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
                   for i, j in edit.bonded_pairs(after_atoms)]
     lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
-    return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
+    return Result(doc=doc, lines=lines, code=job_exit(job), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

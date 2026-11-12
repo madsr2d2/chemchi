@@ -12,7 +12,7 @@ from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
 from ._shared import (
-    Address, BAD, Command, Result, UsageError, _load, _point_doc, _requested_point,
+    Address, BAD, Command, Result, UsageError, load_job, point_doc, requested_point,
     geometry_address, output, read_address, read_common,
 )
 
@@ -33,7 +33,7 @@ def _side_point(job, side: str, where: Address):
     names, or the latest printed; the whole system on a partial multilayer job
     (the same choice `geom` makes)."""
     try:
-        return _requested_point(job, where)
+        return requested_point(job, where)
     except UsageError as exc:
         raise UsageError(f"{side}: {exc}") from None
 
@@ -63,7 +63,7 @@ def _load_side(opts, arg: str, side: str, where: Address) -> _Side:
     through `--root`. The job is tried first, so a job argument resolves as it
     always has, and an argument that is neither keeps that error verbatim."""
     try:
-        job = _load(opts, arg)
+        job = load_job(opts, arg)
     except ResolveError:
         atoms = geometry.read_structure(Path(arg))
         if not atoms:
@@ -122,8 +122,8 @@ def handler(args) -> Result:
     bad = any(side.job is not None and side.job.status.value in BAD for side in (a, b))
     code = EXIT_JOB_BAD if bad else EXIT_OK
     doc = {
-        "a": {"label": a.label, "point": _point_doc(a_point)},
-        "b": {"label": b.label, "point": _point_doc(b_point)},
+        "a": {"label": a.label, "point": point_doc(a_point)},
+        "b": {"label": b.label, "point": point_doc(b_point)},
         "rmsd": round(total, 4),
         "max": round(moves[0][2], 4) if moves else 0.0,
         "atoms": [{"atom": i, "element": el, "displacement": round(d, 4)}

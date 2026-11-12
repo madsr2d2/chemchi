@@ -13,7 +13,8 @@ from dataclasses import dataclass
 
 from ...core import bondset, explore_records, graph
 from ._shared import (
-    Address, Command, Result, UsageError, _load, _requested_point, output, read_common,
+    Kind,
+    Address, Command, Result, UsageError, load_job, requested_point, output, read_common,
 )
 
 NAME = "changes"
@@ -57,8 +58,8 @@ def _atoms(opts, argument: str) -> list:
         if not atoms:
             raise UsageError(f"{argument}: no atoms in the structure file")
         return atoms
-    job = _load(opts, argument)
-    return _requested_point(job, Address()).atoms
+    job = load_job(opts, argument)
+    return requested_point(job, Address()).atoms
 
 
 def _one_system(a_atoms: list, b_atoms: list) -> None:
@@ -117,7 +118,7 @@ def handler(args) -> Result:
     if against is not None:
         lines.append("match: the planned reaction" if against["match"]
                      else "mismatch: another reaction")
-    return Result(doc=doc, lines=lines, capped=False)
+    return Result(doc=doc, lines=lines, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler)

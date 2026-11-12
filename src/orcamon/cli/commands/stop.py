@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ...core import commandjob, runner
 from ..constants import EXIT_OK
-from ._shared import Command, Result, UsageError, job_argument, output
+from ._shared import Command, Result, UsageError, job_argument, output, Kind
 from ...core.parser import Program
 
 NAME = "stop"
@@ -65,7 +65,7 @@ def handler(args, job) -> Result:
         m = len(killed)
         lines.append(f"SIGKILL to {m} that outlived {grace:g} s "
                      f"({', '.join(map(str, killed))})")
-    return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+    return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

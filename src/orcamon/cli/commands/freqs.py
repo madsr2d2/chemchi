@@ -2,7 +2,7 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
-from ._shared import Command, Result, UsageError, _job_exit, job_argument, output
+from ._shared import Command, Result, UsageError, job_exit, job_argument, output, Kind
 
 NAME = "freqs"
 HELP = "imaginary and lowest real vibrational frequencies, or the atoms one mode moves"
@@ -62,13 +62,13 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
         elif why is not None:
             lines.append(f"share  not known: {why}")
         lines.append("relative: each atom's displacement in this mode over the largest one's")
-        return Result(doc=doc, lines=lines, code=_job_exit(job))
+        return Result(doc=doc, lines=lines, code=job_exit(job))
     if top_asked is not None:
         raise UsageError("--top needs --mode")
     if freqs is None:
         return Result(doc={"job": job.label, "n_modes": None, "imaginary": None,
                            "lowest_real": None, "freq_cycle": None},
-                      lines=["no frequency block yet"], code=_job_exit(job), capped=False)
+                      lines=["no frequency block yet"], code=job_exit(job), kind=Kind.UNCAPPED)
     from ...core import vibrations
 
     imaginary = [(i, f) for i, f in enumerate(freqs) if f < 0]
@@ -100,7 +100,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
         lines.append(f"lowest {len(real)} real:")
         for i, f in real:
             lines.append(f"  mode {i:>4}  {f:>10.2f} cm-1")
-    return Result(doc=doc, lines=lines, code=_job_exit(job))
+    return Result(doc=doc, lines=lines, code=job_exit(job))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

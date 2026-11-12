@@ -19,7 +19,7 @@ from ...core.status import PROGRAM_NAMES, Status
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_TIMEOUT
 from ...core.parser import Program
 from ._shared import (
-    BAD, Command, Common, Result, UsageError, _probe, _progress, job_argument, output, read_common,
+    BAD, Command, Common, Result, UsageError, liveness_probe, progress_text, job_argument, output, read_common,
 )
 
 NAME = "wait"
@@ -154,7 +154,7 @@ def _wait_moved(first: JobReport, last: JobReport) -> str:
     """What moved between the first and the last poll of a wait: the
     progress `ls` shows, and a numerical Hessian's gradient count."""
     parts = []
-    before, after = _progress(first), _progress(last)
+    before, after = progress_text(first), progress_text(last)
     if before != after:
         parts.append(f"{before} -> {after}")
     if last.hessian_total is not None and (first.hessian_done or 0) != (last.hessian_done or 0):
@@ -169,7 +169,7 @@ def _wait_timeout(until: str, timeout: float, jobs, reports, use_cache, firsts) 
            "jobs": [r.to_dict() for r in reports]}
     lines = [f"timed out after {timeout:g} s waiting for --until {until}"]
     for first, r in zip(firsts, reports):
-        lines.append(f"  {r.status:<9} {_progress(r):<14} {r.label}"
+        lines.append(f"  {r.status:<9} {progress_text(r):<14} {r.label}"
                      + (f" · phase {r.phase}" if r.phase else ""))
         lines.append(f"    during the wait: {_wait_moved(first, r)}")
     return Result(doc=doc, lines=lines, code=EXIT_TIMEOUT)
@@ -209,7 +209,7 @@ def _report_result(until: str | None, jobs, reports, hits, use_cache) -> Result:
     hit = set(hits)
     lines = []
     for i, r in enumerate(reports):
-        line = f"  {r.status:<9} {_progress(r):<14} {r.label}"
+        line = f"  {r.status:<9} {progress_text(r):<14} {r.label}"
         if r.phase:
             line += f" · phase {r.phase}"
         if until is not None:
@@ -232,7 +232,7 @@ def handler(args) -> Result:  # noqa: C901
     root = flags.opts.root
     refs = [resolve(a, root) for a in flags.job]
 
-    probe = _probe(flags.opts)
+    probe = liveness_probe(flags.opts)
     jobs = [Job.from_ref(ref, root) for ref in refs]
     # A CREST condition reads a CREST run's own state; asked of another
     # program's job it is a usage error, before the first sleep.

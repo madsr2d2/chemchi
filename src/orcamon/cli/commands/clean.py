@@ -6,7 +6,8 @@ from __future__ import annotations
 from ...core import inventory
 from ..constants import EXIT_OK, EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _orca_only, _refuse_if_running, confirm, job_argument, output,
+    Kind,
+    Command, Result, UsageError, orca_only, refuse_if_running, confirm, job_argument, output,
 )
 
 NAME = "clean"
@@ -35,10 +36,10 @@ def handler(args, job) -> Result:
     is the same either way."""
     scratch, dry_run, yes = args.scratch, args.dry_run, args.yes
 
-    _orca_only(job, "clean")
+    orca_only(job, "clean")
     if not scratch:
         raise UsageError("clean removes only --scratch files; pass --scratch")
-    _refuse_if_running(job, "clean touches")
+    refuse_if_running(job, "clean touches")
     files = inventory.scratch_files(job.state.path, job.state.stem)
     total = sum(path.stat().st_size for path in files)
     n = len(files)
@@ -46,14 +47,14 @@ def handler(args, job) -> Result:
            "dry_run": bool(dry_run), "files": [path.name for path in files]}
     if dry_run:
         lines = [f"would remove {n} file(s), {inventory.human_bytes(total)}"]
-        return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+        return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
     if not yes:
         return Result(code=EXIT_USAGE, error="refusing to delete without --yes "
                                              "(use --dry-run to see what it would remove)")
     for path in files:
         path.unlink()
     lines = [f"removed {n} file(s), {inventory.human_bytes(total)}"]
-    return Result(doc=doc, lines=lines, code=EXIT_OK, capped=False)
+    return Result(doc=doc, lines=lines, code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

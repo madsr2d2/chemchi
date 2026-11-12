@@ -7,7 +7,7 @@ from ...core.job import Job
 from ...core.resolve import ResolveError
 from ...core.units import EH_TO_KJ_PER_MOL
 from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import Command, Result, UsageError, _load, output, read_common
+from ._shared import Command, Result, UsageError, load_job, output, read_common
 
 NAME = "barrier"
 HELP = "the reaction's barrier between two endpoints and their transition state"
@@ -187,7 +187,7 @@ def handler(args) -> Result:
     refs = {role: getattr(args, role) for role in _ROLES}
     freq_refs = {role: getattr(args, f"{role}_freq") for role in _ROLES}
 
-    loader = lambda ref: _load(opts, ref)
+    loader = lambda ref: load_job(opts, ref)
     jobs = {role: loader(refs[role]) for role in _ROLES}
     for role, job in jobs.items():
         reason = _barrier_refusal(job)

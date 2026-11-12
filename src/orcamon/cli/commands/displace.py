@@ -10,8 +10,9 @@ from pathlib import Path
 from ...core import draft
 from ...core.report import describe_point
 from ._shared import (
-    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader, _job_exit,
-    _point_doc, _requested_point, _seed_hessian, draft_target, geometry_address, job_argument,
+    Kind,
+    Address, Command, Common, Result, UsageError, draft_exit, draft_loader, job_exit,
+    point_doc, requested_point, seed_hessian, draft_target, geometry_address, job_argument,
     no_focus, output, read_address, read_common, written_run_types,
 )
 
@@ -118,7 +119,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     # A mode the job does not have is named before an unreachable geometry is.
     if vibrations.find_mode(state, flags.mode) is None:
         raise UsageError(vibrations.no_such_mode_message(state, flags.mode))
-    point = _requested_point(job, flags.where)
+    point = requested_point(job, flags.where)
     # The one resolver the four mode callers share (D1): the structure the
     # command holds -- which may not be the Hessian's, since a multilayer
     # `.out` prints only its QM block -- the job's alternates, or a refusal,
@@ -143,7 +144,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         inhess = None
         inhess_doc = None
         if flags.inhess is not None:
-            inhess, inhess_doc = _seed_hessian(flags.opts, flags.inhess)
+            inhess, inhess_doc = seed_hessian(flags.opts, flags.inhess)
         try:
             written = draft.write_draft(job, moved, Path(flags.draft), comment,
                                         keywords=flags.keywords, inhess=inhess,
@@ -151,11 +152,11 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         focus = None if flags.no_focus else draft.FocusIntent()
-        outcome = draft.finish_draft(written, _draft_loader(flags.opts), focus)
+        outcome = draft.finish_draft(written, draft_loader(flags.opts), focus)
         found = outcome.findings
         doc = {
             "job": job.label,
-            "point": _point_doc(point),
+            "point": point_doc(point),
             "mode": {"index": mode.index, "cm1": mode.cm1},
             "direction": flags.direction,
             "amplitude": flags.amplitude,
@@ -176,7 +177,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         text += found.lines()
         if outcome.queued:
             text.append(f"queued for the TUI (pid {outcome.tui_pid})")
-        return Result(doc=doc, lines=text, code=_draft_exit(found), capped=False)
+        return Result(doc=doc, lines=text, code=draft_exit(found), kind=Kind.UNCAPPED)
     if flags.output is not None:
         try:
             with open(flags.output, "w") as f:
@@ -185,7 +186,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
             raise UsageError(f"cannot write {flags.output}: {exc}") from None
     doc = {
         "job": job.label,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "mode": {"index": mode.index, "cm1": mode.cm1},
         "direction": flags.direction,
         "amplitude": flags.amplitude,
@@ -196,7 +197,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         lines = [f"wrote {flags.output} ({len(moved)} atoms)"]
     else:
         lines = draft.xyz_text(moved, comment).splitlines()
-    return Result(doc=doc, lines=lines, code=_job_exit(job), capped=False)
+    return Result(doc=doc, lines=lines, code=job_exit(job), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

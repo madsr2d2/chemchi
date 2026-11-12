@@ -10,7 +10,8 @@ from ...core import selection, steer
 from ...core.geometry import MAX_PICKED, parse_atom_list
 from ..constants import EXIT_OK, EXIT_TIMEOUT, EXIT_USAGE
 from ._shared import (
-    Address, Command, Result, UsageError, _load, _requested_point, geometry_address,
+    Kind,
+    Address, Command, Result, UsageError, load_job, requested_point, geometry_address,
     job_argument, no_tui, output, read_address, read_common,
 )
 
@@ -96,7 +97,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     asked = [name for name in ("point", "step", "cycle") if getattr(flags.where, name) is not None]
     if len(asked) > 1:
         raise UsageError("focus takes one of --point, --step or --cycle")
-    point = _requested_point(job, flags.where)
+    point = requested_point(job, flags.where)
     try:
         atoms = parse_atom_list(flags.atoms or "", len(point.atoms))
     except ValueError as exc:
@@ -121,11 +122,11 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
 
     beside = None
     if flags.beside is not None:
-        other = _load(read_common(args), flags.beside)
+        other = load_job(read_common(args), flags.beside)
         other_file = other.file.resolve()
         if other_file == file:
             raise UsageError(f"--beside names {job.label} itself: the pair view needs two jobs")
-        other_point = _requested_point(other, Address())
+        other_point = requested_point(other, Address())
         try:
             beside_atoms = parse_atom_list(flags.beside_atoms or "",
                                            len(other_point.atoms))
@@ -146,7 +147,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
     if flags.timeout <= 0:
         return Result(doc=document,
                       lines=[f"queued for the TUI (pid {pid}); `orcamon view` shows what it took"],
-                      code=EXIT_OK, capped=False)
+                      code=EXIT_OK, kind=Kind.UNCAPPED)
 
     deadline = time.monotonic() + flags.timeout
     taken = None
@@ -160,7 +161,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
             break
         time.sleep(FOCUS_POLL_S)
     if taken is None:
-        return Result(doc=document, code=EXIT_TIMEOUT, capped=False, error_in_json=False,
+        return Result(kind=Kind.QUIET_ERROR, doc=document, code=EXIT_TIMEOUT,
                       error=f"the TUI (pid {pid}) has not taken the request within "
                             f"{flags.timeout:g} s; it stays queued")
     document.update(taken=True, ok=bool(taken.get("ok")), message=taken.get("message"))
@@ -168,12 +169,12 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912, PLR0915
         # A TUI from before the pair view ignores the request's `beside` and
         # answers for the first job alone; saying so is better than showing
         # one partner as though it were the pair.
-        return Result(doc=document, code=EXIT_USAGE, capped=False, error_in_json=False,
+        return Result(kind=Kind.QUIET_ERROR, doc=document, code=EXIT_USAGE,
                       error="this TUI cannot show a pair; restart it")
     if document["ok"]:
         return Result(doc=document, lines=[f"{document['message']} in the TUI (pid {pid})"],
-                      code=EXIT_OK, capped=False)
-    return Result(doc=document, code=EXIT_USAGE, capped=False, error_in_json=False,
+                      code=EXIT_OK, kind=Kind.UNCAPPED)
+    return Result(kind=Kind.QUIET_ERROR, doc=document, code=EXIT_USAGE,
                   error=f"the TUI (pid {pid}) could not show it: {document['message']}")
 
 

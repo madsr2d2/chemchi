@@ -14,7 +14,8 @@ from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
 from ._shared import (
-    Command, Result, UsageError, _job_exit, _path_point, geometry_address, job_argument,
+    Kind,
+    Command, Result, UsageError, job_exit, path_point, geometry_address, job_argument,
 )
 
 NAME = "snapshot"
@@ -112,7 +113,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
     if flags.point is not None:
         if flags.mode is not None:
             raise UsageError("--point cannot be combined with --mode")
-        point = _path_point(job, flags.point)
+        point = path_point(job, flags.point)
     else:
         # The whole-system geometry: the log's latest point, or the file the
         # input names when the log printed only a subsystem or nothing.
@@ -149,19 +150,19 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
     try:
         from ...tui import geometry_text
     except ImportError:
-        return Result(code=EXIT_USAGE, error_prefixed=False,
+        return Result(kind=Kind.UNPREFIXED_ERROR, code=EXIT_USAGE,
                       error="snapshot needs the tui extra: pip install 'orcamon[tui]'")
     view = View(elev=flags.elev, azim=flags.azim, representation=flags.representation,
                 fog=not flags.no_fog, see_through=flags.see_through,
                 show_distances=flags.distances, show_labels=not flags.no_labels)
     rendered = geometry_text.render(atoms, size[0], size[1], view,
                                     qm_atom_indices=qm_atom_indices)
-    code = _job_exit(job)
+    code = job_exit(job)
     if flags.output is None:
         structure = rendered.plain + "\n"
         if sys.stdout.isatty():
             structure = _coloured(rendered, size[0]) + "\n"
-        return Result(text=structure, code=code, capped=False)
+        return Result(kind=Kind.TEXT, text=structure, code=code)
     try:
         with open(flags.output, "w", encoding="utf-8") as f:
             f.write(rendered.plain + "\n")
@@ -170,7 +171,7 @@ def handler(args, job) -> Result:  # noqa: C901, PLR0912
     source = describe_point(point) or "latest geometry"
     mode_text = f", mode {flags.mode} at {flags.phase:g} deg" if flags.mode is not None else ""
     return Result(lines=[f"{flags.output}: {size[0]}x{size[1]}, {len(atoms)} atoms, "
-                         f"{source}{mode_text}"], code=code, capped=False)
+                         f"{source}{mode_text}"], code=code, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

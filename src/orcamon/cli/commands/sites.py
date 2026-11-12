@@ -30,7 +30,8 @@ from ...core.report import describe_point
 from ..constants import EXIT_OK
 from ...core.parser import Program
 from ._shared import (
-    Address, Command, Result, UsageError, _load, _requested_point, _root_environment,
+    Kind,
+    Address, Command, Result, UsageError, load_job, requested_point, root_environment,
     geometry_address, job_argument, output, read_address, read_common,
 )
 
@@ -124,7 +125,7 @@ def _provenance_lines(job) -> list[str]:
     return lines
 
 
-def _provenance_smiles(job, opts, warnings) -> str | None:
+def provenance_smiles(job, opts, warnings) -> str | None:
     """The SMILES on the job's or an ancestor's leading `new: smiles …`
     Provenance line, or None. A draft copies its ancestors' lines, so a header
     holding any `new:` line holds its whole lineage. A header without one
@@ -151,7 +152,7 @@ def _provenance_smiles(job, opts, warnings) -> str | None:
             return None
         seen.add(parent)
         try:
-            found = _load(opts, parent, exclude=(glob.escape(job.label),))
+            found = load_job(opts, parent, exclude=(glob.escape(job.label),))
         except ResolveError as exc:
             found, why = None, str(exc)
         else:
@@ -174,7 +175,7 @@ def _fukui(flags: _Flags, atoms: list, charge: int | None, mult: int | None,
     if charge is None or mult is None:
         warnings.append("the job's charge and multiplicity are not known: no Fukui indices")
         return None
-    env_path, env = _root_environment(flags.opts)
+    env_path, env = root_environment(flags.opts)
     try:
         binary = runner.find_program("xtb", explicit=flags.xtb, env=env,
                                      env_file=env_path)
@@ -457,7 +458,7 @@ def handler(args, job) -> Result:
     table, each role's GFN2 Fukui index, and its flexibility. The job may be a
     draft that never ran."""
     flags = _read(args)
-    point = _requested_point(job, flags.where)
+    point = requested_point(job, flags.where)
     atoms = point.atoms
     charge, mult = job.charge_and_mult()
     warnings: list[str] = []
@@ -469,7 +470,7 @@ def handler(args, job) -> Result:
 
     mol = None
     bonds_from = None
-    smiles = _provenance_smiles(job, flags.opts, warnings)
+    smiles = provenance_smiles(job, flags.opts, warnings)
     if smiles is not None:
         try:
             candidate = chemistry.parse_smiles(smiles)
@@ -532,7 +533,7 @@ def handler(args, job) -> Result:
                                       _provenance_line(bonds_from, fukui),
                                       _class_notes(rows),
                                       _pair_lines(pair_doc) if flags.pairs else None),
-                  code=EXIT_OK, capped=False)
+                  code=EXIT_OK, kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

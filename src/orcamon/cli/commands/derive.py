@@ -20,10 +20,11 @@ from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
 from ...core.parser import Program
 from ._shared import (
-    Address, Command, Common, Result, UsageError, _draft_exit, _draft_loader,
-    _load,
-    _orca_only, _point_doc, _refuse_if_running, _requested_point, _rerun_hint,
-    _root_environment, _seed_hessian,
+    Kind,
+    Address, Command, Common, Result, UsageError, draft_exit, draft_loader,
+    load_job,
+    orca_only, point_doc, refuse_if_running, requested_point, rerun_hint,
+    root_environment, seed_hessian,
     confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address,
     read_common, replace_target, written_run_types,
 )
@@ -391,7 +392,7 @@ def _neb_end(job, point, end_job, written_keywords, stem: str,  # noqa: PLR0913
     if not draft.asks_for(written_keywords, "NEB"):
         raise UsageError("an NEB-TS job needs NEB on the ! line: "
                          "pass --keywords with one")
-    end_point = _requested_point(end_job)
+    end_point = requested_point(end_job)
     _neb_ends_match(job, point.atoms, end_job, end_point.atoms)
     end_name = "product.xyz"
     if f"{stem}.xyz" == end_name:
@@ -430,7 +431,7 @@ def _same_system(template, job, atoms, source_qm=None) -> None:
         raise UsageError(f"{head}: its system has {n} atoms and the geometry {len(atoms)}: "
                          "--like takes the input of a job of the same system")
     try:
-        own = _requested_point(template).atoms
+        own = requested_point(template).atoms
     except UsageError:
         own = None
     if own is not None and len(own) == len(atoms):
@@ -510,10 +511,10 @@ def _push_start(opts: Common, elements: list, argument: str):
     its starts there. The partners' order is not the EC's when a docking
     lists B first."""
     try:
-        job = _load(opts, argument)
+        job = load_job(opts, argument)
     except ResolveError as exc:
         raise UsageError(f"--push-start {argument}: {exc}") from None
-    point = _requested_point(job, Address())
+    point = requested_point(job, Address())
     there = [atom[0] for atom in point.atoms]
     if len(there) != len(elements):
         raise UsageError(f"--push-start {argument} has {len(there)} atoms: the set's "
@@ -632,10 +633,10 @@ def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
     `derive` is writing: the two must be the same atoms in the same order."""
     argument = document["resolved"]["job"]
     try:
-        job = _load(opts, argument)
+        job = load_job(opts, argument)
     except ResolveError as exc:
         raise UsageError(f"the set is resolved to {argument}: {exc}") from None
-    there = _requested_point(job, Address()).atoms
+    there = requested_point(job, Address()).atoms
     if len(there) != len(atoms):
         raise UsageError(f"the set is resolved to {argument}, which has {len(there)} "
                          f"atoms: this geometry has {len(atoms)}")
@@ -683,8 +684,8 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
     inhess = None
     inhess_doc = None
     if args.inhess:
-        inhess, inhess_doc = _seed_hessian(opts, args.inhess)
-    point = _requested_point(job, read_address(args))
+        inhess, inhess_doc = seed_hessian(opts, args.inhess)
+    point = requested_point(job, read_address(args))
     constraints = _constraints_from_flags(args, opts, point.atoms)
     constraint_lines = [] if constraints is None else [
         f"constraints {len(constraints)}: "
@@ -695,10 +696,10 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
         if args.replace:
             raise UsageError("--like writes a new job: use it with --draft, not --replace")
         try:
-            template = _load(opts, args.like)
+            template = load_job(opts, args.like)
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
-        _orca_only(template, "derive --like")
+        orca_only(template, "derive --like")
         _same_system(template, job, point.atoms,
                      None if docker is None else docker[:2])
     source_text = None
@@ -739,7 +740,7 @@ def _read_orca(args, opts: Common, job) -> _OrcaRequest:  # noqa: C901, PLR0912,
         written_keywords = (args.keywords if args.keywords is not None
                             else draft.keyword_line(base_input_text()))
         try:
-            end_job = _load(opts, args.neb_ts)
+            end_job = load_job(opts, args.neb_ts)
         except ResolveError as exc:
             raise UsageError(str(exc)) from None
         if args.neb_images is not None and args.neb_images < 1:
@@ -859,7 +860,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
         if not req.yes:
             raise UsageError("--replace overwrites the seed; pass --yes only after "
                              "the person agreed")
-        _refuse_if_running(job, "--replace rewrites")
+        refuse_if_running(job, "--replace rewrites")
         note = f"{job.label} · {describe_point(point) or 'latest'}"
         try:
             written = draft.write_replace(job, point.atoms, note, keywords=req.keywords,
@@ -872,7 +873,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
         has_out = job.out_path.exists()
         doc = {
             "job": job.label,
-            "point": _point_doc(point),
+            "point": point_doc(point),
             "scan": req.scan,
             "replace": {
                 "input": str(written.input),
@@ -882,7 +883,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
                 "inhess": req.inhess_doc,
                 "qm_atoms": req.qm_doc,
                 "check": found.document(),
-                "next": _rerun_hint(job) if has_out else None,
+                "next": rerun_hint(job) if has_out else None,
             },
         }
         text = [f"replaced {job.inp_path.name} "
@@ -895,7 +896,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
         if has_out:
             text.append(
                 f"the old {job.out_path.name} still describes the previous run: "
-                f"{_rerun_hint(job)} keeps it as {job.state.stem}.out.N "
+                f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
         return _Outcome(doc, text, found)
     if os.path.exists(req.draft):
@@ -921,7 +922,7 @@ def _work_orca(job, req: _OrcaRequest, loader) -> _Outcome:  # noqa: C901, PLR09
     warnings = list(written.warnings) + list(req.neb_warnings)
     doc = {
         "job": job.label,
-        "point": _point_doc(point),
+        "point": point_doc(point),
         "scan": req.scan,
         "draft": {
             "directory": str(written.directory),
@@ -1020,14 +1021,14 @@ def _read_crest(args, opts, job) -> _CrestRequest:  # noqa: C901, PLR0912, PLR09
         if "\n" in args.orca_input or "\r" in args.orca_input:
             raise UsageError("--orca-input must be one line: CREST passes only a "
                              "template's first line to ORCA")
-        env_file, detection_env = _root_environment(opts)
+        env_file, detection_env = root_environment(opts)
         try:
             orca_cmd = str(runner.find_orca(args.orca_cmd, env=detection_env,
                                             env_file=env_file))
         except runner.RunError as exc:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
         orca_template = cresttoml.orca_template_text(args.orca_input)
-    point = _requested_point(job, read_address(args))
+    point = requested_point(job, read_address(args))
     docker = _docker_complex_qm(job, point)
     # CREST simulates every atom, so a multilayer source gives its whole
     # system's Charge_Total/Mult_Total, never the `*` line's QM-region charge.
@@ -1076,7 +1077,7 @@ def _work_crest(job, req: _CrestRequest, loader) -> _Outcome:
     command_tokens = commandjob.read_job_file(written.input, "crest") or []
     doc = {
         "job": job.label,
-        "point": _point_doc(req.point),
+        "point": point_doc(req.point),
         "draft": {
             "directory": str(written.directory),
             "program": "crest",
@@ -1151,7 +1152,7 @@ def handler(args, job) -> Result:
     if (args.neb_images is not None or args.neb_ts_guess is not None) \
             and args.neb_ts is None:
         raise UsageError("--neb-images and --neb-ts-guess work with --neb-ts")
-    loader = _draft_loader(opts)
+    loader = draft_loader(opts)
     if args.crest is not None:
         req = _read_crest(args, opts, job)
         outcome = _work_crest(job, req, loader)
@@ -1159,7 +1160,7 @@ def handler(args, job) -> Result:
         req = _read_orca(args, opts, job)
         outcome = _work_orca(job, req, loader)
     return Result(doc=outcome.doc, lines=outcome.lines,
-                  code=_draft_exit(outcome.findings), capped=False)
+                  code=draft_exit(outcome.findings), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

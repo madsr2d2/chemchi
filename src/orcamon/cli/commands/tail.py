@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ...core.parser import READ_CHUNK_BYTES
 from ..constants import TAIL_CAP
-from ._shared import Command, Result, UsageError, _job_exit, job_argument, output
+from ._shared import Command, Result, UsageError, job_exit, job_argument, output, Kind
 
 NAME = "tail"
 HELP = "the last lines of the output, optionally filtered"
@@ -87,7 +87,7 @@ def handler(args, job) -> Result:
     else:
         lines = last_lines(job.out_path, n)
     return Result(doc={"job": job.label, "lines": lines}, lines=lines,
-                  code=_job_exit(job), capped=False)
+                  code=job_exit(job), kind=Kind.UNCAPPED)
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)
