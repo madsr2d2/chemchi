@@ -2118,11 +2118,11 @@ def test_the_tui_holds_several_edits():  # noqa: PLR0915
             app.update_detail()
             # The Job may need its full read again before the pane can drop
             # the edits, so wait for the notice rather than a fixed pause.
-            await _until(lambda: any("4 edits discarded" in str(message)
-                                     for message in seen), 5, pilot)
+            discarded = await _until(lambda: any("4 edits discarded" in str(message)
+                                                 for message in seen), 5, pilot)
             await pilot.pause(0.2)
             check("another geometry drops every edit and names the count",
-                  not pane.session.edits
+                  discarded and not pane.session.edits
                   and "4 edits discarded: the pane no longer shows the geometry "
                       "they were made on" in seen,
                   f"{pane.session.edits} {seen!r}")
@@ -2135,10 +2135,10 @@ def test_the_tui_holds_several_edits():  # noqa: PLR0915
             seen.clear()
             app.selected_label = "water2"
             app.update_detail()
-            await _until(lambda: not pane.session.edits, 5, pilot)
+            dropped = await _until(lambda: not pane.session.edits, 5, pilot)
             await pilot.pause(0.2)
             check("one edit keeps today's drop notice",
-                  not pane.session.edits
+                  dropped and not pane.session.edits
                   and "draft discarded: the pane no longer shows the geometry "
                       "it was made on" in seen,
                   f"{pane.session.edits} {seen!r}")
@@ -4009,7 +4009,8 @@ def test_the_tui_opens_on_the_newest_file_job():
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             with _held_first_pass() as (reached, release):
-                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check("the held first pass reaches the rows", await _until(
+                    lambda: bool(app.jobs) and reached.is_set(), 10, pilot), "")
                 check(f"when the rows appear, the selection is {newest}",
                       app.selected_label == newest, f"{app.selected_label!r}")
                 check(f"the cursor's row is {newest}", _cursor_row_key(app) == newest,
@@ -4055,8 +4056,9 @@ def test_the_tui_scrolls_the_opening_row_into_view():
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 24)) as pilot:
-            await _until(lambda: bool(app.jobs) and all(
+            ready = await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
+            check("every Job's status is known", ready, "")
             await pilot.pause(0.3)
             table = app.query_one("#job_table", JobTree)
             row = table.cursor_coordinate.row
@@ -4096,7 +4098,8 @@ def test_the_tui_starts_on_an_empty_root():
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 40)) as pilot:
-            await _until(lambda: app._last_full_scan is not None, 10, pilot)
+            check("the first full scan finishes", await _until(
+                lambda: app._last_full_scan is not None, 10, pilot), "")
             await pilot.pause(0.2)
             table = app.query_one("#job_table", JobTree)
             check("the first pass leaves no selection",

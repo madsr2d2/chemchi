@@ -3485,8 +3485,10 @@ def test_a_plateaued_live_job_reads_running():
             app = MonitorApp(t.root, liveness="test", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 await _settle(app, pilot)
-                await _until(lambda: app.jobs_list.status_fact("zz_plateau") is not None
-                             and app.jobs_list.status_fact("zz_plateau")[1] == "running", 8, pilot)
+                check("the never-opened Job reads running", await _until(
+                    lambda: app.jobs_list.status_fact("zz_plateau") is not None
+                    and app.jobs_list.status_fact("zz_plateau")[1] == "running",
+                    8, pilot), "")
                 check("the never-opened Job reads running",
                       app.jobs_list.status_fact("zz_plateau")[1] == "running",
                       f"{app.jobs_list.status_fact('zz_plateau')}")
@@ -3532,8 +3534,8 @@ def test_unknown_liveness_reads_a_fresh_job_in_full_and_leaves_a_quiet_one():
                     await _settle(app, pilot)
                     fresh = next(j for j in app.jobs if j.label == "b_fresh")
                     old = next(j for j in app.jobs if j.label == "c_old")
-                    await _until(
-                        lambda: cache.entry_path(fresh.out_path).exists(), 10, pilot)
+                    check("the fresh Job's cache entry is written", await _until(
+                        lambda: cache.entry_path(fresh.out_path).exists(), 10, pilot), "")
                     await pilot.pause(0.3)
                     check("the fresh Job is running and was read in full",
                           app.jobs_list.status_fact("b_fresh")[1] == "running"
@@ -3567,7 +3569,8 @@ def test_an_opened_finished_job_that_is_rerun_reads_running():
             await _settle(app, pilot)
             done = next(job for job in app.jobs if job.label == "opt_done")
             app._select_label("opt_done")
-            await _until(lambda: done.parsed, 8, pilot)
+            check("opt_done is read in full when opened", await _until(
+                lambda: done.parsed, 8, pilot), "")
             check("opt_done is read in full and finished",
                   done.parsed and app.jobs_list.status_fact("opt_done")[1] == "finished",
                   f"{app.jobs_list.status_fact('opt_done')}")
@@ -3627,10 +3630,12 @@ def test_a_long_attention_message_keeps_the_job_rows():
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 24)) as pilot:
-            await _until(lambda: bool(app.jobs) and all(
+            ready = await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
+            check("every Job's status is known", ready, "")
             app._select_label("j00")
-            await _until(lambda: app.selected_label == "j00", 5, pilot)
+            check("j00 is selected", await _until(
+                lambda: app.selected_label == "j00", 5, pilot), "")
             await pilot.pause(0.3)
             table = app.query_one("#job_table", JobTree)
             summary = app.query_one("#summary")

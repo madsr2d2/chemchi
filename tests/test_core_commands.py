@@ -1044,7 +1044,8 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
             await press("G")
             refusal = ("this input has no QMAtoms list: G changes the QM region of a "
                        "multilayer job")
-            await _until(lambda: refusal in seen, 5, pilot)
+            check("the refusal notice arrives", await _until(
+                lambda: refusal in seen, 5, pilot), "")
             check("G on an input without a QMAtoms list refuses and changes nothing",
                   refusal in seen and pane.session.qm_change is None,
                   f"{seen!r} {pane.session.qm_change}")
@@ -3561,7 +3562,8 @@ def test_a_pass_starting_right_after_another_resumes_a_released_job():
             await _settle(app, pilot)
             done = next(job for job in app.jobs if job.label == "opt_done")
             app._select_label("opt_done")
-            await _until(lambda: done.parsed, 8, pilot)
+            check("opt_done is read in full when opened", await _until(
+                lambda: done.parsed, 8, pilot), "")
             real_apply = app._apply_offsets
             reopened = []
 
@@ -3606,12 +3608,14 @@ def test_the_full_states_follow_the_opened_and_running_jobs():
             for i, label in enumerate(labels):
                 app._select_label(label)
                 job = next(one for one in app.jobs if one.label == label)
-                await _until(lambda: job.parsed, 8, pilot)
+                check(f"{label} is read in full when opened", await _until(
+                    lambda: job.parsed, 8, pilot), "")
                 if i:
                     previous = next(one for one in app.jobs
                                     if one.label == labels[i - 1])
                     if previous.label != "scan_running":
-                        await _until(lambda: not previous.parsed, 8, pilot)
+                        check(f"{previous.label} is released", await _until(
+                            lambda: not previous.parsed, 8, pilot), "")
             held = {job.label for job in app.jobs if job.parsed}
             check("exactly the opened Job and the running one hold a full state",
                   held == {app.selected_label, "scan_running"},
@@ -3632,8 +3636,9 @@ def test_a_warm_start_opens_on_the_same_job():
         _follows_pass_tree(t)
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
-            await _until(lambda: app.selected_label == "scan_running"
-                         and all(job.status_known for job in app.jobs), 10, pilot)
+            check("the first pass ends on scan_running", await _until(
+                lambda: app.selected_label == "scan_running"
+                and all(job.status_known for job in app.jobs), 10, pilot), "")
             await pilot.pause(0.2)
             return app.selected_label
 
@@ -3699,7 +3704,8 @@ def test_a_flag_event_comes_only_from_the_opened_job():
             app._select_label("scan_running")
             opened = next(job for job in app.jobs if job.label == "scan_running")
             unopened = next(job for job in app.jobs if job.label == "zz_run")
-            await _until(lambda: opened.parsed and unopened.parsed, 8, pilot)
+            check("both Jobs are read in full because both are alive", await _until(
+                lambda: opened.parsed and unopened.parsed, 8, pilot), "")
             check("both Jobs are read in full because both are alive",
                   opened.parsed and unopened.parsed,
                   f"{opened.parsed} {unopened.parsed}")
@@ -3712,9 +3718,11 @@ def test_a_flag_event_comes_only_from_the_opened_job():
                 return (any(f.code == "qm2_errors" for f in opened.flags)
                         and any(f.code == "qm2_errors" for f in unopened.flags))
 
-            await _until(both_flagged, 8, pilot)
-            await _until(lambda: hook_file.exists()
-                         and "scan_running" in hook_file.read_text(), 8, pilot)
+            check("both full reads see the new flag", await _until(
+                both_flagged, 8, pilot), "")
+            check("the hook receives the running Job's flag", await _until(
+                lambda: hook_file.exists()
+                and "scan_running" in hook_file.read_text(), 8, pilot), "")
             await pilot.pause(0.5)
             fired = hook_file.read_text() if hook_file.exists() else ""
             check("both full reads saw the new flag", both_flagged(),
@@ -3919,7 +3927,8 @@ def test_no_periodic_whole_tree_walk():
                     for tick in range(3):
                         before = len(passes)
                         app.refresh_all()
-                        await _until(lambda: len(passes) > before, 8, pilot)
+                        check("a pass runs", await _until(
+                            lambda: len(passes) > before, 8, pilot), "")
                         doc = scan_doc()
                         check(f"tick {tick + 1} is not a full pass and has no "
                               f"discover_s",
@@ -3927,7 +3936,8 @@ def test_no_periodic_whole_tree_walk():
                               and doc["discover_s"] is None, f"{doc}")
                     before = len(passes)
                     await pilot.press("r")
-                    await _until(lambda: len(passes) > before, 8, pilot)
+                    check("`r` runs a full pass", await _until(
+                        lambda: len(passes) > before, 8, pilot), "")
                     after = await _until(
                         lambda: (lambda doc: doc is not None and doc["full"]
                                  and isinstance(doc["discover_s"], (int, float)))(scan_doc()),

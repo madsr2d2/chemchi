@@ -2668,7 +2668,8 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
         async with app.run_test(size=(180, 50)) as pilot:
             await _settle(app, pilot)
             running = next(job for job in app.jobs if job.label == "scan_running")
-            await _until(lambda: cache.entry_path(running.out_path).exists(), 10, pilot)
+            check("the running Job's cache entry is written", await _until(
+                lambda: cache.entry_path(running.out_path).exists(), 10, pilot), "")
             opened = app.selected_label
             check("every row has a status fact",
                   all(app.jobs_list.status_fact(job.label) is not None
@@ -2676,7 +2677,8 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
                   f"{[(j.label, app.jobs_list.status_fact(j.label)) for j in app.jobs]}")
             from orcamon.core import steer
             # A progress batch can land every fact before the pass writes this.
-            await _until(lambda: steer.read_json(steer.scan_path()) is not None, 10, pilot)
+            check("the scan-cost file is written", await _until(
+                lambda: steer.read_json(steer.scan_path()) is not None, 10, pilot), "")
             doc = steer.read_json(steer.scan_path())
             check("the scan-cost file's jobs are the Jobs read in full",
                   doc is not None

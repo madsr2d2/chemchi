@@ -1487,7 +1487,8 @@ def test_a_waiting_focus_wins_over_the_opening():
         async with app.run_test(size=(180, 50)) as pilot:
             if during_pass:
                 with _held_first_pass() as (reached, release):
-                    await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                    check("the held first pass reaches the rows", await _until(
+                        lambda: bool(app.jobs) and reached.is_set(), 10, pilot), "")
                     steer.write_json(steer.focus_path(os.getpid()), request)
                     taken = await _until(
                         lambda: not steer.focus_path(os.getpid()).exists(), 5, pilot)

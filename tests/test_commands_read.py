@@ -3575,7 +3575,8 @@ def test_a_parser_change_re_reads_only_the_opened_and_running_jobs():
                     except Exception:
                         return False
 
-                await _until(rewritten, 10, pilot)
+                check("the cache entry is rewritten in this version", await _until(
+                    rewritten, 10, pilot), "")
                 opened = app.selected_label
                 for label in planted:
                     job = next(one for one in app.jobs if one.label == label)
@@ -3643,7 +3644,8 @@ def test_the_status_sort_ranks_by_status_alone():
             await _settle(app, pilot)
             app._select_label("opt_maxiter")
             maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
-            await _until(lambda: maxiter.parsed, 8, pilot)
+            check("opt_maxiter is read in full when opened", await _until(
+                lambda: maxiter.parsed, 8, pilot), "")
             await pilot.press("s")
             await pilot.pause(0.3)
             keys = [row.key for row in app.jobs_list.visible_rows]

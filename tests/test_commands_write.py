@@ -3757,7 +3757,8 @@ def test_new_jobs_appear_within_two_ticks():  # noqa: PLR0915
                 for _ in range(count):
                     before = len(passes)
                     app.refresh_all()
-                    await _until(lambda: len(passes) > before, 8, pilot)
+                    check("a pass runs", await _until(
+                        lambda: len(passes) > before, 8, pilot), "")
 
             nested = t.root / "added" / "nested"
             nested.mkdir(parents=True)
@@ -3791,8 +3792,9 @@ def test_new_jobs_appear_within_two_ticks():  # noqa: PLR0915
             async def drive_empty():
                 app = MonitorApp(root, liveness="mtime", notify_mode="off")
                 async with app.run_test(size=(180, 50)) as pilot:
-                    await _until(lambda: app._listing is not None
-                                 and not app._scan_lock.locked(), 5, pilot)
+                    check("the first listing lands and its scan lock is free", await _until(
+                        lambda: app._listing is not None
+                        and not app._scan_lock.locked(), 5, pilot), "")
                     check("the tree starts with no Job row",
                           app.jobs == [] and "new" not in [
                               job.label for job in app.jobs], f"{app.jobs}")
@@ -3803,7 +3805,8 @@ def test_new_jobs_appear_within_two_ticks():  # noqa: PLR0915
                     for _ in range(2):
                         before = len(passes)
                         app.refresh_all()
-                        await _until(lambda: len(passes) > before, 8, pilot)
+                        check("a pass runs", await _until(
+                            lambda: len(passes) > before, 8, pilot), "")
                     check("a Job added to an empty tree gets a row within two ticks",
                           "new" in [job.label for job in app.jobs]
                           and app.jobs_list.status_fact("new") is not None,

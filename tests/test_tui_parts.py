@@ -3919,8 +3919,8 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
             await _settle(app, pilot)
             done = next(job for job in app.jobs if job.label == "opt_done")
             app._select_label("opt_done")
-            await _until(lambda: done.parsed, 8, pilot)
-            check("opt_done is read in full when opened", done.parsed)
+            check("opt_done is read in full when opened", await _until(
+                lambda: done.parsed, 8, pilot), "")
 
             app._select_label("scan_done")
             released = await _until(lambda: not done.parsed, 8, pilot)
@@ -3959,8 +3959,9 @@ def test_a_short_terminal_gives_the_rows_to_the_job_list():
         seen = {}
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=size) as pilot:
-            await _until(lambda: bool(app.jobs) and all(
+            ready = await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
+            check("every Job's status is known", ready, "")
             await pilot.pause(0.3)
             table = app.query_one("#job_table", JobTree)
             summary = app.query_one("#summary")
@@ -3982,8 +3983,9 @@ def test_a_short_terminal_gives_the_rows_to_the_job_list():
         # terminal the layout already hides the chart (#237).
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(120, 22)) as pilot:
-            await _until(lambda: bool(app.jobs) and all(
+            ready = await _until(lambda: bool(app.jobs) and all(
                 job.status_known for job in app.jobs), 10, pilot)
+            check("every Job's status is known", ready, "")
             await pilot.press("C")
             await pilot.pause(0.2)
             no_chart = app.screen.has_class("no-chart")
@@ -4031,7 +4033,8 @@ def test_the_opening_follows_the_first_pass():
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             with _held_first_pass() as (reached, release):
-                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check("the held first pass reaches the rows", await _until(
+                    lambda: bool(app.jobs) and reached.is_set(), 10, pilot), "")
                 check("while the pass is held, the selection and cursor are still "
                       "on the newest-file Job",
                       app.selected_label == "ts/final"
@@ -4130,11 +4133,12 @@ def test_a_person_key_stands_against_the_opening():
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             with _held_first_pass() as (reached, release):
-                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check("the held first pass reaches the rows", await _until(
+                    lambda: bool(app.jobs) and reached.is_set(), 10, pilot), "")
                 await act(app, pilot)
                 noted = (app.selected_label, _cursor_row_key(app))
                 release.set()
-            await _first_pass_over(app, pilot)
+            check("the first pass ends", await _first_pass_over(app, pilot), "")
             await pilot.pause(0.3)
             check("the person's choice stands after the pass",
                   (app.selected_label, _cursor_row_key(app)) == noted,
@@ -4207,11 +4211,12 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
         # room for the whole ten-row tree at 18; 12 rows always overflows.
         async with app.run_test(size=(120, 12)) as pilot:
             with _held_first_pass() as (reached, release):
-                await _until(lambda: bool(app.jobs) and reached.is_set(), 10, pilot)
+                check("the held first pass reaches the rows", await _until(
+                    lambda: bool(app.jobs) and reached.is_set(), 10, pilot), "")
                 await act(app, pilot)
                 noted = app.selected_label
                 release.set()
-            await _first_pass_over(app, pilot)
+            check("the first pass ends", await _first_pass_over(app, pilot), "")
             await pilot.pause(0.3)
             check("the rule did not move the selection after the scroll",
                   app.selected_label == noted and noted != "scan_running",

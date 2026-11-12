@@ -757,12 +757,13 @@ def test_a_remote_first_sync_in_several_calls_keeps_the_opening():
         app = MonitorApp(t.mirror.root, liveness="mtime",
                          notify_mode="off", mirror=t.mirror)
         async with app.run_test(size=(180, 50)) as pilot:
-            await _until(
+            synced = await _until(
                 lambda: app.mirror.state() is not None
                 and app.mirror.state().get("complete")
                 and app.jobs and all(job.status_known for job in app.jobs)
                 and any(j.label == "scan_running" and j.status.value == "running"
                         for j in app.jobs), 20, pilot)
+            check("the sync completes with the running Job in the rows", synced, "")
             await pilot.pause(1.5)
             check("after the sync completes the selection is the running Job",
                   app.selected_label == "scan_running", f"{app.selected_label!r}")
@@ -786,12 +787,13 @@ def test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror():
         app = MonitorApp(t.mirror.root, liveness="mtime",
                          notify_mode="off", mirror=t.mirror)
         async with app.run_test(size=(180, 50)) as pilot:
-            await _until(
+            synced = await _until(
                 lambda: app.mirror.state() is not None
                 and app.mirror.state().get("complete")
                 and app.jobs and all(job.status_known for job in app.jobs)
                 and any(j.label == expect and j.status.value == "running"
                         for j in app.jobs), 20, pilot)
+            check("the sync completes with the expected running Job", synced, "")
             await pilot.pause(1.5)
             return app.selected_label
 

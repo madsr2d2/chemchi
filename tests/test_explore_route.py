@@ -6018,7 +6018,8 @@ def test_a_running_job_is_never_released_and_still_raises_its_event():
             await _settle(app, pilot)
             running = next(job for job in app.jobs if job.label == "scan_running")
             app._select_label("scan_running")
-            await _until(lambda: running.parsed, 8, pilot)
+            check("the running Job is read in full when opened", await _until(
+                lambda: running.parsed, 8, pilot), "")
             app._select_label("opt_done")
             await pilot.pause(1.0)
             check("moving away does not release the running Job", running.parsed,
@@ -6053,7 +6054,8 @@ def test_a_job_left_while_quiet_is_released_with_its_entry():
             await _settle(app, pilot)
             quiet = next(job for job in app.jobs if job.label == "zz_quiet")
             app._select_label("zz_quiet")
-            await _until(lambda: quiet.parsed, 8, pilot)
+            check("the quiet Job is read in full when opened", await _until(
+                lambda: quiet.parsed, 8, pilot), "")
             check("the quiet Job is read in full when opened",
                   quiet.parsed and quiet.status.value == "quiet",
                   f"parsed={quiet.parsed} status={quiet.status.value}")
@@ -6093,7 +6095,7 @@ def test_a_job_that_starts_later_does_not_pull_the_cursor():
         _follows_pass_tree(t)
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
-            await _first_pass_over(app, pilot)
+            check("the first pass ends", await _first_pass_over(app, pilot), "")
             # Name the Job the test measures from on any branch: this rule is
             # #217's, while what this case pins is that a later start does not
             # pull the cursor.
@@ -6136,13 +6138,15 @@ def test_a_released_job_keeps_naming_its_log():
             await _settle(app, pilot)
             done = next(job for job in app.jobs if job.label == "opt_done")
             app._select_label("opt_done")
-            await _until(lambda: done.parsed, 8, pilot)
+            check("opt_done is read in full when opened", await _until(
+                lambda: done.parsed, 8, pilot), "")
             check("the opened Job's row names its log",
                   app.jobs_list.shown_files().get("opt_done") == "job.out",
                   f"{app.jobs_list.shown_files().get('opt_done')!r}")
             # Opening opt_maxiter asks for the one pass that releases opt_done.
             app._select_label("opt_maxiter")
-            await _until(lambda: not done.parsed, 8, pilot)
+            check("opening opt_maxiter releases opt_done", await _until(
+                lambda: not done.parsed, 8, pilot), "")
             await pilot.pause(0.3)
             check("after the release its row still names its log",
                   app.jobs_list.shown_files().get("opt_done") == "job.out",
@@ -6182,7 +6186,8 @@ def test_a_folder_counts_no_flags():
                   f"{app.jobs_list.folder_facts()}")
             app._select_label("opt_maxiter")
             maxiter = next(job for job in app.jobs if job.label == "opt_maxiter")
-            await _until(lambda: maxiter.parsed, 8, pilot)
+            check("opt_maxiter is read in full when opened", await _until(
+                lambda: maxiter.parsed, 8, pilot), "")
             check("opened, a flagged finished Job still adds no kind to its folder",
                   app.jobs_list.folder_fact("opt_maxiter") is None
                   and app.jobs_list.folder_fact("scan_done") is None,
