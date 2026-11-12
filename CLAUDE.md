@@ -156,7 +156,8 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   a stated refusal) line by line in an empty folder. A command sequence whose
   order matters is written as such a block, not as separate spans. An
   illustrative span either writes its placeholders, which `_SKILL_PLACEHOLDERS`
-  fills (a sequence has its own table, `_SEQUENCE_PLACEHOLDERS`), or goes into
+  fills (a sequence has its own table, `_SEQUENCE_PLACEHOLDERS`, and writes a
+  literal value such as a SMILES in quotes, where it is not filled), or goes into
   `_SKILL_EXCLUDED` with the reason it cannot run. A new command must be
   named in the skill's prose (`test_the_skill_names_every_command`). Scenario
   evaluations live in `docs/skill-evals/`; update them when the skill's

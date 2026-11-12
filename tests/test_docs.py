@@ -131,6 +131,21 @@ def _skill_examples(text, placeholders=None):
 _SEQUENCE_INFO = "sh sequence"
 
 
+def _sequence_comment(line):
+    """(command, comment) of a sequence line, as a shell splits them: the
+    comment starts at a `#` that begins a word outside quotes, so the `#` of
+    `'C#N'` or `'try # 2'` is part of the command."""
+    quote = None
+    for at, char in enumerate(line):
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (at == 0 or line[at - 1].isspace()):
+            return line[:at], line[at:]
+    return line, ""
+
+
 def _skill_sequences(text):
     """The lines of every fenced block whose info string is `sh sequence`, one
     list per block, in the text's order."""
@@ -173,7 +188,8 @@ def _skill_inline_commands(text):  # noqa: C901
 
     found = []
     spans = re.findall(r"`([^`]+)`", _skill_prose(text), re.S)
-    spans += [line for block in _skill_sequences(text) for line in block]
+    spans += [_sequence_comment(line)[0] for block in _skill_sequences(text)
+              for line in block]
     for span in spans:
         if "orcamon" not in span:
             continue
@@ -1219,20 +1235,21 @@ def _sequence_command(line):
     placeholders filled from `_SEQUENCE_PLACEHOLDERS`, the expected exit from
     an `exit N` in its comment (0 without one), as `_skill_examples` reads it,
     and whatever stays unbound. A comment starts at a `#` after whitespace, so
-    the `#` of a quoted `'C#N'` is not one. A quoted word is filled only when
-    it is a placeholder whole (`'SMILES'`); any other quoted text is a literal
-    the author wrote (`'C=O'`) and reaches the command unchanged."""
+    the `#` of a quoted `'C#N'` is not one. A quoted word, in single or double
+    quotes, is filled only when it is a placeholder whole (`'SMILES'`); any
+    other quoted text is a literal the author wrote (`'C=O'`) and reaches the
+    command unchanged. An unquoted word is read for placeholders, so an
+    unquoted literal SMILES is not a sequence's way to write one."""
     import re
 
-    comment = re.search(r"\s#.*$", line)
-    text = line[:comment.start()] if comment else line
-    exit_code = re.search(r"exit (\d+)", comment.group(0)) if comment else None
+    text, comment = _sequence_comment(line)
+    exit_code = re.search(r"exit (\d+)", comment)
     expected = int(exit_code.group(1)) if exit_code else 0
     text = _SEQUENCE_ATOMS.get(text.strip(), text)
-    parts = re.split(r"('[^']*')", text)
+    parts = re.split(r"""('[^']*'|"[^"]*")""", text)
     unbound, filled = [], []
     for part in parts:
-        quoted = part.startswith("'") and part.endswith("'") and len(part) > 1
+        quoted = len(part) > 1 and part[0] in "'\"" and part[-1] == part[0]
         if quoted and part[1:-1] not in _SEQUENCE_PLACEHOLDERS:
             filled.append(part)
             continue
@@ -1400,6 +1417,16 @@ def test_a_sequence_line_keeps_its_literals():
         "orcamon new --smiles 'SMILES' --no-focus --draft partners/A")
     check("a quoted placeholder is still filled", "'CCO'" in filled and not unbound,
           f"{filled} unbound={unbound}")
+    filled, _, unbound = _sequence_command('orcamon new --smiles "C#C" --draft partners/A')
+    check("a double-quoted literal reaches the command unchanged",
+          '"C#C"' in filled and not unbound, f"{filled} unbound={unbound}")
+    reason = "orcamon sites nowhere # exit 2 (it doesn't exist)"
+    check("argument checking reads a line whose comment holds a quote",
+          _skill_inline_commands(f"```{_SEQUENCE_INFO}\n{reason}\n```")
+          == ["sites nowhere"], "")
+    filled, _, _ = _sequence_command("orcamon notes partners/A --add 'try # 2 later'")
+    check("a # inside quotes stays in the command", filled.endswith("'try # 2 later'"),
+          filled)
     refused = _play_sequence(["orcamon sites nowhere  # exit 2 (no such job)"])
     check("an `# exit 2` followed by a reason states exit 2", refused is None,
           _sequence_report(refused) if refused else "")
