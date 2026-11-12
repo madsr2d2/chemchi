@@ -1,5 +1,6 @@
 """The standalone test runner itself: selection, registration, timing,
-worker processes, temporary folders, and the checkout a script imports."""
+worker processes, temporary folders, the checkout a script imports, and the
+shared waits' deadlines."""
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -840,6 +841,59 @@ def test_shuffle_runs_the_same_tests_in_a_seeds_order():
               f"{first} {second}")
 
 
+def test_a_shared_wait_fails_by_name_at_its_deadline():
+    print("\nthe shared waits fail at their deadline, naming what they waited for")
+    import asyncio
+
+    from support import fixtures
+
+    class App:
+        jobs = []
+
+        class jobs_list:
+            @staticmethod
+            def status_fact(label):
+                return None
+
+        def _select_label(self, label):
+            pass
+
+        def selected_job(self):
+            return None
+
+    class Pilot:
+        async def pause(self, seconds=0):
+            await asyncio.sleep(0)
+
+    async def drive():
+        app, pilot = App(), Pilot()
+        waits = (
+            ("_wait_for_jobs",
+             lambda: fixtures._wait_for_jobs(app, pilot, seconds=0.05),
+             "every Job's status or read"),
+            ("_select",
+             lambda: fixtures._select(app, pilot, "never", seconds=0.05),
+             "never to be selected"),
+            ("_wait_parsed",
+             lambda: fixtures._wait_parsed(app, pilot, "never", seconds=0.05),
+             "never to be read in full"),
+            ("_settle",
+             lambda: fixtures._settle(app, pilot, seconds=0.05),
+             "every Job's status and row fact"),
+        )
+        for name, wait, waited_for in waits:
+            try:
+                await wait()
+            except AssertionError as exc:
+                check(f"{name} fails at its deadline naming what it waited for",
+                      waited_for in str(exc), f"{name} raised {exc!r}")
+            else:
+                check(f"{name} fails at its deadline naming what it waited for",
+                      False, f"{name} returned silently")
+
+    asyncio.run(drive())
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -871,6 +925,7 @@ TESTS = [
     "test_a_child_from_a_copied_checkout_imports_the_copys_src",
     "test_the_environment_setup_replaces_a_callers_directories",
     "test_shuffle_runs_the_same_tests_in_a_seeds_order",
+    "test_a_shared_wait_fails_by_name_at_its_deadline",
 ]
 
 

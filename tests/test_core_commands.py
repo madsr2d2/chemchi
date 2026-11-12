@@ -848,135 +848,185 @@ def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_g_moves_atoms_between_the_layers():  # noqa: PLR0915
-    print("\nG toggles the group or the picks between the QM region and the environment (D5-D7)")
-    import asyncio
-    import tempfile
-    import time as _time
-    from pathlib import Path
+def _g_draft_tree(root):
+    """The qmx multilayer input and the water job beside it, for the G tests."""
+    qmx = root / "qmx"
+    qmx.mkdir(parents=True)
+    atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    (qmx / "job.inp").write_text(
+        "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
+        "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
+    _water_job(root, "water")
 
+
+async def _write_draft_holding_read(app, pilot, root, hold_read_s):
+    """Write the draft from the keywords prompt while the scan cannot read it:
+    no public call holds a draft's read, so the scan is kept off until the
+    draft is joined to the list with its own lock held. Returns the Job, its
+    release timer and the clock the hold started."""
+    import threading
+    import time as _time
+
+    from orcamon.core.job import Job
+
+    while not app._scan_lock.acquire(blocking=False):
+        await pilot.pause(0.05)
+    try:
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        draft = Job(root / "qmx_qm", "job", root)
+        draft.lock.acquire()
+        started = _time.monotonic()
+        timer = threading.Timer(float(hold_read_s), draft.lock.release)
+        timer.start()
+        app.jobs.append(draft)
+        app.refresh_all()
+    finally:
+        app._scan_lock.release()
+    return draft, timer, started
+
+
+async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
+    """The G-on-a-draft sequence: a pending QM change, w's draft, then G on
+    the water job. `hold_read_s` keeps the draft's full read off the scan for
+    that many seconds, so the pending draft focus retries while another job is
+    selected."""
+    import time as _time
 
     from orcamon.tui import geometry_text
     from orcamon.tui.app import MonitorApp, ValuePrompt
 
-    atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
+    app = MonitorApp(root, liveness="mtime", notify_mode="off")
+    async with app.run_test(size=(180, 50)) as pilot:
+        pane = app.query_one("#geometry")
+        await _settle(app, pilot)
+        qmx_job = next(j for j in app.jobs if j.label == "qmx")
+        app._select_label(qmx_job.label)
+        opened = await _until(lambda: pane.session.job is qmx_job, 30, pilot)
+        check("the qmx job's geometry is opened", opened, f"{pane.session.job}")
+        seen = []
+        real = app.notify
+        app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
+        title = lambda: pane.border_title
 
-    async def drive(root):  # noqa: PLR0915
-        app = MonitorApp(root, liveness="mtime", notify_mode="off")
-        async with app.run_test(size=(180, 50)) as pilot:
-            pane = app.query_one("#geometry")
-            deadline = _time.monotonic() + 5
-            while not (app.jobs and all(j.status_known for j in app.jobs)) and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            qmx_job = next(j for j in app.jobs if j.label == "qmx")
-            app._select_label(qmx_job.label)
-            deadline = _time.monotonic() + 3
-            while pane.session.job is not qmx_job and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
-            seen = []
-            real = app.notify
-            app.notify = lambda message, **kw: (seen.append(str(message)), real(message, **kw))[1]
-            title = lambda: pane.border_title
-
-            async def press(key):
-                pane.focus()
-                await pilot.press(key)
-                await pilot.pause(0.2)
-
-            await press("w")
-            check("w with nothing previewed and no pending change says how to make one",
-                  "nothing to write: e, t or G makes a change first" in seen
-                  and not isinstance(app.screen, ValuePrompt),
-                  f"{seen!r} {app.screen!r}")
-
-            pane.set_group(frozenset({7, 8, 9}))
-            await press("G")
-            check("G puts the group into the QM region and names the change in the title",
-                  pane.session.qm_change == (frozenset({0, 1, 2, 3}),
-                                        frozenset({0, 1, 2, 3, 7, 8, 9}))
-                  and pane.session.qm_region(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
-                  and "QM 4 → 7 · w writes · esc drops" in title(),
-                  f"{pane.session.qm_change} {pane.session.qm_region(pane.session.job)} {title()!r}")
-
-            await press("G")
-            check("G again takes the group back out and drops the pending change",
-                  pane.session.qm_change is None, f"{pane.session.qm_change} {title()!r}")
-
-            pane.set_group(frozenset())
-            pane.set_selection((3,))
-            await press("G")
-            check("G takes the picks out of the region when they are all in it",
-                  pane.session.qm_change == (frozenset({0, 1, 2, 3}),
-                                        frozenset({0, 1, 2})),
-                  f"{pane.session.qm_change}")
-
-            await press("escape")
-            check("escape drops the pending change and keeps the picks",
-                  pane.session.qm_change is None and pane.session.picks == (3,),
-                  f"{pane.session.qm_change} {pane.session.picks}")
-
-            pane.set_selection((0, 1, 2, 3))
-            await press("G")
-            check("G refuses to leave the QM region empty and changes nothing",
-                  "the QM region would be empty" in seen
-                  and pane.session.qm_change is None,
-                  f"{seen!r} {pane.session.qm_change}")
-
-            pane.set_selection(())
-            pane.set_group(frozenset({7, 8, 9}))
-            await press("G")
-            # SP3: with the group and the picks cleared, the picture itself
-            # must show the pending layer change -- not only the title.
-            width, height = pane.content_size.width, pane.content_size.height
-            atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
-            pane.set_group(frozenset())
-            pane.set_selection(())
-            drawn = pane.render().rows
-            changed = geometry_text.render_dots(
-                atoms, width, height, pane.view(), {0, 1, 2, 3, 7, 8, 9},
-                pane._bonds_for(atoms)).cells()
-            unchanged = geometry_text.render_dots(
-                atoms, width, height, pane.view(), {0, 1, 2, 3},
-                pane._bonds_for(atoms)).cells()
-            check("G's pending layer change reaches the text renderer",
-                  drawn == changed and drawn != unchanged,
-                  f"{drawn == changed} {drawn != unchanged} {pane.session.qm_change}")
-            await press("w")
+        async def press(key):
+            pane.focus()
+            await pilot.press(key)
             await pilot.pause(0.2)
-            prompt = app.screen
-            field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
-            if field is not None:
-                field.value = str(root / "qmx_qm")
+
+        await press("w")
+        check("w with nothing previewed and no pending change says how to make one",
+              "nothing to write: e, t or G makes a change first" in seen
+              and not isinstance(app.screen, ValuePrompt),
+              f"{seen!r} {app.screen!r}")
+
+        pane.set_group(frozenset({7, 8, 9}))
+        await press("G")
+        check("G puts the group into the QM region and names the change in the title",
+              pane.session.qm_change == (frozenset({0, 1, 2, 3}),
+                                    frozenset({0, 1, 2, 3, 7, 8, 9}))
+              and pane.session.qm_region(pane.session.job) == {0, 1, 2, 3, 7, 8, 9}
+              and "QM 4 → 7 · w writes · esc drops" in title(),
+              f"{pane.session.qm_change} {pane.session.qm_region(pane.session.job)} {title()!r}")
+
+        await press("G")
+        check("G again takes the group back out and drops the pending change",
+              pane.session.qm_change is None, f"{pane.session.qm_change} {title()!r}")
+
+        pane.set_group(frozenset())
+        pane.set_selection((3,))
+        await press("G")
+        check("G takes the picks out of the region when they are all in it",
+              pane.session.qm_change == (frozenset({0, 1, 2, 3}),
+                                    frozenset({0, 1, 2})),
+              f"{pane.session.qm_change}")
+
+        await press("escape")
+        check("escape drops the pending change and keeps the picks",
+              pane.session.qm_change is None and pane.session.picks == (3,),
+              f"{pane.session.qm_change} {pane.session.picks}")
+
+        pane.set_selection((0, 1, 2, 3))
+        await press("G")
+        check("G refuses to leave the QM region empty and changes nothing",
+              "the QM region would be empty" in seen
+              and pane.session.qm_change is None,
+              f"{seen!r} {pane.session.qm_change}")
+
+        pane.set_selection(())
+        pane.set_group(frozenset({7, 8, 9}))
+        await press("G")
+        # SP3: with the group and the picks cleared, the picture itself
+        # must show the pending layer change -- not only the title.
+        width, height = pane.content_size.width, pane.content_size.height
+        atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
+        pane.set_group(frozenset())
+        pane.set_selection(())
+        drawn = pane.render().rows
+        changed = geometry_text.render_dots(
+            atoms, width, height, pane.view(), {0, 1, 2, 3, 7, 8, 9},
+            pane._bonds_for(atoms)).cells()
+        unchanged = geometry_text.render_dots(
+            atoms, width, height, pane.view(), {0, 1, 2, 3},
+            pane._bonds_for(atoms)).cells()
+        check("G's pending layer change reaches the text renderer",
+              drawn == changed and drawn != unchanged,
+              f"{drawn == changed} {drawn != unchanged} {pane.session.qm_change}")
+        await press("w")
+        await pilot.pause(0.2)
+        prompt = app.screen
+        field = prompt.query_one("#value") if isinstance(prompt, ValuePrompt) else None
+        if field is not None:
+            field.value = str(root / "qmx_qm")
+        await pilot.press("enter")
+        await pilot.pause(0.2)
+        # The keywords prompt is pre-filled from the source; enter accepts
+        # it and writes the draft.
+        timer = None
+        draft = None
+        if hold_read_s:
+            draft, timer, started = await _write_draft_holding_read(
+                app, pilot, root, hold_read_s)
+        else:
             await pilot.press("enter")
             await pilot.pause(0.2)
-            # The keywords prompt is pre-filled from the source; enter accepts
-            # it and writes the draft.
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            written = root / "qmx_qm" / "job.inp"
-            text = written.read_text() if written.is_file() else "no input"
-            check("w writes the pending QM change as a draft with the new QMAtoms",
-                  written.is_file() and "QMAtoms {0:3 7:9}" in text, text)
-            draft_notices = [message for message in seen
-                             if message.startswith("draft written: qmx_qm · ")]
-            check("the draft's findings arrive as one notice naming the counts",
-                  len(draft_notices) == 1
-                  and "0 error(s), 2 warning(s)" in draft_notices[0]
-                  and not any("the QM boundary cuts 3 C-4 S" in message
-                              for message in seen),
-                  f"{seen!r}")
-            check("w clears the pending QM change",
-                  pane.session.qm_change is None, f"{pane.session.qm_change}")
+            started = _time.monotonic()
+        written = root / "qmx_qm" / "job.inp"
+        text = written.read_text() if written.is_file() else "no input"
+        check("w writes the pending QM change as a draft with the new QMAtoms",
+              written.is_file() and "QMAtoms {0:3 7:9}" in text, text)
+        draft_notices = [message for message in seen
+                         if message.startswith("draft written: qmx_qm · ")]
+        check("the draft's findings arrive as one notice naming the counts",
+              len(draft_notices) == 1
+              and "0 error(s), 2 warning(s)" in draft_notices[0]
+              and not any("the QM boundary cuts 3 C-4 S" in message
+                          for message in seen),
+              f"{seen!r}")
+        check("w clears the pending QM change",
+              pane.session.qm_change is None, f"{pane.session.qm_change}")
 
-            # The written draft is shown; let the focus finish before moving
-            # to the water job, so its pending request cannot steal the pane.
-            deadline = _time.monotonic() + 5
-            while (app.selected_label != "qmx_qm" or pane.session.job is None
-                   or pane.session.job.label != "qmx_qm") and _time.monotonic() < deadline:
-                await pilot.pause(0.05)
+        if hold_read_s:
+            known = await _until(lambda: draft.status_known, 30, pilot)
+            check("the draft has its cheap status while its read is held",
+                  known, f"{draft.status_known}")
+        try:
+            # The written draft is shown; wait for the notice that says so,
+            # and assert it arrived, before selecting another job: a focus
+            # request still pending for the draft would pull the selection
+            # back and leave the pane with no job to refuse the G.
+            shown_draft = await _until(
+                lambda: any("showing the draft qmx_qm" in message for message in seen),
+                30, pilot)
+            held = _time.monotonic() - started
+            check("w's draft is shown before another job is selected",
+                  shown_draft, f"{seen!r}")
+            if hold_read_s:
+                check("the draft's read was held back for the full 8 s",
+                      held >= hold_read_s - 0.5, f"{held:.2f} s")
 
             app._select_label("water")
-            # A pane still on qmx_qm would take the G and accept it (#229).
+            # A pane still on qmx_qm would take the G and accept it.
             deadline = _time.monotonic() + 30
             while (pane.session.job is None or pane.session.job.label != "water") and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
@@ -995,17 +1045,37 @@ def test_g_moves_atoms_between_the_layers():  # noqa: PLR0915
             check("G wrote nothing into qmx",
                   sorted(os.listdir(root / "qmx")) == ["job.inp"],
                   f"{sorted(os.listdir(root / 'qmx'))}")
+        finally:
+            if timer is not None:
+                timer.cancel()
+                try:
+                    draft.lock.release()
+                except RuntimeError:
+                    pass  # the timer released it first
+
+
+def test_g_moves_atoms_between_the_layers():
+    print("\nG toggles the group or the picks between the QM region and the environment (D5-D7)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        qmx = root / "qmx"
-        qmx.mkdir(parents=True)
-        atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
-        (qmx / "job.inp").write_text(
-            "! QM/XTB B97-3c\n%qmmm\n  QMAtoms {0:3} end\n  Charge_Total 0\n"
-            "  Mult_Total 1\nend\n* xyz 0 1\n" + atoms_text + "*\n")
-        _water_job(root, "water")
-        asyncio.run(drive(root))
+        _g_draft_tree(root)
+        asyncio.run(_drive_g_draft(root))
+
+
+def test_g_refuses_after_a_slow_draft_read():
+    print("\nthe draft's opening is waited for by name, not given up on (G refusal)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _g_draft_tree(root)
+        asyncio.run(_drive_g_draft(root, hold_read_s=8))
 
 
 def test_escape_backs_out_one_step():
@@ -4062,6 +4132,7 @@ TESTS = [
     "test_the_side_column_resizes",
     "test_a_step_computes_the_bonds_once",
     "test_g_moves_atoms_between_the_layers",
+    "test_g_refuses_after_a_slow_draft_read",
     "test_escape_backs_out_one_step",
     "test_draft_writers_take_a_note",
     "test_note_refusals",

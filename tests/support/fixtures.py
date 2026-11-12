@@ -4353,46 +4353,57 @@ def _push_lines(formed, start, broken, target, step, count):  # noqa: PLR0913
 
 async def _wait_for_jobs(app, pilot, seconds=8):
     """Let the first scan finish (only the opened Job may stay unparsed while
-    its read is held)."""
+    its read is held). A wait that gives up fails here, naming what it waited
+    for, so a test never carries on against a state it did not reach."""
     import time as _time
     deadline = _time.monotonic() + seconds
     while _time.monotonic() < deadline and not (
             app.jobs and all(job.parsed or job.status_known for job in app.jobs)):
         await pilot.pause(0.05)
+    if not (app.jobs and all(job.parsed or job.status_known for job in app.jobs)):
+        raise AssertionError(f"waited {seconds} s for every Job's status or read")
 
 
 async def _select(app, pilot, label, seconds=5):
+    """Select `label` and wait for it; a wait that gives up fails here, naming
+    the Job it waited for."""
     import time as _time
     app._select_label(label)
     deadline = _time.monotonic() + seconds
     while _time.monotonic() < deadline and (app.selected_job() is None
                                             or app.selected_job().label != label):
         await pilot.pause(0.05)
+    if app.selected_job() is None or app.selected_job().label != label:
+        raise AssertionError(f"waited {seconds} s for {label} to be selected")
 
 
 async def _wait_parsed(app, pilot, label, seconds=5):
     """Wait for the opened Job's full read, which is what its summary and
-    geometry fill from (#204, #207)."""
+    geometry fill from (#204, #207). A wait that gives up fails here, naming
+    the Job it waited for."""
     import time as _time
     deadline = _time.monotonic() + seconds
+    job = None
     while _time.monotonic() < deadline:
         job = next((one for one in app.jobs if one.label == label), None)
         if job is not None and job.parsed:
             return
         await pilot.pause(0.05)
+    raise AssertionError(f"waited {seconds} s for {label} to be read in full")
 
 
 async def _settle(app, pilot, seconds=10):
-    """Wait for the first scan to give every Job a status and every row its
-    fact. The worker sets the status; the fact lands later, when the main thread
-    applies the batch, so a slow machine can read between the two."""
+    """Wait for every Job's status and the fact its row shows; a wait that
+    gives up fails here, naming what it waited for."""
     import time as _time
     deadline = _time.monotonic() + seconds
-    while _time.monotonic() < deadline and not (
-            app.jobs and all(job.status_known
-                             and app.jobs_list.status_fact(job.label) is not None
-                             for job in app.jobs)):
+    while _time.monotonic() < deadline:
+        if (app.jobs and all(
+                job.status_known and app.jobs_list.status_fact(job.label) is not None
+                for job in app.jobs)):
+            return
         await pilot.pause(0.05)
+    raise AssertionError(f"waited {seconds} s for every Job's status and row fact")
 
 
 async def _until(cond, seconds, pilot):
