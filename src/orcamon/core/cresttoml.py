@@ -11,7 +11,6 @@ where the file lives and how it is found belong to `commandjob` and
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -22,7 +21,6 @@ from typing import TYPE_CHECKING
 from .orca_input import JobInput
 
 if TYPE_CHECKING:
-    from .draft import Draft
     # Annotation-only. `check_crest_job` still imports Finding and InputCheck
     # at runtime; this only settles the return annotation without a cycle.
     from .inputcheck import InputCheck
@@ -345,102 +343,6 @@ def toml_input(doc: dict) -> JobInput:
         nprocs=threads if isinstance(threads, int) else None,
         coords_file=doc["input"],
     )
-
-
-# The hold force a CREST job writes when none is given, in Eh/bohr²; derive's
-# --hold-force help and crest.md state this one value.
-HOLD_FORCE_DEFAULT = 0.5
-
-
-def orca_template_text(line: str) -> str:
-    """The ORCA template `derive --method orca --orca-input` writes (D1): the
-    one `!` line CREST passes to ORCA, to which CREST adds EnGrad and the
-    coordinates itself."""
-    return line.strip() + "\n"
-
-
-def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # noqa: C901, PLR0912, PLR0913
-                    charge: int, mult: int, threads: int, solvent: str | None = None,
-                    hold=None, force: float = HOLD_FORCE_DEFAULT, md_length_ps: float | None = None,
-                    md_temp_k: float | None = None, orca_cmd: str | None = None,
-                    orca_template: str | None = None, md_method: str | None = None,
-                    quick_mode: str | None = None) -> Draft:
-    """Write a NEW CREST job from `atoms` (D7-D10).
-
-    The job is CREST's own TOML input file: `job.toml` names the coordinate
-    file, the runtype, the threads, the method, charge, multiplicity and
-    solvent, and, for `dynamics`, its length and temperature. `hold` (ORCA's
-    0-based atoms, parsed by the caller) writes `job.xcontrol`: a `$constrain`
-    block holding the group's shape with `force`, plus, for the runtypes that
-    search conformers, `$metadyn` over every other atom. With `method="orca"`
-    the level also names `orca_cmd` and `orca_template`, and the template's
-    text is written to `job.orcatemplate` beside it. `md_method` writes a
-    second level (same charge, multiplicity and solvent) and
-    `[dynamics] active = [2]`, so CREST samples at that level and optimises
-    the ensemble at the first; `quick_mode` writes CREST's bounded-search flag
-    as the one `# orcamon crest flags:` comment line the job file carries.
-    Every refusal comes before anything is created, as in `write_draft`."""
-    from .commandjob import xtb_ranges
-    from .draft import Draft, DraftError, xyz_text
-
-    directory = Path(directory)
-    if directory.exists():
-        raise DraftError(f"{directory} exists: a draft never goes into an existing directory")
-    if not directory.parent.is_dir():
-        raise DraftError(f"{directory.parent} does not exist: a draft directory is made in an existing one")
-    if hold is not None and runtype in MTD_RUNTYPES and len(hold) == len(atoms):
-        raise DraftError("--hold covers every atom: nothing is left for CREST to search")
-    if method == "orca" and (orca_cmd is None or orca_template is None):
-        raise DraftError("an ORCA level needs orca_cmd and the template text")
-
-    lines = [
-        f"# orcamon crest job: {note}",
-    ]
-    if quick_mode is not None:
-        lines.append(f"{FLAGS_PREFIX} --{quick_mode}")
-    lines += [
-        'input = "job.xyz"',
-        f'runtype = "{runtype}"',
-        f"threads = {threads}",
-    ]
-    if hold is not None:
-        lines.append('constraints = "job.xcontrol"')
-    lines += ["", "[calculation]", "", "[[calculation.level]]",
-              f'method = "{method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
-    if method == "orca":
-        lines.append(f"orca_cmd = {json.dumps(orca_cmd)}")
-        lines.append(f"orca_template = {json.dumps(ORCA_TEMPLATE)}")
-    if solvent is not None:
-        lines.append(f"alpb = {json.dumps(solvent)}")
-    if md_method is not None:
-        lines += ["", "[[calculation.level]]",
-                  f'method = "{md_method}"', f"chrg = {charge}", f"uhf = {mult - 1}"]
-        if solvent is not None:
-            lines.append(f"alpb = {json.dumps(solvent)}")
-        lines += ["", "[dynamics]", "active = [2]"]
-    if runtype == "dynamics":
-        lines += ["", "[dynamics]",
-                  f"length_ps = {repr(float(md_length_ps))}",
-                  "tstep = 2.0", "dump = 100.0",
-                  f"temp = {repr(float(md_temp_k))}", "shake = 2"]
-
-    directory.mkdir()
-    geometry = directory / "job.xyz"
-    geometry.write_text(xyz_text(atoms, note))
-    job_path = directory / "job.toml"
-    job_path.write_text("\n".join(lines) + "\n")
-    if method == "orca":
-        (directory / ORCA_TEMPLATE).write_text(orca_template)
-    if hold is not None:
-        held = xtb_ranges(i + 1 for i in hold)
-        free = xtb_ranges(i + 1 for i in range(len(atoms)) if i not in hold)
-        block = ["$constrain", f"   atoms: {held}",
-                 f"   force constant={force:g}", "   reference=job.xyz"]
-        if runtype in MTD_RUNTYPES:
-            block += ["$metadyn", f"   atoms: {free}"]
-        block.append("$end")
-        (directory / "job.xcontrol").write_text("\n".join(block) + "\n")
-    return Draft(directory, job_path, geometry, [])
 
 
 def check_crest_job(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915

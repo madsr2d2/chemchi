@@ -25,17 +25,21 @@ from typing import Callable
 from . import barrier as barriermath
 from . import bondorders, bondset, commandjob, cresttoml, draft, edit, explore_records
 from . import graph, paths, rings, selection, vibrations
+from . import runner
+from .envfile import root_environment
 from .errors import UsageError
 from .geometry import bonds
 from .job import Job
 from .orca_input import describe_spin
 from .parser import HISTORY_LEN, Program
-from .points import Address, point_doc, requested_point
+from .points import Address, path_point, point_doc, requested_point
 from .units import EH_TO_KJ_PER_MOL
 from .report import (
     build_report, describe_point, external_xtb, external_xtb_text, render_plain,
+    scan_profile,
 )
-from .status import BAD
+from .resolve import ResolveError
+from .status import BAD, PROGRAM_NAMES
 
 
 @dataclass(frozen=True)
@@ -232,8 +236,6 @@ def read_input(request: InputRequest) -> InputAnswer:  # noqa: C901, PLR0912
 
 
 def _program_name(job: Job) -> str:
-    from .status import PROGRAM_NAMES
-
     return PROGRAM_NAMES[job.state.program]
 
 
@@ -392,7 +394,7 @@ def read_energies(request: EnergiesRequest) -> EnergiesAnswer:  # noqa: C901, PL
     truncated = False
     if state.scan.points:
         mode = "scan"
-        profile = _scan_profile(state)
+        profile = scan_profile(state)
         if profile:
             first = profile[0].energy
             lowest = min(p.energy for p in profile)
@@ -497,12 +499,6 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Ene
     if label and view.kind not in ("ensemble", "docker"):
         lines.append(f"energies are the {label} total")
     return EnergiesAnswer(document=document, lines=lines, bad=_bad(job))
-
-
-def _scan_profile(state):
-    from .report import scan_profile
-
-    return scan_profile(state)
 
 
 # --- freqs ------------------------------------------------------------------
@@ -630,8 +626,6 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
     overwrites (D7) -- to the geometry asked for. On an IRC or NEB,
     `--point N` compares the TS (image 0) with point N instead."""
     job, flags_where, list_bonds = request.job, request.where, request.list
-    from .points import path_point
-
     if flags_where.point is not None:
         first_point = path_point(job, 0)
         last_point = requested_point(job, flags_where, whole_system=False)
@@ -1127,8 +1121,6 @@ def provenance_smiles(job, load: LoadJob, warnings) -> str | None:
     job, an ORCA job derived from a CREST job, a `--like` draft -- and that
     parent is followed, by its exact label. When a named parent cannot be
     read, a warning says why the bonds come from the geometry."""
-    from .resolve import ResolveError
-
     seen: set[str] = set()
     while True:
         lines = _provenance_lines(job)
@@ -1168,9 +1160,6 @@ def _fukui(request: SitesRequest, atoms: list, charge: int | None, mult: int | N
     """The GFN2 condensed Fukui indices, or None with a warning saying why.
     xtb runs on the geometry in a temporary folder, gas phase, and stops after
     FUKUI_TIMEOUT_S."""
-    from . import runner
-    from .envfile import root_environment
-
     if charge is None or mult is None:
         warnings.append("the job's charge and multiplicity are not known: no Fukui indices")
         return None

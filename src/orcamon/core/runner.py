@@ -15,7 +15,6 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import liveness
 from .parser import Program
 
 # The real ORCA ships ~90 `orca_*` modules beside the driver. Ten is the bar
@@ -177,6 +176,15 @@ def _state(pid: int) -> str | None:
     return rest[0] if rest else None
 
 
+def input_stem(args: list[str]) -> str | None:
+    """The job an `orca` driver was started on: its first argument that is
+    an input file, as a stem (`/a/b/job.inp` -> `job`); None when none is."""
+    for arg in args[1:]:
+        if arg and not arg.startswith("-") and arg.endswith(".inp"):
+            return Path(arg).name[:-4]
+    return None
+
+
 def alive(pid: int) -> bool:
     """Whether `pid` is a running process. A zombie (`Z`) is not alive: it has
     already exited, and only its parent's `wait` is owed."""
@@ -287,7 +295,7 @@ def driver_pids(job_dir: Path, stem: str) -> list[int]:
                 args = f.read().decode("utf-8", "replace").split("\0")
         except OSError:
             continue  # gone or not ours since the scan began
-        if liveness.input_stem(args) == stem and alive(pid):
+        if input_stem(args) == stem and alive(pid):
             found.append(pid)
     return sorted(found)
 

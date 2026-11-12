@@ -15,23 +15,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import Protocol
 
-from . import runner  # runner imports only liveness, so this is cycle-free
-from .liveness import Liveness
+from . import runner
+from .liveness import QUIET_AFTER_S, Liveness
 from .orca_input import JobInput
 from .parser import JobState, Program
 from .units import format_age
-
-if TYPE_CHECKING:
-    from .job import Job
-
-# How long a job whose liveness is unknown may go without writing before it is
-# called QUIET rather than RUNNING. Deliberately generous: a DLPNO-CCSD(T)
-# step or a large numerical Hessian can be silent for a long time and be
-# perfectly healthy, and QUIET is a prompt to look, not a verdict -- it is a
-# flag, never FAILED or STOPPED.
-QUIET_AFTER_S = 1800.0
 
 # How each program is spelled in a message or a row. Defined once, here, and
 # imported wherever a program needs naming.
@@ -267,7 +257,19 @@ def _imag(n: int) -> str:
     return f"{n} imaginary frequenc{'y' if n == 1 else 'ies'}"
 
 
-def may_still_run(job: "Job") -> bool:
+class StatusBearer(Protocol):
+    """What `may_still_run` reads of a job: its status and where its files
+    are. `Job` has both; naming it here would import the job from the module
+    the job is built on."""
+
+    @property
+    def status(self) -> Status: ...
+
+    @property
+    def state(self) -> JobState: ...
+
+
+def may_still_run(job: StatusBearer) -> bool:
     """Whether a job may still be running, so its files must not be deleted or
     rewritten (D18): a live-looking status -- running, quiet or queued -- or a
     live driver pid even when the status looks terminal, because a finished

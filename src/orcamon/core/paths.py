@@ -22,8 +22,8 @@ from . import cresttoml
 from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
-from .explore_records import (DockingPool, read_pool, read_provenance,
-                              write_pool)
+from .explore_records import read_provenance
+from .pool import DockingPool, read_pool, write_pool
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .parser import Program
 

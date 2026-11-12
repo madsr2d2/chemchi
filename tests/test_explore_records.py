@@ -75,7 +75,9 @@ def test_each_document_record_round_trips_its_base_bytes():
               == (base / "request.json").read_bytes(),
               f"{(tmp / 'request.json').read_text()[:200]}")
         (tmp / "pool").mkdir()
-        records.write_pool(tmp / "pool", records.read_pool(base))
+        from orcamon.core import pool
+
+        pool.write_pool(tmp / "pool", pool.read_pool(base))
         check("pool.json reads and writes back byte for byte",
               (tmp / "pool" / "pool.json").read_bytes()
               == (base / "pool.json").read_bytes(),

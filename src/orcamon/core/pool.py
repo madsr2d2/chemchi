@@ -20,15 +20,22 @@ so the CLI and the chain read the pool the same way:
 
 The set document is `bondset`'s: its partners carry the atoms and the bonds
 the partner graph is built from, and every change names two partner atoms.
+
+A docking folder's `pool.json`, the pose numbers pinned the first time the
+docking is read, is read and written here too (`DockingPool`).
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import bondset
+from .candidates import as_candidates
 from . import graph as graphs
 from .edit import bonded_pairs
+from .explore_document import Document, to_json
 from .units import EH_TO_KJ_PER_MOL
 
 DUPLICATE_KJ = 0.4
@@ -44,8 +51,6 @@ def starts(document, asked: int | None = None) -> int:
     """The run's starts: `asked` when given, else the value the document
     stored, else 3 for one molecule and 2 for two partners, never below
     one."""
-    from .explore_records import as_candidates
-
     document = as_candidates(document)
     if asked is not None:
         return max(1, int(asked))
@@ -122,7 +127,7 @@ def _contacts(document, atoms, found: list) -> tuple:
     distances; the mapping says which pose atom is which partner atom, so a
     pose whose atoms came guest-first is read the same. With one molecule
     they are every distance inside it."""
-    document = bondset.record(document)
+    document = bondset.as_set(document)
     index, _labels = bondset.numbering(document)
     mapped = []
     for item in document.partners:
@@ -161,7 +166,7 @@ def resolve(document, atoms, bonds=None) -> Resolved | None:
     `bonds` is the pose's bond graph when the caller already has it; without
     it the edit bond rule reads one from the atoms. Scoring runs here, in
     process: every pose of the pool is mapped without a process per pose."""
-    document = bondset.record(document)
+    document = bondset.as_set(document)
     observed = (graphs.graph(_elements(atoms), [(i, j, "") for i, j in bonds])
                 if bonds is not None else _pose_graph(atoms))
     plan = bondset.partner_graph(document)
@@ -241,3 +246,26 @@ def shortlist(document: dict, poses, count: int | None = None) -> list:
             first.append(item)
     return [pose for _score, _energy, _order, pose, _found in
             [*first, *again][:wanted]]
+
+
+@dataclass
+class DockingPool(Document):
+    schema: int
+    poses: list
+
+
+def read_pool(directory) -> DockingPool:
+    """A docking folder's pinned pose numbers, or an empty record when it
+    holds none."""
+    try:
+        document = json.loads((Path(directory) / "pool.json").read_text())
+    except (OSError, ValueError):
+        return DockingPool(schema=1, poses=[])
+    if not isinstance(document, dict) or document.get("schema") != 1:
+        return DockingPool(schema=1, poses=[])
+    return DockingPool(schema=1, poses=document.get("poses") or [])
+
+
+def write_pool(directory, record: DockingPool) -> None:
+    (Path(directory) / "pool.json").write_text(
+        json.dumps(to_json(record), indent=1) + "\n")

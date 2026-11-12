@@ -562,7 +562,7 @@ class JobState:
     job_stem: str | None = None
     # Which program wrote the log ("orca", "xtb", "crest"), and -- for a
     # program whose log is not `<stem>.out` -- the log's file name in `path`.
-    # Set by `new_parser`; identity, so a restart keeps both (D3).
+    # Set by `dispatch.new_parser`; identity, so a restart keeps both (D3).
     program: Program = Program.ORCA
     log_name: str | None = None
     # The command line a non-ORCA log echoes, and the charge it ran with.
@@ -1392,29 +1392,3 @@ def read_appended(parser: Parser, out_path: Path,
             parser.feed_text(data[: last_nl + 1].decode("utf-8", errors="replace"))
             parser.state.offset += last_nl + 1
             carry = data[last_nl + 1 :]
-
-
-def new_parser(job_dir: Path, stem: str = "job",
-               program: str = Program.ORCA, log_name: str | None = None,
-               job_stem: str | None = None) -> Parser:
-    """The parser for one job, holding its fresh record and its own parse
-    state. `program` is one of `Program` or its value."""
-    if program == Program.XTB:
-        # Imported here, not at module level: xtblog imports this module.
-        from .xtblog import XtbParser, XtbState
-
-        parser: Parser = XtbParser(state=XtbState(path=job_dir, stem=stem,
-                                                  job_stem=job_stem))
-    elif program == Program.CREST:
-        # Imported here, not at module level: crestlog imports this module.
-        from .crestlog import CrestParser, CrestState
-
-        parser = CrestParser(state=CrestState(path=job_dir, stem=stem,
-                                              job_stem=job_stem))
-    elif program == Program.ORCA:
-        parser = Parser(state=JobState(path=job_dir, stem=stem,
-                                       job_stem=job_stem))
-    else:
-        raise ValueError(f"unknown program {program!r}")
-    parser.state.log_name = log_name
-    return parser

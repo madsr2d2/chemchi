@@ -29,22 +29,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.runner import CHECKOUT, FAILURES, check, run_script
 
-# The core's import cycle as it stands: 29 modules in one strongly connected
-# component, closed by lazy imports inside functions. A cycle may be a subset
-# of these and no more, so the set only shrinks.
-KNOWN_CORE_CYCLE = frozenset({
-    "orcamon.core.bondorders", "orcamon.core.bondset", "orcamon.core.cache",
-    "orcamon.core.candidates", "orcamon.core.chain", "orcamon.core.cheap",
-    "orcamon.core.commandjob", "orcamon.core.crestlog", "orcamon.core.crestsearch",
-    "orcamon.core.cresttoml", "orcamon.core.discovery", "orcamon.core.draft",
-    "orcamon.core.explore_planning", "orcamon.core.explore_records",
-    "orcamon.core.explore_shared", "orcamon.core.job", "orcamon.core.jobload",
-    "orcamon.core.liveness", "orcamon.core.parser", "orcamon.core.paths",
-    "orcamon.core.points", "orcamon.core.pool", "orcamon.core.reads",
-    "orcamon.core.report", "orcamon.core.resolve", "orcamon.core.runner",
-    "orcamon.core.status", "orcamon.core.steer", "orcamon.core.xtblog",
-})
-
 # What each layer's modules may import, by layer. A layer is named by the
 # first segment under the package: `core` and `build` are one layer.
 ALLOWED = {
@@ -148,18 +132,16 @@ def cycles(edges):
     return found
 
 
-def unallowed_cycles(edges, baseline):
-    """One line per cycle that holds a module outside `baseline`, naming the
-    cycle's modules."""
-    return [f"import cycle among {', '.join(group)}"
-            for group in cycles(edges) if not set(group) <= baseline]
+def import_cycles(edges):
+    """One line per import cycle, naming the cycle's modules."""
+    return [f"import cycle among {', '.join(group)}" for group in cycles(edges)]
 
 
-def problems_in(root, baseline=frozenset()):
+def problems_in(root):
     """Every layer and cycle problem of the package at `root`."""
     modules = source_modules(Path(root))
     edges = import_edges(modules)
-    return wrong_way_imports(edges, Path(root).name) + unallowed_cycles(edges, baseline)
+    return wrong_way_imports(edges, Path(root).name) + import_cycles(edges)
 
 
 def _tree(base, files):
@@ -182,14 +164,11 @@ def test_the_package_keeps_its_layers():
     check("every import goes down a layer", not problems, "\n".join(problems))
 
 
-def test_the_package_has_no_import_cycle_beyond_the_known_core_one():
-    print("\nno import cycle closes in the package but the core's known one")
+def test_the_package_has_no_import_cycle():
+    print("\nno import cycle closes in the package, lazy imports counted")
     root = Path(CHECKOUT) / "src" / "orcamon"
-    edges = import_edges(source_modules(root))
-    problems = unallowed_cycles(edges, KNOWN_CORE_CYCLE)
-    check("every cycle is inside the baseline", not problems, "\n".join(problems))
-    check("the baseline names core modules that exist",
-          KNOWN_CORE_CYCLE <= set(edges), f"{sorted(KNOWN_CORE_CYCLE - set(edges))}")
+    problems = import_cycles(import_edges(source_modules(root)))
+    check("no module imports itself round a cycle", not problems, "\n".join(problems))
 
 
 def test_a_wrong_way_import_is_named_with_its_module_and_line():
@@ -249,8 +228,8 @@ def test_only_the_launcher_may_reach_the_tui_from_the_command_tier():
               f"{problems}")
 
 
-def test_a_planted_cycle_is_named_and_the_baseline_only_shrinks():
-    print("\na planted cycle fails, naming its modules; the baseline allows a subset only")
+def test_a_planted_cycle_is_named_with_its_modules():
+    print("\na planted cycle fails, naming its modules, whether the closing import is lazy or not")
     with tempfile.TemporaryDirectory() as base:
         root = _tree(base, {
             "core/__init__.py": "",
@@ -263,26 +242,24 @@ def test_a_planted_cycle_is_named_and_the_baseline_only_shrinks():
         check("the cycle through a lazy import fails",
               len(problems) == 1 and problems[0] == "import cycle among orcamon.core.a, "
               "orcamon.core.b, orcamon.core.c", f"{problems}")
-        whole = frozenset({"orcamon.core.a", "orcamon.core.b", "orcamon.core.c"})
-        check("a baseline holding the cycle allows it", not problems_in(root, whole), "")
-        check("a baseline short of one module does not",
-              len(problems_in(root, whole - {"orcamon.core.c"})) == 1, "")
-        (root / "core" / "a.py").write_text("from . import d\n", encoding="utf-8")
-        check("a module added to a baselined cycle fails",
-              len(problems_in(root, whole)) == 1
-              and "orcamon.core.d" in problems_in(root, whole)[0], f"{problems_in(root, whole)}")
-        (root / "core" / "d.py").write_text("", encoding="utf-8")
-        check("a cycle that is gone leaves nothing to allow", not problems_in(root), "")
+        (root / "core" / "c.py").write_text("from .a import one\n", encoding="utf-8")
+        (root / "core" / "a.py").write_text("def one():\n    return 1\n", encoding="utf-8")
+        check("the same modules without the back-edge are no cycle", not problems_in(root),
+              f"{problems_in(root)}")
+        (root / "core" / "a.py").write_text(
+            "from . import b\n\n\ndef one():\n    return b\n", encoding="utf-8")
+        check("a module level cycle fails as well", len(problems_in(root)) == 1,
+              f"{problems_in(root)}")
 
 
 BLACK_BOX_TESTS = []
 
 TESTS = [
     "test_the_package_keeps_its_layers",
-    "test_the_package_has_no_import_cycle_beyond_the_known_core_one",
+    "test_the_package_has_no_import_cycle",
     "test_a_wrong_way_import_is_named_with_its_module_and_line",
     "test_only_the_launcher_may_reach_the_tui_from_the_command_tier",
-    "test_a_planted_cycle_is_named_and_the_baseline_only_shrinks",
+    "test_a_planted_cycle_is_named_with_its_modules",
 ]
 
 SLOW_TESTS = []

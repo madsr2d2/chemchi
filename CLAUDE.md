@@ -13,8 +13,8 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 122 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 122 files under src/orcamon"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 126 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 126 files under src/orcamon"
 ```
 
 The last three run both in CI and in the pre-commit hook. `ruff`'s

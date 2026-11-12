@@ -10,6 +10,7 @@ from . import explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_species as exspecies
 from . import explore_status as exstatus
+from . import explore_kept as exkept
 
 
 def render_summary(arm, folder: Path, document: dict, cores: int = 1,  # noqa: PLR0913
@@ -33,7 +34,7 @@ def write_route_table(folder: Path, document: dict, plan: dict,
     """Write `explore.md` from what the folder holds, and return its saddles.
     A table is always written from finished saddle records, never from a
     job that had not finished."""
-    kept = exrecords.all_kept_for(folder)
+    kept = exkept.all_kept_for(folder)
     saddles = exrecords.read_saddles(folder, kept)
     if len(document.partners) == 1:
         # A one-molecule pool is not an xtb docking: there is no docking

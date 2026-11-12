@@ -174,7 +174,8 @@ def test_the_tui_starts_from_the_cache():
     from pathlib import Path
 
     from orcamon.core import cache
-    from orcamon.core.parser import new_parser, update_job
+    from orcamon.core.dispatch import new_parser
+    from orcamon.core.parser import update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory(prefix="orcamon_tui_restore_") as tmp:

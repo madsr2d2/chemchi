@@ -21,9 +21,10 @@ from pathlib import Path
 
 from .commandjob import job_file
 from .discovery import program_files
-from .liveness import Liveness, resolved
-from .parser import JobState, new_parser
-from .status import QUIET_AFTER_S, Status, compute_status, no_log_status
+from .dispatch import new_parser
+from .liveness import QUIET_AFTER_S, Liveness, resolved
+from .parser import JobState
+from .status import Status, compute_status, no_log_status
 
 # How much of a log's end the cheap status reads. On the reference tree the
 # last 64 KB of every output cost 0.005 s together.

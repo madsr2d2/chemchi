@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import paths
 from .errors import UsageError
 from .job import Job
 from .report import describe_point
@@ -55,8 +56,6 @@ def path_point(job: Job, n: int):
     DOCKER structure `n` names. Refused with the path's range when there is no
     path or no such point, and by label when its geometry has not been written
     yet."""
-    from . import paths
-
     view = paths.reaction_path(job)
     if view is None:
         raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble, or an "

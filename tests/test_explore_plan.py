@@ -114,6 +114,7 @@ import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 from orcamon.core import explore_records
+from orcamon.core import explore_kept as exkept, explore_pools as expools
 
 def _cumulative_docker_job(root):
     """An ORCA-DOCKER job with two guests docked cumulatively: each section's
@@ -1795,7 +1796,7 @@ def test_ts_passes_refresh_crest_and_replans():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
 
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
@@ -1884,7 +1885,7 @@ def test_ts_passes_crest_floor_and_replans():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
 
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
@@ -1994,14 +1995,14 @@ def test_nested_scans_stay_within_the_plans_bound():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "last")
         _write_heavy_profile(folder, plan, [1, 6], "last")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -2057,7 +2058,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
         plan = json.loads((folder / "plan.json").read_text())
         _write_heavy_profile(folder, plan, [0, 5], "interior")
         _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -2065,7 +2066,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
+        nested = exrecords.read_nested(folder, exkept.kept_for(folder)) or []
         dropped_work = [attempt for attempt in nested
                         if attempt.answer == 2]
         check("the replan keeps only c1",
@@ -2074,7 +2075,7 @@ def test_a_candidate_the_plan_dropped_gets_no_nested_scan():
               f"{code} {plan['scans']} {(out + err)[-300:]}")
         check("the dropped Candidate gets no Nested scan",
               not dropped_work,
-              f"{[(a.answer, explanning.scan_folder_name(a.as_dict())) for a in nested]}")
+              f"{[(a.answer, exshared.scan_folder_name(a.as_dict())) for a in nested]}")
 
 
 def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
@@ -2785,17 +2786,17 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         done = (g2 / "job.out").read_text()
         (g2 / "job.out").write_text("still going\n")
         before = {pose.index: pose.atoms
-                  for pose in explanning.dock_pool(folder / "dock")}
+                  for pose in expools.dock_pool(folder / "dock")}
         document = json.loads((folder / "candidates.json").read_text())
         sets = {1: explore_records.read_set(folder / "c1" / "set.json")}
         scans, _skip = explanning.plan_scans(document, sets,
-                                       explanning.dock_pool(folder / "dock"), 2)
+                                       expools.dock_pool(folder / "dock"), 2)
         exrecords.write_plan(folder, {"schema": exshared.PLAN_SCHEMA, "solvent": None,
                                  "ceiling": 250.0, "starts": 2, "poses": [],
                                  "scans": scans, "charged_skipped": []})
         (g2 / "job.out").write_text(done)
         after = {pose.index: pose.atoms
-                 for pose in explanning.dock_pool(folder / "dock")}
+                 for pose in expools.dock_pool(folder / "dock")}
         moved = [number for number, atoms in before.items()
                  if after.get(number) != atoms]
         check("a pose a planned scan refers to keeps its number", not moved,
@@ -2805,7 +2806,7 @@ def test_a_late_guest_does_not_renumber_planned_poses():
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        name = explanning.scan_folder_name(scans[0])
+        name = exshared.scan_folder_name(scans[0])
         ran = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         lines = ran.splitlines()[2:]
         first = [float(x) for x in lines[0].split()[1:]]
@@ -3038,13 +3039,13 @@ def test_a_planned_scan_answers_after_renumbering():
                               "atoms": first["changes"][0]["atoms"][:1] + [["B", 1]]}]}
         fresh_doc = {**document, "candidates": [fresh, moved, other]}
         (folder / "candidates.json").write_text(json.dumps(fresh_doc))
-        modes = {explanning.scan_folder_name(item): "last"
+        modes = {exshared.scan_folder_name(item): "last"
                  for item in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         rank = exrecords.scan_answer_rank(fresh_doc, scan,
-                                                  exrecords.read_answers(folder, exrecords.kept_for(folder)))
+                                                  exrecords.read_answers(folder, exkept.kept_for(folder)))
         check("a scan planned for the set now at c2 reads c2",
               code == 0 and rank == 2, f"{code} rank {rank} {(out + err)[-300:]}")
 
@@ -3120,7 +3121,7 @@ def test_an_unplanned_reaction_is_in_the_table():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         groups = exstatus.route_groups(folder, document, saddles)
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
@@ -3208,7 +3209,7 @@ def test_explore_status_names_the_plan_and_saddles():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3309,12 +3310,12 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
         for number in (1, 2, 3):
             _finish_dock_job(root / "dock" / f"g{number}", -41.0 - number / 100)
         first = [(pose.index, pose.label)
-                 for pose in explanning.dock_pool(root / "dock")]
+                 for pose in expools.dock_pool(root / "dock")]
         code2, out2, err2 = dock("--guest-points", "1,2,3,4", "--add")
         check("the rerun adds the fourth job", code2 == 0, f"{out2}{err2}")
         _finish_dock_job(root / "dock" / "g4", -42.0)
         second = [(pose.index, pose.label)
-                  for pose in explanning.dock_pool(root / "dock")]
+                  for pose in expools.dock_pool(root / "dock")]
         check("the rerun adds the fourth job and keeps the first three",
               code == 0 and code2 == 0
               and sorted(path.name for path in (root / "dock").iterdir()
@@ -3706,7 +3707,7 @@ def test_lowering_the_ceiling_narrows_the_plan():
             _route_plan_run(root, folder, standins, xtb, "--ceiling", "-500")
             low = json.loads((folder / "plan.json").read_text())
             document = json.loads((folder / "candidates.json").read_text())
-            kept = explanning.chosen(document, -500.0, False,
+            kept = exkept.chosen(document, -500.0, False,
                                   exrecords.read_reference(folder))
         check("--starts 1 before any scan plans fewer scans than --starts 3",
               len(small["scans"]) < len(big["scans"]),
@@ -3733,9 +3734,9 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         with _route_env(root, folder, root / "prepared"):
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
         widened = json.loads((folder / "plan.json").read_text())
-        third = next(explanning.scan_folder_name(scan)
+        third = next(exshared.scan_folder_name(scan)
                      for scan in widened["scans"] if scan["pose"] == 3)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in widened["scans"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
@@ -3744,7 +3745,7 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
         check("the third pose's saddle is found",
               code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
               f"{code} {(out + err)[-300:]}")
-        dropped = [explanning.scan_folder_name(scan)
+        dropped = [exshared.scan_folder_name(scan)
                    for scan in widened["scans"] if scan["pose"] != 1]
         before = {path: path.stat().st_mtime_ns
                   for path in (folder / "scans").rglob("job.out")
@@ -3810,7 +3811,7 @@ def test_a_charged_candidate_with_only_shared_scans_is_planned():
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": charged}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -4977,7 +4978,7 @@ def test_plan_counts_equal_the_scans_ts_runs():
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -5052,9 +5053,9 @@ def test_the_screen_runs_on_one_molecule_from_its_geometry():
               f"{(out + err).strip()[:300]}")
         check("its reaction energy is the products' energy minus the molecule's",
               one is not None
-              and abs(explanning.candidate_reaction_energy(screened, one)
+              and abs(exkept.candidate_reaction_energy(screened, one)
                       - expected) < 1e-6,
-              f"{one and explanning.candidate_reaction_energy(screened, one)} "
+              f"{one and exkept.candidate_reaction_energy(screened, one)} "
               f"expected {expected}")
         check("its next-step line names the pool, not a docking",
               "docking" not in out and "--plan for the pool" in out,

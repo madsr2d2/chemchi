@@ -246,7 +246,7 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     check("a failed Freq job says only that it failed",
           _codes(failed, opt_freq, gone) == ["failed"], f"{_codes(failed, opt_freq, gone)}")
 
-    from orcamon.core.parser import new_parser
+    from orcamon.core.dispatch import new_parser
     for program in ("xtb", "crest"):
         other = new_parser(Path("/nonexistent"), "x", program=program).state
         other.has_out, other.normal_completion = True, True
@@ -2215,7 +2215,9 @@ def test_the_log_is_named_by_the_state():
     print("\na job's log is named by its program and its log_name")
     import tempfile
 
-    from orcamon.core.parser import new_parser, update_job
+    from orcamon.core.dispatch import new_parser
+
+    from orcamon.core.parser import update_job
 
     with tempfile.TemporaryDirectory() as tmp:
         P = Path(tmp)
@@ -2365,7 +2367,7 @@ def test_an_xtb_log_is_read():
     print("\nan xtb log's own markers fill the same state fields")
     import pickle
 
-    from orcamon.core.parser import new_parser
+    from orcamon.core.dispatch import new_parser
     from orcamon.core.xtblog import XtbState
 
     P = Path("/nonexistent")
@@ -2457,7 +2459,7 @@ def test_a_crest_log_is_read():
     import pickle
 
     from orcamon.core.crestlog import CrestState, crest_progress
-    from orcamon.core.parser import new_parser
+    from orcamon.core.dispatch import new_parser
 
     P = Path("/nonexistent")
 

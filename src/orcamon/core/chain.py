@@ -29,10 +29,9 @@ from pathlib import Path
 from . import crestsearch, jobload, reads
 from .errors import UsageError
 from .geometry import read_xyz_frames
-from .liveness import make_probe
+from .liveness import QUIET_AFTER_S, make_probe
 from .points import Address
 from .resolve import ResolveError
-from .status import QUIET_AFTER_S
 
 # A loose complex's soft mode: an imaginary frequency at or below this is a
 # mode the set's own atoms do not move.

@@ -13,13 +13,14 @@ from .cheap import newest_program_age
 from .commandjob import job_file, read_job_file
 from .crestlog import crest_input
 from .discovery import JobRef, relative_label
+from .dispatch import new_parser
 from .geometry import FileGeometry, read_xyz, xyz_atom_count
-from .liveness import Liveness, resolved
+from .liveness import QUIET_AFTER_S, Liveness, resolved
 from .orca_input import JobInput, input_qm_atoms, read_input
-from .parser import JobState, Parser, new_parser, update_job, Program
+from .parser import JobState, Parser, update_job, Program
 from .paths import frames, supplied_pool_charge
 from .status import (
-    PROGRAM_NAMES, QUIET_AFTER_S, Flag, Status, attention, compute_status, no_log_status,
+    PROGRAM_NAMES, Flag, Status, attention, compute_status, no_log_status,
 )
 from .xtblog import attach_scan, xtb_input
 

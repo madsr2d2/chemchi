@@ -103,8 +103,9 @@ from support.fixtures import (
 import json
 import os
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from orcamon.core import explore_records as exrecords, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
 from orcamon.core import explore_records
+from orcamon.core import explore_kept as exkept, explore_pools as expools
 
 _ITERATION_LIMIT_BOX = (
     "       The optimization did not converge but reached the maximum number of\n"
@@ -118,7 +119,7 @@ def _status_record_cases(folder):
     """Each record #314 makes --status read strictly, with a scan name."""
 
     plan = json.loads((folder / "plan.json").read_text())
-    name = explanning.scan_folder_name(plan["scans"][0])
+    name = exshared.scan_folder_name(plan["scans"][0])
     scan = folder / "scans" / name
     return (("plan.json", folder / "plan.json"),
             ("reference.json", folder / "reference.json"),
@@ -1011,7 +1012,8 @@ def test_a_cached_state_equals_a_fresh_parse():  # noqa: PLR0915
     import tempfile
     from pathlib import Path
     from orcamon.core import cache
-    from orcamon.core.parser import new_parser, update_job
+    from orcamon.core.dispatch import new_parser
+    from orcamon.core.parser import update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1084,7 +1086,8 @@ def test_a_cache_entry_at_any_cut_point_resumes_like_a_fresh_parse():
     from pathlib import Path
 
     from orcamon.core import cache
-    from orcamon.core.parser import new_parser, update_job
+    from orcamon.core.dispatch import new_parser
+    from orcamon.core.parser import update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1177,7 +1180,8 @@ def test_an_xtb_or_crest_cache_entry_is_read_back():
     from pathlib import Path
 
     from orcamon.core import cache
-    from orcamon.core.parser import new_parser, update_job
+    from orcamon.core.dispatch import new_parser
+    from orcamon.core.parser import update_job
 
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2164,8 +2168,8 @@ def test_irc_input_quotes_the_hessian():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2189,8 +2193,8 @@ def test_table_reads_the_minimised_ends():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2273,7 +2277,7 @@ def test_status_cost_on_a_large_document():
                 "charged_skipped": []}
         exrecords.write_plan(folder, plan)
         for scan in scans[:80]:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             folder_ = folder / "scans" / name
             (folder_ / "scan").mkdir(parents=True, exist_ok=True)
             (folder_ / "scan" / "job.out").write_text(
@@ -2282,7 +2286,7 @@ def test_status_cost_on_a_large_document():
             _route_saddle(folder, name, bench_pair_atoms(2.10),
                           bench_pair_atoms(1.40))
         for scan in scans:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             path = folder / "scans" / name
             path.mkdir(parents=True, exist_ok=True)
             (path / "answer.json").write_text(json.dumps(
@@ -2317,9 +2321,9 @@ def test_a_lone_h_end_reads_h_atom_lost():
         broken = list(bench_pair_atoms(1.40))
         broken[1] = ("H", 20.0, 0.0, 0.0)
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10), broken)
-        groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder, exrecords.kept_for(folder)))
+        groups = exstatus.route_groups(folder, document, exrecords.read_saddles(folder, exkept.kept_for(folder)))
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         check("the saddle reads H atom lost",
               len(groups["h_lost"]) == 1 and not groups["reactions"],
               f"{groups}")
@@ -2340,7 +2344,7 @@ def test_no_irc_reads_unverified():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2382,7 +2386,7 @@ def test_no_peak_is_never_barrierless():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -2602,20 +2606,20 @@ def test_status_reads_a_record_that_is_not_utf8():
                     lambda: exrecords.read_reference(tree, strict=True),
                     lambda: exrecords.read_reference(tree)),
                    ("nested.json", tree / "nested.json",
-                    lambda: exrecords.read_nested(tree, exrecords.kept_for(tree), strict=True),
-                    lambda: exrecords.read_nested(tree, exrecords.kept_for(tree)))]
+                    lambda: exrecords.read_nested(tree, exkept.kept_for(tree), strict=True),
+                    lambda: exrecords.read_nested(tree, exkept.kept_for(tree)))]
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         records += [
             ("saddle.json", scan / "saddle.json",
-             lambda: exrecords.read_saddles(tree, exrecords.kept_for(tree), strict=True),
-             lambda: exrecords.read_saddles(tree, exrecords.kept_for(tree))),
+             lambda: exrecords.read_saddles(tree, exkept.kept_for(tree), strict=True),
+             lambda: exrecords.read_saddles(tree, exkept.kept_for(tree))),
             ("answer.json", scan / "answer.json",
-             lambda: exrecords.read_answers(tree, exrecords.kept_for(tree), strict=True),
-             lambda: exrecords.read_answers(tree, exrecords.kept_for(tree))),
+             lambda: exrecords.read_answers(tree, exkept.kept_for(tree), strict=True),
+             lambda: exrecords.read_answers(tree, exkept.kept_for(tree))),
             ("pass.json", scan / "pass.json",
-             lambda: exrecords.read_passes(tree, exrecords.kept_for(tree), strict=True),
-             lambda: exrecords.read_passes(tree, exrecords.kept_for(tree)))]
+             lambda: exrecords.read_passes(tree, exkept.kept_for(tree), strict=True),
+             lambda: exrecords.read_passes(tree, exkept.kept_for(tree)))]
         for name, path, strict, tolerant in records:
             path.write_bytes(b"\xff\xfe not UTF-8")
             try:
@@ -2691,7 +2695,7 @@ def test_pool_labels_name_the_partner():
         dock = root / "dock"
         xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))], side="g")
         xtb_dock_job(dock, 2, [(-40.0, _xtb_pool_atoms(3.0))], side="h")
-        poses = explanning.dock_pool(dock)
+        poses = expools.dock_pool(dock)
         labels = [pose.label for pose in poses]
         check("the pool names the guest and host conformers",
               labels == ["guest 1 · structure 1", "host 2 · structure 1"],
@@ -2740,11 +2744,11 @@ def test_point_reads_the_pinned_numbers():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        explanning.dock_pool(folder / "dock")
+        expools.dock_pool(folder / "dock")
         xtb_dock_job(folder / "dock", 2,
                       [(-45.0, bench_pair_at(3.3))])
         pool = {pose.index: gap(pose.atoms)
-                for pose in explanning.dock_pool(folder / "dock")}
+                for pose in expools.dock_pool(folder / "dock")}
         code, doc, err = run_json([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "geom", str(folder / "dock"), "--point", "1", "--json"])
@@ -2763,7 +2767,7 @@ def test_status_reads_each_file_once():
         root = Path(tmp)
         folder, document = _status_cost_folder(root, 5, 10)
         real_read = explore_records.read_set
-        real_pool = explanning.dock_pool
+        real_pool = expools.dock_pool
         reads = {}
         pool_calls = []
 
@@ -2776,12 +2780,12 @@ def test_status_reads_each_file_once():
             return real_pool(directory, *args, **kwargs)
 
         explore_records.read_set = counted_read
-        explanning.dock_pool = counted_pool
+        expools.dock_pool = counted_pool
         try:
             exstatus.read_status(folder, document)
         finally:
             explore_records.read_set = real_read
-            explanning.dock_pool = real_pool
+            expools.dock_pool = real_pool
         # Only the set files are named; a private sees the reads, since a
         # public command would only show that --status finished (#380).
         check("every set.json is read once",

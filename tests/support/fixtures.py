@@ -1645,13 +1645,13 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
         "schema": 1, "energy_eh": -150.0, "partners": []}))
     xtb_dock_job(tree / "dock", 1, [(-41.0, bench_pair_atoms(2.00))])
     setdoc = explore_records.read_set(tree / "c1" / "set.json")
-    poses = explanning.dock_pool(tree / "dock")
+    poses = expools.dock_pool(tree / "dock")
     scans, _skipped = explanning.plan_scans(document, {1: setdoc}, poses, 3, False)
-    modes = {explanning.scan_folder_name(scan): "last" for scan in scans}
+    modes = {exshared.scan_folder_name(scan): "last" for scan in scans}
     chosen = next((scan for scan in scans
                    if scan["kind"] == "one-bond"
                    and sorted(scan["bonds"][0]) == [0, 5]), scans[0])
-    name = explanning.scan_folder_name(chosen)
+    name = exshared.scan_folder_name(chosen)
     modes[name] = "interior"
     prepared = Path(root) / "prepared"
     prepared.mkdir(parents=True, exist_ok=True)
@@ -1686,7 +1686,7 @@ from orcamon.core.parser import JobState, Parser as _Parser
 from orcamon.core.xtblog import XtbParser, XtbState
 from orcamon.core.crestlog import CrestParser, CrestState
 from pathlib import Path
-from orcamon.core.status import QUIET_AFTER_S
+from orcamon.core.liveness import QUIET_AFTER_S
 
 def _geometry(state, n_atoms, x=0.0):
     feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
@@ -1774,6 +1774,7 @@ import textwrap
 from support.runner import HERE
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
 from orcamon.core import explore_records
+from orcamon.core import explore_pools as expools, explore_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil")
@@ -3148,7 +3149,7 @@ def _route_prepare(root, folder, plan, modes, full=None):
     prepared.mkdir(exist_ok=True)
 
     for scan in plan["scans"]:
-        name = explanning.scan_folder_name(scan)
+        name = exshared.scan_folder_name(scan)
         if modes.get(name, "last") != "interior":
             continue
         energy, imaginary = (full or {}).get(name, (-75.0, -460.0))
@@ -3225,7 +3226,7 @@ def _write_heavy_profile(folder, plan, bond, mode):
     scan = next(scan for scan in plan["scans"]
                 if scan["kind"] == "one-bond"
                 and sorted(scan["bonds"][0]) == sorted(bond))
-    job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
+    job = folder / "scans" / exshared.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
     atoms = _heavy_pair_atoms(2.0)
@@ -3257,7 +3258,7 @@ def _same_heavy_bonds_entry(entry_id, remove, added):
 def _finish_scan(tree, scan):
     """A scan's finished output without a profile: the scan ran and ended."""
 
-    job = tree / "scans" / explanning.scan_folder_name(scan) / "scan"
+    job = tree / "scans" / exshared.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
 
@@ -3298,7 +3299,7 @@ def _one_molecule_route_prepared(root, folder, plan):
     from orcamon.core.geometry import read_xyz
 
     scan = plan["scans"][0]
-    name = explanning.scan_folder_name(scan)
+    name = exshared.scan_folder_name(scan)
     reactant = read_xyz(folder / "partners" / "A" / "job.xyz")
     rc, pc, middle = _one_molecule_irc_ends(reactant)
     amplitudes = {6: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]

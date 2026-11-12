@@ -29,7 +29,15 @@ stale-skill line. For the same reason a command that needs the whole parser
 `cli.commands.build_parser` set it as a default, and does not import the module
 that builds it: that import would close a cycle through the command registry.
 
-The core's own import cycle is not yet gone. Twenty-nine core modules form one
-strongly connected component, closed by imports inside functions, and the layer
-test holds it as a named baseline that may only shrink until the cycle is
-broken.
+The core has no import cycle, lazy imports counted; the layer test allows none
+anywhere in the package. Measured before it was broken, twenty-nine core modules
+formed one strongly connected component through 106 edges, every closing edge an
+import inside a function. What broke it, bottom to top: the per-program log
+readers (`crestlog`, `xtblog`) sit below `dispatch`, the one module that chooses a
+parser; status sits below the job; the TOML reader sits below the job kinds; the
+exploration's typed document base (`explore_document`) sits below the
+records and below the Candidates and set modules that define their own, and the
+pinned docking poses (`pool`) sit below `paths`, which reads them; and what
+decides which Candidates and scans a plan keeps (`explore_kept`) sits above the
+records and above the pool readers (`explore_pools`), where `explore_planning`
+builds on both.

@@ -17,6 +17,9 @@ The document's keys are the contract:
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+from .explore_document import Document
 
 SCHEMA = 2
 
@@ -52,17 +55,28 @@ class SetFileError(ValueError):
     does not know."""
 
 
-def record(document):
-    """The set as its typed record, whether the caller holds the record or the
-    mapping it built."""
-    from .explore_records import as_set
+@dataclass
+class BondSet(Document):
+    schema: int
+    partners: list
+    changes: list
+    source: dict | None
+    resolved: dict | None
 
-    return as_set(document)
+
+def as_set(document):
+    """The set record, whether the caller holds the record or the mapping it
+    built."""
+    if isinstance(document, BondSet) or not isinstance(document, dict):
+        return document
+    return BondSet(schema=document.get("schema"), partners=document.get("partners") or [],
+                   changes=document.get("changes") or [],
+                   source=document.get("source"), resolved=document.get("resolved"))
 
 
 def partner(document, label: str) -> dict:
     """The partner whose `label` is `label`."""
-    return next(item for item in record(document).partners if item["label"] == label)
+    return next(item for item in as_set(document).partners if item["label"] == label)
 
 
 def element(document, atom) -> str:
@@ -94,7 +108,7 @@ def chosen_change(document) -> int:
     """
     from .graph import FORMED
 
-    document = record(document)
+    document = as_set(document)
     formed = [change for change in document.changes if change["kind"] == FORMED]
     between = [change for change in formed
                if change["atoms"][0][0] != change["atoms"][1][0]]
@@ -120,7 +134,7 @@ def numbering(document) -> tuple:
     """Every partner atom's number in partner numbering -- A's atoms, then
     B's -- and the element list that numbering gives: `({(label, atom):
     number}, elements)`."""
-    document = record(document)
+    document = as_set(document)
     index: dict = {}
     labels: list = []
     for item in document.partners:
@@ -135,7 +149,7 @@ def partner_graph(document):
     is the graph an encounter complex's own bond graph must match."""
     from . import graph as graphs
 
-    document = record(document)
+    document = as_set(document)
     index, labels = numbering(document)
     bonds = [(index[(item["label"], first)], index[(item["label"], second)], "")
              for item in document.partners for first, second in item["bonds"]]
@@ -153,7 +167,7 @@ def planned_graph(document):
     """
     from . import graph as graphs
 
-    document = record(document)
+    document = as_set(document)
     index, labels = numbering(document)
     before = {tuple(sorted((index[(item["label"], first)], index[(item["label"], second)])))
               for item in document.partners for first, second in item["bonds"]}
@@ -183,7 +197,7 @@ def constraints(document, stage: str, elements: list) -> list:
     not, at its sum x `TARGET_FORMED`, and each broken bond at its sum x
     `TARGET_BROKEN`.
     """
-    document = record(document)
+    document = as_set(document)
     rows = []
     for index, change in enumerate(document.changes):
         first, second = document.resolved["changes"][index]
@@ -204,7 +218,7 @@ def lines(document) -> list:
     atom with its label, number and element, then the line naming the set's
     source. A resolved copy shows each change's encounter-complex numbers
     beside the partners'."""
-    document = record(document)
+    document = as_set(document)
     parts = []
     for index, change in enumerate(document.changes):
         first, second = change["atoms"]

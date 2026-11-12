@@ -24,9 +24,12 @@ from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import every_kept, BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
-from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
-from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, as_saddle,
+from .explore_shared import BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target, scan_folder_name
+from .explore_kept import _scan_shared_with, chosen, every_kept
+from .explore_planning import _heavy_changes, _set_heavy_changes, partner_jobs
+from .explore_pools import source_poses
+from .candidates import as_candidates
+from .explore_records import (Answer, Pass, _same_saddle, as_plan, as_saddle,
                               read_answers,
                               read_passes, read_reference, read_saddles, read_set,
                               route_scan_entries, saddle_members, saddle_path,

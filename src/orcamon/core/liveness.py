@@ -16,9 +16,21 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from .parser import Program
+from . import runner
+from .crestlog import _SUCCESS_RE
+from .discovery import discover
+from .parser import _NORMAL_DONE_RE, Program
+from .runner import input_stem
+from .xtblog import _NORMAL_END_RE
 
 _PROC = Path("/proc")
+
+# How long a job whose liveness is unknown may go without writing before it is
+# called QUIET rather than RUNNING. Deliberately generous: a DLPNO-CCSD(T)
+# step or a large numerical Hessian can be silent for a long time and be
+# perfectly healthy, and QUIET is a prompt to look, not a verdict -- it is a
+# flag, never FAILED or STOPPED.
+QUIET_AFTER_S = 1800.0
 
 
 def is_orca_process(name: str) -> bool:
@@ -34,15 +46,6 @@ def program_of(name: str) -> str | None:
         return "orca"
     if name == "xtb" or name == "crest":
         return name
-    return None
-
-
-def input_stem(args: list[str]) -> str | None:
-    """The job an `orca` driver was started on: its first argument that is
-    an input file, as a stem (`/a/b/job.inp` -> `job`); None when none is."""
-    for arg in args[1:]:
-        if arg and not arg.startswith("-") and arg.endswith(".inp"):
-            return Path(arg).name[:-4]
     return None
 
 
@@ -266,7 +269,6 @@ class SlurmProbe(LivenessProbe):
     _warned = False
 
     def __init__(self, quiet_after: float | None = None):
-        from .status import QUIET_AFTER_S
         self.quiet_after = QUIET_AFTER_S if quiet_after is None else quiet_after
         self._ambiguous: dict[Path, str] = {}
 
@@ -342,7 +344,6 @@ class SlurmProbe(LivenessProbe):
         stamp = cls._cache[0] if cls._cache else None
         key = (workdir, stamp)
         if key not in cls._dirs_cache:
-            from .discovery import discover
             cls._dirs_cache = {k: v for k, v in cls._dirs_cache.items() if k[1] == stamp}
             cls._dirs_cache[key] = sorted({ref.path for ref in discover(workdir)}) if workdir.is_dir() else []
         return cls._dirs_cache[key]
@@ -381,10 +382,6 @@ def _looks_finished(job_dir: Path) -> bool:
 
     The termination lines are the parsers' own: a marker is spelled once, in
     the module that reads its program's log."""
-    from .crestlog import _SUCCESS_RE
-    from .parser import _NORMAL_DONE_RE
-    from .xtblog import _NORMAL_END_RE
-
     outs = list(job_dir.glob("*.out"))
     if not outs:
         return False
@@ -514,7 +511,6 @@ def recorded_alive(job_dir: Path, stem: str, program: str = "orca") -> bool | No
     different start time (the number now belongs to another process), is
     dead."""
     import socket
-    from . import runner  # runner imports this module: a module-level import would cycle
     rec = runner.read_pidfile(job_dir, stem, program)
     if rec is None:
         return None

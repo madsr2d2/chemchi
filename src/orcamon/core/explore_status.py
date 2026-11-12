@@ -8,14 +8,18 @@ from pathlib import Path
 from . import bondset, crestsearch, liveness, runner
 from . import graph as cgr
 from .geometry import read_xyz_frames
-from .parser import new_parser, update_job
+from .dispatch import new_parser
+from .parser import update_job
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
-from .explore_shared import every_kept, REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS
-from .explore_planning import _scan_shared_with, chosen, one_consent, scan_folder_name, source_poses
-from .explore_records import (as_candidates, as_plan, _record_name, _same_saddle,
-                              answer_ranks, plan_path, pool_record, read_answers,
+from . import explore_kept as exkept
+from .explore_kept import _scan_shared_with, chosen, every_kept, one_consent, pool_record
+from .explore_pools import source_poses
+from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS, scan_folder_name
+from .candidates import as_candidates
+from .explore_records import (as_plan, _record_name, _same_saddle,
+                              answer_ranks, plan_path, read_answers,
                               read_nested, read_passes, read_plan, read_reference,
                               read_saddles, saddle_members)
 from .explore_route import _comment_energy, _normal_termination, _route_owner
@@ -38,7 +42,7 @@ def _chosen_kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
     """The set the plan's current ceiling keeps, for the one status question
     that asks it: whether a dropped Candidate's Nested attempt is pending
     work now."""
-    return exrecords.kept_for(tree, document, as_plan(plan), strict=strict,
+    return exkept.kept_for(tree, document, as_plan(plan), strict=strict,
                               sets=sets, poses=poses)
 
 

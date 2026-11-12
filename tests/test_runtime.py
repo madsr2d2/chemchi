@@ -115,7 +115,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from orcamon.core import explore_route as exroute, explore_shared as exshared, explore_status as exstatus
+from orcamon.core import explore_pools as expools
 
 def _start_route(root, folder, standins, xtb, env):
     return subprocess.Popen(
@@ -186,8 +187,8 @@ def _stop_a_route_job(signum):
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -236,8 +237,8 @@ def _route_stopped_folder(root):
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
         poses=poses)
-    first = explanning.scan_folder_name(plan["scans"][0])
-    modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
+    first = exshared.scan_folder_name(plan["scans"][0])
+    modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
     modes[first] = "interior"
     prepared = _route_prepare(root, folder, plan, modes)
     with _route_env(root, folder, prepared, modes):
@@ -252,7 +253,7 @@ def _route_stopped_folder(root):
         raise AssertionError(f"the stop fixture's widened --plan exited {code}: "
                              f"{out}{err}")
     widened = json.loads((folder / "plan.json").read_text())
-    names = [explanning.scan_folder_name(scan) for scan in widened["scans"]]
+    names = [exshared.scan_folder_name(scan) for scan in widened["scans"]]
     fresh = [name for name in names if name not in modes]
     hang = fresh[-1]
     modes = {name: "last" for name in names}
@@ -507,8 +508,8 @@ def test_a_rerun_leaves_existing_pose_numbers():
         dock = root / "dock"
         xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
-        first = [(pose.index, pose.label) for pose in explanning.dock_pool(dock)]
-        second = [(pose.index, pose.label) for pose in explanning.dock_pool(dock)]
+        first = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        second = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
         check("a second read gives every pose the same number and label",
               first == second, f"{first} {second}")
 
@@ -1713,7 +1714,8 @@ def test_liveness_names_the_job_not_only_the_directory():
     import shutil
     import tempfile
     from pathlib import Path
-    from orcamon.core.liveness import input_stem, is_orca_process
+    from orcamon.core.liveness import is_orca_process
+    from orcamon.core.runner import input_stem
 
     check("only the driver and its modules count as ORCA",
           is_orca_process("orca") and is_orca_process("orca_scf_mpi")
@@ -2322,9 +2324,9 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
-            scan = folder / "scans" / explanning.scan_folder_name(item) / "scan"
+            scan = folder / "scans" / exshared.scan_folder_name(item) / "scan"
             scan.mkdir(parents=True, exist_ok=True)
             (scan / "job.out").write_text("normal termination of xtb\n")
         active = folder / "scans" / name / "ts-active"
@@ -2352,8 +2354,8 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2407,8 +2409,8 @@ def test_a_stop_signals_only_the_runs_children():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -2461,7 +2463,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2609,8 +2611,8 @@ def test_a_stopped_job_does_not_read_running():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)

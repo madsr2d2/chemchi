@@ -47,7 +47,7 @@ def add_arguments(p) -> None:
                         "(ORCA 0-based ranges)")
     p.add_argument("--hold-force", type=float, metavar="K",
                    help="the $constrain force constant, Eh/bohr² "
-                        f"(default: {cresttoml.HOLD_FORCE_DEFAULT})")
+                        f"(default: {draft.HOLD_FORCE_DEFAULT})")
     p.add_argument("--method", choices=("gfn2", "gfn1", "gfn0", "gfnff", "orca"),
                    help="with --crest: the GFN method, or orca for a level that calls ORCA, "
                         "as the person chooses (required)")
@@ -1030,7 +1030,7 @@ def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, P
                                             env_file=env_file))
         except runner.RunError as exc:
             raise UsageError(str(exc).replace("--orca PATH", "--orca-cmd PATH")) from None
-        orca_template = cresttoml.orca_template_text(args.orca_input)
+        orca_template = draft.orca_template_text(args.orca_input)
     point = requested_point(job, read_address(args))
     docker = _docker_complex_qm(job, point)
     # CREST simulates every atom, so a multilayer source gives its whole
@@ -1051,7 +1051,7 @@ def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, P
             hold = selection.parse_ranges(args.hold, len(point.atoms))
         except ValueError as exc:
             raise UsageError(str(exc)) from None
-    force = cresttoml.HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
+    force = draft.HOLD_FORCE_DEFAULT if args.hold_force is None else args.hold_force
     threads = args.threads or os.cpu_count() or 1
     md_temp = args.md_temp if args.md_temp is not None else MD_TEMP_DEFAULT
     return DeriveCrestRequest(job=job, loader=loader, point=point, rt=rt, method=args.method, solvent=args.solvent,
@@ -1067,7 +1067,7 @@ def _work_crest(req: DeriveCrestRequest) -> DeriveAnswer:
     job, loader = req.job, req.loader
     note = f"{job.label} · {describe_point(req.point) or 'latest'}"
     try:
-        written = cresttoml.write_crest_job(
+        written = draft.write_crest_job(
             req.point.atoms, Path(req.draft), req.rt, req.method, note, req.charge, req.mult,
             req.threads, solvent=req.solvent, hold=req.hold, force=req.force,
             md_length_ps=req.md_length, md_temp_k=req.md_temp,

@@ -29,7 +29,7 @@ from collections import deque
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 
-from . import parser
+from . import crestlog, parser, xtblog
 from .parser import Parser, Program
 
 # A change to a record's or a parser's declared fields is a change to what an
@@ -91,10 +91,8 @@ def _encode_tagged(value):
 
 
 def _record_type(name: str):
-    # The xtb and CREST records live beside their parsers, which import this
-    # module, so they are looked up only here, at decode time.
-    from . import crestlog, xtblog
-
+    # The xtb and CREST records live beside their parsers, so a record's type
+    # is looked up by name in each, at decode time.
     for module in (parser, xtblog, crestlog):
         found = getattr(module, name, None)
         if isinstance(found, type) and is_dataclass(found):

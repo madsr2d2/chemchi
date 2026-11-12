@@ -32,6 +32,7 @@ from ...core import explore_screen as exscreen
 from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
+from ...core import explore_kept as exkept
 from ...core.explore_session import ExploreRequest
 from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
 
@@ -161,11 +162,11 @@ def _screen_lines(document: dict, reference: dict | None = None) -> list:
     open_shell = sum(1 for result in results if result["open_shell"])
     lines = [f"candidates: {len(document.candidates)} \u00b7 stable: {stable} \u00b7 "
              f"unstable: {unstable} \u00b7 open-shell: {open_shell}"]
-    if explanning.one_consent(document):
+    if exkept.one_consent(document):
         lines.append("ceiling: none (the mapped reaction's Candidate)")
     else:
         counts = " \u00b7 ".join(
-            f"+{ceiling}: {len(explanning.kept(document, ceiling, True, reference))}"
+            f"+{ceiling}: {len(exkept.kept(document, ceiling, True, reference))}"
             for ceiling in CEILINGS)
         lines.append(f"ceiling {counts}")
     stage = ("the pool" if len(document.partners) == 1
@@ -277,7 +278,7 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa:
         lines.append(f"screen: {counts['stable']} stable, "
                      f"{counts['unstable']} unstable, "
                      f"{counts['open_shell']} open-shell")
-        if explanning.one_consent(document):
+        if exkept.one_consent(document):
             lines.append("ceiling: none (the mapped reaction's Candidate)")
         elif document.ceiling is None:
             lines.append("ceiling: not chosen")

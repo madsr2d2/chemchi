@@ -65,6 +65,7 @@ import sys
 import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
 from orcamon.core import explore_records
+from orcamon.core import explore_kept as exkept, explore_pools as expools, explore_shared as exshared
 
 def _write_one_bond_profile(folder, plan, bond, distances, frames=None):
     """A finished One-bond scan's frames, at the test's own separations. A
@@ -74,7 +75,7 @@ def _write_one_bond_profile(folder, plan, bond, distances, frames=None):
     scan = next(scan for scan in plan["scans"]
                 if scan["kind"] == "one-bond"
                 and sorted(scan["bonds"][0]) == sorted(bond))
-    job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
+    job = folder / "scans" / exshared.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
     shown = []
@@ -134,7 +135,7 @@ def _nested_attempts(folder, plan):
     sets = {candidate["rank"]: explore_records.read_set(
         folder / f"c{candidate['rank']}" / "set.json")
         for candidate in document["candidates"]}
-    poses = {pose.index: pose for pose in explanning.source_poses(
+    poses = {pose.index: pose for pose in expools.source_poses(
         folder, (plan.get("pool") or {}).get("source") or "dock")}
     return exroute.nested_attempts(
         folder, document, plan, exrecords.route_scan_entries(folder), [], {},
@@ -148,7 +149,7 @@ def _prepare_nested(root, folder, plan, ends, prepared=None):
     prepared.mkdir(exist_ok=True)
     attempts = _nested_attempts(folder, plan)
     for attempt in attempts:
-        name = explanning.scan_folder_name(attempt)
+        name = exshared.scan_folder_name(attempt)
         _prepare_scan_outputs(prepared, name, _heavy_pair_atoms(1.55),
                               ends[0], ends[1])
     return prepared, attempts
@@ -199,7 +200,7 @@ def _xtb_scan_folder(root, params=1, steps=5):
 
 def _died_scans(folder, plan, text):
     for scan in plan["scans"]:
-        job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
+        job = folder / "scans" / exshared.scan_folder_name(scan) / "scan"
         job.mkdir(parents=True, exist_ok=True)
         (job / "job.out").write_text(text)
 
@@ -774,14 +775,14 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "interior")
         _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -794,7 +795,7 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
                 bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
         prepared, attempts = _prepare_nested(root, folder, plan,
                                              _nested_irc_ends(), prepared)
-        modes.update({explanning.scan_folder_name(attempt): "interior"
+        modes.update({exshared.scan_folder_name(attempt): "interior"
                       for attempt in attempts})
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -804,7 +805,7 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
                                       "--cores", "1")
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
-        nested = [scan for scan in exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
+        nested = [scan for scan in exrecords.read_nested(folder, exkept.kept_for(folder)) or []
                   if scan.kind == "nested"]
         nested_folders = list((folder / "scans").glob("p1-nested-*"))
         check("the route exits 0", code == 0, f"{code} {(out + err)[-500:]}")
@@ -813,8 +814,8 @@ def test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction():
               f"{nested} {nested_folders}")
         check("the Nested scan's own reaction becomes the Candidate's stage",
               row["stage"] == "hit",
-              f"{row} {exrecords.read_saddles(folder, exrecords.kept_for(folder))} "
-              f"{exrecords.read_nested(folder, exrecords.kept_for(folder))} {out} {err}")
+              f"{row} {exrecords.read_saddles(folder, exkept.kept_for(folder))} "
+              f"{exrecords.read_nested(folder, exkept.kept_for(folder))} {out} {err}")
 
 
 def test_a_nested_scan_that_finds_nothing_leaves_a_clear_no_hit():
@@ -834,16 +835,16 @@ def test_a_nested_scan_that_finds_nothing_leaves_a_clear_no_hit():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "interior")
         _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
-        modes.update({explanning.scan_folder_name(attempt): "last"
+        modes.update({exshared.scan_folder_name(attempt): "last"
                       for attempt in _nested_attempts(folder, plan)})
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -891,7 +892,7 @@ def test_a_nested_scan_is_skipped_for_one_changed_heavy_bond():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -921,14 +922,14 @@ def test_a_nested_scan_ranks_the_bond_with_no_peak_first():
                            _heavy_pair_atoms(2.0)[5:]))
         for bond, mode in profiles:
             _write_heavy_profile(folder, plan, bond, mode)
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -985,7 +986,7 @@ def test_a_nested_scan_does_not_run_under_no_irc():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "last")
         _write_heavy_profile(folder, plan, [1, 6], "last")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
@@ -1017,14 +1018,14 @@ def test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries():
                            _heavy_pair_atoms(2.0)[5:]))
         _write_heavy_profile(folder, plan, [0, 5], "interior")
         _write_heavy_profile(folder, plan, [1, 6], "interior")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -1050,11 +1051,11 @@ def test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries():
             # One finished folder stays finished; one failed folder retries.
             failed = next((attempt for attempt in attempts
                            for path in [folder / "scans"
-                                        / explanning.scan_folder_name(attempt)
+                                        / exshared.scan_folder_name(attempt)
                                         / "scan" / "job.out"]
                            if path.is_file()), None)
             failed_path = (folder / "scans"
-                           / explanning.scan_folder_name(failed)
+                           / exshared.scan_folder_name(failed)
                            / "scan" / "job.out")
             failed_path.write_text("abnormal termination of xtb\n")
             second, out2, err2 = explore_route(root, folder, "--ts",
@@ -1064,7 +1065,7 @@ def test_a_finished_nested_scan_is_skipped_and_a_failed_one_retries():
                                           "--cores", "1")
             after_calls = calls.read_text().splitlines()
         retried = [line for line in after_calls[len(first_calls):]
-                   if explanning.scan_folder_name(failed) in line]
+                   if exshared.scan_folder_name(failed) in line]
         check("the route exits 0 on both runs", code == 0 and second == 0,
               f"{code} {second} {(out2 + err2)[-400:]}")
         check("the failed Nested scan is retried", bool(retried),
@@ -1086,7 +1087,7 @@ def test_a_charged_candidate_gets_no_nested_scan():
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1120,7 +1121,7 @@ def test_two_candidates_never_share_a_nested_folder():
             poses=[_heavy_pair_atoms(2.0)],
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes) as calls:
             code, out, err = explore_route(root, folder, "--ts",
@@ -1128,8 +1129,8 @@ def test_two_candidates_never_share_a_nested_folder():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "4")
-        nested = exrecords.read_nested(folder, exrecords.kept_for(folder)) or []
-        names = [explanning.scan_folder_name(attempt.as_dict()) for attempt in nested]
+        nested = exrecords.read_nested(folder, exkept.kept_for(folder)) or []
+        names = [exshared.scan_folder_name(attempt.as_dict()) for attempt in nested]
         answers = {}
         for name in set(names):
             path = folder / "scans" / name / "answer.json"
@@ -1293,7 +1294,7 @@ def test_a_proton_transfer_scan_with_no_peak_reads_no_peak():
         for scan in plan["scans"]:
             _finish_scan(folder, scan)
             if scan["kind"] == "proton-transfer":
-                job = (folder / "scans" / explanning.scan_folder_name(scan)
+                job = (folder / "scans" / exshared.scan_folder_name(scan)
                        / "scan")
                 energies = [-20.0 - 0.001 * (18 - index)
                             for index in range(19)]
@@ -1510,7 +1511,7 @@ def test_a_proton_transfer_candidate_gets_proton_transfer_scans_not_a_concerted_
         check("the Proton-transfer scan is named by pose and a digest",
               all(explore_name.startswith("p1-proton-")
                   for explore_name in [
-                      explanning
+                      exshared
                       .scan_folder_name(scan)
                       for scan in plan["scans"]
                       if scan["kind"] == "proton-transfer"]),
@@ -1550,7 +1551,7 @@ def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(3.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1562,7 +1563,7 @@ def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
                   if scan["kind"] == "proton-transfer"]
         texts = {}
         for scan in proton:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             texts[name] = (folder / "scans" / name / "scan" / "scan.inp")
         lines = {name: path.read_text().splitlines()
                  for name, path in texts.items()}
@@ -1574,7 +1575,7 @@ def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
         held_ok = True
         proton_ok = True
         for scan in proton:
-            text = lines[explanning.scan_folder_name(scan)]
+            text = lines[exshared.scan_folder_name(scan)]
             held = sorted(scan["held"])
             index = text.index("$scan")
             first = text[index + 2].split(":")[1].split(",")
@@ -1587,7 +1588,7 @@ def test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton():
                 f"{held[0] + 1}, {held[1] + 1}" in line
                 and f"{scan['held_separation'] * 1.8897:.6f}" in line
                 for line in text)
-        command = (folder / "scans" / explanning.scan_folder_name(proton[0])
+        command = (folder / "scans" / exshared.scan_folder_name(proton[0])
                    / "scan" / "job.xtb").read_text()
         check("the route exits 0 and writes every proton scan", code == 0
               and len(proton) == 3, f"{code} {len(proton)} {(out + err)[:300]}")
@@ -1616,7 +1617,7 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
             poses=[bench_pair_at(2.0)])
         distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
         _write_one_bond_profile(folder, plan, [0, 5], distances)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1627,7 +1628,7 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
         low = next(scan for scan in plan["scans"]
                    if scan["kind"] == "proton-transfer"
                    and abs(scan["held_separation"] - 1.82) < 1e-6)
-        name = explanning.scan_folder_name(low)
+        name = exshared.scan_folder_name(low)
         pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         inp = (folder / "scans" / name / "scan" / "scan.inp").read_text()
         frame = min(distances, key=lambda distance: abs(distance - 1.82))
@@ -1646,7 +1647,7 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(3.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1657,7 +1658,7 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
         low = next(scan for scan in plan["scans"]
                    if scan["kind"] == "proton-transfer"
                    and abs(scan["held_separation"] - 1.82) < 1e-6)
-        inp = (folder / "scans" / explanning.scan_folder_name(low) / "scan"
+        inp = (folder / "scans" / exshared.scan_folder_name(low) / "scan"
                / "scan.inp").read_text()
         bohr = 1.82 * 1.8897
         constrain = inp.split("$scan", 1)[0]
@@ -1699,7 +1700,7 @@ def test_a_reacted_held_frame_falls_back_to_the_pose():
         distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
         frames = _collapsed_proton_frames(distances)
         _write_one_bond_profile(folder, plan, [0, 5], distances, frames)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1710,7 +1711,7 @@ def test_a_reacted_held_frame_falls_back_to_the_pose():
         low = next(scan for scan in plan["scans"]
                    if scan["kind"] == "proton-transfer"
                    and abs(scan["held_separation"] - 1.82) < 1e-6)
-        name = explanning.scan_folder_name(low)
+        name = exshared.scan_folder_name(low)
         pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         pose = bench_pair_at(2.0)
         reacted = frames[7][0]
@@ -1743,13 +1744,13 @@ def test_an_unfinished_scan_left_on_a_reacted_frame_restarts_from_the_pose():
         low = next(scan for scan in plan["scans"]
                    if scan["kind"] == "proton-transfer"
                    and abs(scan["held_separation"] - 1.82) < 1e-6)
-        name = explanning.scan_folder_name(low)
+        name = exshared.scan_folder_name(low)
         job = folder / "scans" / name / "scan"
         job.mkdir(parents=True)
         reacted = frames[7][0]
         (job / "pose.xyz").write_text(exroute.scan_xyz(reacted, "old start"))
         (job / "scan.inp").write_text("$constrain\n  distance: 1, 6, auto\n$end\n")
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1794,14 +1795,14 @@ def test_a_reacted_peak_frame_is_refused_for_a_nested_scan():
         frames[9] = (reacted, energies[9])
         _write_one_bond_profile(folder, plan, [1, 6], [0.0] * 19, frames)
         _write_heavy_profile(folder, plan, [0, 5], "interior")
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "concerted" else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         first_rc, first_pc = _first_pass_irc_ends()
         concerted = next(scan for scan in plan["scans"]
                          if scan["kind"] == "concerted")
-        name = explanning.scan_folder_name(concerted)
+        name = exshared.scan_folder_name(concerted)
         irc = prepared / "scans" / name / "irc"
         (irc / "job_IRC_F_trj.xyz").write_text(
             bench_frame(first_pc, "IRC forward")
@@ -1819,10 +1820,10 @@ def test_a_reacted_peak_frame_is_refused_for_a_nested_scan():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         attempts = exrecords.read_nested(
-            folder, exrecords.kept_for(folder)) or []
+            folder, exkept.kept_for(folder)) or []
         nested = next(attempt for attempt in attempts
                       if attempt.kind == "nested")
-        nested_name = explanning.scan_folder_name(nested.as_dict())
+        nested_name = exshared.scan_folder_name(nested.as_dict())
         pose_text = (folder / "scans" / nested_name / "scan"
                      / "pose.xyz").read_text()
         check("the route exits 0", code == 0, f"{code} {(out + err)[-400:]}")
@@ -1853,7 +1854,7 @@ def test_a_held_frame_that_is_still_the_pose_is_used():
             poses=[bench_pair_at(2.0)])
         distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
         _write_one_bond_profile(folder, plan, [0, 5], distances)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -1864,7 +1865,7 @@ def test_a_held_frame_that_is_still_the_pose_is_used():
         low = next(scan for scan in plan["scans"]
                    if scan["kind"] == "proton-transfer"
                    and abs(scan["held_separation"] - 1.82) < 1e-6)
-        name = explanning.scan_folder_name(low)
+        name = exshared.scan_folder_name(low)
         pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
         frame = min(distances,
                     key=lambda distance: abs(distance - 1.82))
@@ -1895,7 +1896,7 @@ def test_status_names_a_scan_that_fell_back():
             poses=[bench_pair_at(2.0)])
         scan = next(item for item in plan["scans"]
                     if item["kind"] == "proton-transfer")
-        name = explanning.scan_folder_name(scan)
+        name = exshared.scan_folder_name(scan)
         note = (f"{name}: the held frame is not the pose's species; starts "
                 "from the pose")
         empty_code, empty, empty_err = run_json(
@@ -1934,7 +1935,7 @@ def test_proton_scans_run_after_the_one_bond_scans_they_read():
                    {"rank": 2, "entry": _explore_entry(False, "c2"),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         with _route_env(root, folder, root / "prepared", modes) as calls:
             code, out, err = explore_route(root, folder, "--ts",
@@ -1949,7 +1950,7 @@ def test_proton_scans_run_after_the_one_bond_scans_they_read():
                 continue
             path = line.rsplit(" @ ", 1)[1]
             order.append(Path(path).parent.name)
-        proton = {explanning.scan_folder_name(scan) for scan in plan["scans"]
+        proton = {exshared.scan_folder_name(scan) for scan in plan["scans"]
                   if scan["kind"] == "proton-transfer"}
         last_read = max((order.index(name) for name in order
                          if name not in proton), default=-1)
@@ -1978,9 +1979,9 @@ def test_two_candidates_with_the_same_proton_transfer_share_a_scan():
             poses=[bench_pair_at(2.0)])
         proton = [scan for scan in plan["scans"]
                   if scan["kind"] == "proton-transfer"]
-        names = {explanning.scan_folder_name(scan) for scan in proton}
+        names = {exshared.scan_folder_name(scan) for scan in proton}
         modes = {name: "last" for name in
-                 (explanning.scan_folder_name(scan) for scan in plan["scans"])}
+                 (exshared.scan_folder_name(scan) for scan in plan["scans"])}
         with _route_env(root, folder, root / "prepared", modes) as calls:
             code, out, err = explore_route(root, folder, "--ts",
                                       "--orca", str(standins["orca"]),
@@ -2016,7 +2017,7 @@ def test_the_scan_input_is_the_measured_one():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
 
-        poses = {pose.index: pose for pose in explanning.dock_pool(folder / "dock")}
+        poses = {pose.index: pose for pose in expools.dock_pool(folder / "dock")}
         one = next(scan for scan in plan["scans"]
                    if scan["kind"] == "one-bond" and scan["bonds"] == [[0, 5]])
         both = next(scan for scan in plan["scans"]
@@ -2089,7 +2090,7 @@ def test_a_ts_active_that_did_not_converge_hands_the_full_stage_the_scan_guess()
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         path = prepared / "scans" / name / "ts-active" / "job.out"
@@ -2152,7 +2153,7 @@ def test_no_peak_counts_shared_scans():
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2275,7 +2276,7 @@ def test_a_shared_scan_with_a_peak_is_not_no_peak():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
-            _finish_a_scan(folder, explanning.scan_folder_name(scan))
+            _finish_a_scan(folder, exshared.scan_folder_name(scan))
         (folder / "scans" / "p1-0-5" / "ts-active").mkdir()
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
@@ -2302,8 +2303,8 @@ def test_a_shared_scan_still_waiting_is_scans_waiting():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
-            if explanning.scan_folder_name(scan) != "p1-0-5":
-                _finish_a_scan(folder, explanning.scan_folder_name(scan))
+            if exshared.scan_folder_name(scan) != "p1-0-5":
+                _finish_a_scan(folder, exshared.scan_folder_name(scan))
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row["stage"]
                 for row in exstatus.read_status(folder, document)["candidates"]}
@@ -2325,7 +2326,7 @@ def test_table_of_a_dropped_scan_with_a_gone_set():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         _route_saddle(folder, name, bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
         (folder / "scans" / name / "answer.json").write_text(json.dumps(
@@ -2337,11 +2338,11 @@ def test_table_of_a_dropped_scan_with_a_gone_set():
         (folder / "scans" / name / "saddle.json").write_text(
             json.dumps(record))
         in_plan = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+            document, plan, exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         plan2 = {**plan, "scans": [scan for scan in plan["scans"]
-                                   if explanning.scan_folder_name(scan) != name]}
+                                   if exshared.scan_folder_name(scan) != name]}
         dropped = exstatus.render_route_table(
-            document, plan2, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+            document, plan2, exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         row = lambda text: [line for line in text.splitlines()
                             if line.startswith("| ") and "/ts" in line]
         check("the dropped scan's saddle names no Candidate",
@@ -2414,7 +2415,7 @@ def test_an_xtb_scan_that_ended_in_error_reads_job_failed():
                     "abnormal termination of xtb\n")
         document = json.loads((folder / "candidates.json").read_text())
         stage = exstatus.read_status(folder, document)["candidates"][0]["stage"]
-        out = folder / "scans" / explanning.scan_folder_name(plan["scans"][0]) \
+        out = folder / "scans" / exshared.scan_folder_name(plan["scans"][0]) \
             / "scan" / "job.out"
         check("_job_died sees xtb's abnormal end", exstatus._job_died(out),
               str(exstatus._job_died(out)))
@@ -2465,7 +2466,7 @@ def test_a_stopped_scan_does_not_read_running():
         root = Path(tmp)
         folder, plan, _standins, _xtb = _one_candidate(root)
         for scan in plan["scans"]:
-            job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
+            job = folder / "scans" / exshared.scan_folder_name(scan) / "scan"
             job.mkdir(parents=True, exist_ok=True)
             (job / "job.out").write_text(
                 "      -----------------------------------------------------------\n"
@@ -2491,10 +2492,10 @@ def test_a_scan_the_run_stopped_does_not_read_running():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _one_candidate(root)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
-        hang = explanning.scan_folder_name(plan["scans"][-1])
+        hang = exshared.scan_folder_name(plan["scans"][-1])
         marker = root / "scan-hang.marker"
         try:
             with _route_env(root, folder, prepared, modes, hang=hang):
@@ -2593,9 +2594,9 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         first = json.loads((folder / "plan.json").read_text())
-        old_scan = next(explanning.scan_folder_name(scan) for scan in first["scans"]
+        old_scan = next(exshared.scan_folder_name(scan) for scan in first["scans"]
                         if scan["answer"] == 1 and scan["kind"] == "one-bond")
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in first["scans"]}
         modes[old_scan] = "interior"
         prepared = _route_prepare(root, folder, first, modes)
@@ -2624,10 +2625,10 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
                                       "none", "--cores", "1")
             code, plan_out, plan_err = _route_plan_run(root, folder, standins, xtb)
         second = json.loads((folder / "plan.json").read_text())
-        old_keys = {explanning.scan_folder_name(scan) for scan in first["scans"]}
-        fresh = [explanning.scan_folder_name(scan) for scan in second["scans"]
-                 if explanning.scan_folder_name(scan) not in old_keys]
-        modes = {explanning.scan_folder_name(scan): "last"
+        old_keys = {exshared.scan_folder_name(scan) for scan in first["scans"]}
+        fresh = [exshared.scan_folder_name(scan) for scan in second["scans"]
+                 if exshared.scan_folder_name(scan) not in old_keys]
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in second["scans"]}
         prepared = _route_prepare(root, folder, second, modes)
         with _route_env(root, folder, prepared, modes):

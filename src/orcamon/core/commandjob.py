@@ -7,7 +7,7 @@ input format of its own: the person's command IS the job, so a run is
 orcamon reads either as the run's identity, whether or not it has run, and
 `check` reads the same file before the program starts, the way `inputcheck`
 reads an ORCA input. `derive --crest` writes a CREST TOML through
-`cresttoml.write_crest_job` (D2, D7)."""
+`draft.write_crest_job` (D2, D7)."""
 from __future__ import annotations
 
 import shlex

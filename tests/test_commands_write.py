@@ -96,8 +96,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_route as exroute
+from orcamon.core import explore_route as exroute
 from orcamon.core import explore_records
+from orcamon.core import explore_pools as expools
 
 def _docker_input_without_a_result(root):
     """A hand-written `%DOCKER` input of the kind `orcamon dock` drafts, with
@@ -577,7 +578,7 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
         job = xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
         (job / "job.out").write_text("abnormal termination of xtb\n")
         check("the failed job's final structures are not a pose",
-              explanning.dock_pool(dock) == [], f"{explanning.dock_pool(dock)}")
+              expools.dock_pool(dock) == [], f"{expools.dock_pool(dock)}")
         never = root / "never" / "g1"
         never.mkdir(parents=True)
         (never / "final_structures.xyz").write_text(
@@ -585,7 +586,7 @@ def test_an_unfinished_xtb_docking_holds_no_pose():
                 f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                 for element, x, y, z in _xtb_pool_atoms(1.0)))
         check("a job that never ran holds no pose either",
-              explanning.dock_pool(never.parent) == [], "no pose")
+              expools.dock_pool(never.parent) == [], "no pose")
 
 
 def test_a_docking_killed_by_a_signal_names_the_build():

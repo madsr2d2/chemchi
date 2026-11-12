@@ -49,14 +49,14 @@ from ..core.geometry import (
     toggle_selection, view_along,
 )
 from ..core.job import InputText, Job
-from ..core.liveness import lookup, make_probe, resolved
+from ..core.liveness import QUIET_AFTER_S, lookup, make_probe, resolved
 from ..core.parser import HISTORY_LEN, Program
 from ..core import bondorders
 from ..core.report import (
     STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, status_style_for, summary_lines,
 )
-from ..core.status import QUIET_AFTER_S, TERMINAL, Status, may_still_run
+from ..core.status import TERMINAL, Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from ..shared import geometry_text, skillcheck
 from . import jobtree, notify, pairview, settings

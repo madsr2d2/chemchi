@@ -207,7 +207,7 @@ def common(parser: argparse.ArgumentParser, suppress: bool) -> None:
     each subcommand defaults to SUPPRESS, so an option given before the
     command is not overwritten by the subcommand's default."""
     from ...core import liveness
-    from ...core.status import QUIET_AFTER_S
+    from ...core.liveness import QUIET_AFTER_S
 
     d = (lambda v: argparse.SUPPRESS) if suppress else (lambda v: v)
     parser.add_argument("--root", default=d(os.environ.get("ORCAMON_ROOT", ".")), metavar="DIR",

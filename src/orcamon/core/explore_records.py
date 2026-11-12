@@ -20,64 +20,8 @@ from pathlib import Path
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
-from .explore_shared import every_kept, SetIdentity, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
-
-
-class Missing:
-    """A key the file did not carry. The writer leaves it out again, and it
-    reads as false and as no value, so `or` and `isinstance` behave as they
-    did on an absent dictionary key."""
-
-    def __bool__(self) -> bool:
-        return False
-
-    def __repr__(self) -> str:
-        return "MISSING"
-
-
-MISSING = Missing()
-
-
-class Document:
-    """A typed record of one of the exploration's files. Its fields are the
-    document's keys, in the writer's order; a caller reads them by name,
-    never as a mapping."""
-
-    def as_dict(self) -> dict:
-        """The record as the plain JSON document the writer emits: what a
-        caller that edits a document copies before changing it."""
-        return _json(self)
-
-
-def _json(value):
-    """A record as the JSON value to write: its present fields, in order."""
-    if isinstance(value, Document):
-        return {item.name: _json(getattr(value, item.name))
-                for item in fields(value)
-                if getattr(value, item.name) is not MISSING
-                and not item.metadata.get("derived")}
-    if isinstance(value, dict):
-        return {key: _json(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json(item) for item in value]
-    return value
-
-
-def as_candidates(document):
-    """The Candidates record, whether the caller holds the record or the
-    mapping it built."""
-    if isinstance(document, Candidates) or not isinstance(document, dict):
-        return document
-    return read_candidates_value(document)
-
-
-def as_set(document):
-    """The set record, whether the caller holds the record or a mapping."""
-    if isinstance(document, BondSet) or not isinstance(document, dict):
-        return document
-    return BondSet(schema=document.get("schema"), partners=document.get("partners") or [],
-                   changes=document.get("changes") or [],
-                   source=document.get("source"), resolved=document.get("resolved"))
+from .explore_document import MISSING, Document, to_json
+from .explore_shared import SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 def as_plan(plan):
@@ -105,7 +49,7 @@ def _write(path, record) -> bool:
     never reaches the target."""
     target = Path(path)
     replaced = target.exists()
-    text = json.dumps(_json(record), indent=1) + "\n"
+    text = json.dumps(to_json(record), indent=1) + "\n"
     temporary = target.with_name(f"{target.name}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8")
@@ -119,16 +63,7 @@ def _write(path, record) -> bool:
 # --------------------------------------------------------------------------
 # The set: c<rank>/set.json, and the EC's resolved copy
 # --------------------------------------------------------------------------
-@dataclass
-class BondSet(Document):
-    schema: int
-    partners: list
-    changes: list
-    source: dict | None
-    resolved: dict | None
-
-
-def read_set(path) -> BondSet:
+def read_set(path) -> bondset.BondSet:
     """The set document `path` holds. A schema this orcamon does not know is
     refused, naming it, before any of the document is used."""
     try:
@@ -147,7 +82,7 @@ def read_set(path) -> BondSet:
     if schema != bondset.SCHEMA:
         raise bondset.SetFileError(f"{path}: set schema {schema!r} is unknown: "
                                    f"this orcamon reads schema {bondset.SCHEMA}")
-    return BondSet(schema=schema, partners=document["partners"],
+    return bondset.BondSet(schema=schema, partners=document["partners"],
                    changes=document["changes"], source=document.get("source"),
                    resolved=document.get("resolved"))
 
@@ -156,7 +91,7 @@ def write_set(path, document) -> bool:
     """Write `document` as `path`, returning whether it replaced a file that
     was there. A set is written whole and never merged."""
     if isinstance(document, dict):
-        document = BondSet(schema=document["schema"],
+        document = bondset.BondSet(schema=document["schema"],
                            partners=document["partners"],
                            changes=document["changes"],
                            source=document.get("source"),
@@ -171,21 +106,7 @@ def write_set(path, document) -> bool:
 # --------------------------------------------------------------------------
 # The Candidates document: candidates.json
 # --------------------------------------------------------------------------
-@dataclass
-class Candidates(Document):
-    schema: int
-    partners: list
-    bounds: dict
-    region: list | None
-    source: dict
-    solvent: str | None
-    open_shell: bool | None
-    ceiling: float | None
-    starts: int
-    candidates: list
-
-
-def read_candidates(path) -> Candidates:
+def read_candidates(path) -> candidates.Candidates:
     """The Candidates document `path` holds. A schema this orcamon does not
     know is refused, naming it, before any of the document is used."""
     try:
@@ -206,7 +127,7 @@ def read_candidates(path) -> Candidates:
         raise candidates.CandidatesFileError(
             f"{path}: Candidates schema {schema!r} is unknown: this orcamon "
             f"reads schema {candidates.SCHEMA}")
-    return Candidates(schema=schema, partners=document["partners"],
+    return candidates.Candidates(schema=schema, partners=document["partners"],
                       bounds=document["bounds"], region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
                       solvent=document.get("solvent"),
@@ -220,27 +141,12 @@ def write_candidates(path, document) -> bool:
     """Write `document` as `path`, returning whether it replaced a file that
     was there. The document is written whole and never merged."""
     if isinstance(document, dict):
-        document = read_candidates_value(document)
+        document = candidates.read_candidates_value(document)
     try:
         return _write(path, document)
     except OSError as exc:
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates cannot be written ({exc})") from None
-
-
-def read_candidates_value(document: dict) -> Candidates:
-    """One in-memory Candidates mapping as its record, as the writer's caller
-    built it."""
-    return Candidates(schema=document.get("schema", candidates.SCHEMA),
-                      partners=document.get("partners") or [],
-                      bounds=document.get("bounds") or {},
-                      region=document.get("region"),
-                      source=document.get("source") or {"kind": "enumerated"},
-                      solvent=document.get("solvent"),
-                      open_shell=document.get("open_shell"),
-                      ceiling=document.get("ceiling"),
-                      starts=document.get("starts"),
-                      candidates=document.get("candidates") or [])
 
 
 # --------------------------------------------------------------------------
@@ -304,7 +210,7 @@ def plan_schema(tree) -> int | None:
 def write_plan(tree, plan) -> None:
     if isinstance(plan, dict):
         plan = _plan_from(plan)
-    plan_path(tree).write_text(json.dumps(_json(plan), indent=1) + "\n")
+    plan_path(tree).write_text(json.dumps(to_json(plan), indent=1) + "\n")
 
 
 # --------------------------------------------------------------------------
@@ -346,7 +252,7 @@ def write_request(dock, conformers: int, poses: int,
     plan that dies or is stopped resumes as it was asked."""
     path = request_path(dock)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(_json(Request(
+    path.write_text(json.dumps(to_json(Request(
         schema=REQUEST_SCHEMA, conformers=int(conformers), poses=int(poses),
         charged_concerted=bool(charged_concerted))), indent=1) + "\n")
 
@@ -358,7 +264,7 @@ def write_one_request(folder, charged_concerted: bool) -> None:
     `read_request(folder)` reads it back."""
     path = request_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(_json(Request(
+    path.write_text(json.dumps(to_json(Request(
         schema=REQUEST_SCHEMA, charged_concerted=bool(charged_concerted))),
         indent=1) + "\n")
 
@@ -396,7 +302,7 @@ def read_reference(tree, *, strict: bool = False) -> Reference | None:
 def reference_record(document, partners: list) -> Reference:
     """`reference.json`'s record: each partner's source and energy, the level
     and solvent, and the sum the TS heights are measured from."""
-    document = as_candidates(document)
+    document = candidates.as_candidates(document)
     return Reference(
         schema=REFERENCE_SCHEMA, level=REFERENCE_LEVEL,
         solvent=document.solvent if document is not None else None,
@@ -407,7 +313,7 @@ def reference_record(document, partners: list) -> Reference:
 def write_reference(tree, reference: Reference) -> Reference:
     """Write `reference.json`. It is written once, and a later call reads
     it."""
-    reference_path(tree).write_text(json.dumps(_json(reference), indent=1) + "\n")
+    reference_path(tree).write_text(json.dumps(to_json(reference), indent=1) + "\n")
     return reference
 
 
@@ -458,64 +364,12 @@ def read_provenance(directory) -> Provenance | None:
 
 def write_provenance(directory, record: Provenance) -> None:
     (Path(directory) / "provenance.json").write_text(
-        json.dumps(_json(record), indent=1) + "\n")
-
-
-@dataclass
-class DockingPool(Document):
-    schema: int
-    poses: list
-
-
-def read_pool(directory) -> DockingPool:
-    """A docking folder's pinned pose numbers, or an empty record when it
-    holds none."""
-    try:
-        document = json.loads((Path(directory) / "pool.json").read_text())
-    except (OSError, ValueError):
-        return DockingPool(schema=1, poses=[])
-    if not isinstance(document, dict) or document.get("schema") != 1:
-        return DockingPool(schema=1, poses=[])
-    return DockingPool(schema=1, poses=document.get("poses") or [])
-
-
-def write_pool(directory, pool: DockingPool) -> None:
-    (Path(directory) / "pool.json").write_text(
-        json.dumps(_json(pool), indent=1) + "\n")
+        json.dumps(to_json(record), indent=1) + "\n")
 
 
 # --------------------------------------------------------------------------
 # The queries over the records
 # --------------------------------------------------------------------------
-def pool_record(tree, source: str, poses=None, name: str | None = None) -> dict:
-    """A plan's pool as display reads it from the source now: its source, the
-    members kept and the lowest energy. `poses`, when the caller already read
-    them, is the pool read once. A supplied pool also names the search
-    it was copied from, that search's runtype and whether an identity could be
-    read from it.
-
-    A two-partner plan's pool is per partner, and `name` reads that partner's
-    own: a supplied one from `pool/<name>/`, while a partner whose conformers
-    the plan derived or whose draft is its pose reads nothing."""
-    if source not in ("dock", "conf", "crest/A", "supplied"):
-        return {"source": source}
-    directory = Path(tree) / "pool" / name if name else Path(tree) / "pool"
-    if poses is None:
-        from .explore_planning import source_poses, supplied_pool
-
-        poses = (supplied_pool(directory) if name
-                 else source_poses(tree, source))
-    lowest = min((pose.energy_eh for pose in poses), default=None)
-    record = {"source": source, "members": len(poses), "lowest_eh": lowest}
-    if source == "supplied":
-        provenance = read_provenance(directory)
-        record["from"] = provenance.source if provenance is not None else None
-        record["runtype"] = provenance.runtype if provenance is not None else None
-        record["verified"] = (provenance.identity == "read"
-                              if provenance is not None else False)
-    return record
-
-
 def _record_name(tree, path) -> str:
     """A record's path as `--status` reports it: relative to the route."""
     try:
@@ -572,8 +426,6 @@ def _sibling_set(tree, name: str, strict: bool):
 
 
 def saddle_path(tree, scan: dict) -> Path:
-    from .explore_planning import scan_folder_name
-
     return scan_folder(tree, scan_folder_name(scan)) / "saddle.json"
 
 
@@ -782,48 +634,13 @@ def as_saddle(record):
     return _saddle_from(record)
 
 
-_UNREAD = object()
-
-
-def kept_for(tree, document=None, plan=_UNREAD, *, strict: bool = False,  # noqa: PLR0913
-             sets=None, poses=None):
-    """The kept set the folder's standing plan keeps, for a derived record's
-    reader. A folder that holds no readable Candidates document keeps
-    nothing. A caller that already read the document and plan passes them,
-    so neither is read twice."""
-    from .explore_planning import one_consent
-    from .explore_shared import kept_sets
-
-    if document is None:
-        try:
-            document = read_candidates(Path(tree) / "candidates.json")
-        except candidates.CandidatesFileError:
-            return kept_sets(None, None, True)
-    if plan is _UNREAD:
-        plan = read_plan(tree, strict=strict)
-    return kept_sets(document, document.ceiling, bool(document.open_shell),
-                     read_reference(tree, strict=strict), plan=plan, tree=tree,
-                     sets=sets, poses=poses, by_screen=one_consent(document))
-
-
-def all_kept_for(tree):
-    """Every Candidate the folder's document names, and every scan its plan
-    lists: the set a caller passes when the base branch's output showed the
-    route's records unfiltered."""
-    try:
-        document = read_candidates(Path(tree) / "candidates.json")
-    except candidates.CandidatesFileError:
-        return every_kept(None)
-    return every_kept(document, read_plan(tree), tree)
-
-
 def write_answer(folder, answer) -> None:
     """Write one scan folder's `answer.json`."""
     if isinstance(answer, dict):
         answer = _answer_from(answer)
     Path(folder).mkdir(parents=True, exist_ok=True)
     (Path(folder) / "answer.json").write_text(
-        json.dumps(_json(answer), indent=1) + "\n")
+        json.dumps(to_json(answer), indent=1) + "\n")
 
 
 def write_pass(folder, record) -> None:
@@ -831,7 +648,7 @@ def write_pass(folder, record) -> None:
     if isinstance(record, dict):
         record = _pass_from(record)
     (Path(folder) / "pass.json").write_text(
-        json.dumps(_json(record), indent=1) + "\n")
+        json.dumps(to_json(record), indent=1) + "\n")
 
 
 def write_saddle(tree, scan: dict, record) -> None:
@@ -839,7 +656,7 @@ def write_saddle(tree, scan: dict, record) -> None:
         record = _saddle_from(record)
     path = saddle_path(tree, scan)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(_json(record), indent=1) + "\n")
+    path.write_text(json.dumps(to_json(record), indent=1) + "\n")
 
 
 def write_nested(tree, attempts: list) -> None:
@@ -850,7 +667,7 @@ def write_nested(tree, attempts: list) -> None:
                               else _nested_from(attempt)
                               for attempt in attempts])
     (Path(tree) / "nested.json").write_text(
-        json.dumps(_json(record), indent=1) + "\n")
+        json.dumps(to_json(record), indent=1) + "\n")
 
 
 def read_nested(tree, kept, *, strict: bool = False) -> list | None:
@@ -870,7 +687,7 @@ def read_nested(tree, kept, *, strict: bool = False) -> list | None:
 
 
 def _rank_of_set(document, wanted) -> int | None:
-    document = as_candidates(document)
+    document = candidates.as_candidates(document)
     if wanted is None:
         return None
     for candidate in document.candidates:
@@ -889,9 +706,7 @@ def scan_answer_rank(document, scan: dict, answers: dict) -> int | None:
     Candidates; when that set is gone the scan answers to no Candidate.
     A scan not yet run answers to the set the plan recorded, else to the rank
     the plan named. `answers` is a render's one read of each `answer.json`."""
-    document = as_candidates(document)
-    from .explore_planning import scan_folder_name
-
+    document = candidates.as_candidates(document)
     name = scan.get("scan") or scan_folder_name(scan)
     recorded = answers.get(name)
     if recorded is not None:
@@ -909,9 +724,7 @@ def scan_answer_rank(document, scan: dict, answers: dict) -> int | None:
 
 def answer_ranks(document, scans: list, answers: dict) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
-    document = as_candidates(document)
-    from .explore_planning import scan_folder_name
-
+    document = candidates.as_candidates(document)
     return {(scan.get("scan") or scan_folder_name(scan)):
             scan_answer_rank(document, scan, answers)
             for scan in scans}
@@ -922,7 +735,7 @@ def saddle_members(document, saddles: list, answers: dict,
     """Each saddle's scan folder mapped to every rank whose guess is that
     saddle: the scan's own answer and every pass within the merge's energy
     and frequency."""
-    document = as_candidates(document)
+    document = candidates.as_candidates(document)
     found = {}
     for saddle in saddles:
         name = saddle.scan if isinstance(saddle, Document) else saddle.get("scan")
@@ -970,8 +783,6 @@ def _saddle_facts(record):
 
 def route_scan_entries(tree) -> list:
     """`plan.json`'s scans with the folder each one runs in."""
-    from .explore_planning import scan_folder_name
-
     plan = read_plan(tree) or Plan(schema=PLAN_SCHEMA, solvent=None,
                                    ceiling=None, starts=0, pool={}, poses=[],
                                    scans=[], charged_skipped=[],

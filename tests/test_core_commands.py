@@ -141,8 +141,9 @@ import json
 import os
 import sys
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_shared as exshared, explore_species as exspecies, explore_status as exstatus
+from orcamon.core import explore_records as exrecords, explore_shared as exshared, explore_species as exspecies, explore_status as exstatus
 from orcamon.core import explore_records
+from orcamon.core import explore_kept as exkept, explore_pools as expools
 
 _JOBS_LIST_MODULES = ("orcamon.tui.jobslist", "orcamon.tui.jobtree")
 
@@ -267,7 +268,7 @@ def test_the_xtb_pool_numbers_poses_by_energy():
                                 (-40.99, _xtb_pool_atoms(2.0))])
         xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0)),
                                 (-40.5, _xtb_pool_atoms(4.0))])
-        poses = explanning.dock_pool(dock)
+        poses = expools.dock_pool(dock)
         check("the four poses are one list by ascending energy",
               [(pose.index, pose.label) for pose in poses] == [
                   (1, "guest 2 · structure 1"), (2, "guest 1 · structure 1"),
@@ -312,7 +313,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
                                 (-40.8, bench_pair_at(2.0))])
         document = json.loads((tree / "candidates.json").read_text())
         setdoc = explore_records.read_set(tree / "c1" / "set.json")
-        poses = explanning.dock_pool(dock)
+        poses = expools.dock_pool(dock)
         starts = pool.shortlist(setdoc, poses)
         check("the reacted poses are not a start",
               [pose.index for pose in starts] == [3], f"{[p.index for p in starts]}")
@@ -2898,7 +2899,7 @@ def test_timings_name_every_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3040,7 +3041,7 @@ def test_a_crash_in_one_guess_ends_only_it():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         bad = names[0]
@@ -3075,8 +3076,8 @@ def test_timings_hold_only_jobs_started():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3103,8 +3104,8 @@ def test_orcamon_overhead_on_an_orca_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3171,17 +3172,17 @@ def test_a_same_graph_reaction_is_counted_and_marked():
               ("C", 0.0, 0.0, 11.4), ("O", 1.4, 0.0, 0.0),
               ("C", 2.8, 0.0, 0.0)]
         _route_saddle(folder, "p1-0-5", rc, pc)
-        same = exstatus.route_marks(folder, document, exrecords.read_saddles(folder, exrecords.kept_for(folder))[0])
+        same = exstatus.route_marks(folder, document, exrecords.read_saddles(folder, exkept.kept_for(folder))[0])
         check("the same-graph saddle is a reaction and is marked",
               same["same_graph"] is True and same["no_change"] is False,
               f"{same}")
         # Ends with one graph and no change at all are no reaction.
         _route_saddle(folder, "p2-0-5", rc, rc)
         marks = [exstatus.route_marks(folder, document, record)
-                 for record in exrecords.read_saddles(folder, exrecords.kept_for(folder))]
+                 for record in exrecords.read_saddles(folder, exkept.kept_for(folder))]
         no_change = [mark for mark in marks if mark["no_change"]]
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         check("a saddle whose ends show no change is not a reaction",
               len(no_change) == 1 and "## No change of bonds" in text,
               f"{marks} {text[:600]}")
@@ -3249,18 +3250,18 @@ def test_a_merged_candidates_set_can_be_the_hit():
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
-        one = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
+        one = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 1)
-        two = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
+        two = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 2)
         modes[one] = modes[two] = "interior"
         full = {one: (-75.0, -460.5), two: (-75.0001, -460.0)}
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
@@ -3303,8 +3304,8 @@ def test_a_failed_irc_retries_on_the_next_ts():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         irc = prepared / "scans" / name / "irc"
@@ -3398,9 +3399,9 @@ def test_the_reference_replaces_a_one_molecules_provisional_base():
               f"{after and after.get('kept')} {(err2 or '')[:200]}")
         check("and the reaction energy is the products' minus the reference",
               one is not None and reference is not None
-              and abs(explanning.candidate_reaction_energy(document, one, reference)
+              and abs(exkept.candidate_reaction_energy(document, one, reference)
                       - expected) < 1e-6,
-              f"{one and explanning.candidate_reaction_energy(document, one, reference)} "
+              f"{one and exkept.candidate_reaction_energy(document, one, reference)} "
               f"expected {expected}")
 
 
@@ -3421,7 +3422,7 @@ def test_a_mapped_reaction_runs_two_starts():
             root = Path(tmp)
             document, standins, xtb = _given_reaction_route(root, propose)
             plan = json.loads((root / "plan.json").read_text())
-            modes = {explanning.scan_folder_name(scan): "last"
+            modes = {exshared.scan_folder_name(scan): "last"
                      for scan in plan["scans"]}
             with _route_env(root, root, root / "prepared", modes):
                 code, out, err = explore_route(root, root, "--ts",

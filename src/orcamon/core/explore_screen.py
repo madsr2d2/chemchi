@@ -17,7 +17,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import explore_planning as explanning
+from . import explore_pools as expools
 from .explore_records import read_reference, write_candidates
 from .explore_route import Arm, step_environment
 from .explore_session import (
@@ -194,7 +194,7 @@ def _optimise(binary, species, solvent: str | None, env: dict,
                 observed = None
         converged = (len(species.atoms) == 1
                      or "GEOMETRY OPTIMIZATION CONVERGED" in done.stdout)
-        return {"energy": explanning.text_energy(done.stdout), "converged": converged,
+        return {"energy": expools.text_energy(done.stdout), "converged": converged,
                 "bonds": observed}
 
 

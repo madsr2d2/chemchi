@@ -283,7 +283,8 @@ import os
 import subprocess
 import sys
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
+from orcamon.core import explore_records as exrecords, explore_route as exroute, explore_status as exstatus
+from orcamon.core import explore_kept as exkept, explore_shared as exshared
 from orcamon.core.units import EH_TO_KJ_PER_MOL
 
 _NUMFREQ_INPUT = "! B97-3c NumFreq\n* xyz 0 1\nO 0 0 0\n*\n"
@@ -368,7 +369,7 @@ def _proton_route_prepare(root, folder, plan, modes):
     for scan in plan["scans"]:
         if scan["kind"] != "proton-transfer":
             continue
-        name = explanning.scan_folder_name(scan)
+        name = exshared.scan_folder_name(scan)
         irc = prepared / "scans" / name / "irc"
         irc.mkdir(parents=True, exist_ok=True)
         (irc / "job.out").write_text(BENCH_IRC_OUT)
@@ -3006,7 +3007,7 @@ def test_a_job_knows_its_program_and_log():
     from orcamon.core import cache
     from orcamon.core.discovery import JobRef
     from orcamon.core.job import Job
-    from orcamon.core.parser import new_parser
+    from orcamon.core.dispatch import new_parser
 
     with tempfile.TemporaryDirectory() as tmp:
         P = Path(tmp)
@@ -3261,7 +3262,7 @@ def test_the_known_limits_name_linear_interpolation():
         _route_saddle(folder, "p1-0-5", bench_pair_at(2.0),
                       bench_pair_at(1.52))
         found = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+            document, plan, exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         check("a found own saddle does not add the limitation",
               limitation not in found, found[-900:])
 
@@ -3279,7 +3280,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan):
+        modes = {exshared.scan_folder_name(scan):
                  ("interior" if scan["kind"] == "proton-transfer" else "last")
                  for scan in plan["scans"]}
         prepared = _proton_route_prepare(root, folder, plan, modes)
@@ -3289,7 +3290,7 @@ def test_the_route_finds_the_c9_hydration_saddle():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         own = [record for record in saddles if record.verified]
         table = (folder / "explore.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
@@ -3458,9 +3459,9 @@ def test_the_route_runs_a_saddle_end_to_end():
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan):
-                 ("interior" if explanning.scan_folder_name(scan) == name else "last")
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan):
+                 ("interior" if exshared.scan_folder_name(scan) == name else "last")
                  for scan in plan["scans"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3516,8 +3517,8 @@ def test_ts_active_uses_the_answering_candidate_atoms():
         check("the shared one-bond scan answers to the lower rank",
               shared["answer"] == 1 and shared["atoms"] == [0, 5],
               f"{shared}")
-        modes = {explanning.scan_folder_name(scan): "last" for scan in plan["scans"]}
-        modes[explanning.scan_folder_name(shared)] = "interior"
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes[exshared.scan_folder_name(shared)] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -3525,7 +3526,7 @@ def test_ts_active_uses_the_answering_candidate_atoms():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        name = explanning.scan_folder_name(shared)
+        name = exshared.scan_folder_name(shared)
         text = (folder / "scans" / name / "ts-active" / "job.inp").read_text()
         answer = json.loads((folder / "scans" / name / "answer.json").read_text())
         check("TS-active names the lower rank's atoms, 0-based",
@@ -3547,7 +3548,7 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         broken = prepared / "scans" / name / "ts-active"
@@ -3582,7 +3583,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         first, second, third = names[0], names[1], names[2]
         prepared = _route_prepare(root, folder, plan, modes, full={
@@ -3599,7 +3600,7 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
         ircs = [name for name in names if (folder / "scans" / name / "irc").is_dir()]
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         check("three guesses within the rule's distance are two saddles",
               code == 0 and len(saddles) == 2
               and saddles[0].imaginary == -460.0,
@@ -3620,7 +3621,7 @@ def test_a_refused_job_ends_only_its_guess():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         # The first guess's full input is already there and unreadable: `run`
@@ -3639,8 +3640,8 @@ def test_a_refused_job_ends_only_its_guess():
               code == 0 and "refused" in (out + err)
               and other.is_file() and other.read_text().strip(),
               f"{code} {(out + err)[-500:]}")
-        check("the other guess's saddle was kept", bool(exrecords.read_saddles(folder, exrecords.kept_for(folder))),
-              f"{exrecords.read_saddles(folder, exrecords.kept_for(folder))}")
+        check("the other guess's saddle was kept", bool(exrecords.read_saddles(folder, exkept.kept_for(folder))),
+              f"{exrecords.read_saddles(folder, exkept.kept_for(folder))}")
 
 
 def test_the_route_runs_jobs_at_the_core_budget():  # noqa: PLR0915
@@ -3686,7 +3687,7 @@ sys.exit(0)
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         orca = root / "overlap-orca"
@@ -3731,7 +3732,7 @@ sys.exit(0)
                             "product": {"smiles": "CC", "charge": 0,
                                         "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name2 = explanning.scan_folder_name(plan2["scans"][0])
+        name2 = exshared.scan_folder_name(plan2["scans"][0])
         modes2 = {name2: "interior"}
         prepared2 = _route_prepare(root / "one", folder2, plan2, modes2)
         with _route_env(root / "one", folder2, prepared2, modes2):
@@ -3767,7 +3768,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
             path = folder / "partners" / name / "job.inp"
             path.write_text(path.read_text().replace("* xyz 0 1",
                                                      f"* xyz {charge} {mult}"))
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         calls = root / "route-xtb-calls.log"
@@ -3872,8 +3873,8 @@ def test_the_orca_inputs_are_the_measured_ones():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         scan = plan["scans"][0]
-        name = explanning.scan_folder_name(scan)
-        modes = {explanning.scan_folder_name(item): "last"
+        name = exshared.scan_folder_name(scan)
+        modes = {exshared.scan_folder_name(item): "last"
                  for item in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3934,8 +3935,8 @@ def test_no_irc_then_ts_runs_the_irc():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -3965,8 +3966,8 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
-        modes = {explanning.scan_folder_name(scan): "last"
+        name = exshared.scan_folder_name(plan["scans"][0])
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
@@ -4019,7 +4020,7 @@ def test_only_a_first_step_prints_a_partners_height():
                       _bridged_h_atoms(), energy=-75.0002)
         _route_saddle(folder, "p3-0-5", _hh_pair_atoms(),
                       _hh_pair_atoms(second_pair=True), energy=-75.0004)
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
         rows = {}
@@ -4083,14 +4084,14 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
                                              "--starts", "1")
         planned = [item for item in plan["scans"] if item["pose"] == 1]
         exrecords.write_plan(folder, {**plan, "scans": planned})
-        first = explanning.scan_folder_name(planned[0])
-        modes = {explanning.scan_folder_name(item): "last"
+        first = exshared.scan_folder_name(planned[0])
+        modes = {exshared.scan_folder_name(item): "last"
                  for item in plan["scans"]}
         modes[first] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        other = explanning.scan_folder_name(
+        other = exshared.scan_folder_name(
             next(item for item in plan["scans"] if item["pose"] == 2))
         modes[other] = "interior"
         prepared = _route_prepare(root, folder, plan, modes,
@@ -4099,7 +4100,7 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--starts", "2")
             t2_code, t2_out, t2_err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         check("the second guess of one saddle gets no second IRC",
               t_code == 0 and code == 0 and t2_code == 0
               and not (folder / "scans" / other / "irc").exists(),
@@ -4120,7 +4121,7 @@ def test_a_merged_ts_stays_readable_in_explore_md():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         check("the plan holds two scans, one per pose", len(names) >= 2,
               f"{names}")
         if len(names) < 2:
@@ -4133,8 +4134,8 @@ def test_a_merged_ts_stays_readable_in_explore_md():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
-        passes = exrecords.read_passes(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
+        passes = exrecords.read_passes(folder, exkept.kept_for(folder))
         text = ((folder / "explore.md").read_text()
                 if (folder / "explore.md").is_file() else "")
         kept = saddles[0].scan if saddles else None
@@ -4166,7 +4167,7 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         modes = {name: "interior" for name in names}
         # 0.25 kJ/mol apart: the merge keeps the first and third passes and
         # folds the second into the first, though it is also within 0.25 of
@@ -4177,8 +4178,8 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
-        passes = exrecords.read_passes(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
+        passes = exrecords.read_passes(folder, exkept.kept_for(folder))
         kept = {record.scan for record in saddles}
         folded = [name for name, _record in passes if name not in kept]
         ordered = [name for name, _value in sorted(full.items(),
@@ -4244,7 +4245,7 @@ def test_a_saddle_row_shows_its_reaction_changes():
         folder, document = _route_table_folder(root, _explore_entry(True))
         _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
-        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        saddles = exrecords.read_saddles(folder, exkept.kept_for(folder))
         text = exstatus.render_route_table(document, _route_plan(), saddles,
                                           tree=folder)
         row = next(line for line in text.splitlines()
@@ -4264,7 +4265,7 @@ def test_the_funnel_reads_the_route():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [explanning.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
         # Hand-made records: four guesses, three gate passes, two saddles,
         # one verified.
         for name in names[:4]:
@@ -4278,7 +4279,7 @@ def test_the_funnel_reads_the_route():
                       bench_pair_atoms(1.30), verified=False)
         funnel = exstatus.route_funnel(folder, document, plan)
         text = exstatus.render_route_table(document, plan,
-                                          exrecords.read_saddles(folder, exrecords.kept_for(folder)),
+                                          exrecords.read_saddles(folder, exkept.kept_for(folder)),
                                           tree=folder)
         check("the counts are Candidates 1, stable 1, under the ceiling 1, "
               "poses 2, scans 4, guesses 4, gate passed 3, saddles 2, verified 1",
@@ -4313,7 +4314,7 @@ def test_the_route_table_marks_a_symmetry_image():
                 "charged_skipped": [], "charged_concerted": False}
         saddles = []
         for scan in plan["scans"]:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             saddles.append({
                 "scan": name, "kind": "one-bond", "answer": scan["answer"],
                 "job": f"scans/{name}/full", "energy_eh": -75.0,
@@ -4322,8 +4323,8 @@ def test_the_route_table_marks_a_symmetry_image():
                 "reaction": None, "ends": None, "rc_energy_eh": None,
                 "pc_energy_eh": None, "barrier_kj": None})
         text = exstatus.render_route_table(document, plan, saddles, tree=folder)
-        later = f"scans/{explanning.scan_folder_name(plan['scans'][0])}/full"
-        earlier = f"scans/{explanning.scan_folder_name(plan['scans'][1])}/full"
+        later = f"scans/{exshared.scan_folder_name(plan['scans'][0])}/full"
+        earlier = f"scans/{exshared.scan_folder_name(plan['scans'][1])}/full"
         check("the later image's candidate cell reads cN (symmetry image of cM)",
               f"| {later} | one-bond | c2 (symmetry image of c1) |" in text,
               text[:900])
@@ -4354,9 +4355,9 @@ def test_the_route_adds_little_between_jobs():
                                       "--crest", str(standins["crest"]),
                                       "--cores", "2")
         plan = json.loads((folder / "plan.json").read_text())
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
-        firsts = [explanning.scan_folder_name(scan) for scan in plan["scans"]][:3]
+        firsts = [exshared.scan_folder_name(scan) for scan in plan["scans"]][:3]
         for number, name in enumerate(firsts):
             modes[name] = "interior"
         prepared = _route_prepare(
@@ -4512,11 +4513,11 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
                    {"rank": 2, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in plan["scans"]}
-        two = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
+        two = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 2)
-        one = next(explanning.scan_folder_name(scan) for scan in plan["scans"]
+        one = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
                    if scan["answer"] == 1)
         modes[one] = modes[two] = "interior"
         full = {one: (-75.0, -460.0), two: (-75.0001, -460.5)}
@@ -4549,9 +4550,9 @@ def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
-            _finish_a_scan(folder, explanning.scan_folder_name(item))
+            _finish_a_scan(folder, exshared.scan_folder_name(item))
         active = folder / "scans" / name / "ts-active"
         full = folder / "scans" / name / "full"
         active.mkdir(parents=True)
@@ -4578,9 +4579,9 @@ def test_a_running_optts_is_not_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = explanning.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["scans"][0])
         for item in plan["scans"]:
-            _finish_a_scan(folder, explanning.scan_folder_name(item))
+            _finish_a_scan(folder, exshared.scan_folder_name(item))
         active = folder / "scans" / name / "ts-active"
         active.mkdir(parents=True)
         (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
@@ -4607,7 +4608,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
         folder, plan, standins, xtb = _route_folder(
             root, entries, poses=[bench_pair_at(2.0)])
         scan = plan["scans"][0]
-        name = explanning.scan_folder_name(scan)
+        name = exshared.scan_folder_name(scan)
         document = json.loads((folder / "candidates.json").read_text())
         recorded_set = document["candidates"][0]["changes"]
         other = json.loads(json.dumps(document["candidates"][0]))
@@ -4619,14 +4620,14 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
             {"answer": 1, "atoms": scan["atoms"], "changes": scan["changes"],
              "set": recorded_set}))
         rank = exrecords.scan_answer_rank(document, scan,
-                                                  exrecords.read_answers(folder, exrecords.kept_for(folder)))
+                                                  exrecords.read_answers(folder, exkept.kept_for(folder)))
         check("a saddle whose set has gone answers to no Candidate",
               rank is None, f"{rank}")
         _route_saddle(folder, name, bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
         (folder / "candidates.json").write_text(json.dumps(document))
         table = exstatus.render_route_table(
-            document, plan, exrecords.read_saddles(folder, exrecords.kept_for(folder)), tree=folder)
+            document, plan, exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         check("its reaction stays in the table under no Candidate",
               f"| scans/{name}/full | one-bond | \u2014 |" in table,
               table[:800])
@@ -4680,7 +4681,7 @@ def test_a_shared_scan_saddle_stays_after_its_first_candidate_drops():
             check("the fixture planned a scan two Candidates share",
                   bool(shared), f"{plan['scans']}")
             scan = shared[0]
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             atoms = _heavy_pair_atoms(2.0)
             _route_saddle(folder, name, atoms, atoms)
             (folder / "scans" / name / "answer.json").write_text(json.dumps(
@@ -4694,7 +4695,7 @@ def test_a_shared_scan_saddle_stays_after_its_first_candidate_drops():
                 root, folder, standins, xtb)
             standing = json.loads((folder / "plan.json").read_text())
             check("the standing plan still holds the shared scan",
-                  name in {explanning.scan_folder_name(item)
+                  name in {exshared.scan_folder_name(item)
                            for item in standing["scans"]},
                   f"{standing['scans']}")
             check("its saddle stays in the status and the funnel",
@@ -4741,7 +4742,7 @@ def test_a_dropped_candidates_saddle_stays_in_the_status():
             document = json.loads((folder / "candidates.json").read_text())
             scan = next(item for item in plan["scans"]
                         if item["answer"] == 2)
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             atoms = _heavy_pair_atoms(2.0)
             record = _route_saddle(folder, name, atoms, atoms)
             record["answer"] = 2
@@ -4854,7 +4855,7 @@ def test_a_killed_optts_reads_job_failed():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         for scan in plan["scans"]:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             (folder / "scans" / name / "scan").mkdir(parents=True,
                                                      exist_ok=True)
             (folder / "scans" / name / "scan" / "job.out").write_text(
@@ -4947,7 +4948,7 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
         root = Path(tmp)
         folder, plan, _standins, _xtb = _one_candidate(root)
         for scan in plan["scans"]:
-            name = explanning.scan_folder_name(scan)
+            name = exshared.scan_folder_name(scan)
             (folder / "scans" / name / "scan").mkdir(parents=True,
                                                      exist_ok=True)
             (folder / "scans" / name / "scan" / "job.out").write_text(
@@ -4986,9 +4987,9 @@ def test_lowering_starts_keeps_a_found_ts():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                          "--starts", "3")
         widened = json.loads((folder / "plan.json").read_text())
-        third = next(explanning.scan_folder_name(scan) for scan in widened["scans"]
+        third = next(exshared.scan_folder_name(scan) for scan in widened["scans"]
                      if scan["pose"] == 3)
-        modes = {explanning.scan_folder_name(scan): "last"
+        modes = {exshared.scan_folder_name(scan): "last"
                  for scan in widened["scans"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
@@ -5046,9 +5047,9 @@ def test_a_known_reaction_reports_its_hit():
         _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.80), other,
                       energy=-75.0002)
         groups = exstatus.route_groups(folder, document,
-                                      exrecords.read_saddles(folder, exrecords.all_kept_for(folder)))
+                                      exrecords.read_saddles(folder, exkept.all_kept_for(folder)))
         text = exstatus.render_route_table(document, _route_plan(),
-                                          exrecords.read_saddles(folder, exrecords.all_kept_for(folder)), tree=folder)
+                                          exrecords.read_saddles(folder, exkept.all_kept_for(folder)), tree=folder)
         hits = [group for group in groups["reactions"] if group["hit"]]
         others = [group for group in groups["reactions"] if not group["hit"]]
         check("the set's own reaction is a hit", len(hits) == 1, f"{groups}")

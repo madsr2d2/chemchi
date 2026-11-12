@@ -4,16 +4,16 @@ signature and the Nested bound.
 """
 from __future__ import annotations
 
-import hashlib
 import math
-import re
 from pathlib import Path
 
-from . import bondset, candidates, chain, paths, pool
-from .explore_records import as_candidates, as_reference, as_set, read_set
+from . import bondset, candidates, chain, pool
+from .bondset import as_set
+from .candidates import as_candidates
+from .explore_kept import candidate_reaction_energy
+from .explore_pools import dock_pool
+from .explore_records import as_reference, read_set
 from . import graph as cgr
-from .geometry import read_xyz, read_xyz_frames
-from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
 from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, _scan_target
@@ -23,66 +23,10 @@ from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, _scan_targ
 # --------------------------------------------------------------------------
 # The Candidates document's choices
 # --------------------------------------------------------------------------
-def partner_energy_kj(document: dict) -> float | None:
-    """The screen's summed partner energy in kJ/mol, or None until it saved
-    every partner's."""
-    document = as_candidates(document)
-    values = [partner.get("energy_kj") for partner in document.partners]
-    if not values or any(value is None for value in values):
-        return None
-    return sum(values)
 
-def candidate_reaction_energy(document: dict, candidate: dict,
-                              reference: dict | None = None) -> float | None:
-    """A Candidate's reaction energy in kJ/mol: its products' summed energy
-    less the partners' -- the screen's own sum until `reference.json` exists,
-    the reference's from then on. None when the screen
-    saved no product energy or there is no base to take it from."""
-    document = as_candidates(document)
-    reference = as_reference(reference)
-    product = (candidate.get("screen") or {}).get("product_energy_kj")
-    if product is None:
-        return None
-    base = (reference.energy_eh * EH_TO_KJ_PER_MOL if reference is not None
-            else partner_energy_kj(document))
-    return None if base is None else product - base
 
-def kept(document: dict, ceiling: float | None, allow_open_shell: bool,
-         reference: dict | None = None) -> list:
-    """The Candidates a ceiling in kJ/mol keeps: stable, with a reaction
-    energy under it, and with no unpaired electrons unless they may run. A
-    null ceiling keeps every stable Candidate, which is a mapped reaction's
-    one consent point. The reaction energy is `candidate_reaction_energy`'s:
-    against the screen's partner sum, or `reference.json` once it exists."""
-    document = as_candidates(document)
-    reference = as_reference(reference)
-    found = []
-    for candidate in document.candidates:
-        result = candidate["screen"]
-        if not result or not result["stable"]:
-            continue
-        energy = candidate_reaction_energy(document, candidate, reference)
-        if energy is None:
-            continue
-        if ceiling is not None and energy > ceiling:
-            continue
-        if result["open_shell"] and not allow_open_shell:
-            continue
-        found.append(candidate)
-    return found
 
-def one_consent(document: dict) -> bool:
-    """Whether a given mapped reaction made this document. Its one Candidate
-    has no Energy ceiling and no top-K: the screen alone decides whether it
-    runs."""
-    return candidates.is_mapped(as_candidates(document))
 
-def chosen(document: dict, ceiling: float | None, allow_open_shell: bool,
-           reference: dict | None = None) -> list:
-    """The Candidates a tier runs: a mapped document's one Candidate, kept by
-    the screen alone, or the Candidates a ceiling keeps."""
-    return kept(document, None if one_consent(document) else ceiling,
-                allow_open_shell, reference)
 
 def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
     """Record a ceiling given in kJ/mol, and each screened Candidate's place
@@ -217,127 +161,11 @@ def _pool_key(plan) -> tuple:
         stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
     return (str(base), tuple(stamps))
 
-def dock_pool(directory, pin: bool = True) -> list:
-    """The Start pool an xTB docking folder holds: one `Pose` per final
-    structure of every finished `g<N>` guest and `h<N>` host job, at its
-    pinned number, so `guest N · structure M` and `host N · structure M`
-    name each. A job that has not finished, or failed, holds no pose.
 
-    With `pin`, a pose's number is recorded in `dock/pool.json` the first
-    time the docking is read: a conformer that finishes later takes the next
-    numbers, and a rerun never changes the pose an existing start refers to.
-    A read passes `pin=False`, so only `--plan` pins."""
-    found = paths.pinned_dock_poses(directory, pin=pin)
-    return [pool.Pose(point, atoms, energy, guest=number,
-                      structure=structure, side=side)
-            for point, side, number, structure, energy, atoms, _source in found]
 
-def text_energy(text: str) -> float | None:
-    """The last `TOTAL ENERGY ... Eh` line's Hartree value, or None."""
-    found = None
-    for line in text.splitlines():
-        if "TOTAL ENERGY" in line and "Eh" in line:
-            parts = line.split()
-            try:
-                found = float(parts[3])
-            except (IndexError, ValueError):
-                continue
-    return found
 
-def conf_pool(directory) -> list:
-    """The members a rigid molecule's `conf/` folder holds: one `Pose` per
-    `<N>/` whose GFN2 optimisation finished and kept the member's bond graph,
-    numbered from 1 as first read. A changed bond graph is not a member
-    (ADR 0027)."""
-    from ..build import screen as chemistry
 
-    directory = Path(directory)
-    found = []
-    try:
-        entries = sorted((path for path in directory.iterdir() if path.is_dir()),
-                         key=lambda path: (not path.name.isdigit(),
-                                           int(path.name) if path.name.isdigit() else 0))
-    except OSError:
-        return []
-    for path in entries:
-        if not path.name.isdigit():
-            continue
-        final, start = path / "xtbopt.xyz", path / "job.xyz"
-        if not final.is_file():
-            matches = sorted(path.glob("*.xtbopt.xyz"))
-            final = matches[0] if matches else final
-        try:
-            atoms = read_xyz(final)
-            before = read_xyz(start)
-            energy = text_energy((path / "job.out").read_text(errors="replace"))
-        except (OSError, ValueError):
-            continue
-        if energy is None:
-            # A member's own final geometry may carry its energy in the
-            # comment, as xtb writes it; a stand-in that prints no TOTAL
-            # ENERGY line is read the same.
-            try:
-                comment = final.read_text(errors="replace").splitlines()[1]
-            except (OSError, IndexError):
-                comment = ""
-            match = re.search(r"energy\s*[:=]\s*(-?\d+(?:\.\d+)?)", comment)
-            energy = float(match.group(1)) if match else None
-        if not atoms or not before or energy is None:
-            continue
-        if chemistry.geometry_bonds(atoms) != chemistry.geometry_bonds(before):
-            continue
-        found.append(pool.Pose(int(path.name), tuple(atoms), energy,
-                               structure=int(path.name), side="conf"))
-    return found
 
-def crest_pool(directory) -> list:
-    """The members a flexible molecule's finished `crest/A` folder holds: its
-    own conformers, read directly and not re-optimised, numbered from 1 in
-    the energy-sorted order the search wrote. A search with no frames holds
-    no member."""
-    directory = Path(directory)
-
-    frames = read_xyz_frames(directory / "crest_conformers.xyz")
-    found = []
-    for number, (comment, atoms) in enumerate(frames, 1):
-        try:
-            energy = float(str(comment).split()[0])
-        except (ValueError, IndexError):
-            continue
-        found.append(pool.Pose(number, tuple(atoms), energy,
-                               structure=number, side="crest/A"))
-    return found
-
-def supplied_pool(directory) -> list:
-    """The members a supplied pool holds: the frames of `pool/conformers.xyz`,
-    copied from a finished search the plan did not derive, numbered from 1 in
-    the order that search wrote. A frame with no energy in its comment is not
-    a member."""
-    directory = Path(directory)
-
-    frames = read_xyz_frames(directory / "conformers.xyz")
-    found = []
-    for number, (comment, atoms) in enumerate(frames, 1):
-        try:
-            energy = float(str(comment).split()[0])
-        except (ValueError, IndexError):
-            continue
-        found.append(pool.Pose(number, tuple(atoms), energy,
-                               structure=number, side="supplied"))
-    return found
-
-def source_poses(tree, source: str) -> list:
-    """The Start pool a plan's `pool.source` names: `dock` for two partners,
-    `conf` for a rigid one molecule, `crest/A` for a flexible one and
-    `supplied` for conformers copied from a finished search."""
-    tree = Path(tree)
-    if source == "conf":
-        return conf_pool(tree / "conf")
-    if source == "crest/A":
-        return crest_pool(tree / "crest" / "A")
-    if source == "supplied":
-        return supplied_pool(tree / "pool")
-    return dock_pool(tree / "dock", pin=False)
 
 def _pool_energy(lowest) -> str:
     return (f"lowest {lowest:.5f} Eh"
@@ -584,29 +412,6 @@ def merged_scans(old: list, new: list) -> tuple[list, int]:
     fresh = [scan for scan in new if _scan_key(scan) not in held]
     return [*kept, *fresh], len(fresh)
 
-def scan_folder_name(scan: dict) -> str:
-    """A scan's folder, named by its pose and atoms, never by a rank: a
-    one-bond scan `p<pose>-<i>-<j>` (0-based, lower first), a concerted one
-    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`, a
-    proton-transfer one `p<pose>-proton-<digest>` and a nested one
-    `p<pose>-nested-<digest>`, the digest over the full spec."""
-    if scan["kind"] == "one-bond":
-        first, second = sorted(scan["bonds"][0])
-        return f"p{scan['pose']}-{first}-{second}"
-    if scan["kind"] in ("proton-transfer", "nested"):
-        scanned = scan.get("proton") if scan["kind"] == "proton-transfer" \
-            else scan.get("scanned")
-        spec = (scan["pose"], tuple(sorted(scan["held"])),
-                tuple(sorted(scanned or ())),
-                round(float(scan.get("held_separation") or 0.0), 6))
-        if scan["kind"] == "nested":
-            spec += (shared.set_signature(scan.get("set")),)
-        digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
-        word = "proton" if scan["kind"] == "proton-transfer" else "nested"
-        return f"p{scan['pose']}-{word}-{digest}"
-    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
-    digest = hashlib.sha1(repr(bonds).encode("utf-8")).hexdigest()[:8]
-    return f"p{scan['pose']}-all-{digest}"
 
 def shortlist_numbers(plan, count: int | None = None) -> list:
     """A Candidate's shortlisted pose numbers: the closest distinct poses of
@@ -637,72 +442,4 @@ def refuse_unknown_sets(tree) -> None:
     for path in paths:
         read_set(path)
 
-def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0912, PLR0913
-                     sets: dict | None = None, poses: dict | None = None,
-                     cache: dict | None = None) -> set:
-    """A Candidate's own changed bonds on a scan's pose, as pose atom pairs.
-    A Candidate's set names partner atoms, so it is mapped onto the pose the
-    plan mapped it; a test's set that already names pose atoms is read
-    directly. A `set.json` whose changes are not this Candidate's is stale
-    and gives it no bonds, as `write_set` compares them.
-    `sets`, `poses` and `cache` let one render read each file once and
-    resolve a shared set once per pose: two Candidates whose sets are equal
-    share one answer."""
-    rank = candidate["rank"]
-    changes = candidate.get("changes") or []
-    if changes and "bond" in changes[0]:
-        cache_key = (id(changes), pose_index)
-        if cache is not None and cache_key in cache:
-            return cache[cache_key]
-        found = {tuple(sorted(change["bond"])) for change in changes}
-        if cache is not None:
-            cache[cache_key] = found
-        return found
-    if sets is not None:
-        setdoc = sets.get(rank)
-    else:
-        try:
-            setdoc = read_set(Path(tree) / f"c{rank}" / "set.json")
-        except (OSError, bondset.SetFileError):
-            setdoc = None
-    valid = setdoc is not None and setdoc.changes == changes
-    if valid:
-        cache_key = ((id(setdoc) if sets is not None else rank), pose_index)
-    else:
-        cache_key = (("stale", rank), pose_index)
-    if cache is not None and cache_key in cache:
-        return cache[cache_key]
-    if not valid:
-        found = set()
-    else:
-        if poses is not None:
-            pose = poses.get(pose_index)
-        else:
-            pose = next((item for item in dock_pool(Path(tree) / "dock",
-                                                    pin=False)
-                         if item.index == pose_index), None)
-        found = set()
-        if pose is not None:
-            resolved = pool.resolve(setdoc, pose.atoms)
-            if resolved is not None:
-                found = {tuple(sorted(pair)) for pair in resolved.changes}
-    if cache is not None:
-        cache[cache_key] = found
-    return found
 
-def _scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
-                      sets: dict | None = None, poses: dict | None = None,
-                      cache: dict | None = None) -> bool:
-    """Whether a Candidate shares a scan: a one-bond scan
-    when its bond is one of the Candidate's own, a Concerted scan when its
-    bond list is the Candidate's own."""
-    bonds = {tuple(sorted(bond)) for bond in scan.get("bonds") or []}
-    if not bonds:
-        return False
-    own = _candidate_bonds(tree, candidate, scan.get("pose"), sets=sets,
-                           poses=poses, cache=cache)
-    if not own:
-        return False
-    if scan.get("kind") == "concerted":
-        return bonds == own
-    return bonds <= own

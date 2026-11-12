@@ -31,7 +31,10 @@ The document is versioned like the report and the set: a changed key set bumps
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
+
+from .explore_document import Document
 
 SCHEMA = 2
 
@@ -163,12 +166,41 @@ def _job_charge(tree, partner: dict) -> int | None:
     return document.charge
 
 
-def _record(document):
-    """The document as its typed record, whether the caller holds the record
-    or the mapping it built."""
-    from .explore_records import as_candidates
+@dataclass
+class Candidates(Document):
+    schema: int
+    partners: list
+    bounds: dict
+    region: list | None
+    source: dict
+    solvent: str | None
+    open_shell: bool | None
+    ceiling: float | None
+    starts: int
+    candidates: list
 
-    return as_candidates(document)
+
+def read_candidates_value(document: dict) -> Candidates:
+    """One in-memory Candidates mapping as its record, as the writer's caller
+    built it."""
+    return Candidates(schema=document.get("schema", SCHEMA),
+                      partners=document.get("partners") or [],
+                      bounds=document.get("bounds") or {},
+                      region=document.get("region"),
+                      source=document.get("source") or {"kind": "enumerated"},
+                      solvent=document.get("solvent"),
+                      open_shell=document.get("open_shell"),
+                      ceiling=document.get("ceiling"),
+                      starts=document.get("starts"),
+                      candidates=document.get("candidates") or [])
+
+
+def as_candidates(document):
+    """The Candidates record, whether the caller holds the record or the
+    mapping it built."""
+    if isinstance(document, Candidates) or not isinstance(document, dict):
+        return document
+    return read_candidates_value(document)
 
 
 def charge_free(document, candidate: dict, tree=None) -> bool:
@@ -178,7 +210,7 @@ def charge_free(document, candidate: dict, tree=None) -> bool:
     read from the document's own SMILES, so the core needs no chemistry
     toolkit; a one-molecule partner with no SMILES reads it from
     its job input."""
-    document = _record(document)
+    document = as_candidates(document)
     products = sum(charge_separation(product.get("smiles") or "")
                    for product in candidate.get("products") or [])
     partners = 0
@@ -192,7 +224,7 @@ def charge_free(document, candidate: dict, tree=None) -> bool:
 def candidate(document, rank: int) -> dict:
     """The Candidate of `rank`, or a `CandidatesFileError` naming the range
     the document has."""
-    document = _record(document)
+    document = as_candidates(document)
     for item in document.candidates:
         if item["rank"] == rank:
             return item
@@ -206,7 +238,7 @@ def candidate(document, rank: int) -> dict:
 def source(document) -> dict:
     """The set source of a Candidate the enumeration wrote: the presentation
     asked for, or the enumeration and the bounds and region it was run with."""
-    document = _record(document)
+    document = as_candidates(document)
     found = document.source or {"kind": "enumerated"}
     if found.get("kind") != "enumerated":
         return {"kind": found["kind"], "value": found.get("value")}
@@ -222,6 +254,6 @@ def source(document) -> dict:
 def is_mapped(document) -> bool:
     """Whether a given mapped reaction made this document: one Candidate, the
     one consent point `explore` gives it."""
-    document = _record(document)
+    document = as_candidates(document)
     return (document.source or {}).get("kind") == "mapped"
 

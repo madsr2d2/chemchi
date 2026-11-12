@@ -23,10 +23,12 @@ from . import explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_shared as exshared
 from . import explore_status as exstatus
+from . import explore_kept as exkept, explore_pools as expools
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
 from .explore_screen import SCREEN_TIMEOUT_S, _optimise, _partner_forms
-from .explore_records import (as_candidates, as_plan, read_set,
+from .candidates import as_candidates
+from .explore_records import (as_plan, read_set,
                               write_candidates)
 from .explore_session import ExploreRequest, cores, environment
 from .explore_shared import DEFAULT_CEILING, ExploreError
@@ -420,7 +422,7 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
         return set()
     found = set()
     for candidate in document.candidates:
-        value = explanning.candidate_reaction_energy(document, candidate,
+        value = exkept.candidate_reaction_energy(document, candidate,
                                                   reference)
         if value is not None and value > ceiling:
             found.add(candidate["rank"])
@@ -732,14 +734,14 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
                 changed_pool = _pool_differs(folder, None, search)
                 _copy_supplied_pool(folder, None, search, draft)
             pool_source = "supplied"
-            poses = explanning.supplied_pool(folder / "pool")
+            poses = expools.supplied_pool(folder / "pool")
             if not poses:
                 raise ExploreError("explore --plan: the supplied pool holds no "
                                  "frame that states an energy")
         elif draft.rigid:
             _build_conf_pool(folder, draft, state.binaries, job_env,
                              document.solvent, state.started)
-            poses = explanning.conf_pool(folder / "conf")
+            poses = expools.conf_pool(folder / "conf")
             if not poses:
                 raise ExploreError("explore --plan: the conf ensemble holds no "
                                  "member whose optimisation kept its bonds")
@@ -776,7 +778,7 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
         explanning.mark(document, ceiling, reference)
         write_candidates(path, document)
         crossed = sorted(_above_ranks(document, ceiling, reference) - before)
-        kept = explanning.chosen(document, ceiling,
+        kept = exkept.chosen(document, ceiling,
                               bool(document.open_shell), reference)
         state.kept = kept
         sets = {}
@@ -819,7 +821,7 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
         merged = (kept_plan.scans if kept_plan else []) or merged
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
-    record = exrecords.pool_record(folder, pool_source)
+    record = exkept.pool_record(folder, pool_source)
     bound = (kept_plan.nested_bound if kept_plan else bound)
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
@@ -1053,7 +1055,7 @@ def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view,
         raise ExploreError("explore --plan: CREST did not finish for crest/A"
                          + (f": {detail}" if detail else ""))
     _finish_crest(pending, records, reports, folder, view)
-    poses = explanning.crest_pool(folder / "crest" / "A")
+    poses = expools.crest_pool(folder / "crest" / "A")
     if not poses:
         raise ExploreError("explore --plan: crest/A holds no conformer")
     return poses
@@ -1257,7 +1259,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                 notes.append(f"reference: "
                              f"{' '.join(str(exc).split())}")
         state.reference = reference
-        mapped = explanning.one_consent(document)
+        mapped = exkept.one_consent(document)
         ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
             else (document.ceiling
@@ -1297,7 +1299,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                 f"explore --plan: the docking did not finish "
                 f"({names})" + (f": {detail}" if detail
                                 else ""))
-        kept = state.kept = explanning.chosen(
+        kept = state.kept = exkept.chosen(
             document, ceiling, bool(document.open_shell),
             reference)
         sets = {}
@@ -1314,7 +1316,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                     / "set.json")
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
-        poses = explanning.dock_pool(folder / plan.dock)
+        poses = expools.dock_pool(folder / plan.dock)
         scans, skipped = explanning.plan_scans(
             document, sets, poses, starts, charged_concerted)
         bound = explanning.nested_bound(document, sets, poses, starts)

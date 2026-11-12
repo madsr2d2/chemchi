@@ -4,9 +4,9 @@ planning and the route need.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
-from pathlib import Path
 
 from . import bondset
 from . import graph as cgr
@@ -193,112 +193,37 @@ def set_signature(changes) -> str:
         sort_keys=True, separators=(",", ":"))
 
 
-def _scan_spec(scan) -> tuple:
-    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan.get("bonds") or []))
-    held = round(float(scan.get("held_separation") or 0.0), 6)
-    return (scan.get("kind"), scan.get("pose"), bonds, held,
-            tuple(sorted(scan.get("scanned") or ())))
 
 
-def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0913
-                   sets=None, poses=None):
-    """A function from a scan's folder to its identity: the scan's spec and
-    the first Candidate in rank order that planned it. The answer is read
-    from the plan that now stands, never from the sibling `answer.json`.
-    `sets` and `poses` are a render's one read of them, so a caller that
-    already has them passes them and reads nothing twice. Identities are
-    worked out on the first record that asks for one, not for every scan."""
-    from .explore_records import read_set
-    from .explore_planning import _scan_shared_with, scan_folder_name, source_poses
-
-    scans = getattr(plan, "scans", None) or []
-    rows = {scan_folder_name(scan): scan for scan in scans}
-    kept_ranks = {candidate["rank"] for candidate in kept_candidates}
-    ordered = sorted((candidate for candidate
-                      in getattr(document, "candidates", []) or []
-                      if candidate["rank"] in kept_ranks),
-                     key=lambda candidate: candidate["rank"])
-    tree = Path(tree)
-    memo: dict = {}
-    cache: dict = {}
-
-    def resolve(name: str, answer) -> ScanIdentity:
-        if name in memo:
-            return memo[name]
-        scan = rows.get(name)
-        if scan is None:
-            found = ScanIdentity(answer=answer, name=name)
-        else:
-            nonlocal sets, poses
-            if sets is None:
-                sets = {}
-                for candidate in getattr(document, "candidates", []) or []:
-                    try:
-                        setdoc = read_set(
-                            tree / f"c{candidate['rank']}" / "set.json")
-                    except (OSError, bondset.SetFileError):
-                        continue
-                    if setdoc.changes == candidate.get("changes"):
-                        setdoc = next(
-                            (other for other in sets.values()
-                             if other.changes == setdoc.changes), setdoc)
-                        sets[candidate["rank"]] = setdoc
-            if poses is None:
-                source = ((getattr(plan, "pool", None) or {}).get("source")) \
-                    or "dock"
-                poses = {pose.index: pose
-                         for pose in source_poses(tree, source)}
-            first = scan.get("answer")
-            for candidate in ordered:
-                if _scan_shared_with(tree, scan, candidate, sets=sets,
-                                     poses=poses, cache=cache):
-                    first = candidate["rank"]
-                    break
-            kind, pose, bonds, held, scanned = _scan_spec(scan)
-            found = ScanIdentity(answer=first, name=name, pose=pose,
-                                 bonds=bonds, held=held, scanned=scanned)
-        memo[name] = found
-        return found
-
-    return resolve
 
 
-def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: PLR0913
-              plan=None, tree=None, sets=None, poses=None,
-              by_screen: bool = False) -> Kept:
-    """The kept set of the plan that now stands, for a derived record's
-    reader: the signatures and ranks of the Candidates `chosen` keeps, and
-    the scans the plan lists. `by_screen` says the document's one Candidate
-    is kept by the screen alone (a mapped document), so `chosen` decides
-    even with no ceiling."""
-    from .explore_planning import chosen
-
-    if ceiling is None and not by_screen:
-        # No ceiling has dropped anything: the folder's own document is the
-        # plan that stands, and every Candidate in it is kept.
-        kept = list(getattr(document, "candidates", []) or [])
-    else:
-        kept = chosen(document, ceiling, allow_open_shell, reference)
-    known = list(getattr(document, "candidates", []) or [])
-    scans = (_scan_resolver(tree, document, plan, kept, sets=sets,
-                            poses=poses)
-             if plan is not None and tree is not None else None)
-    return Kept({set_signature(candidate.get("changes")) for candidate in kept},
-                {candidate["rank"] for candidate in kept},
-                {set_signature(candidate.get("changes")) for candidate in known},
-                {candidate["rank"] for candidate in known},
-                scans=scans)
 
 
-def every_kept(document, plan=None, tree=None, *, sets=None, poses=None) -> Kept:
-    """The kept set that holds every Candidate the document names, and every
-    scan the standing plan lists. The callers whose output the base branch
-    showed unfiltered -- the route status, the funnel, the route table and
-    `explore.md`, the route's merge and the saddles the route returns --
-    pass this, so their output does not change; a reader that shows only the
-    Candidates a new ceiling keeps uses `kept_sets` instead."""
-    return kept_sets(document, None, True, plan=plan, tree=tree,
-                     sets=sets, poses=poses)
+
+def scan_folder_name(scan: dict) -> str:
+    """A scan's folder, named by its pose and atoms, never by a rank: a
+    one-bond scan `p<pose>-<i>-<j>` (0-based, lower first), a concerted one
+    `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`, a
+    proton-transfer one `p<pose>-proton-<digest>` and a nested one
+    `p<pose>-nested-<digest>`, the digest over the full spec."""
+    if scan["kind"] == "one-bond":
+        first, second = sorted(scan["bonds"][0])
+        return f"p{scan['pose']}-{first}-{second}"
+    if scan["kind"] in ("proton-transfer", "nested"):
+        scanned = scan.get("proton") if scan["kind"] == "proton-transfer" \
+            else scan.get("scanned")
+        spec = (scan["pose"], tuple(sorted(scan["held"])),
+                tuple(sorted(scanned or ())),
+                round(float(scan.get("held_separation") or 0.0), 6))
+        if scan["kind"] == "nested":
+            spec += (set_signature(scan.get("set")),)
+        digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
+        word = "proton" if scan["kind"] == "proton-transfer" else "nested"
+        return f"p{scan['pose']}-{word}-{digest}"
+    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
+    digest = hashlib.sha1(repr(bonds).encode("utf-8")).hexdigest()[:8]
+    return f"p{scan['pose']}-all-{digest}"
+
 
 SCAN_KEYS = ("kind", "pose", "bonds", "answer", "atoms", "changes", "set")
 

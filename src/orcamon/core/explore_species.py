@@ -9,9 +9,11 @@ from . import bondset, chain
 from . import graph as cgr
 from .geometry import read_xyz
 
-from .explore_shared import kept_sets
+from .explore_kept import kept_sets
 from .explore_planning import _partner_offsets, plan_for, pool_poses
-from .explore_records import (as_candidates, as_set, as_saddle, read_answers,
+from .bondset import as_set
+from .candidates import as_candidates
+from .explore_records import (as_saddle, read_answers,
                               read_passes, read_set, saddle_members)
 
 def _saddle_end(tree, record, side: str):
