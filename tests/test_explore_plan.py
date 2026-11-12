@@ -2273,7 +2273,7 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
         check("--status --json's pool is additive and STATUS_SCHEMA is unchanged",
-              code2 == 0 and status is not None and status["schema"] == 4
+              code2 == 0 and status is not None and status["schema"] == 5
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2898,7 +2898,7 @@ def test_status_without_a_plan_prints_only_the_count():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         check("--json without --all keeps every row and STATUS_SCHEMA",
-              code == 0 and status.get("schema") == 4
+              code == 0 and status.get("schema") == 5
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -2931,7 +2931,7 @@ def test_status_without_a_plan_prints_only_the_count():
 
 
 def test_explore_status_names_the_plan_and_saddles():
-    print("\n#358: --status --json is schema 4, names the plan, scans and "
+    print("\n#358: --status --json is schema 5, names the plan, scans and "
           "saddles, and pins the route row keys")
     import tempfile
     from pathlib import Path
@@ -2953,8 +2953,8 @@ def test_explore_status_names_the_plan_and_saddles():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 4",
-              code == 0 and status.get("schema") == 4,
+        check("the status is schema 5",
+              code == 0 and status.get("schema") == 5,
               f"{code} {status and status.get('schema')} {err[-200:]}")
         check("it names the plan, scans and saddles",
               status.get("plan", {}).get("scans") == 2

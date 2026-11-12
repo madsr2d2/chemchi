@@ -3988,6 +3988,70 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
               f"{code} {code2} {first['verified']} {second['verified']}")
 
 
+def _bridged_h_atoms():
+    """Ethane's carbons with H1 bridging them: a species neither the
+    reactants nor the first step's product."""
+    atoms = list(bench_pair_atoms(1.40))
+    atoms[1] = ("H", 0.70, 0.0, 0.0)
+    return atoms
+
+
+def _hh_pair_atoms(second_pair=False):
+    """Ethane with an H-H bond formed among C5's hydrogens, and with a second
+    H-H pair on C0's side when asked: two distinct intermediates."""
+    atoms = list(bench_pair_atoms(1.40))
+    atoms[6] = ("H", 1.40, 0.60, 0.0)
+    atoms[8] = ("H", 1.40, 0.0, 0.60)
+    if second_pair:
+        atoms[2] = ("H", 0.0, 1.50, 0.0)
+    return atoms
+
+
+def test_only_a_first_step_prints_a_partners_height():
+    print("\n#451: the table prints a partners-relative height for a First "
+          "step only; a Later step and a Not connected saddle print their "
+          "IRC-local barrier and their state")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        _route_saddle(folder, "p1-0-5", bench_pair_atoms(2.10),
+                      bench_pair_atoms(1.40), energy=-75.0)
+        _route_saddle(folder, "p2-0-5", bench_pair_atoms(1.40),
+                      _bridged_h_atoms(), energy=-75.0002)
+        _route_saddle(folder, "p3-0-5", _hh_pair_atoms(),
+                      _hh_pair_atoms(second_pair=True), energy=-75.0004)
+        saddles = exrecords.read_saddles(folder, exrecords.kept_for(folder))
+        text = exstatus.render_route_table(document, _route_plan(), saddles,
+                                          tree=folder)
+        rows = {}
+        for line in text.splitlines():
+            if not line.startswith("| scans/"):
+                continue
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            rows[cells[0]] = cells
+        first = rows.get("scans/p1-0-5/full", [])
+        later = rows.get("scans/p2-0-5/full", [])
+        isolated = rows.get("scans/p3-0-5/full", [])
+        check("the First step keeps its height",
+              len(first) > 4 and first[3] == "+40.0", f"{first}")
+        check("the Later step prints no partners-relative height",
+              len(later) > 4 and later[3] == "", f"{later}")
+        check("the Later step carries its mark",
+              len(later) > 9 and "Later step" in later[9], f"{later}")
+        check("the Not connected saddle prints no partners-relative height",
+              len(isolated) > 4 and isolated[3] == "", f"{isolated}")
+        check("the Not connected saddle carries its mark",
+              len(isolated) > 9 and "Not connected" in isolated[9],
+              f"{isolated}")
+        barriers = [row[4] if len(row) > 4 else None
+                    for row in (first, later, isolated)]
+        check("all three print their IRC-local barrier",
+              barriers == ["+30.0"] * 3, f"{barriers}")
+
+
 def test_a_reaction_and_its_reverse_are_one_group():
     print("\n#358: the same reaction read both ways is one table row")
     import tempfile
@@ -6647,6 +6711,7 @@ TESTS = [
     "test_the_orca_inputs_are_the_measured_ones",
     "test_no_irc_then_ts_runs_the_irc",
     "test_ts_then_no_irc_keeps_the_verified_saddle",
+    "test_only_a_first_step_prints_a_partners_height",
     "test_a_reaction_and_its_reverse_are_one_group",
     "test_a_lower_pass_in_a_later_run_is_one_saddle",
     "test_a_merged_ts_stays_readable_in_explore_md",

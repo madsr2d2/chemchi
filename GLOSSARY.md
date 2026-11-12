@@ -414,10 +414,13 @@ _Avoid_: all-bond scan, simultaneous scan
 **Proton-transfer scan**:
 An xtb `$scan` of a Candidate whose step moves a proton while a heavy-atom bond
 changes: one changed heavy-atom bond is held at a near-TS separation and the
-transferring H is scanned from its donor to its acceptor. It replaces that
-Candidate's Concerted scan; a pose, transferring H and held separation is
-scanned once and shared as a One-bond scan is, and its highest interior frame
-is the TS guess.
+transferring H is scanned from its donor to its acceptor. The held frame is a
+One-bond scan's frame that still shows the pose's species -- its only bond
+change from the pose is the held bond, and the transferring H is still on its
+donor; when no near frame qualifies the scan starts from the pose at the held
+separation. It replaces that Candidate's Concerted scan; a pose, transferring
+H and held separation is scanned once and shared as a One-bond scan is, and
+its highest interior frame is the TS guess.
 _Avoid_: proton scan, H-transfer scan, constrained scan
 
 **Nested scan**:
@@ -425,9 +428,11 @@ An xtb `$scan` fallback for a Candidate with at least two changed heavy-atom
 bonds whose first pass found no verified saddle of its own reaction: its most
 asynchronous changed heavy-atom bond -- the one whose One-bond scan has no
 interior peak or ends highest -- is held at a near-TS separation, the next
-changed heavy-atom bond is scanned and the rest relax. It runs once after the
-first pass, follows the Concerted scan's charge rule, and its highest interior
-frame is the TS guess.
+changed heavy-atom bond is scanned and the rest relax. Its held frame is used
+only while it still shows the pose's species, by the Proton-transfer scan's
+rule without the proton check; otherwise it starts from the pose at the held
+separation. It runs once after the first pass, follows the Concerted scan's
+charge rule, and its highest interior frame is the TS guess.
 _Avoid_: two-dimensional scan, 2D scan, grid scan
 
 **TS guess**:

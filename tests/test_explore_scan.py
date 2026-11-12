@@ -66,8 +66,10 @@ import tempfile
 from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
 from orcamon.core import explore_records
 
-def _write_one_bond_profile(folder, plan, bond, distances):
-    """A finished One-bond scan's frames, at the test's own separations."""
+def _write_one_bond_profile(folder, plan, bond, distances, frames=None):
+    """A finished One-bond scan's frames, at the test's own separations. A
+    `frames` entry, `(atoms, energy)`, overrides that frame's geometry or its
+    energy, so a profile can show a frame that collapsed at a hold or a peak."""
 
     scan = next(scan for scan in plan["scans"]
                 if scan["kind"] == "one-bond"
@@ -75,11 +77,16 @@ def _write_one_bond_profile(folder, plan, bond, distances):
     job = folder / "scans" / explanning.scan_folder_name(scan) / "scan"
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.out").write_text("normal termination of xtb\n")
-    frames = "".join(
-        bench_frame(bench_pair_at(distance),
-                     f"energy: {-20.0 - 0.001 * index:.10f}")
-        for index, distance in enumerate(distances))
-    (job / "xtbscan.log").write_text(frames)
+    shown = []
+    for index, distance in enumerate(distances):
+        atoms, energy = (frames[index] if frames
+                         else (None, None))
+        if atoms is None:
+            atoms = bench_pair_at(distance)
+        if energy is None:
+            energy = -20.0 - 0.001 * index
+        shown.append(bench_frame(atoms, f"energy: {energy:.10f}"))
+    (job / "xtbscan.log").write_text("".join(shown))
 
 
 def _nested_irc_ends():
@@ -1660,6 +1667,211 @@ def test_the_proton_scan_starts_from_the_nearest_one_bond_frame():
         check("the route still runs", code == 0, f"{code} {(out + err)[:300]}")
 
 
+def _collapsed_proton_frames(distances):
+    """A One-bond profile's frames for the proton fixture: the frame nearest
+    the 1.82 A hold and the one nearest 2.02 A show a species that has
+    reacted -- the transferring H has left its donor for the scanned
+    carbon -- while the frame at 1.60 A is still the pose."""
+    frames = [(None, None)] * len(distances)
+    for index, distance in enumerate(distances):
+        near_hold = abs(distance - distances[7]) < 1e-6 \
+            or abs(distance - distances[0]) < 1e-6
+        if not near_hold:
+            continue
+        reacted = list(bench_pair_at(distance))
+        reacted[1] = ("H", distance, 1.09, 0.0)
+        frames[index] = (reacted, None)
+    return frames
+
+
+def test_a_reacted_held_frame_falls_back_to_the_pose():
+    print("\n#451: a near One-bond frame that is no longer the pose's species "
+          "is refused, the scan starts from the pose and the run says why")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
+        frames = _collapsed_proton_frames(distances)
+        _write_one_bond_profile(folder, plan, [0, 5], distances, frames)
+        modes = {explanning.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = explore_route(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        low = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "proton-transfer"
+                   and abs(scan["held_separation"] - 1.82) < 1e-6)
+        name = explanning.scan_folder_name(low)
+        pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        pose = bench_pair_at(2.0)
+        reacted = frames[7][0]
+        check("the route exits 0", code == 0, f"{code} {(out + err)[:300]}")
+        check("the scan starts from the pose, not the reacted frame",
+              f"C {pose[0][1]:.8f}" in pose_text
+              and f"H {pose[1][1]:.8f} {pose[1][2]:.8f}" in pose_text
+              and f"H {reacted[1][1]:.8f} {reacted[1][2]:.8f}" not in pose_text,
+              f"{pose_text.splitlines()[2:4]} reacted={reacted[1]}")
+        check("the run names the scan and the fallback",
+              f"note: {name}: the held frame is not the pose's species; "
+              "starts from the pose" in out, out[-500:])
+
+
+def test_a_reacted_peak_frame_is_refused_for_a_nested_scan():
+    print("\n#451: a Nested scan's held peak frame gets the same species guard, "
+          "so it starts from the pose")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pose = _heavy_pair_atoms(2.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[pose],
+            partner_atoms=(pose[:5], pose[5:]))
+        reacted = list(pose)
+        reacted[6] = ("O", 0.9, 0.0, 0.9)
+        energies = [-20.0 - 0.001 * abs(index - 9) for index in range(19)]
+        frames = [(pose, energy) for energy in energies]
+        frames[9] = (reacted, energies[9])
+        _write_one_bond_profile(folder, plan, [1, 6], [0.0] * 19, frames)
+        _write_heavy_profile(folder, plan, [0, 5], "interior")
+        modes = {explanning.scan_folder_name(scan):
+                 ("interior" if scan["kind"] == "concerted" else "last")
+                 for scan in plan["scans"]}
+        prepared = _route_prepare(root, folder, plan, modes)
+        first_rc, first_pc = _first_pass_irc_ends()
+        concerted = next(scan for scan in plan["scans"]
+                         if scan["kind"] == "concerted")
+        name = explanning.scan_folder_name(concerted)
+        irc = prepared / "scans" / name / "irc"
+        (irc / "job_IRC_F_trj.xyz").write_text(
+            bench_frame(first_pc, "IRC forward")
+            + bench_frame(first_rc, "IRC forward"))
+        (irc / "job_IRC_B_trj.xyz").write_text(
+            bench_frame(first_rc, "IRC backward")
+            + bench_frame(first_pc, "IRC backward"))
+        for side, atoms in (("F", first_rc), ("B", first_pc)):
+            (irc / f"min{side}.xtbopt.xyz").write_text(
+                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
+        with _route_env(root, folder, prepared, modes):
+            code, out, err = explore_route(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        attempts = exrecords.read_nested(
+            folder, exrecords.kept_for(folder)) or []
+        nested = next(attempt for attempt in attempts
+                      if attempt["kind"] == "nested")
+        nested_name = explanning.scan_folder_name(nested)
+        pose_text = (folder / "scans" / nested_name / "scan"
+                     / "pose.xyz").read_text()
+        check("the route exits 0", code == 0, f"{code} {(out + err)[-400:]}")
+        check("the Nested scan starts from the pose, not the reacted peak",
+              f"O {pose[6][1]:.8f} {pose[6][2]:.8f} {pose[6][3]:.8f}"
+              in pose_text
+              and f"O {reacted[6][1]:.8f} {reacted[6][2]:.8f} "
+              f"{reacted[6][3]:.8f}" not in pose_text,
+              f"{pose_text.splitlines()[2:4]} reacted={reacted[6]}")
+        check("the run names the Nested scan and the fallback",
+              f"note: {nested_name}: the held frame is not the pose's species; "
+              "starts from the pose" in out, out[-500:])
+
+
+def test_a_held_frame_that_is_still_the_pose_is_used():
+    print("\n#451: a frame whose only change from the pose is the held bond is "
+          "the scan's start, with no note and no marker")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.explore_shared import HELD_FALLBACK_MARKER
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        distances = [2.0 - index * (2.0 - 1.52) / 18 for index in range(19)]
+        _write_one_bond_profile(folder, plan, [0, 5], distances)
+        modes = {explanning.scan_folder_name(scan): "last"
+                 for scan in plan["scans"]}
+        with _route_env(root, folder, root / "prepared", modes):
+            code, out, err = explore_route(root, folder, "--ts",
+                                      "--orca", str(standins["orca"]),
+                                      "--xtb", str(xtb),
+                                      "--crest", str(standins["crest"]),
+                                      "--cores", "1")
+        low = next(scan for scan in plan["scans"]
+                   if scan["kind"] == "proton-transfer"
+                   and abs(scan["held_separation"] - 1.82) < 1e-6)
+        name = explanning.scan_folder_name(low)
+        pose_text = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        frame = min(distances,
+                    key=lambda distance: abs(distance - 1.82))
+        check("the route exits 0", code == 0, f"{code} {(out + err)[:300]}")
+        check("the nearest One-bond frame is the scan's start",
+              f"C {frame:.8f}" in pose_text,
+              f"{frame} {pose_text.splitlines()[2:4]}")
+        check("no fallback is reported",
+              "the held frame is not the pose's species" not in out, out[-400:])
+        check("no fallback marker is written",
+              not (folder / "scans" / name / HELD_FALLBACK_MARKER).exists(),
+              str(folder / "scans" / name))
+
+
+def test_status_names_a_scan_that_fell_back():
+    print("\n#451: --status reads the fallback marker into its text and into "
+          "schema 5's top-level notes")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.explore_shared import HELD_FALLBACK_MARKER
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, _standins, _xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        scan = next(item for item in plan["scans"]
+                    if item["kind"] == "proton-transfer")
+        name = explanning.scan_folder_name(scan)
+        note = (f"{name}: the held frame is not the pose's species; starts "
+                "from the pose")
+        empty_code, empty, empty_err = run_json(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--status"])
+        (folder / "scans" / name).mkdir(parents=True, exist_ok=True)
+        (folder / "scans" / name / HELD_FALLBACK_MARKER).write_text(note + "\n")
+        code, out, err = explore_route(root, folder, "--status")
+        json_code, document, json_err = run_json(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "explore", str(folder), "--status"])
+        check("a folder with no marker has an empty notes list",
+              empty_code == 0 and empty is not None and empty["notes"] == [],
+              f"{empty_code} {empty and empty.get('notes')} {(empty_err or '')[:200]}")
+        check("--status prints the fallback line",
+              code == 0 and f"note: {note}" in out,
+              f"{code} {out[-400:]} {(err or '')[:200]}")
+        check("--status --json carries it in notes under schema 5",
+              json_code == 0 and document is not None
+              and document["schema"] == 5 and document["notes"] == [note],
+              f"{json_code} {document and document.get('schema')} "
+              f"{document and document.get('notes')} {(json_err or '')[:200]}")
+
+
 def test_proton_scans_run_after_the_one_bond_scans_they_read():
     print("\n#419: every One-bond and Concerted scan runs before a "
           "Proton-transfer scan that reads its frames")
@@ -2476,6 +2688,10 @@ TESTS = [
     "test_a_charged_proton_candidate_still_gets_proton_transfer_scans",
     "test_the_proton_scan_input_holds_the_heavy_bond_and_scans_the_proton",
     "test_the_proton_scan_starts_from_the_nearest_one_bond_frame",
+    "test_a_reacted_held_frame_falls_back_to_the_pose",
+    "test_a_reacted_peak_frame_is_refused_for_a_nested_scan",
+    "test_a_held_frame_that_is_still_the_pose_is_used",
+    "test_status_names_a_scan_that_fell_back",
     "test_proton_scans_run_after_the_one_bond_scans_they_read",
     "test_two_candidates_with_the_same_proton_transfer_share_a_scan",
     "test_a_nested_scan_runs_when_the_first_pass_finds_another_reaction",

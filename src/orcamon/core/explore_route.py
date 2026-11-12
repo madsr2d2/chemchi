@@ -21,11 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import bondset, candidates, chain, liveness, pool, runner
+from .edit import bonded_pairs
 from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import every_kept, BOHR_PER_ANGSTROM, Failure, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
+from .explore_shared import every_kept, BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target
 from .explore_planning import _heavy_changes, _scan_shared_with, _set_heavy_changes, chosen, partner_jobs, scan_folder_name, source_poses
 from .explore_records import (Answer, Pass, _same_saddle, as_candidates, as_plan, read_answers,
                               read_passes, read_reference, read_saddles, read_set,
@@ -348,16 +349,73 @@ def _nearest_frame(profile: list, first: int, second: int, separation: float):
         return None
     return best[1], best[2]
 
+def _bonds_without(atoms, held) -> set:
+    """A geometry's bonds with the held bond left out, so a held bond at any
+    separation neither passes nor fails the species comparison."""
+    pair = tuple(sorted(held))
+    return {tuple(bond) for bond in bonded_pairs(atoms)
+            if tuple(sorted(bond)) != pair}
+
+def _proton_donor(scan: dict, pose) -> tuple | None:
+    """The transferring H and its donor: the scan's proton whose element is H
+    and the broken bond of its set that still holds it."""
+    pair = sorted(scan.get("proton") or [])
+    if len(pair) != 2:
+        return None
+    hydrogen = next((atom for atom in pair
+                     if pose.atoms[atom][0] == "H"), None)
+    if hydrogen is None:
+        return None
+    for change in scan.get("changes") or []:
+        first, second = change["bond"]
+        if change.get("kind") != "broken":
+            continue
+        if first == hydrogen or second == hydrogen:
+            donor = second if first == hydrogen else first
+            return hydrogen, donor
+    return None
+
+def _frame_is_pose_species(atoms, pose, scan: dict, held) -> bool:
+    """Whether a held frame still shows the pose's species: its bond graph
+    differs from the pose's only by the held bond, and a Proton-transfer
+    frame still holds the transferring H on its donor."""
+    if _bonds_without(atoms, held) != _bonds_without(pose.atoms, held):
+        return False
+    if scan["kind"] != "proton-transfer":
+        return True
+    donor = _proton_donor(scan, pose)
+    if donor is None:
+        return True
+    hydrogen, other = donor
+    return tuple(sorted((hydrogen, other))) in {
+        tuple(sorted(bond)) for bond in bonded_pairs(atoms)}
+
+def _pose_file_is(pose, job: Path) -> bool:
+    """Whether a scan's written start geometry is the pool pose: the marker
+    a fallback leaves speaks only for that geometry."""
+    try:
+        atoms = read_xyz(job / "pose.xyz")
+    except (OSError, ValueError):
+        return False
+    if len(atoms) != len(pose.atoms):
+        return False
+    return all(first[0] == second[0]
+               and math.dist(first[1:], second[1:]) < 1e-6
+               for first, second in zip(atoms, pose.atoms))
+
 def _held_geometry(tree, entries: list, scan: dict, pose):
     """A held scan's starting geometry: the nearest frame of the held bond's
-    One-bond scan, else the pose. Returns `(atoms, held separation, auto)`."""
+    One-bond scan when that frame is still the pose's species, else the pose.
+    Returns `(atoms, held separation, auto, refused)`, where `refused` says a
+    near frame existed and was not the pose's species: the run reports that
+    fallback, while no near frame at all is ADR 0031's silent pose start."""
     held = sorted(scan["held"])
     profile = _one_bond_profile(tree, entries, scan["pose"], held)
     near = _nearest_frame(profile, held[0], held[1],
                           float(scan["held_separation"]))
-    if near is not None:
-        return near[0], near[1], True
-    return pose.atoms, float(scan["held_separation"]), False
+    if near is not None and _frame_is_pose_species(near[0], pose, scan, held):
+        return near[0], near[1], True, False
+    return pose.atoms, float(scan["held_separation"]), False, near is not None
 
 def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
     """Whether a reaction is the Candidate's own set or its reverse."""
@@ -679,6 +737,32 @@ class RouteRun:
         return accepted
 
     # -- one scan and one guess -------------------------------------------
+    def _held_start(self, scan: dict, pose, job: Path):
+        """A scan's starting geometry, its held value and whether the held
+        constraint is `auto`, with a refused held frame recorded in the run's
+        notes and the scan's folder.
+
+        The marker speaks only for a start geometry the folder now holds as
+        the pose: a folder a route left with the reacted frame is not claimed
+        as a fallback it never made."""
+        marker = job.parent / HELD_FALLBACK_MARKER
+        if scan["kind"] not in ("proton-transfer", "nested"):
+            marker.unlink(missing_ok=True)
+            return pose.atoms, None, False
+        geometry, held_value, held_auto, refused = _held_geometry(
+            self.tree, self.entries, scan, pose)
+        landing = not (job / "pose.xyz").is_file()
+        claimed = refused and (landing or _pose_file_is(pose, job))
+        if claimed:
+            note = (f"{scan['folder']}: the held frame is not the pose's "
+                    "species; starts from the pose")
+            marker.write_text(note + "\n")
+            if note not in self.notes:
+                self.notes.append(note)
+        else:
+            marker.unlink(missing_ok=True)
+        return geometry, held_value, held_auto
+
     def run_scan(self, entry: dict) -> None:
         scan = entry
         folder = route_scan_paths(self.tree, scan)
@@ -700,11 +784,7 @@ class RouteRun:
         if pose is None:
             self.notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
             return
-        if scan["kind"] in ("proton-transfer", "nested"):
-            geometry, held_value, held_auto = _held_geometry(
-                self.tree, self.entries, scan, pose)
-        else:
-            geometry, held_value, held_auto = pose.atoms, None, False
+        geometry, held_value, held_auto = self._held_start(scan, pose, job)
         if not (job / "pose.xyz").is_file():
             (job / "pose.xyz").write_text(scan_xyz(geometry, pose.label))
         if not (job / "scan.inp").is_file():

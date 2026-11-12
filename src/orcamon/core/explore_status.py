@@ -81,6 +81,81 @@ def route_marks(tree, document: dict, record: dict,
         "pc_energy_eh": pc_energy,
     }
 
+def _species_node(nodes: list, species) -> int:
+    """The index of a species among a render's nodes, adding it when new."""
+    for index, node in enumerate(nodes):
+        if same_species(species, node):
+            return index
+    nodes.append(species)
+    return len(nodes) - 1
+
+def _reached_nodes(edges: list, count: int) -> list:
+    """Which species nodes a chain of saddle ends reaches from node zero, the
+    reactants."""
+    reached = [False] * count
+    reached[0] = True
+    queue = [0]
+    while queue:
+        here = queue.pop(0)
+        for first, second in edges:
+            other = (second if first == here
+                     else first if second == here else None)
+            if other is not None and not reached[other]:
+                reached[other] = True
+                queue.append(other)
+    return reached
+
+def route_states(tree, document: dict, saddles: list) -> dict:
+    """Each verified saddle's connection state, by scan name: `first`,
+    `later` or `not connected`. The species graph is the run's own verified
+    saddles' IRC ends, with the reactants as node zero; a later step's end is
+    reached by a chain of those ends, and a not-connected saddle's ends are
+    reached by nothing."""
+    document = as_candidates(document)
+    nodes = [reactant_species(document)]
+    ends: dict = {}
+    edges: list = []
+    for record in saddles:
+        if not record.get("verified"):
+            continue
+        _reaction, rc, pc = _record_reaction(tree, record)
+        if rc is None or pc is None:
+            continue
+        first = _species_node(nodes, rc["species"])
+        second = _species_node(nodes, pc["species"])
+        ends[record.get("scan")] = (first, second)
+        if first != second:
+            edges.append((first, second))
+    reached = _reached_nodes(edges, len(nodes))
+    states = {}
+    for record in saddles:
+        pair = ends.get(record.get("scan"))
+        if not record.get("verified") or pair is None:
+            continue
+        first, second = pair
+        if first == 0 or second == 0:
+            states[record.get("scan")] = "first"
+        elif reached[first] or reached[second]:
+            states[record.get("scan")] = "later"
+        else:
+            states[record.get("scan")] = "not connected"
+    return states
+
+def _group_state(saddles: list) -> str | None:
+    """A reaction group's state: first when any of its saddles is, else later
+    when any is, else not connected. None when no saddle carries one."""
+    states = [record.get("state") for record in saddles]
+    if not states or all(state is None for state in states):
+        return None
+    if "first" in states:
+        return "first"
+    if "later" in states:
+        return "later"
+    return "not connected"
+
+def _state_mark(state: str) -> str:
+    return "Later step" if state == "later" else "Not connected"
+
 def _linear_limit(document: dict, saddles: list, ranks: dict,  # noqa: PLR0913
                   members: dict, marks: dict, tree) -> str | None:
     """The linear-interpolation Known limit when a planned Candidate still
@@ -109,17 +184,20 @@ def route_groups(tree, document: dict, saddles: list,
     condensed graph, unverified saddles, H atom lost, and no change.
     `precomputed` is a render's one marks read per saddle."""
     reactions, unverified, h_lost, no_change = [], [], [], []
+    states = route_states(tree, document, saddles)
     for record in saddles:
         if not record.get("verified") or record.get("reaction") is None:
             unverified.append(record)
             continue
         marks = (precomputed or {}).get(record.get("scan")) or route_marks(
             tree, document, record)
+        marked = {**record, **marks,
+                  "state": states.get(record.get("scan"))}
         if marks["h_atom_lost"]:
-            h_lost.append({**record, **marks})
+            h_lost.append(marked)
             continue
         if marks["no_change"]:
-            no_change.append({**record, **marks})
+            no_change.append(marked)
             continue
         for group in reactions:
             other = marks["reaction"]
@@ -127,7 +205,7 @@ def route_groups(tree, document: dict, saddles: list,
                     or (other.get("reverse") is not None
                         and cgr.mapping(group["reaction"]["graph"],
                                         other["reverse"]) is not None)):
-                group["saddles"].append({**record, **marks})
+                group["saddles"].append(marked)
                 group["first_step"] = group["first_step"] or marks["first_step"]
                 group["same_graph"] = group["same_graph"] or marks["same_graph"]
                 group["hit"] = group["hit"] or marks["hit"]
@@ -135,11 +213,13 @@ def route_groups(tree, document: dict, saddles: list,
         else:
             reactions.append({
                 "reaction": marks["reaction"],
-                "saddles": [{**record, **marks}],
+                "saddles": [marked],
                 "first_step": marks["first_step"],
                 "same_graph": marks["same_graph"],
                 "hit": marks["hit"],
             })
+    for group in reactions:
+        group["state"] = _group_state(group["saddles"])
     reactions.sort(key=lambda group: (
         not group["first_step"],
         min(record.get("height_kj") or float("inf")
@@ -246,9 +326,12 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
         changes = shown.get("changes") or shown
         modes = ", ".join(f"{mode:.2f}"
                           for mode in record.get("imaginary_modes") or [])
+        state = record.get("state")
         marks = []
         if record.get("first_step"):
             marks.append("first step")
+        elif state in ("later", "not connected"):
+            marks.append(_state_mark(state))
         if record.get("same_graph"):
             marks.append("same graph")
         if record.get("hit"):
@@ -264,7 +347,7 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
         lines.append(
             f"| {record.get('job')} | {_scan_kind(record)} | "
             f"{shown_candidate} | "
-            f"{_number(record.get('height_kj'), '+')} | "
+            f"{'' if state in ('later', 'not connected') else _number(record.get('height_kj'), '+')} | "
             f"{_number(record.get('barrier_kj'), '+')} | "
             f"{_number(record.get('rc_energy_eh'))} | "
             f"{_number(record.get('pc_energy_eh'))} | {modes} | "
@@ -341,8 +424,10 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
                   + ", ".join(f"c{rank}" for rank in skipped)
                   + " (--charged-concerted includes them)", ""]
     lines += ["Barriers are exploratory GFN2-xTB, E(TS) \u2212 E(RC) from the "
-              "xtb-minimised ends, and every height is E(TS) \u2212 E(separated "
-              "partners). \u0394G\u2021 appears only if an ORCA Opt Freq ran.",
+              "xtb-minimised ends, and a First step's height is E(TS) \u2212 "
+              "E(separated partners); a Later step and a Not connected saddle "
+              "print their IRC-local barrier alone. \u0394G\u2021 appears only "
+              "if an ORCA Opt Freq ran.",
               "", "## Reactions", ""]
     started = any((tree / "scans").glob("*/scan/job.out"))
     if not groups["reactions"]:
@@ -355,10 +440,24 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
         height = min((record.get("height_kj") for record in group["saddles"]
                       if record.get("height_kj") is not None), default=None)
         heading = f"### {position}. {_changes_words(group['reaction']['changes'])}"
-        if height is not None:
-            heading += f" \u00b7 {_number(height, '+')} kJ/mol"
+        state = group.get("state")
         if group["first_step"]:
+            if height is not None:
+                heading += f" \u00b7 {_number(height, '+')} kJ/mol"
             heading += " \u00b7 first step"
+        elif state in ("later", "not connected"):
+            # A step between two minima carries no partners-relative height:
+            # its IRC-local barrier is its only barrier.
+            barrier = min((record.get("barrier_kj")
+                           for record in group["saddles"]
+                           if record.get("barrier_kj") is not None),
+                          default=None)
+            if barrier is not None:
+                heading += (f" \u00b7 IRC-local {_number(barrier, '+')} kJ/mol")
+            heading += " \u00b7 " + _state_mark(state)
+        else:
+            if height is not None:
+                heading += f" \u00b7 {_number(height, '+')} kJ/mol"
         if group["same_graph"]:
             heading += " \u00b7 same graph"
         heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
@@ -831,6 +930,29 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         "ts": first.get("job"), "imaginary_modes": first.get("imaginary_modes"),
     }
 
+def held_fallback_notes(tree, plan, nested=None) -> list:
+    """The lines a route left for the scans whose held frame was not the
+    pose's species, in plan order and then the kept Nested attempts'.
+    `--status` reads the marker the scan tier wrote instead of rerunning the
+    guard."""
+    from .explore_shared import HELD_FALLBACK_MARKER
+
+    scans = (list(as_plan(plan).scans or []) if plan is not None else [])
+    found, seen = [], set()
+    for scan in [*scans, *(nested or [])]:
+        name = scan.get("folder") or scan_folder_name(scan)
+        if name in seen:
+            continue
+        seen.add(name)
+        marker = Path(tree) / "scans" / name / HELD_FALLBACK_MARKER
+        try:
+            text = marker.read_text().strip()
+        except OSError:
+            continue
+        if text:
+            found.append(text)
+    return found
+
 def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
                 records: list | None = None, reader=None,
                 *, strict: bool = False) -> dict:
@@ -857,7 +979,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
         "open_shell": sum(1 for result in results if result["open_shell"]),
         "screened": bool(results),
         "kept": 0, "pushed": 0, "reached": 0, "searched": 0, "ts": 0,
-        "reactions": 0, "neb": 0,
+        "reactions": 0, "neb": 0, "notes": [],
     }
     ceiling = document.ceiling
     reference = read_reference(tree, strict=strict)
@@ -894,6 +1016,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     nested = read_nested(tree, _chosen_kept(tree, document, plan,
                                             strict=strict, sets=sets,
                                             poses=poses), strict=strict)
+    counts["notes"] = held_fallback_notes(tree, plan, nested)
     answers = read_answers(tree, kept, strict=strict)
     saddles = read_saddles(tree, kept, strict=strict, answers=answers)
     passes = read_passes(tree, kept, strict=strict, answers=answers)

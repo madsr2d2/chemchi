@@ -347,6 +347,11 @@ NESTED_HOLDS = 3
 # this close to the hold; past it the pose is used.
 HOLD_FRAME_TOLERANCE = 0.2
 
+# A held scan whose nearest frame is no longer the pose's species starts from
+# the pose instead, and marks its folder with this file so `--status` reports
+# the fallback without rerunning the tier.
+HELD_FALLBACK_MARKER = "held-fallback"
+
 # xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
 BOHR_PER_ANGSTROM = 1.8897
 

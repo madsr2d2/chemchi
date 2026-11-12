@@ -136,11 +136,13 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except `explore --status`: its document carries its own `schema`,
-currently 4. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 5. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy `explore` reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
-`saddles`, `ts` and `imaginary_modes`. `plan.json` is schema 5, with
+`saddles`, `ts` and `imaginary_modes`; schema 5 adds `notes`, the scans whose
+held frame was no longer the pose's species and started from the pose.
+`plan.json` is schema 5, with
 `schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `scans`,
 `charged_skipped`, `charged_concerted`, `conformers`, `crest` and
 `nested_bound`; a scan has `kind`, `pose`, `bonds`, `answer`, `atoms`,

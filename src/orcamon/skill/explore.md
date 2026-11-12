@@ -312,13 +312,19 @@ The plan shows the poses and each Candidate's planned scans:
 - **proton-transfer scan**: xtb `$scan` for a Candidate whose step breaks a bond to H
   and forms one from the same H while a heavy bond changes. A changed heavy bond is held
   at its One-bond frame nearest the TS separation (covalent sum + 0.3, 0.5 or 0.7 A)
-  while the H moves donor to acceptor. It replaces that Candidate's Concerted scan, is
+  while the H moves donor to acceptor. That frame is used only when it is still the
+  pose's species: its only bond change from the pose is the held bond, and the
+  transferring H is still on its donor. A nearer frame that has reacted is not used, and
+  the scan starts from the pose at the held separation; the run's notes and `--status`
+  name the scan and the fallback. It replaces that Candidate's Concerted scan, is
   shared by pose, H and hold, and its highest interior frame is the TS guess. A charged
   Candidate may get one.
 - **nested scan**: after the first pass's IRCs, a Candidate with two or more changed
   heavy-atom bonds and no verified saddle of its own holds its most asynchronous bond,
-  scans the next and relaxes the rest. It runs once, within the plan's `nested_bound`,
-  and never under `--no-irc`.
+  scans the next and relaxes the rest. Its held frame gets the same pose's species check
+  as a proton-transfer scan's, without the proton; when it fails, the scan starts from
+  the pose and the fallback is reported. It runs once, within the plan's
+  `nested_bound`, and never under `--no-irc`.
 
 The docking's flags, its point defaults and the xtb build it needs are in
 `docking.md`; a docking killed by a signal names that requirement.
@@ -392,7 +398,9 @@ energies and imaginary modes within 0.4 kJ/mol and 5 cm⁻¹; a folded guess sta
 with its modes. Each distinct saddle gets one IRC (`MaxIter 50`, both directions, the TS
 Hessian, `DE_Init_Displ 0.1`), and both ends are minimised with `xtb --opt tight` before
 their bond graphs are read. That reaction is a **first step** when the partners are at
-one end. `--no-irc` stops at the merge and marks its saddles **unverified**.
+one end; a saddle whose end another connected step reaches is a **later step**, and one
+nothing reaches is **not connected**. `--no-irc` stops at the merge and marks its
+saddles **unverified**.
 
 A **verified** saddle has both IRC ends minimised and identified; `orcamon changes JOB
 JOB_END --against SET` reads a graph against a set when asked. A **hit** is a verified
@@ -423,12 +431,16 @@ barriers (`E(TS) − E(RC)` from the xtb-minimised ends, and each height `E(TS) 
 E(separated partners)`), and the reactions. ΔG‡ appears only if an ORCA `Opt Freq` ran;
 the route itself never runs one.
 
-Each reaction is headed by its bond changes, lowest height, `first step`, `same graph`
-and `hit` or `not the set's reaction`. Every saddle lists its Candidate, `scan` kind,
-height, IRC-local barrier, end energies, imaginary modes, verification and reaction.
-`Unverified saddles (--no-irc)`, `H atom lost` and `No change of bonds` name their
-sections; a pose that reacted before a scan is listed once as `barrierless`. `## Known
-limits` closes the file with the list below.
+Each reaction is headed by its bond changes, its state, and `same graph` and `hit` or
+`not the set's reaction`. A `first step` keeps its lowest partners-relative height; a
+`Later step` or `Not connected` reaction shows its lowest IRC-local barrier and the
+state instead, so no height reads as a barrier from the partners. Every saddle lists its
+Candidate, `scan` kind, height, IRC-local barrier, end energies, imaginary modes,
+verification and reaction; the height is blank for a Later step and a Not connected
+saddle, whose IRC-local barrier is their only barrier. `Unverified saddles (--no-irc)`,
+`H atom lost` and `No change of bonds` name their sections; a pose that reacted before a
+scan is listed once as `barrierless`. `## Known limits` closes the file with the list
+below.
 
 Every height and IRC-local barrier is a starting point, not a result: name
 `ts-multilevel.md`, a DFT `OptTS Freq` from the seed TS, and `barrier.md`'s single

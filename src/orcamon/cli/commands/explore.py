@@ -45,8 +45,9 @@ CEILINGS = exshared.CEILINGS
 # `explore --status --json` has its own schema, apart from the outer one every
 # command carries: 2 added `candidates`, one row per Candidate; 3 reads every
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
-# scans, saddles, funnel and reactions, and pins the route row keys.
-STATUS_SCHEMA = 4
+# scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
+# `notes`, the scans whose held frame fell back to the pose.
+STATUS_SCHEMA = 5
 
 
 def add_arguments(p) -> None:
@@ -194,7 +195,8 @@ def _status_is_finding(row: dict) -> bool:
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
-def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:  # noqa: C901
+def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa: C901, PLR0912
+                  folder=None) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
     if len(document.partners or []) == 1:
@@ -247,6 +249,16 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False) -> list:
                 f"{funnel['guesses']} \u2192 gate passed "
                 f"{funnel['gate_passed']} \u2192 distinct saddles "
                 f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
+        if folder is not None:
+            states = exstatus.route_states(folder, document,
+                                           counts.get("saddles") or [])
+            for scan, state in states.items():
+                if state in ("later", "not connected"):
+                    lines.append(f"{scan}: "
+                                 + ("Later step" if state == "later"
+                                    else "Not connected"))
+        for note in counts.get("notes") or []:
+            lines.append(f"note: {note}")
         append_rows()
         return lines
     if not counts["screened"]:
@@ -335,7 +347,8 @@ def handler(args) -> Result:  # noqa: C901, PLR0912, PLR0915
                                               strict=True)
             except exshared.StatusRecordError as exc:
                 raise UsageError(str(exc)) from None
-            lines = _status_lines(document, counts, flags.all_rows)
+            lines = _status_lines(document, counts, flags.all_rows,
+                                  Path(flags.folder))
             return Result(doc={"schema": STATUS_SCHEMA,
                                "folder": str(Path(flags.folder)), "tier": "status",
                                "ceiling": _ceiling_kj(document), **counts},
