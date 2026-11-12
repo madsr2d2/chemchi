@@ -20,31 +20,33 @@
 
 ## The short path
 
-Make the reaction folder and its `partners/` first
-(`mkdir -p REACTION/partners && cd REACTION`), then run every command from
-inside it; the reference below owns each rule in full.
-
+Make the Reaction folder and its `partners/` first and run every command from
+inside it, where `FOLDER` is `.`; the reference below owns each rule in full.
 **One molecule** (a Unimolecular reaction; `## One molecule or two partners`):
-
-`orcamon new --smiles 'SMILES' --no-focus --draft partners/A`
-`orcamon sites partners/A`
-`orcamon propose partners/A --enumerate --atoms ...`
-`orcamon explore FOLDER --screen --solvent NAME`
-`orcamon explore FOLDER --plan`
-`orcamon explore FOLDER --ts`
-`orcamon explore FOLDER --status`
-
+```sh sequence
+mkdir -p REACTION/partners && cd REACTION
+orcamon new --smiles 'SMILES' --no-focus --draft partners/A
+orcamon sites partners/A
+orcamon propose partners/A --enumerate --atoms ...
+orcamon explore FOLDER --screen --solvent NAME
+orcamon explore FOLDER --status
+```
 **Two partners** (`## Present the partners`), the same commands in this order:
-`orcamon new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A`
-`orcamon new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B`
-`orcamon sites partners/PARTNER_A` and `orcamon sites partners/PARTNER_B`
-`orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...`
-
-**The three consents**, each before the tier it gates, in the
-`The consent points` section: **the bounds, the Search region and the solvent**
-before the enumeration and the screen; **the conformer search** before
-`--plan` derives CREST on a flexible partner or molecule; **the plan's
-counts** after `--plan`, before any ORCA job starts.
+```sh sequence
+mkdir -p REACTION/partners && cd REACTION
+orcamon new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A
+orcamon new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
+orcamon sites partners/PARTNER_A
+orcamon sites partners/PARTNER_B
+orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
+orcamon explore FOLDER --screen --solvent NAME
+orcamon explore FOLDER --status
+```
+**The three consents**, each before the tier it gates, in `The consent points`:
+**the bounds, the Search region and the solvent** before the enumeration and the
+screen; **the conformer search** before `orcamon explore FOLDER --plan` derives
+CREST on a flexible partner or molecule; **the plan's counts** after `--plan`,
+before `orcamon explore FOLDER --ts` or any ORCA job starts.
 
 ## What this tool is
 
@@ -53,9 +55,8 @@ starting point for higher-level work; a one-molecule reaction uses the same work
 does not claim reliable barriers or completeness. A run reports the saddles it found and
 their IRC ends. A Bond-change set only prompts scans, and a reaction a run did not find
 has not been ruled out. Some saddles will not hold up at a higher level, which is
-accepted as the price of the speed.
-
-The canonical command prose is `orcamon explore --help` and each command's `--help`.
+accepted as the price of the speed. The canonical command prose is
+`orcamon explore --help` and each command's `--help`.
 
 ## The workflow
 
@@ -134,10 +135,10 @@ This step confirms the molecules. It takes two turns, a show and a proposal, wit
 nothing run between them: no `ls`, no `connectivity`, no reading back what you wrote.
 The structures only need to be recognisable; the conformer search comes later.
 
-For one molecule there is one partner, A, and one draft. Write its SMILES yourself, with
+For one molecule there is one partner, A, and one draft: write its SMILES yourself, with
 no atom-map numbers, and run `mkdir -p MOLECULE/partners && cd MOLECULE && orcamon new
 --smiles 'SMILES' --no-focus --draft partners/A && orcamon sites partners/A; orcamon
-focus partners/A`. The same rules below apply to that one molecule.
+focus partners/A`. The rules below apply to it.
 
 **Turn 1: show.** Write each partner's SMILES yourself, one molecule each, with no
 atom-map numbers. The SMILES is where your choices live: the protonation state at the

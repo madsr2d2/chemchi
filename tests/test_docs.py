@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.runner import (
+    CHECKOUT,
     FAILURES,
     check,
     child_environment,
@@ -24,6 +25,8 @@ from support.fixtures import (
     _water_job,
     _write_installed_skill,
     run_orcamon,
+    screen_env,
+    screen_standin,
 )
 import os
 import subprocess
@@ -101,18 +104,20 @@ def _skill_mentions(text):
 
 
 def _skill_examples(text, placeholders=None):
-    """(argv, expected exit) for every `orcamon ...` line in a fenced block.
-    A trailing `# exit N` states a non-zero exit; any other comment, and
+    """(argv, expected exit) for every `orcamon ...` line in a fenced block
+    except a `sh sequence` block, which `_play_sequence` runs in order. A
+    trailing `# exit N` states a non-zero exit; any other comment, and
     anything after a shell operator, is not part of the command."""
     import re
     import shlex
     placeholders = _SKILL_PLACEHOLDERS if placeholders is None else placeholders
-    found, in_block = [], False
+    found, in_block, in_sequence = [], False, False
     for line in text.splitlines():
         if line.startswith("```"):
             in_block = not in_block
+            in_sequence = in_block and line[3:].strip() == _SEQUENCE_INFO
             continue
-        if not in_block or not line.strip().startswith("orcamon "):
+        if not in_block or in_sequence or not line.strip().startswith("orcamon "):
             continue
         command, _, comment = line.partition("#")
         m = re.search(r"exit (\d+)", comment)
@@ -121,6 +126,26 @@ def _skill_examples(text, placeholders=None):
         argv = [placeholders.get(w, w) for w in words[1:cut]]
         found.append((line.strip(), argv, int(m.group(1)) if m else 0))
     return found
+
+
+_SEQUENCE_INFO = "sh sequence"
+
+
+def _skill_sequences(text):
+    """The lines of every fenced block whose info string is `sh sequence`, one
+    list per block, in the text's order."""
+    blocks, in_block, current = [], False, None
+    for line in text.splitlines():
+        if line.startswith("```"):
+            in_block = not in_block
+            if in_block and line[3:].strip() == _SEQUENCE_INFO:
+                current = []
+            elif not in_block and current is not None:
+                blocks.append(current)
+                current = None
+        elif current is not None:
+            current.append(line)
+    return blocks
 
 
 def _skill_prose(text):
@@ -141,12 +166,16 @@ def _skill_inline_commands(text):  # noqa: C901
     after `orcamon`. A span may be one whole shell line, so it is split into
     segments at `&&` and `;`, and each segment's command is taken; a
     redirection ends the command, so its target is not an argument. A span
-    that names `orcamon` in a comment or as a single word is not a command."""
+    that names `orcamon` in a comment or as a single word is not a command.
+    The lines of a `sh sequence` block are read the same way, one span each."""
     import re
     import shlex
 
     found = []
-    for span in re.findall(r"`([^`]+)`", _skill_prose(text), re.S):
+    spans = re.findall(r"`([^`]+)`", _skill_prose(text), re.S)
+    spans += [line.partition("#")[0] for block in _skill_sequences(text)
+              for line in block]
+    for span in spans:
         if "orcamon" not in span:
             continue
         lexer = shlex.shlex(" ".join(span.split()), posix=True, punctuation_chars=";")
@@ -1086,7 +1115,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
 
     # The extractor is pinned directly too: no command's answer shows how its
     # span was split, and the turn-1 line is the one span that carries five.
-    turn_one = next(span for span in re.findall(r"`([^`]+)`", skill.files()["explore.md"])
+    turn_one = next(span for span in re.findall(r"`([^`]+)`", _skill_prose(skill.files()["explore.md"]))
                     if "mkdir -p PARTNER_A-PARTNER_B" in span)
     turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
     check("the extractor splits explore.md's turn-1 line into its five commands",
@@ -1165,6 +1194,182 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+_SEQUENCE_PLACEHOLDERS = {
+    **_SKILL_PLACEHOLDERS, "A": "A", "B": "B", "REACTION": "reaction",
+    "FOLDER": ".", "SMILES": "CCO", "SMILES_A": "CCO", "SMILES_B": "C=O",
+    "NAME": "water",
+}
+
+
+# The metasyntax `--atoms ...` has no placeholder name; a sequence line that
+# writes it is replaced whole by the same line with atom labels of the
+# molecules the table above builds (ethanol, and formaldehyde as partner B).
+_SEQUENCE_ATOMS = {
+    "orcamon propose partners/A --enumerate --atoms ...":
+        "orcamon propose partners/A --enumerate --atoms a1 a2",
+    "orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
+        "orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate "
+        "--atoms a2 b0 b1",
+}
+
+
+def _sequence_command(line):
+    """(shell text, expected exit, unbound words) of a sequence line: its
+    placeholders filled from `_SEQUENCE_PLACEHOLDERS`, the expected exit from
+    a trailing `# exit N` (0 without one), and whatever stays unbound."""
+    import re
+
+    match = re.search(r"\s#\s*exit (\d+)\s*$", line)
+    expected = int(match.group(1)) if match else 0
+    text = line[:match.start()] if match else line
+    text = _SEQUENCE_ATOMS.get(text.strip(), text)
+    unbound = sorted(_skill_unfilled_placeholders(text.split(), _SEQUENCE_PLACEHOLDERS))
+    filled = _skill_fill([text], _SEQUENCE_PLACEHOLDERS)[0]
+    if "..." in filled:
+        unbound.append("...")
+    return filled, expected, unbound
+
+
+def _play_sequence(lines):
+    """Play a `sh sequence` block's lines one at a time, in a shell that
+    keeps its folder from line to line, starting in an empty temporary folder
+    with the stand-in xtb (the Fukui one and the screen's, behind one `xtb`),
+    the stand-in CREST, and an `orcamon` that runs this checkout, with
+    scratch XDG folders and HOME. Returns None when every line exits as it
+    states, else `(line number, line, exit code, expected, output)` of the
+    first that does not; an unbound placeholder is exit None."""
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        binaries = base / "bin"
+        screen = base / "screen"
+        screen.mkdir()
+        _fake_program(binaries / "fukui", "xtb")
+        _fake_program(binaries, "crest")
+        screen_standin(screen, {})
+        dispatch = binaries / "xtb"
+        dispatch.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "here = os.path.dirname(os.path.abspath(__file__))\n"
+            "kind = 'fukui' if '--vfukui' in sys.argv[1:] else '../screen'\n"
+            "os.execv(os.path.join(here, kind, 'xtb'), [sys.argv[0], *sys.argv[1:]])\n")
+        dispatch.chmod(0o755)
+        shim = binaries / "orcamon"
+        shim.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"sys.path.insert(0, {os.path.join(CHECKOUT, 'src')!r})\n"
+            "from orcamon.cli import main\n"
+            "raise SystemExit(main(sys.argv[1:]))\n")
+        shim.chmod(0o755)
+        work = base / "work"
+        work.mkdir()
+        here = base / "here"
+        with screen_env(screen):
+            env = child_environment()
+        for key in ("ORCAMON_XTB", "ORCAMON_CREST", "ORCAMON_FAKE_FUKUI",
+                    "ORCAMON_FAKE_XTB_FAIL", "ORCAMON_FAKE_XTB_HANG", "ORCAMON_ROOT"):
+            env.pop(key, None)
+        env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
+                    "HOME": str(base / "home"),
+                    "XDG_CACHE_HOME": str(base / "cache"),
+                    "XDG_STATE_HOME": str(base / "state"),
+                    "XDG_CONFIG_HOME": str(base / "config")})
+        (base / "home").mkdir()
+        shell = 'trap \'pwd > "$3"\' EXIT; cd "$1" || exit 98; eval "$2"'
+        for number, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            command, expected, unbound = _sequence_command(line)
+            if unbound:
+                return number, line, None, expected, f"unbound: {unbound}"
+            run = subprocess.run(["bash", "-e", "-c", shell, "bash", str(work),
+                                  command, str(here)],
+                                 env=env, capture_output=True, text=True)
+            if run.returncode != expected:
+                return number, line, run.returncode, expected, run.stdout + run.stderr
+            work = Path(here.read_text().strip())
+    return None
+
+
+def _sequence_report(failure):
+    """One line naming a failed sequence line, its exit codes and its output."""
+    number, line, code, expected, output = failure
+    return f"line {number} `{line}` exited {code}, stated {expected}: {output[-300:]}"
+
+
+def test_the_skill_sequences_play_in_order():
+    print("\nevery `sh sequence` block in the skill plays in order from an empty folder")
+    from orcamon.cli import skill
+
+    sequences = [(name, block) for name, text in skill.files().items()
+                 for block in _skill_sequences(text)]
+    check("the skill marks at least two sequences", len(sequences) >= 2,
+          f"{len(sequences)}")
+    check("explore.md marks its two short paths",
+          len([1 for name, _ in sequences if name == "explore.md"]) >= 2,
+          f"{[name for name, _ in sequences]}")
+    for name, block in sequences:
+        failure = _play_sequence(block)
+        first = next((line for line in block if line.strip()), "")
+        check(f"{name}: the sequence from `{first}` plays through",
+              failure is None, _sequence_report(failure) if failure else "")
+
+
+def test_a_sequence_missing_its_setup_line_fails():
+    print("\na sequence without its mkdir line fails at the orcamon new line, "
+          "and argument checking still accepts it")
+    from orcamon.cli import skill
+
+    text = skill.files()["explore.md"]
+    one = next((block for block in _skill_sequences(text)
+                if any("--draft partners/A" in line for line in block)), None)
+    check("explore.md has the one-molecule sequence", one is not None)
+    if one is None:
+        return
+    setup = [line for line in one if line.startswith("mkdir")]
+    check("it opens with one mkdir line", len(setup) == 1 and one[0] == setup[0],
+          f"{one[:2]}")
+    mutated = [line for line in one if not line.startswith("mkdir")]
+    failure = _play_sequence(mutated)
+    check("the player reports the orcamon new line with its exit code 2",
+          failure is not None and failure[1].startswith("orcamon new")
+          and failure[2] == 2 and failure[3] == 0,
+          _sequence_report(failure) if failure else "the player passed")
+    check("the player's output names the missing partners folder",
+          failure is not None and "partners does not exist" in failure[4],
+          failure[4][-200:] if failure else "")
+    fenced = "```sh sequence\n" + "\n".join(mutated) + "\n```"
+    accepted = set(_skill_inline_commands(fenced))
+    known = set()
+    for body in skill.files().values():
+        known.update(_skill_inline_commands(body))
+    check("argument checking takes the same lines: every command is one it already runs",
+          accepted and accepted <= known, f"{sorted(accepted - known)}")
+
+
+def test_a_sequence_line_states_its_exit_code():
+    print("\na sequence line marked `# exit 2` passes on exit 2 and fails on exit 0")
+    refused = _play_sequence(["orcamon sites nowhere # exit 2"])
+    check("a line that exits 2 passes when it states exit 2", refused is None,
+          _sequence_report(refused) if refused else "")
+    unmarked = _play_sequence(["orcamon sites nowhere"])
+    check("the same line without the mark fails with exit 2",
+          unmarked is not None and unmarked[2] == 2 and unmarked[3] == 0,
+          _sequence_report(unmarked) if unmarked else "the player passed")
+    wrong = _play_sequence(["orcamon --version # exit 2"])
+    check("a line that exits 0 fails when it states exit 2",
+          wrong is not None and wrong[2] == 0 and wrong[3] == 2,
+          _sequence_report(wrong) if wrong else "the player passed")
+    leftover = _play_sequence(["orcamon sites JOB_NAMED_NOWHERE"])
+    check("a placeholder with no value fails before the line runs",
+          leftover is not None and leftover[2] is None, f"{leftover}")
 
 
 def test_the_skill_describes_like_and_levels():
@@ -1609,14 +1814,16 @@ def test_the_skill_explores_two_partners():
           < consent.index("plan's counts"),
           consent[-300:])
     fenced = []
-    in_block = False
+    in_block = in_sequence = False
     for line in lines:
         if line.startswith("```"):
             in_block = not in_block
+            in_sequence = in_block and line[3:].strip() == _SEQUENCE_INFO
             continue
-        if in_block and re.match(r"\s*orcamon\b", line):
+        if in_block and not in_sequence and re.match(r"\s*orcamon\b", line):
             fenced.append(line)
-    check("no fenced `orcamon` line: its commands are inline", not fenced, f"{fenced}")
+    check("no fenced `orcamon` line outside a `sh sequence` block: the other "
+          "commands are inline", not fenced, f"{fenced}")
     check("it says the agent proposes and the person confirms",
           "agent proposes" in text and "person confirms" in text,
           text[:400])
@@ -1627,7 +1834,6 @@ def test_the_skill_explores_two_partners():
 def test_the_skill_explore_short_path_names_every_tier():
     print("\n#408: explore.md's short path names each tier and consent, and "
           "the CLI still owns them")
-    import re
     from pathlib import Path
 
     from orcamon.cli import build_parser, subcommands
@@ -1662,21 +1868,9 @@ def test_the_skill_explore_short_path_names_every_tier():
              if flag in flags]
     check("the CLI still has all four explore tiers", len(tiers) == 4, f"{tiers}")
     missing = [flag for flag in tiers
-               if f"`orcamon explore FOLDER {flag}" not in block]
+               if f"orcamon explore FOLDER {flag}" not in block]
     check("every tier the CLI still has has its command in the short path",
           not missing, f"{missing}")
-    lines_of_block = block.splitlines()
-    first_setup = next((i for i, line in enumerate(lines_of_block)
-                        if "mkdir -p" in line), None)
-    first_new = next((i for i, line in enumerate(lines_of_block)
-                      if "`orcamon new" in line), None)
-    setup = ("\n".join(lines_of_block[first_setup:first_new])
-             if first_setup is not None and first_new is not None else "")
-    check("the short path makes partners/ before the first draft",
-          first_setup is not None and first_new is not None
-          and first_setup < first_new
-          and re.search(r"mkdir\s+-p\s+\S*/partners\b", setup) is not None,
-          f"{first_setup} {first_new} {setup!r}")
     words = " ".join(block.split()).lower()
     missing = [phrase for phrase in ("bounds", "search region", "solvent",
                                      "conformer search", "plan's counts")
@@ -2750,6 +2944,9 @@ TESTS = [
     "test_the_skill_names_every_command",
     "test_the_skill_examples_run",
     "test_every_inline_skill_command_passes_argument_checking",
+    "test_the_skill_sequences_play_in_order",
+    "test_a_sequence_missing_its_setup_line_fails",
+    "test_a_sequence_line_states_its_exit_code",
     "test_the_skill_describes_like_and_levels",
     "test_the_skill_reference_matches_the_parser",
     "test_the_skill_names_only_markdown_files_it_ships",

@@ -147,11 +147,16 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   that job.
 - **The skill is package data** (`src/orcamon/skill/`): every file in it is
   package data, `reference.md` is generated from argparse. An `orcamon …`
-  command there is run by one of two tests: `test_the_skill_examples_run`
-  runs every line in a fenced block with the exit code it states, and
+  command there is run by one of three tests: `test_the_skill_examples_run`
+  runs every line in a fenced block with the exit code it states,
   `test_every_inline_skill_command_passes_argument_checking` runs every
-  backticked inline span past argument checking. An illustrative span either
-  writes its placeholders, which `_SKILL_PLACEHOLDERS` fills, or goes into
+  backticked inline span past argument checking, and
+  `test_the_skill_sequences_play_in_order` plays every fenced block whose info
+  string is `sh sequence` (`mkdir`, `cd` and `orcamon …` lines, `# exit N` for
+  a stated refusal) line by line in an empty folder. A command sequence whose
+  order matters is written as such a block, not as separate spans. An
+  illustrative span either writes its placeholders, which `_SKILL_PLACEHOLDERS`
+  fills (a sequence has its own table, `_SEQUENCE_PLACEHOLDERS`), or goes into
   `_SKILL_EXCLUDED` with the reason it cannot run. A new command must be
   named in the skill's prose (`test_the_skill_names_every_command`). Scenario
   evaluations live in `docs/skill-evals/`; update them when the skill's
