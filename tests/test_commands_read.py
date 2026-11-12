@@ -249,6 +249,51 @@ def test_the_chains_reads_answer_what_the_commands_print():
               f"{reader.show('nothing here')}")
 
 
+def test_two_readers_on_two_threads_each_read_their_own_environment_and_tree():
+    print("\n#458: the route reads from worker threads; each Reader answers from "
+          "its own environment and tree, never the process's (ADR 0049)")
+    import os
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    from orcamon.core import chain
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        trees = {}
+        for name in ("a", "b"):
+            (root / name).mkdir()
+            trees[name] = reader_tree(root / name)
+            (trees[name] / "opt").rename(trees[name] / f"opt_{name}")
+        saved = os.environ.pop("XTBEXE", None)
+        seen = {"a": set(), "b": set()}
+        others = {"a": set(), "b": set()}
+
+        def read(name):
+            environment = {**os.environ, "XTBEXE": f"/{name}/xtb"}
+            reader = chain.Reader(exroute.Arm(None, environment), trees[name])
+            other = "b" if name == "a" else "a"
+            for _ in range(30):
+                shown = reader.show(f"opt_{name}") or {}
+                seen[name].add((shown.get("external_xtb") or {}).get("value"))
+                others[name].add(reader.show(f"opt_{other}") is None)
+
+        try:
+            threads = [threading.Thread(target=read, args=(n,)) for n in ("a", "b")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            if saved is not None:
+                os.environ["XTBEXE"] = saved
+        check("each reader's show names only its own XTBEXE",
+              seen == {"a": {"/a/xtb"}, "b": {"/b/xtb"}}, f"{seen}")
+        check("and finds no job of the other reader's tree",
+              others == {"a": {True}, "b": {True}}, f"{others}")
+
+
 def test_a_relative_tree_reads_the_jobs_in_it():
     print("\n#458: `orcamon explore FOLDER` from the parent: a relative tree "
           "reads the jobs in it")
@@ -4074,6 +4119,7 @@ BLACK_BOX_TESTS = [
 SLOW_TESTS = []
 
 TESTS = [
+    "test_two_readers_on_two_threads_each_read_their_own_environment_and_tree",
     "test_the_chains_reads_answer_what_the_commands_print",
     "test_a_relative_tree_reads_the_jobs_in_it",
     "test_a_tree_through_a_symlink_and_dotdot_reads_the_folder_the_link_names",

@@ -49,9 +49,9 @@ class ProcessReader:
 
     An arm is a separate installed tree, scored by its own code, never by the
     code of the session that scores it: each read is the arm's command, run
-    as a process with `--json`. It answers what `chain.Reader` answers, so
-    `chain.View` and the chain's rules read either; a read the command
-    refuses answers None."""
+    as a process with `--json`. Its `show` and `freqs` answer what
+    `chain.Reader`'s do, which is all `chain.View`'s gate and job-end rules
+    read; a read the command refuses answers None."""
 
     def __init__(self, arm, tree, timeout: int = 300, no_cache: bool = False):
         self.arm = arm
@@ -80,22 +80,9 @@ class ProcessReader:
     def show(self, job: str):
         return self.json("show", job, "--json")
 
-    def input(self, job: str):
-        return self.json("input", job, "--json")
-
-    def geom(self, job: str, point: int | None = None):
-        return self.json("geom", job, *(["--point", str(point)] if point is not None else []),
-                         "--json")
-
     def freqs(self, job: str, mode: int | None = None):
         return self.json("freqs", job, *(["--mode", str(mode)] if mode is not None else []),
                          "--json")
-
-    def energies(self, job: str):
-        return self.json("energies", job, "--json")
-
-    def sites(self, job: str):
-        return self.json("sites", job, "--no-fukui", "--json")
 
     def exists(self, job: str) -> bool:
         return (self.tree / job / "job.inp").is_file()

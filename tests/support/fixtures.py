@@ -4579,7 +4579,7 @@ READER_TREE_ATOMS = [
 def _age_into_the_future(tree):
     """Give every output a future mtime, so `show`'s `last_output_age_s` is
     0.0 in every run and two reads that are otherwise one line apart compare
-    equal. The age is the command's own clock reading, not the helper's."""
+    equal. The age is the command's own clock reading."""
     import os
     import time
 
