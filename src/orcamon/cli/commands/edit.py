@@ -14,12 +14,8 @@ from ...core import draft, edit, selection
 from ...core.geometry import check_in_range
 from ...core.report import describe_point
 from ..constants import EXIT_OK, EXIT_USAGE
-from ._shared import (
-    Kind,
-    Command, Result, UsageError, draft_exit, draft_loader, orca_only, point_doc,
-    refuse_if_running, requested_point, rerun_hint, confirm, draft_target, geometry_address,
-    job_argument, no_focus, output, read_address, read_common, replace_target,
-)
+from ._shared import (Kind, Command, Result, UsageError, draft_exit, draft_loader, orca_only, refuse_if_running, rerun_hint, confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, replace_target)
+from ...core.points import point_doc, requested_point
 
 NAME = "edit"
 HELP = ("write a changed copy of a geometry: rotate a bond, set a distance, an angle "

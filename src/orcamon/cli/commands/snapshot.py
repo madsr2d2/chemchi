@@ -13,10 +13,8 @@ from ...core import vibrations
 from ...core.geometry import REPRESENTATIONS, View
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
-from ._shared import (
-    Kind,
-    Command, Result, UsageError, job_exit, path_point, geometry_address, job_argument,
-)
+from ._shared import (Kind, Command, Result, UsageError, job_exit, geometry_address, job_argument)
+from ...core.points import path_point
 
 NAME = "snapshot"
 HELP = "render a job's geometry as text (needs the tui extra)"

@@ -14,11 +14,8 @@ from ...core.chain import XTB_DOCK_BUILD
 from ...core.paths import PathPoint
 from ...core.report import describe_point
 from ...core.parser import Program
-from ._shared import (
-    Kind,
-    Address, Command, Result, UsageError, draft_exit, draft_loader, load_job, point_doc,
-    requested_point, draft_target, no_focus, output, read_common,
-)
+from ._shared import (Kind, Command, Result, UsageError, draft_exit, draft_loader, load_job, draft_target, no_focus, output, read_common)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "dock"
 HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job with "

@@ -781,3 +781,49 @@ def describe_point(point) -> str:
     if point.scan_step is not None:
         return f"scan step {point.scan_step} · cycle {point.cycle}"
     return f"cycle {point.cycle}" if point.cycle else ""
+
+
+def external_xtb(root, environment: dict[str, str], job: Job) -> dict | None:
+    """The environment ORCA would give a job's external xtb (D11): `{"value",
+    "source"}` -- the request's `XTBEXE`, or the root's `.orcamon.env` one
+    (`source` its path), or `{"value": None, "source": None}` when neither
+    sets it. None when the job has no ORCA input or does not call xtb, so the
+    line is shown only where it means something."""
+    from . import envfile
+    from .orca_input import uses_external_xtb
+
+    inp = job.input
+    if job.state.program != Program.ORCA or inp is None or not uses_external_xtb(inp):
+        return None
+    process = environment.get("XTBEXE")
+    if process:
+        return {"value": process, "source": "process"}
+    path = envfile.find(root) or root / envfile.ENV_FILE_NAME
+    try:
+        values = envfile.read(path)
+    except envfile.EnvFileError:
+        # `run` refuses a malformed file; `show`/`check` must still answer,
+        # so the line falls back to naming no file value.
+        values = None
+    if values is not None and "XTBEXE" in values:
+        return {"value": values["XTBEXE"], "source": str(path)}
+    return {"value": None, "source": None}
+
+
+def external_xtb_text(info: dict, run: bool | None = None) -> str:
+    """The one informational line `check` and `show` print for an external
+    xtb job. `run` is what the job's own output says its run did -- True (the
+    output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner
+    with no such line) -- and the line is then that fact about the past.
+    `run` None means the output cannot say: the line then names the effective
+    `XTBEXE`, the binary a run started now would call, its env-file source
+    when it has one, or `unset`. Information, never an attention flag."""
+    if run is True:
+        return "external xtb  this run had XTBEXE set"
+    if run is False:
+        return "external xtb  this run used ORCA's own xtb"
+    if info["value"] is None:
+        return "external xtb  XTBEXE unset"
+    origin = (f" (from {info['source']})"
+              if info["source"] and info["source"] != "process" else "")
+    return f"external xtb  XTBEXE={info['value']}{origin}"

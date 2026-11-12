@@ -19,15 +19,8 @@ from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
 from ...core.parser import Program
-from ._shared import (
-    Kind,
-    Address, Command, Common, Result, UsageError, draft_exit, draft_loader,
-    load_job,
-    orca_only, point_doc, refuse_if_running, requested_point, rerun_hint,
-    root_environment, seed_hessian,
-    confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address,
-    read_common, replace_target, written_run_types,
-)
+from ._shared import (Kind, Command, Common, Result, UsageError, draft_exit, draft_loader, load_job, orca_only, refuse_if_running, rerun_hint, root_environment, seed_hessian, confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, replace_target, written_run_types)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "derive"
 HELP = "write a new job from one of a job's geometries, optionally with new keywords"

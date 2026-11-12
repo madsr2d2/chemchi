@@ -48,6 +48,11 @@ class Status(Enum):
     STOPPED = "stopped"
 
 
+# The statuses a command answers with exit 1: the job (or run) did not end
+# well, whatever else it printed.
+BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
+
+
 # Statuses a job does not leave without a re-run.
 TERMINAL = frozenset({Status.FAILED, Status.FINISHED, Status.STOPPED})
 

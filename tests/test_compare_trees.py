@@ -174,7 +174,7 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
 def test_compare_trees_a_planted_difference_is_reported():
     print("\nfour planted differences, each named with its command")
     edits = [
-        ("src/orcamon/cli/commands/show.py",
+        ("src/orcamon/core/reads.py",
          "lines = [render_plain(report)]",
          'lines = [render_plain(report), "PLANTED TEXT"]'),
         ("src/orcamon/cli/commands/conv.py",
@@ -234,7 +234,7 @@ def test_compare_trees_a_git_ref_resolves():
         before = subprocess.run(["git", "worktree", "list"], cwd=str(repo),
                                 env=environment, text=True,
                                 stdout=subprocess.PIPE).stdout
-        show = repo / "src" / "orcamon" / "cli" / "commands" / "show.py"
+        show = repo / "src" / "orcamon" / "core" / "reads.py"
         show.write_text(show.read_text().replace(
             "lines = [render_plain(report)]",
             'lines = [render_plain(report), "PLANTED REF"]', 1))
@@ -269,7 +269,7 @@ def test_compare_trees_only_and_list():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/cli/commands/show.py",
+            "src/orcamon/core/reads.py",
             "lines = [render_plain(report)]",
             'lines = [render_plain(report), "PLANTED ONLY"]')])
         code, out, err = _tool(None, str(old), str(new), "--only", "show")
@@ -363,7 +363,7 @@ def test_compare_trees_a_timed_out_case_is_a_difference():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/cli/commands/show.py",
+            "src/orcamon/core/reads.py",
             "    report = build_report(job)",
             "    import time\n    time.sleep(5)\n    report = build_report(job)")])
         checkout = _copy_checkout(tmp, "tool", [(

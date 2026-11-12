@@ -11,10 +11,8 @@ from ...core.parser import GeometryPoint
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ..constants import EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP
-from ._shared import (
-    Address, BAD, Command, Result, UsageError, load_job, point_doc, requested_point,
-    geometry_address, output, read_address, read_common,
-)
+from ._shared import (BAD, Command, Result, UsageError, load_job, geometry_address, output, read_address, read_common)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "compare"
 HELP = "compare two geometries: the RMSD and the atoms that moved most"

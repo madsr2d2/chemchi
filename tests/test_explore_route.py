@@ -6303,7 +6303,7 @@ def test_sites_lists_roles_when_the_fukui_indices_are_absent():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli.commands import sites as sites_command
+    from orcamon.core import reads as reads_core
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -6343,13 +6343,13 @@ def test_sites_lists_roles_when_the_fukui_indices_are_absent():
         with _fake_xtb_on_path(binaries, values):
             absent("--xtb /nonexistent", ["--xtb", "/nonexistent"],
                    "is not an executable file")
-        saved = sites_command.FUKUI_TIMEOUT_S
-        sites_command.FUKUI_TIMEOUT_S = 0.5
+        saved = reads_core.FUKUI_TIMEOUT_S
+        reads_core.FUKUI_TIMEOUT_S = 0.5
         try:
             with _fake_xtb_on_path(binaries, values, hang=True):
                 absent("a lowered timeout", [], "did not finish within 0.5 s")
         finally:
-            sites_command.FUKUI_TIMEOUT_S = saved
+            reads_core.FUKUI_TIMEOUT_S = saved
 
 
 def test_sites_writes_nothing_into_the_root_and_cleans_its_temporary_folder():

@@ -9,11 +9,8 @@ from pathlib import Path
 from ...core import selection, steer
 from ...core.geometry import MAX_PICKED, parse_atom_list
 from ..constants import EXIT_OK, EXIT_TIMEOUT, EXIT_USAGE
-from ._shared import (
-    Kind,
-    Address, Command, Result, UsageError, load_job, requested_point, geometry_address,
-    job_argument, no_tui, output, read_address, read_common,
-)
+from ._shared import (Kind, Command, Result, UsageError, load_job, geometry_address, job_argument, no_tui, output, read_address, read_common)
+from ...core.points import Address, requested_point
 
 NAME = "focus"
 HELP = "show a job in the person's orcamon TUI: a geometry, picked atoms, a mode"

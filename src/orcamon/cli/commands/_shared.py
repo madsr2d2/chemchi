@@ -3,8 +3,10 @@ loader, the argument groups and the small helpers more than one command uses.
 
 A command module declares its name, help line and example, the function that
 adds its arguments, its handler and two facts -- whether it takes a JOB and
-whether it is refused on a remote root. Its handler reads its flags into plain
-values, does the work and returns a `Result`; the shared emitter prints it.
+whether it is refused on a remote root. A handler reads its flags into plain
+values, does the work and returns a `Result`; the shared emitter prints it. A
+command the chain reads in-process instead reads its flags into a
+`core.reads` request and wraps that module's answer in a `Result`.
 """
 from __future__ import annotations
 
@@ -20,23 +22,20 @@ from typing import Callable
 
 from ...core import cache, envfile, remote
 from ...core.discovery import JobRef
+from ...core.errors import UsageError
 from ...core.job import Job
 from ...core.liveness import LivenessProbe, lookup, make_probe
-from ...core.report import describe_point
+from ...core.points import Address
+from ...core.report import external_xtb_text as _external_xtb_text
+from ...core.report import external_xtb as _external_xtb
 from ...core.resolve import ResolveError, resolve
-from ...core.status import PROGRAM_NAMES, Status, may_still_run
+from ...core.status import BAD, PROGRAM_NAMES, may_still_run
 from ...core.parser import Program
 from ..constants import (
     DEFAULT_MAX_LINES, EXIT_JOB_BAD, EXIT_OK, EXIT_USAGE, POINT_HELP, SCHEMA,
 )
 
-BAD = frozenset({Status.FAILED.value, Status.STOPPED.value})
-
 Formatter = argparse.RawDescriptionHelpFormatter
-
-
-class UsageError(Exception):
-    """Exit 2 with this message on stderr."""
 
 
 class Kind(Enum):
@@ -312,62 +311,24 @@ def liveness_probe(opts: Common) -> LivenessProbe:
 
 def root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
-    `run` (ADR-0009): the nearest `.orcamon.env` at or above the root
-    (ADR-0025), merged UNDER the process environment so the process still
-    wins on a clash. Returns `(the file looked for, the mapping)`. A
-    malformed file is a `UsageError`, as it is for `run`; a missing one is
-    not an error."""
-    path = envfile.find(opts.root) or opts.root / envfile.ENV_FILE_NAME
-    try:
-        values = envfile.read(path)
-    except envfile.EnvFileError as exc:
-        raise UsageError(str(exc)) from None
-    return path, {**(values or {}), **os.environ}
+    `run` (ADR-0009), from the process's environment: the nearest
+    `.orcamon.env` at or above the root (ADR-0025), merged UNDER it so the
+    process still wins on a clash. Returns `(the file looked for, the
+    mapping)`, and a malformed file is a `UsageError`."""
+    return envfile.root_environment(opts.root, dict(os.environ))
 
 
 def external_xtb(opts: Common, job: Job) -> dict | None:
-    """The environment ORCA would give a job's external xtb (D11): `{"value",
-    "source"}` -- the process environment's `XTBEXE`, or the root's
-    `.orcamon.env` one (`source` its path), or `{"value": None, "source":
-    None}` when neither sets it. None when the job has no ORCA input or does
-    not call xtb, so the line is shown only where it means something."""
-    from ...core.orca_input import uses_external_xtb
-
-    inp = job.input
-    if job.state.program != Program.ORCA or inp is None or not uses_external_xtb(inp):
-        return None
-    process = os.environ.get("XTBEXE")
-    if process:
-        return {"value": process, "source": "process"}
-    path = envfile.find(opts.root) or opts.root / envfile.ENV_FILE_NAME
-    try:
-        values = envfile.read(path)
-    except envfile.EnvFileError:
-        # `run` refuses a malformed file; `show`/`check` must still answer,
-        # so the line falls back to naming no file value.
-        values = None
-    if values is not None and "XTBEXE" in values:
-        return {"value": values["XTBEXE"], "source": str(path)}
-    return {"value": None, "source": None}
+    """The environment ORCA would give a job's external xtb (D11), read from
+    the process's environment: `{"value", "source"}`, or None when the job has
+    no ORCA input or does not call xtb."""
+    return _external_xtb(opts.root, dict(os.environ), job)
 
 
 def external_xtb_text(info: dict, run: bool | None = None) -> str:
     """The one informational line `check` and `show` print for an external
-    xtb job. `run` is what the job's own output says its run did -- True (the
-    output carries ORCA's line for `XTBEXE`) or False (it shows xtb's banner
-    with no such line) -- and the line is then that fact about the past.
-    `run` None means the output cannot say: the line then names the effective
-    `XTBEXE`, the binary a run started now would call, its env-file source
-    when it has one, or `unset`. Information, never an attention flag."""
-    if run is True:
-        return "external xtb  this run had XTBEXE set"
-    if run is False:
-        return "external xtb  this run used ORCA's own xtb"
-    if info["value"] is None:
-        return "external xtb  XTBEXE unset"
-    origin = (f" (from {info['source']})"
-              if info["source"] and info["source"] != "process" else "")
-    return f"external xtb  XTBEXE={info['value']}{origin}"
+    xtb job."""
+    return _external_xtb_text(info, run)
 
 
 def _first_job(args):
@@ -548,109 +509,11 @@ def progress_text(r) -> str:
     return "-"
 
 
-def _find_point(state, step: int | None, cycle: int | None):
-    """The point asked for, and the name it was asked by. Raises UsageError
-    when the point was never reached or has fallen out of the history."""
-    if step is None and cycle is None:
-        for p in reversed(state.points):
-            if p.atoms:
-                return p, "latest"
-        return None, "latest"
-    if step is not None and cycle is None:
-        p = state.scan.points.get(step)
-        if p is None:
-            raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan.points))})")
-        return p, f"scan step {step}"
-    key = (step, cycle)
-    for p in state.points:
-        if p.key == key:
-            return p, describe_point(p)
-    name = f"scan step {step} · cycle {cycle}" if step is not None else f"cycle {cycle}"
-    kept = [p.cycle for p in state.points if p.scan_step == step]
-    raise UsageError(f"{name}: not in the kept history (cycles {_range(kept)})")
-
-
-def _range(values) -> str:
-    return f"{values[0]}-{values[-1]}" if values else "none"
-
-
-def path_point(job: Job, n: int):
-    """The path point the signed IRC point, NEB image, ensemble conformer or
-    DOCKER structure `n` names. Refused with the path's range when there is no
-    path or no such point, and by label when its geometry has not been written
-    yet."""
-    from ...core import paths
-
-    view = paths.reaction_path(job)
-    if view is None:
-        raise UsageError("--point needs an IRC, an NEB or a finished CREST ensemble, or an "
-                         "ORCA-DOCKER pose set; this job has none")
-    point = next((p for p in view.points if p.index == n), None)
-    if point is None:
-        first, last = view.points[0], view.points[-1]
-        raise UsageError(f"point {n} is not on the path (points {first.index} to {last.index})")
-    if not point.atoms:
-        raise UsageError(f"{point.label}: geometry not written yet")
-    return point
-
-
-@dataclass(frozen=True)
-class Address:
-    """The geometry a command's `--cycle`, `--step` and `--point` name, read
-    once from the parsed command line. All unset is the latest geometry."""
-    cycle: int | None = None
-    step: int | None = None
-    point: int | None = None
-
-
 def read_address(args, side: str | None = None) -> Address:
     """A command's geometry address; `side` picks one of `compare`'s two. A
     member the command does not take reads as unset."""
     prefix = f"{side}_" if side else ""
     return Address(*(getattr(args, prefix + name, None) for name in ("cycle", "step", "point")))
-
-
-def requested_point(job: Job, where: Address = Address(), whole_system: bool = True):
-    """The point `geom`'s and `measure`'s flags name: `--point`, the
-    `--step`/`--cycle` pair, or the latest the log printed -- falling back to
-    the geometry file the job wrote or its input, never to another cycle's
-    coordinates. On a multilayer job whose log printed only a subsystem the
-    point is the whole-system geometry unless `whole_system=False`. Raises
-    UsageError when there is none."""
-    state = job.state
-    if where.point is not None:
-        if where.cycle is not None or where.step is not None:
-            raise UsageError("--point cannot be combined with --cycle or --step")
-        point = path_point(job, where.point)
-        asked = describe_point(point)
-    else:
-        point, asked = _find_point(state, where.step, where.cycle)
-        if whole_system and job.file_geometry is not None and job.geometry_is_partial():
-            # The log printed only a QM subsystem: every point is the whole
-            # system orcamon has, numbered as ORCA numbers it, and named by its
-            # source -- the same geometry the TUI draws (D1-D3). A log that
-            # printed nothing is not partial: an addressed cycle stays refused.
-            point = job.file_geometry
-        if point is None and job.file_geometry is not None:
-            # Nothing printed, but the job wrote a geometry file (SOLVATOR) or
-            # has an input geometry. It is named as such, never as a cycle.
-            point = job.file_geometry
-        if point is None:
-            raise UsageError("no coordinates printed yet, and no geometry file to read")
-    if not point.atoms:
-        history = list(state.points)
-        i = next((k for k, p in enumerate(history) if p is point), len(history))
-        earlier = next((p for p in reversed(history[:i]) if p.atoms), None)
-        hint = f"; nearest earlier with coordinates: {describe_point(earlier)}" if earlier else ""
-        raise UsageError(f"{describe_point(point) or asked}: coordinates not printed{hint}")
-    return point
-
-
-def point_doc(point) -> dict:
-    """The JSON `point` block every command that reports a geometry shares."""
-    return {"scan_step": point.scan_step, "cycle": point.cycle,
-            "energy_eh": point.energy, "energy_label": point.energy_label,
-            "source": getattr(point, "source", "output")}
 
 
 def no_tui() -> str:

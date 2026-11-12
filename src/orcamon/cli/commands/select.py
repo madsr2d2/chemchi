@@ -14,11 +14,8 @@ from ...core.report import describe_point
 from ...core.status import PROGRAM_NAMES
 from ..constants import EXIT_OK
 from ...core.parser import Program
-from ._shared import (
-    Kind,
-    Address, Command, Result, UsageError, point_doc, requested_point, geometry_address,
-    job_argument, output, read_address,
-)
+from ._shared import (Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "select"
 HELP = ("a group of atoms found by walking the bonds: a molecule, one side of a bond, "

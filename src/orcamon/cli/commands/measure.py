@@ -1,15 +1,15 @@
 """`orcamon measure`: the distance, angle or dihedral between atoms of a
-geometry. Everything about this command lives here."""
+geometry. Its arguments and handler live here; the measurement is
+`core.reads.read_measure`, which the chain reads in-process."""
 from __future__ import annotations
 
 import re
 
-from ...core.geometry import measure, measurement_text
-from ...core.report import describe_point
+from ...core.job import Job
+from ...core.reads import MeasureRequest, read_measure
+from ..constants import EXIT_JOB_BAD, EXIT_OK
 from ._shared import (
-    Kind,
-    Command, Result, UsageError, job_exit, point_doc, requested_point, geometry_address,
-    job_argument, output, read_address,
+    Kind, Command, Result, UsageError, geometry_address, job_argument, output, read_address,
 )
 
 NAME = "measure"
@@ -32,11 +32,8 @@ def add_arguments(p) -> None:
     output(p, lines=False)
 
 
-def handler(args, job) -> Result:
-    """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
-    by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
-    where, atoms, group_specs = read_address(args), args.atoms, args.group + args.atoms_spec
-
+def _read(args, job: Job) -> MeasureRequest:
+    atoms, group_specs = args.atoms, args.group + args.atoms_spec
     if group_specs:
         if atoms:
             raise UsageError("give the atoms either as arguments or with --atoms/--group, "
@@ -44,35 +41,24 @@ def handler(args, job) -> Result:
         groups = []
         for spec in group_specs:
             try:
-                groups.append([int(t) for t in re.split(r"[,\s]+", spec.strip()) if t])
+                groups.append(tuple(int(t) for t in re.split(r"[,\s]+", spec.strip()) if t))
             except ValueError:
                 raise UsageError(f"--group {spec!r}: atoms are whole numbers") from None
     else:
-        groups = [atoms]
-    point = requested_point(job, where)
-    results = []
-    for idx in groups:
-        try:
-            kind, value = measure(point.atoms, idx)
-        except ValueError as exc:
-            raise UsageError(str(exc)) from None
-        results.append((idx, kind, value, [point.atoms[i][0] for i in idx]))
-    docs = [{"atoms": [{"atom": i, "element": e} for i, e in zip(idx, elements)],
-             "kind": kind, "value": round(value, 4),
-             "unit": "angstrom" if kind == "distance" else "degree"}
-            for idx, kind, value, elements in results]
-    if len(docs) == 1:
-        doc = {"job": job.label, "point": point_doc(point), **docs[0]}
-    else:
-        doc = {"job": job.label, "point": point_doc(point), "measurements": docs}
-    where = describe_point(point)
-    lines = []
-    for idx, kind, value, elements in results:
-        line = f"{measurement_text(kind, idx, value)} ({'-'.join(elements)}) · {job.label}"
-        if where:
-            line += f" · {where}"
-        lines.append(line)
-    return Result(doc=doc, lines=lines, code=job_exit(job), kind=Kind.UNCAPPED)
+        groups = [tuple(atoms)]
+    return MeasureRequest(job=job, where=read_address(args), groups=tuple(groups))
+
+
+def _render(answer) -> Result:
+    return Result(doc=answer.document, lines=answer.lines,
+                  kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED,
+                  code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
+
+
+def handler(args, job) -> Result:
+    """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
+    by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
+    return _render(read_measure(_read(args, job)))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True)

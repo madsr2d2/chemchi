@@ -21,11 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import bondset, candidates, explore_records, graph
-from ._shared import (
-    Kind,
-    Address, Command, Result, UsageError, load_job, requested_point, output,
-    read_common,
-)
+from ...core.reads import provenance_smiles
+from ._shared import (Kind, Command, Result, UsageError, load_job, output, read_common)
+from ...core.points import Address, requested_point
 
 NAME = "propose"
 HELP = "write a reaction's Bond-change set"
@@ -112,15 +110,19 @@ def _read(args) -> _Flags:
 def _partner_document(argument: str, job, label: str, opts, warnings: list) -> dict:
     """One partner as the set file holds it: its elements and bonds in the
     job's own atom order, and the SMILES its lineage was built from."""
+    import glob
+
     from ...core.edit import bonded_pairs
-    from .sites import provenance_smiles
 
     point = requested_point(job, Address())
     atoms = point.atoms
     return {
         "label": label,
         "job": argument,
-        "smiles": provenance_smiles(job, opts, warnings),
+        "smiles": provenance_smiles(
+            job, lambda ref, exclude: load_job(
+                opts, ref, exclude=tuple(glob.escape(name) for name in exclude)),
+            warnings),
         "elements": [atom[0] for atom in atoms],
         "bonds": [list(pair) for pair in bonded_pairs(atoms)],
     }

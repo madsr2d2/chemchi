@@ -9,12 +9,8 @@ from pathlib import Path
 
 from ...core import draft
 from ...core.report import describe_point
-from ._shared import (
-    Kind,
-    Address, Command, Common, Result, UsageError, draft_exit, draft_loader, job_exit,
-    point_doc, requested_point, seed_hessian, draft_target, geometry_address, job_argument,
-    no_focus, output, read_address, read_common, written_run_types,
-)
+from ._shared import (Kind, Command, Common, Result, UsageError, draft_exit, draft_loader, job_exit, seed_hessian, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, written_run_types)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "displace"
 HELP = "displace a geometry along one of a job's normal modes and write it as XYZ"

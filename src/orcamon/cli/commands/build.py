@@ -9,12 +9,8 @@ from pathlib import Path
 from ...core import draft
 from ...core.report import describe_point
 from ..constants import EXIT_OK
-from ._shared import (
-    Kind,
-    Address, Command, Common, Result, UsageError, draft_exit, draft_loader, orca_only,
-    point_doc, requested_point, draft_target, geometry_address, job_argument, no_focus, output,
-    read_address, read_common,
-)
+from ._shared import (Kind, Command, Common, Result, UsageError, draft_exit, draft_loader, orca_only, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common)
+from ...core.points import Address, point_doc, requested_point
 
 NAME = "build"
 HELP = "replace picked atoms (and what lies beyond them) with a fragment: a substituent or a bridge"
