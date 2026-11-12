@@ -173,8 +173,7 @@ def _skill_inline_commands(text):  # noqa: C901
 
     found = []
     spans = re.findall(r"`([^`]+)`", _skill_prose(text), re.S)
-    spans += [line.partition("#")[0] for block in _skill_sequences(text)
-              for line in block]
+    spans += [line for block in _skill_sequences(text) for line in block]
     for span in spans:
         if "orcamon" not in span:
             continue
@@ -1218,18 +1217,31 @@ _SEQUENCE_ATOMS = {
 def _sequence_command(line):
     """(shell text, expected exit, unbound words) of a sequence line: its
     placeholders filled from `_SEQUENCE_PLACEHOLDERS`, the expected exit from
-    a trailing `# exit N` (0 without one), and whatever stays unbound."""
+    an `exit N` in its comment (0 without one), as `_skill_examples` reads it,
+    and whatever stays unbound. A comment starts at a `#` after whitespace, so
+    the `#` of a quoted `'C#N'` is not one. A quoted word is filled only when
+    it is a placeholder whole (`'SMILES'`); any other quoted text is a literal
+    the author wrote (`'C=O'`) and reaches the command unchanged."""
     import re
 
-    match = re.search(r"\s#\s*exit (\d+)\s*$", line)
-    expected = int(match.group(1)) if match else 0
-    text = line[:match.start()] if match else line
+    comment = re.search(r"\s#.*$", line)
+    text = line[:comment.start()] if comment else line
+    exit_code = re.search(r"exit (\d+)", comment.group(0)) if comment else None
+    expected = int(exit_code.group(1)) if exit_code else 0
     text = _SEQUENCE_ATOMS.get(text.strip(), text)
-    unbound = sorted(_skill_unfilled_placeholders(text.split(), _SEQUENCE_PLACEHOLDERS))
-    filled = _skill_fill([text], _SEQUENCE_PLACEHOLDERS)[0]
+    parts = re.split(r"('[^']*')", text)
+    unbound, filled = [], []
+    for part in parts:
+        quoted = part.startswith("'") and part.endswith("'") and len(part) > 1
+        if quoted and part[1:-1] not in _SEQUENCE_PLACEHOLDERS:
+            filled.append(part)
+            continue
+        unbound += _skill_unfilled_placeholders(part.split(), _SEQUENCE_PLACEHOLDERS)
+        filled.append(_skill_fill([part], _SEQUENCE_PLACEHOLDERS)[0])
+    filled = "".join(filled)
     if "..." in filled:
         unbound.append("...")
-    return filled, expected, unbound
+    return filled, expected, sorted(set(unbound))
 
 
 def _play_sequence(lines):
@@ -1370,6 +1382,27 @@ def test_a_sequence_line_states_its_exit_code():
     leftover = _play_sequence(["orcamon sites JOB_NAMED_NOWHERE"])
     check("a placeholder with no value fails before the line runs",
           leftover is not None and leftover[2] is None, f"{leftover}")
+
+
+def test_a_sequence_line_keeps_its_literals():
+    print("\na sequence line keeps a literal value and a quoted # as written")
+    line = "orcamon new --smiles 'C#N' --no-focus --draft partners/A"
+    check("argument checking reads a quoted # in a sequence as in a prose span",
+          _skill_inline_commands(f"```{_SEQUENCE_INFO}\n{line}\n```")
+          == _skill_inline_commands(f"`{line}`"),
+          f"{_skill_inline_commands(f'`{line}`')}")
+    for smiles in ("C=O", "C#C", "CCO"):
+        filled, _, unbound = _sequence_command(
+            f"orcamon new --smiles '{smiles}' --no-focus --draft partners/A")
+        check(f"the literal SMILES {smiles!r} reaches the command unchanged",
+              f"'{smiles}'" in filled and not unbound, f"{filled} unbound={unbound}")
+    filled, _, unbound = _sequence_command(
+        "orcamon new --smiles 'SMILES' --no-focus --draft partners/A")
+    check("a quoted placeholder is still filled", "'CCO'" in filled and not unbound,
+          f"{filled} unbound={unbound}")
+    refused = _play_sequence(["orcamon sites nowhere  # exit 2 (no such job)"])
+    check("an `# exit 2` followed by a reason states exit 2", refused is None,
+          _sequence_report(refused) if refused else "")
 
 
 def test_the_skill_describes_like_and_levels():
@@ -2947,6 +2980,7 @@ TESTS = [
     "test_the_skill_sequences_play_in_order",
     "test_a_sequence_missing_its_setup_line_fails",
     "test_a_sequence_line_states_its_exit_code",
+    "test_a_sequence_line_keeps_its_literals",
     "test_the_skill_describes_like_and_levels",
     "test_the_skill_reference_matches_the_parser",
     "test_the_skill_names_only_markdown_files_it_ships",
