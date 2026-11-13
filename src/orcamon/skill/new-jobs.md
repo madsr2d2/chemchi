@@ -50,8 +50,8 @@ To start from a structure file rather than an existing job, `orcamon new FILE
 with `--keywords` (default `! XTB Opt`) and `--stem` (default `job`), checks
 it and shows it in the person's TUI unless `--no-focus`. With a FILE, charge
 and multiplicity are required: orcamon does not guess them. `orcamon new
---smiles SMILES --draft DIR` writes the job from a SMILES instead (needs the
-`build` extra): RDKit embeds one conformer and MMFF94 cleans it up, and the
+--smiles SMILES --draft DIR` writes the job from a SMILES instead (RDKit is a
+dependency): RDKit embeds one conformer and MMFF94 cleans it up, and the
 charge and multiplicity are read from the SMILES. An unassigned
 stereocentre is refused; a tautomer RDKit prefers is reported.
 

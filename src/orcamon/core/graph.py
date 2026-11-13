@@ -7,9 +7,8 @@ Two graphs are the same when an isomorphism carries one onto the other,
 labels and all, so every symmetry-equivalent atom counts as the same atom.
 Bond orders, charges and stereochemistry are not in the graph.
 
-Standard library only, so the core stays installable on its own and the
-benchmark's own `cgr.py` -- which must not import the package it measures --
-can keep its copy.
+Plain Python, so the benchmark's own `cgr.py` -- which must not import the
+package it measures -- can keep its copy.
 """
 from __future__ import annotations
 

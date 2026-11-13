@@ -11,7 +11,7 @@ explains it. `--enumerate` writes every Candidate the pair could undergo
 within the bounds, and `--pick` writes one of them.
 
 RDKit is imported only inside the handler, as `new --smiles` does, so the
-CLI stays standard library at module level.
+CLI starts without loading it.
 """
 from __future__ import annotations
 
@@ -174,14 +174,8 @@ def _resolved_out_example(ec_job: str) -> str:
 
 
 def _require_rdkit() -> None:
-    """RDKit, or the usage error that names the extra. It is imported here,
-    inside the handler, as `new --smiles` imports its own, so the CLI stays
-    standard library at module level."""
-    try:
-        from rdkit import Chem  # noqa: F401
-    except ImportError:
-        raise UsageError("orcamon propose --mapped needs RDKit: "
-                         "pip install 'orcamon[build]'") from None
+    """Import RDKit here, inside the handler, so the CLI starts without it."""
+    from rdkit import Chem  # noqa: F401
 
 
 def _molecule_graph(mol):

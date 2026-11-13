@@ -7,8 +7,8 @@ chain reads it in-process; this module reads the flags into the request and
 renders its answer. The request carries the process's environment and a loader
 for a provenance lineage, so the core reads no process state of its own.
 
-RDKit is imported from `build/` only when the work runs, so the CLI stays
-standard-library-only at module level.
+RDKit is imported from `build/` only when the work runs, so the CLI starts
+without loading it.
 """
 from __future__ import annotations
 

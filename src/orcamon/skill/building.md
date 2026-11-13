@@ -7,13 +7,12 @@ what lies beyond them give way to the fragment's `[*:1]` (and `[*:2]`) ends.
 It reads bond orders at the job's charge and works on a single-layer job only:
 build the single-layer system and set its `QMAtoms` afterwards with the
 `--qm-atoms` flag of `derive`.
-It needs the `build` extra (RDKit): without it, it exits 2 saying that the
-build command needs RDKit and naming `pip install 'orcamon[build]'`.
+It uses RDKit, a declared dependency of orcamon.
 
 A job from a SMILES is `orcamon new --smiles SMILES --draft DIR` (the `new`
 workflow is in `new-jobs.md`). It reads the charge as the sum of the formal
-charges and the multiplicity as the radical electrons plus one. RDKit (the
-`build` extra) embeds one ETKDGv3
+charges and the multiplicity as the radical electrons plus one. RDKit embeds
+one ETKDGv3
 conformer with a fixed seed, and MMFF94 cleans it up -- UFF, with a warning,
 when MMFF94 has no parameters -- so the structure is recognisable, not the
 lowest conformer: CREST searches the conformers afterwards. A draft's

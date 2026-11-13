@@ -36,7 +36,7 @@ def add_arguments(p) -> None:
                    help="a structure file: an .xyz, or a V2000 .mol/.sdf (its first record)")
     p.add_argument("--smiles", metavar="SMILES",
                    help="build the job from this SMILES instead of FILE: the charge and "
-                        "multiplicity are read from it (needs the build extra)")
+                        "multiplicity are read from it (RDKit is a dependency)")
     p.add_argument("--charge", type=int, metavar="C",
                    help="the system's total charge (required with FILE, which orcamon does "
                         "not guess; read from the SMILES with --smiles)")
@@ -130,15 +130,10 @@ def _write(request: NewRequest, atoms, source: str, charge: int, mult: int):
 
 def _from_smiles(request: NewRequest) -> NewAnswer:
     """The SMILES route: RDKit lives in `build/`, imported only here and only
-    when `--smiles` is given, so the CLI stays standard-library-only at module
-    level. Its absence is a usage error naming the extra. The charge, the
-    multiplicity and the geometry come from the SMILES; what it cannot state
-    is refused before a directory exists."""
-    try:
-        from ...build import smiles as source
-    except ImportError:
-        return NewAnswer(code=EXIT_USAGE,
-                      error="orcamon new --smiles needs RDKit: pip install 'orcamon[build]'")
+    when `--smiles` is given, so the CLI starts without loading it. The charge,
+    the multiplicity and the geometry come from the SMILES; what it cannot
+    state is refused before a directory exists."""
+    from ...build import smiles as source
     try:
         made = source.prepare(request.smiles, request.charge, request.mult)
     except BuildError as exc:

@@ -955,9 +955,9 @@ def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
     machine that has it installed the test would pass whatever the source
     said, and on one that lacks it the failure changes shape with the
     environment. Import purity is therefore pinned in the source, the
-    exception CLAUDE.md allows (the same reason the stdlib-only probe reads
-    imports). `build/core.py` imports numpy on purpose -- it is the RDKit
-    extra's own scientific stack, not the pane's -- so `build/` is left out.
+    exception CLAUDE.md allows (the same reason the terminal-free probe reads
+    imports). `build/core.py` imports numpy on purpose -- it is the chemistry
+    tier's own scientific stack, not the pane's -- so `build/` is left out.
     """
     print("\nthe pane and the snapshot import no numpy and no Pillow")
     import re

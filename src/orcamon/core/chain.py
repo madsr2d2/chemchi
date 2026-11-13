@@ -10,9 +10,9 @@ that starts, waits on or stops a job is a real `orcamon` process: `Run`,
 ...` line they print, and `execute` starts that command. This module starts no
 ORCA, xtb or CREST of its own.
 
-Standard library only, so the package keeps the command tier installable with
-nothing else. The benchmark's arm imports this module, and keeps the reads the
-replaced chain needs beside itself (`benchmark.oldchain`, `benchmark.stages`).
+Plain Python, so the benchmark's arm can import this module without importing
+the package it measures. The benchmark keeps the reads the replaced chain
+needs beside itself (`benchmark.oldchain`, `benchmark.stages`).
 """
 from __future__ import annotations
 

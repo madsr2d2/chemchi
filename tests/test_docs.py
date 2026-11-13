@@ -20,8 +20,6 @@ from support.fixtures import (
     _fake_program,
     _skill_home,
     _skill_version_line,
-    _smiles_run,
-    _stdlib_probe,
     _water_job,
     _write_installed_skill,
     run_orcamon,
@@ -2329,10 +2327,10 @@ def test_the_docs_describe_building():
           "missing: " + ", ".join(term for term in terms if term not in readme)
           + ("" if "building.md" in section else ", building.md"))
     building = skill.files()["building.md"]
-    check("the skill's building topic names the extra and the SMILES caveats",
-          "orcamon[build]" in building and "ETKDGv3" in building
-          and "MMFF94" in building,
-          "the extra or a SMILES caveat is missing")
+    check("the skill's building topic says RDKit is a dependency and names the SMILES caveats",
+          "RDKit" in building and "dependency" in building
+          and "ETKDGv3" in building and "MMFF94" in building,
+          "RDKit's dependency line or a SMILES caveat is missing")
     text = ("\n".join(skill.all_files(build_parser()).values()))
     terms = ["orcamon build", "orcamon new", "[*:1]"]
     check("the shipped skill names new and build and the fragment's ends",
@@ -2400,39 +2398,14 @@ def test_the_readme_workflows_point_at_the_skill():
           not unsigned, f"{unsigned}")
 
 
-def test_the_build_extra_is_its_own_package():
-    print("\nthe build extra is its own package")
+def test_the_chemistry_package_reports_rdkit():
+    print("\nthe chemistry package reports RDKit")
     import orcamon.build
 
     version = orcamon.build.rdkit_version()
     check("orcamon.build reports RDKit's version and refuses with a ValueError",
           version.startswith("20") and issubclass(orcamon.build.BuildError, ValueError),
           f"rdkit {version!r}")
-
-
-def test_new_smiles_needs_the_build_extra():
-    print("\nnew --smiles without RDKit exits 2 naming the extra, and new FILE still writes")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "w.xyz").write_text("1\n\nO 0 0 0\n")
-        run = _smiles_run(root)
-        smiles_draft, file_draft = root / "s", root / "f"
-        code, output = _stdlib_probe([
-            [*run, "--smiles", "CCO", "--draft", str(smiles_draft), "--no-focus"],
-            [*run, str(root / "w.xyz"), "--charge", "0", "--mult", "1",
-             "--draft", str(file_draft), "--no-focus"],
-        ])
-        check("the probe exits 0 with --smiles at exit 2 naming the extra and FILE at 0",
-              code == 0 and "-> 2" in output and "-> 0" in output
-              and "orcamon new --smiles needs RDKit: pip install 'orcamon[build]'"
-              in output,
-              output.strip()[-600:])
-        check("the SMILES draft was not made and the FILE draft was",
-              not smiles_draft.exists() and (file_draft / "job.inp").is_file(),
-              f"smiles={smiles_draft.exists()} file={(file_draft / 'job.inp').is_file()}")
 
 
 def test_the_skill_states_the_niche():
@@ -3035,8 +3008,7 @@ TESTS = [
     "test_the_docs_name_the_job_workflow",
     "test_the_docs_name_the_polish",
     "test_the_docs_name_g",
-    "test_the_build_extra_is_its_own_package",
-    "test_new_smiles_needs_the_build_extra",
+    "test_the_chemistry_package_reports_rdkit",
     "test_the_skill_states_the_niche",
     "test_the_skill_says_a_failed_irc_retries",
     "test_the_skill_consents_on_the_starts",

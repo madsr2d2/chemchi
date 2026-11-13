@@ -88,10 +88,7 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
     if job.input is not None and job.input.multilayer:
         raise UsageError("build works on a single-layer job; set QMAtoms afterwards "
                          "with orcamon derive --qm-atoms")
-    try:
-        from ...build import core
-    except ImportError:
-        raise UsageError("orcamon build needs RDKit: pip install 'orcamon[build]'") from None
+    from ...build import core
     if request.own_note is not None and request.draft is None:
         raise UsageError("--note needs --draft: a new job's input carries it, "
                          "and -o writes a bare XYZ file")

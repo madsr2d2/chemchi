@@ -85,7 +85,6 @@ from support.fixtures import (
     _settle,
     _skill_home,
     _skill_version_line,
-    _stdlib_probe,
     _terminal_free_probe,
     _until,
     _water_job,
@@ -243,26 +242,6 @@ def _status_findings_folder(root):
                    "answer": 2, "atoms": [0, 5], "changes": [], "set": []}],
         "charged_skipped": [], "charged_concerted": False})
     return folder, document
-
-
-def test_the_core_needs_only_the_standard_library():
-    print("\nthe core and the CLI import only the standard library")
-    code, output = _stdlib_probe([])
-    check("every orcamon.core and orcamon.cli module imports with the TUI's "
-          "dependencies refused", code == 0 and output.strip().endswith("OK"),
-          output.strip().splitlines()[-1] if output.strip() else "")
-    with _Tree() as t:
-        root = ["--root", str(t.root), "--liveness", "process"]
-        commands = [
-            [*root, "ls"], [*root, "ls", "--json"],
-            [*root, "show", "opt_done"], [*root, "show", "opt_done", "--json"],
-            [*root, "wait", "opt_done", "--until", "done", "--timeout", "5"],
-        ]
-        code, output = _stdlib_probe(commands)
-        ran = [line for line in output.splitlines() if "->" in line]
-        check("and ls, show and wait run with them refused",
-              code == 0 and output.strip().endswith("OK") and len(ran) == len(commands),
-              output.strip()[-400:])
 
 
 def test_the_jobs_list_modules_stay_terminal_free():
@@ -4127,7 +4106,6 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
-    "test_the_core_needs_only_the_standard_library",
     "test_the_jobs_list_modules_stay_terminal_free",
     "test_the_xtb_pool_numbers_poses_by_energy",
     "test_a_reacted_xtb_pose_is_never_a_start",

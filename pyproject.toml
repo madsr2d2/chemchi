@@ -9,14 +9,15 @@ description = "Watch and query ORCA quantum-chemistry jobs from the terminal: a 
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-# The core and the command-line tier are standard library only, so an
-# agents-only server needs nothing but Python. Everything else is an extra.
-dependencies = []
+# RDKit is a declared dependency: the machine that runs the chemistry is a
+# chemistry-workflow machine, and RDKit sits beside ORCA, xtb and CREST there.
+# It is not an extra, and it is not an engine: orcamon still ships none of
+# ORCA, xtb or CREST. Textual is the only optional tier.
+dependencies = ["rdkit>=2024.3"]
 
 [project.optional-dependencies]
 tui = ["textual>=8", "textual-plotext>=1", "plotext>=5"]
 procs = ["psutil>=5"]
-build = ["rdkit>=2024.3"]
 dev = ["ruff>=0.6", "pre-commit>=3", "build>=1", "setuptools>=64"]
 
 [project.scripts]

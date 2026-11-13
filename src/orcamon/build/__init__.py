@@ -1,11 +1,10 @@
-"""The build package: RDKit lives here and only here (D3).
+"""The chemistry package: RDKit-backed code lives here.
 
-`orcamon build` is the one command whose chemistry needs RDKit, an optional
-extra (`build = ["rdkit>=2024.3"]`). `orcamon.core` and `orcamon.cli` are
-standard library only, so nothing outside this package may import RDKit:
-`rdkit_version` imports it inside the function, and the geometry code in
-`core.py` imports it (and numpy) at module level -- neither is reached until
-`orcamon build` runs.
+RDKit is a declared dependency (`rdkit>=2024.3`), not an extra. The package
+boundary is organizational: parsing, job state and route logic stay plain
+Python; this package is where RDKit types and cheminformatics live. `build`
+(the fragment placement), `new --smiles`, `propose`, `sites` and the structure
+report use it.
 """
 from __future__ import annotations
 

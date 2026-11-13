@@ -24,15 +24,18 @@ From a clone of this repository:
 
 ```
 uv tool install '.[tui]'    # or: pipx install '.[tui]'
-pip install .              # an agents-only server: standard library only
+pip install .              # the CLI; RDKit comes with it
 ```
 
 | extra | brings | for |
 |---|---|---|
-| (none) | nothing: the core and CLI are standard library only | every `orcamon <command>` |
+| (none) | rdkit | every `orcamon <command>` |
 | `tui` | textual, textual-plotext, plotext | `orcamon tui` |
 | `procs` | psutil | liveness on a platform without `/proc` |
-| `build` | rdkit | `orcamon build` (replace picked atoms with a fragment) |
+
+RDKit is a declared dependency, not an extra: the machine that runs the jobs is
+a computational-chemistry machine, and RDKit sits beside the ORCA, xtb and CREST
+you install there. orcamon still ships none of those engines (see below).
 
 Python 3.11 or later.
 
@@ -40,7 +43,9 @@ Python 3.11 or later.
 
 orcamon ships no part of ORCA, xtb or CREST, and never downloads, installs or
 redistributes them. It runs the binary you installed, in your own account,
-under your own licence; `run` resolves the path and execs it.
+under your own licence; `run` resolves the path and execs it. RDKit is
+different: it is a BSD-licensed Python dependency, installed with orcamon, not
+an engine.
 
 That matters because ORCA is not open source. It is licensed by FACCTs and the
 MPI für Kohlenforschung, free of charge for academic and private use only: work
@@ -632,7 +637,7 @@ terminal or multiplexer pane can go away without a clean exit).
 
 ```
 python3 -m venv .venv
-.venv/bin/pip install -e '.[tui,procs,build]'
+.venv/bin/pip install -e '.[tui,procs]'
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # last line "0 failure(s)"
 ```
 
@@ -689,7 +694,7 @@ usage: orcamon [-h] [--version] [--root DIR] [--liveness {auto,process,slurm,mti
                [--quiet-after S] [--no-cache]
                COMMAND ...
 
-`orcamon` -- the command line. Standard library only.
+`orcamon` -- the command line. RDKit is a declared dependency.
 
     orcamon [ROOT]                 the TUI (needs the `tui` extra)
     orcamon tui [ROOT]             the same
@@ -1458,7 +1463,7 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --smiles SMILES       build the job from this SMILES instead of FILE: the charge and
-                        multiplicity are read from it (needs the build extra)
+                        multiplicity are read from it (RDKit is a dependency)
   --charge C            the system's total charge (required with FILE, which orcamon
                         does not guess; read from the SMILES with --smiles)
   --mult M              the multiplicity (required with FILE; read from the SMILES with

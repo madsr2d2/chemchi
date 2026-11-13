@@ -1,4 +1,4 @@
-"""`orcamon` -- the command line. Standard library only.
+"""`orcamon` -- the command line. RDKit is a declared dependency.
 
     orcamon [ROOT]                 the TUI (needs the `tui` extra)
     orcamon tui [ROOT]             the same

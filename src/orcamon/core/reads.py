@@ -1458,10 +1458,7 @@ def read_sites(request: SitesRequest) -> SitesAnswer:
     charge, mult = job.charge_and_mult()
     warnings: list[str] = []
 
-    try:
-        from ..build import sites as chemistry
-    except ImportError:
-        raise UsageError("orcamon sites needs RDKit: pip install 'orcamon[build]'")
+    from ..build import sites as chemistry
     load = request.load
 
     mol = None

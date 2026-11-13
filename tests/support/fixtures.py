@@ -1773,53 +1773,7 @@ from orcamon.core import explore_planning as explanning, explore_records as exre
 from orcamon.core import explore_records
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
-              "numpy", "PIL", "psutil", "rdkit")
-
-
-_STDLIB_ONLY_PROBE = textwrap.dedent("""
-    import importlib, io, sys, contextlib, pkgutil
-    FORBIDDEN = %r
-
-    class Refuse:
-        def find_spec(self, name, path=None, target=None):
-            if name.split(".")[0] in FORBIDDEN:
-                raise ImportError(f"forbidden import: {name}")
-            return None
-
-    sys.meta_path.insert(0, Refuse())
-    import orcamon.core, orcamon.cli
-
-    def walk(package):
-        # A command module is one module per command inside a package, so every
-        # module of every package is imported, not only its subpackages' names.
-        for info in pkgutil.iter_modules(package.__path__):
-            module = importlib.import_module(f"{package.__name__}.{info.name}")
-            if info.ispkg:
-                walk(module)
-
-    for pkg in (orcamon.core, orcamon.cli):
-        walk(pkg)
-    import orcamon.validate
-    COMMANDS = %r
-    for argv in COMMANDS:
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = orcamon.cli.main(argv)
-        print(argv[-2] if len(argv) > 1 else argv, "->", code)
-    print("OK")
-""")
-
-
-def _stdlib_probe(commands):
-    """Import every core and CLI module, and run `commands`, with the TUI's
-    dependencies made unimportable. Returns (exit code, output)."""
-    # The helper puts THIS checkout first, so a worktree's probe cannot
-    # import whatever copy is installed and pass whatever the branch does.
-    done = subprocess.run(
-        [sys.executable, "-c", _STDLIB_ONLY_PROBE % (_FORBIDDEN, commands)],
-        capture_output=True, text=True, cwd=HERE, env=child_environment(),
-    )
-    return done.returncode, done.stdout + done.stderr
+              "numpy", "PIL", "psutil")
 
 
 _TERMINAL_FREE_PROBE = textwrap.dedent("""
@@ -1875,7 +1829,7 @@ _TERMINAL_FREE_PROBE = textwrap.dedent("""
 def _terminal_free_probe(modules):
     """Import every module in `modules` with the TUI's dependencies made
     unimportable. Returns (exit code, output)."""
-    # As in `_stdlib_probe`, the helper puts THIS checkout first, so a
+    # As in the other probe, the helper puts THIS checkout first, so a
     # worktree's probe cannot import whatever copy is installed.
     done = subprocess.run(
         [sys.executable, "-c", _TERMINAL_FREE_PROBE % (_FORBIDDEN, modules)],

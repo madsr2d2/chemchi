@@ -70,7 +70,6 @@ from support.fixtures import (
     _settle,
     _slow_plan,
     _smiles_run,
-    _stdlib_probe,
     _until,
     _water_formaldehyde_set,
     _water_job,
@@ -3262,14 +3261,6 @@ def test_build_writes_a_checked_draft():
               layered and code == 2
               and "2 atom(s) given: the fragment needs exactly [*:1] and [*:2]" in err,
               f"{layered} {code} {(out + err)!r}")
-
-        code, output = _stdlib_probe([[*run, "build", "diol", "--at", "10",
-                                      "--fragment", "[*:1]C",
-                                      "-o", str(root / "probe.xyz")]])
-        check("without RDKit the command exits 2 with the extra to install",
-              code == 0 and "-> 2" in output
-              and "orcamon build needs RDKit: pip install 'orcamon[build]'" in output,
-              output.strip()[-400:])
 
 
 def test_build_replaces_only_across_a_single_bond():

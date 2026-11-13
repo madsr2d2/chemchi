@@ -107,9 +107,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
 
 ## Rules
 
-- **The core and the CLI are standard library only** at module level
-  (`test_the_core_needs_only_the_standard_library` imports them with the TUI's
-  dependencies refused). Textual belongs to `tui/`; RDKit belongs to `build/`.
+- **RDKit is a declared dependency, not an extra.** The chemistry code lives
+  in `build/`, so the boundary between parsing/route logic and RDKit is
+  explicit; it is an organizational boundary, not an install one. Textual
+  belongs to `tui/`.
 - **A TUI task starts in the module that owns the behaviour**: the
   application is `tui/app.py` (chronology, painting, the workers), the jobs
   list is `tui/jobslist.py` (its state and its rows), the row layout is
