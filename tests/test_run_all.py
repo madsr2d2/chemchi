@@ -49,9 +49,13 @@ def _suite(tmp, *failing):
 
 
 def _run(directory, *arguments, env=None):
+    # The copied suite runs in its own directory: its seam test runs
+    # `orcamon --root . ls`, and a caller's tree in the working directory --
+    # a repository holding thousands of jobs -- would be scanned instead.
     done = subprocess.run(
         [sys.executable, str(Path(directory) / "run_all.py"), *arguments],
-        capture_output=True, text=True, env=env or child_environment())
+        capture_output=True, text=True, env=env or child_environment(),
+        cwd=str(directory))
     return done.returncode, done.stdout + done.stderr
 
 
