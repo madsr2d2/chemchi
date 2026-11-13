@@ -91,7 +91,9 @@ tiers, one command each, run from inside the Reaction folder:
 Every tier that runs work rewrites `explore.md` from what the folder holds; `--status`
 reports without rewriting it, so a stale table stays stale until the next tier. A later
 tier rewrites it, so a `--screen` or `--plan` run again in a folder holding saddles
-still lists them.
+still lists them. A tier that runs work also takes minutes or hours: run it in the
+background, where the shell wakes you when it exits, and report the result then;
+`--status` answers at once and runs in place.
 
 ## One molecule or two partners
 

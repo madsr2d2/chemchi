@@ -22,7 +22,7 @@ ask the person which they mean, or use the fuller label their words give.
 - Start here
 - Status
 - Attention flags
-- Waiting
+- Waiting and long calls
 - Working beside a person
 - Read next
 - Other rules
@@ -99,33 +99,33 @@ shown as `(Hessian at cycle N, not the result)` and raise no flag; `freqs`
 names such a block as the starting Hessian's, gives the job no frequencies,
 and `freqs --mode` refuses it.
 
-## Waiting
+## Waiting and long calls
 
 ```
 orcamon wait JOB --until done
 ```
 
 `done` means finished, failed or stopped; `finished` means ORCA terminated
-normally. The exit code follows the status only, so a job can finish, exit
-0 and still carry a flag: read the flags in the summary `wait` prints.
-`wait` blocks and polls. Its default timeout sits below a 10-minute
-tool-call ceiling. On timeout it exits 4 and prints where each job stands
-and what moved during the wait. The conditions are listed in
-reference.md. `--until change` returns on a new status or a new flag.
+normally. The exit code follows the status only, so read the flags in the
+summary `wait` prints even when it exits 0. `wait` blocks and polls; its
+default timeout sits below a 10-minute tool-call ceiling, and on timeout it
+exits 4 with where each job stands and what moved during the wait. Conditions
+are in reference.md; `--until change` returns on a new status or a new flag.
 
-Wait for a running job with `orcamon wait`, in one of the two ways below. A
-`sleep` loop around `show`, `conv` or `tail` holds your turn, and the person
-has to interrupt you to speak.
-- If your shell can run a command in the background and wake you when it
-  exits, run `wait` that way, with a timeout longer than the job needs.
-- If it cannot, take one look and hand the turn back. Report where it stands
-  with `orcamon wait JOB --report`: it polls once, prints one line per job and
-  exits without blocking, so run it in place of a `sleep` loop before you
-  tell the person what is running. It never exits 4; its exit code follows
-  the status (1 when a reported job is failed or stopped), and with `--until`
-  each line says whether the job meets it now. Then, in a few lines, say how far it has
-  got, your estimate of the time left and what you will do when it ends; then
-  end your turn, and check again when the person next writes.
+Run a call that does work in the background, where the shell wakes you when
+it exits, and report the result then: `orcamon wait`; `orcamon explore FOLDER
+--screen`, `--plan` and `--ts` (explore.md); any command on a `HOST:PATH`
+root, whose mirror syncs first. A `sleep` loop around `show`, `conv` or
+`tail` holds your turn too. A read that answers at once, `show` or `view`,
+stays in place: its output is your next step.
+
+If the shell cannot background and wake you, take one look and hand the turn
+back: `orcamon wait JOB --report` polls once, prints one line per job and
+exits without blocking, so it stands in for a `sleep` loop. It never exits 4;
+its exit code follows the status (1 when a reported job is failed or stopped),
+and with `--until` each line says whether the job meets it now. Then say how
+far it has got, your estimate of the time left and what you will do when it
+ends; end your turn, and check again when the person next writes.
 
 ## Working beside a person
 
