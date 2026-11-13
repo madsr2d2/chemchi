@@ -367,11 +367,17 @@ def folder_ancestors(path: str, entries: list[tuple[str, str]]) -> list[str]:
     return [folder for folder in folders(entries) if path.startswith(folder + "/")]
 
 
-def own_folder(label: str, entries: list[tuple[str, str]]) -> str | None:
-    """The folder row directly above `label`'s file row, or None at the top
-    level (D10)."""
-    above = ancestors(label, entries)
-    return above[-1] if above else None
+def folder_of(tree_path: str) -> str | None:
+    """The folder row directly above the file row a tree path names (D10):
+    the tree path's directory, or None for a file row at the top level.
+
+    D7's merging only collapses chains of folders, so the merged folder a
+    file row hangs under keeps the deepest path -- the tree path's own
+    directory. `ancestors` answers the same question by walking the trie, but
+    the batch that discovers thousands of Jobs must not build it once per
+    Job (ADR-0050)."""
+    directory, _, _ = tree_path.rpartition("/")
+    return directory or None
 
 
 def row_path(row: Row, root: Path, tree_paths: dict[str, str],

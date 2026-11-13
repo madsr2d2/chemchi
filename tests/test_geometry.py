@@ -1097,13 +1097,19 @@ def test_the_job_tree_rows():
                   ("d/echo", "    echo.toml")], f"{got}")
 
     holds = {row.key: row.holds_file for row in opened}
-    check("the ancestors of a file row, the merged folders and own_folder (D10)",
+    above = {label: (jobtree.ancestors(label, E) or [None])[-1] for label, _ in E}
+    check("the ancestors of a file row, the merged folders and the folder above it (D10)",
           jobtree.ancestors("a/bad", E) == ["a", "a/bad"]
           and jobtree.ancestors("b/c/deep", E) == ["b/c/deep"]
           and jobtree.folders(E) == ["a", "a/bad", "a/ok", "b/c/deep", "top"]
-          and jobtree.own_folder("top", E) == "top"
+          and jobtree.folder_of("top/job.out") == "top"
+          and jobtree.folder_of("b/c/deep/job.inp") == "b/c/deep"
+          and jobtree.folder_of("job.out") is None
           and jobtree.folder_ancestors("a/bad", E) == ["a"]
           and holds["dir:a/bad"] is True and holds["dir:a"] is False, f"{holds}")
+    check("the folder above a file row is the deepest folder its ancestors name",
+          all(jobtree.folder_of(path) == above[label] for label, path in E),
+          f"{[(label, path, above[label]) for label, path in E]}")
 
     got = jobtree.build_rows(
         [("a/b", "a/b/job.out"), ("a/" + "n" * 50, "a/" + "n" * 50 + "/job.out")],
@@ -1720,6 +1726,63 @@ def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
           "handed out again",
           again == {"a/one", "a/three", "top", "dir:a", "dir:a/one"},
           f"{again}")
+
+
+def test_the_jobs_list_stays_linear_in_the_job_count():
+    print("\nthe JobsList lists and takes in a tree of thousands in one pass "
+          "over the Jobs, not one pass per Job (ADR-0050)")
+    import time as _time
+    from types import SimpleNamespace
+
+    from orcamon.tui.jobslist import JobsList
+
+    reads = []
+
+    class Counted:
+        """A Job stand-in counting every read of its state: the startup batch
+        and the fold or search key both list the whole tree, and either one
+        walking the tree per Job is what froze the pane on a large tree
+        (ADR-0050)."""
+
+        def __init__(self, label, directory):
+            self.label = label
+            self._state = SimpleNamespace(path=directory, stem="job")
+
+        @property
+        def state(self):
+            reads.append(self.label)
+            return self._state
+
+        @property
+        def shown_file(self):
+            return "job.inp"
+
+    count = 3000
+    root = Path("/tmp/opencode/jobslist-linear")
+    jobs = [Counted(f"d{index // 50:03d}/job{index:05d}",
+                    root / f"d{index // 50:03d}" / f"job{index:05d}")
+            for index in range(count)]
+
+    listing = JobsList()
+    started = _time.monotonic()
+    listing.apply_discovery(jobs, set())
+    batch_s = _time.monotonic() - started
+    check(f"discovering {count} Jobs reads each one's state a handful of times, "
+          "quickly",
+          len(reads) <= 4 * count and batch_s < 5,
+          f"{len(reads)} reads in {batch_s:.2f}s")
+    check("and records each Job's one row, with its folder opened",
+          len(listing.records) == count and len(listing.open_folders) == count,
+          f"{len(listing.records)} records, {len(listing.open_folders)} folders")
+
+    reads.clear()
+    started = _time.monotonic()
+    listing.entries()
+    list_s = _time.monotonic() - started
+    check("listing them again costs the same handful per Job, so a fold or a "
+          "search key does not slow with the tree's size",
+          len(reads) <= 4 * count and list_s < 5,
+          f"{len(reads)} reads in {list_s:.2f}s")
 
 
 def test_the_jobs_list_names_the_job_to_open_on():
@@ -3275,6 +3338,7 @@ TESTS = [
     "test_the_jobs_list_owns_the_list",
     "test_the_jobs_list_owns_the_status_facts",
     "test_the_jobs_list_owns_the_folder_facts",
+    "test_the_jobs_list_stays_linear_in_the_job_count",
     "test_the_jobs_list_names_the_job_to_open_on",
     "test_the_edit_session_shows_a_job_and_a_point",
     "test_the_edit_session_owns_the_edit_state",

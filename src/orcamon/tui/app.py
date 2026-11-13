@@ -4141,6 +4141,16 @@ class MonitorApp(App):
             last_apply = time.monotonic()
             batch = []
             cheap_batch = []
+
+            def flush() -> None:
+                """Push what this pass has so far to the table (ADR-0048):
+                rows fill in as the pass reads instead of only at its end."""
+                nonlocal batch, cheap_batch, last_apply
+                self.call_from_thread(self._apply_scan, list(batch),
+                                      list(cheap_batch))
+                batch, cheap_batch = [], []
+                last_apply = time.monotonic()
+
             for job in order:
                 liveness = live[job.label]
                 # A finished, failed or stopped Job only changes if it is
@@ -4178,6 +4188,8 @@ class MonitorApp(App):
                         self._release(job, offsets)
                     job.set_cheap(answer.status, liveness, answer.has_out)
                     cheap_batch.append(job.label)
+                    if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
+                        flush()
                     continue
                 if self.use_cache and offsets.get(job.label) is None:
                     # Resume the read from the Job's cache entry where one is
@@ -4191,10 +4203,7 @@ class MonitorApp(App):
                 read.append((job.label, time.monotonic() - job_started))
                 batch.append((job.label, report))
                 if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
-                    self.call_from_thread(self._apply_scan, list(batch),
-                                          list(cheap_batch))
-                    batch, cheap_batch = [], []
-                    last_apply = time.monotonic()
+                    flush()
             # A Job the person has moved away from, and whose process is gone,
             # keeps no full state: its cache entry keeps what was
             # read, and the row shows the cheap status from now on.
@@ -4573,10 +4582,15 @@ class MonitorApp(App):
                               Text(text, style=themed(style, palette)),
                               update_width=False)
         # A job that started and gained its log now names a different file
-        # (D9): its row shows a stale tree path until the tree is rebuilt.
-        recorded = self._tree_files
-        if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
-            self._rebuild_rows()
+        # (D9): its row shows a stale name until the tree is rebuilt. Every
+        # rebuild repaints every row, so it waits for the pass to end rather
+        # than running on each batch of it, which would rebuild the pane
+        # several times a second while a scan reads (ADR-0050). Outside a
+        # pass there is none to wait for, so the check runs at once.
+        if final or not self._scan_lock.locked():
+            recorded = self._tree_files
+            if any(job.shown_file != recorded.get(job.label) for job in self.jobs):
+                self._rebuild_rows()
         self._follow_opening()
         self.update_detail()
         self._finish_pending_back()

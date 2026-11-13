@@ -3998,6 +3998,70 @@ def test_the_tui_charts_a_multi_guest_docker_job():
                 os.environ["XDG_CACHE_HOME"] = saved
 
 
+def test_the_jobs_pane_rebuilds_once_a_pass_ends():
+    print("\nthe jobs pane: a Job that gains its log renames its row, and the "
+          "list is rebuilt once the pass ends, not on each of its batches "
+          "(D9, ADR-0050)")
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.tui.app import JobTree, MonitorApp
+
+    async def drive(root):
+        app = MonitorApp(root, liveness="mtime", notify_mode="off")
+        async with app.run_test(size=(120, 30)) as pilot:
+            ready = await _until(lambda: bool(app.jobs) and all(
+                job.status_known for job in app.jobs), 10, pilot)
+            check("the Job is listed before it has a log", ready, "")
+            table = app.query_one("#job_table", JobTree)
+            check("its row names the input it is read from",
+                  table.get_row("d/job")[0] == "    job.inp",
+                  f"{table.get_row('d/job')!r}")
+
+            # The run starts writing: the scan's next listing sets the log and
+            # its read finds the file, which changes the shown file (D9).
+            (root / "d" / "job" / "job.out").write_text(DONE + "\n")
+            job = app.jobs[0]
+            job.set_log("job.out")
+            job.refresh(app.probe.default(job.state.path))
+            check("the Job now names the log", job.shown_file == "job.out",
+                  job.shown_file)
+
+            rebuilds = []
+            real = app._rebuild_rows
+
+            def counted(*args, **kwargs):
+                rebuilds.append(1)
+                return real(*args, **kwargs)
+
+            app._rebuild_rows = counted
+            try:
+                # A pass holds the lock while it pushes its batches, so this
+                # is one batch of a pass that has not ended.
+                with app._scan_lock:
+                    app._apply_scan((), (), final=False)
+                    check("a batch of a running pass rebuilds nothing, so the "
+                          "pane keeps its name until the pass ends",
+                          rebuilds == [] and table.get_row("d/job")[0] == "    job.inp",
+                          f"{len(rebuilds)} rebuilds, {table.get_row('d/job')!r}")
+                    app._apply_scan((), (), final=True)
+                    check("the pass's end rebuilds the list once and the row "
+                          "names the log",
+                          len(rebuilds) == 1
+                          and table.get_row("d/job")[0] == "    job.out",
+                          f"{len(rebuilds)} rebuilds, {table.get_row('d/job')!r}")
+            finally:
+                app._rebuild_rows = real
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "d" / "job").mkdir(parents=True)
+        (root / "d" / "job" / "job.inp").write_text(
+            "! B97-3c SP\n* xyz 0 1\nH 0 0 0\n*\n")
+        asyncio.run(drive(root))
+
+
 def test_the_tui_opens_on_the_newest_file_job():
     print("\nthe start: the tree opens on the Job with the newest input or log "
           "(#212, #216)")
@@ -4115,6 +4179,7 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_the_tui_opens_on_the_newest_file_job",
+    "test_the_jobs_pane_rebuilds_once_a_pass_ends",
     "test_the_tui_scrolls_the_opening_row_into_view",
     "test_the_tui_starts_on_an_empty_root",
     "test_the_tui_saves_its_cache_early",

@@ -11,6 +11,7 @@ width rather than storing pane geometry.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 from . import jobtree
@@ -133,18 +134,28 @@ class JobsList:
         discovered later has its own folder opened here at once (D10), so it
         shows without the person folding anything; a top-level Job has no own
         folder to open. Deciding this from the list's own entries keeps the
-        folds changed only by the list; the caller rebuilds the rows."""
+        folds changed only by the list; the caller rebuilds the rows.
+
+        One listing answers the whole batch: a walk that finds thousands of
+        Jobs must not build the tree once per Job, and the folders they open
+        are added in one set rather than a copy per Job (ADR-0050)."""
         for label in removed:
             self.remove(label)
         for job in new:
             self.add(job)
         if not new:
             return
-        entries = self.entries()
+        self.entries()
+        own: set[str] = set()
         for job in new:
-            own = jobtree.own_folder(job.label, entries)
-            if own is not None:
-                self.open_folder(own)
+            record = self.records.get(job.label)
+            if record is None or record.tree_path is None:
+                continue
+            folder = jobtree.folder_of(record.tree_path)
+            if folder is not None:
+                own.add(folder)
+        if own:
+            self.set_folds(self.open_folders | own)
 
     def apply_scan(self, batch, cheap=()) -> list:
         """Apply a batch of `(Label, JobReport)` scan results on the main
@@ -164,9 +175,13 @@ class JobsList:
         Also records the status fact each refreshed Job's row now shows, read
         from the live Job the scan has just updated -- the record is not
         rebuilt here -- and marks the rows whose fact changed. A Job no scan
-        has given a status yet keeps no fact, so its row still reads READING."""
+        has given a status yet keeps no fact, so its row still reads READING.
+        The folders' rollups are recomputed only when a fact actually moved:
+        they are derived from the facts, so a batch that changed none cannot
+        change a count (ADR-0050)."""
         raised = []
         jobs = {job.label: job for job in self.jobs}
+        moved = False
         for label, report in batch:
             record = self.records.get(label)
             if record is None:
@@ -175,24 +190,30 @@ class JobsList:
                 if event.kind != "flag" or label == self.selected:
                     raised.append(event)
             record.report = report
-            self._record_fact(label, jobs.get(label))
+            if self._record_fact(label, jobs.get(label)):
+                moved = True
         for label in cheap:
-            self._record_fact(label, jobs.get(label))
+            if self._record_fact(label, jobs.get(label)):
+                moved = True
         # The jobs below a folder decide its rollup, so a batch that moved a
         # status changes folder rows too -- including one a fold hides.
-        self._record_folder_facts()
+        if moved:
+            self._record_folder_facts()
         return raised
 
-    def _record_fact(self, label: str, job) -> None:
+    def _record_fact(self, label: str, job) -> bool:
         """Record and mark the status fact one Job's row now shows, if the
         Job is known to this list and has a status at all. The fact is the
-        status alone: flags do not change a row."""
+        status alone: flags do not change a row. Returns whether the fact
+        moved, so a caller can skip the work only a changed fact needs."""
         if job is None or not job.status_known:
-            return
+            return False
         fact = job.status.value
         if self._facts.get(label) != fact:
             self._facts[label] = fact
             self._changed.add(label)
+            return True
+        return False
 
     def take_changed(self) -> set[str]:
         """The row keys whose fact changed since the last call, consuming the
@@ -347,13 +368,18 @@ class JobsList:
         directory are labelled `<dir>/<stem>` and their files hang under the
         one folder; two entries that would share a tree path get the stem in
         brackets. Also rebuilds one record per Job, holding its path, shown
-        file and the last report and offset the scans handed over."""
+        file and the last report and offset the scans handed over.
+
+        The directories are counted in one pass first: a tree of thousands of
+        Jobs is listed on every rebuild, so asking "does another Job share
+        this directory?" by scanning the list per Job would make the pane
+        quadratic in the tree (ADR-0050)."""
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
         records: dict[str, JobRecord] = {}
+        shares = Counter(job.state.path for job in self.jobs)
         for job in self.jobs:
-            shared = any(other is not job and other.state.path == job.state.path
-                         for other in self.jobs)
+            shared = shares[job.state.path] > 1
             if not shared:
                 dir_label = job.label
             elif "/" in job.label:
