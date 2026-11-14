@@ -1,5 +1,6 @@
 """The explore route and TS stage: routes, saddles, guesses, IRCs,
 crest searches, docking outcomes and the table they report."""
+import math
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -5553,14 +5554,224 @@ def test_connectivity_names_a_ring_that_left_its_chair():
         lines = text.splitlines()
         check("the ring is named with its formula, second to last before the bond rule",
               code == 0 and len(lines) >= 2
-              and lines[-2] == "ring 0-1-2-3-4-5 (C6): chair -> not a chair",
+              and lines[-2] == "ring 0-1-2-3-4-5 (C6): heuristic chair reading changed "
+                             "(conformer warning): yes -> no",
               f"{code} {text!r} {err!r}")
 
         code, doc, err = run_json([*argv, "connectivity", "ring"])
-        check("--json carries the ring's atoms and its two shapes",
+        check("--json carries the ring's atoms and its two readings",
               code == 0 and doc is not None
               and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
-                                    "before": "chair", "after": "not a chair"}],
+                                    "before": "heuristic chair reading: yes",
+                                    "after": "heuristic chair reading: no"}],
+              f"{code} {doc} {err!r}")
+
+
+def _hydrogenated_ring(ring):
+    """`ring` with two hydrogens on every carbon, 1.09 A out and 0.8 A up or
+    down from the radial direction: 18 atoms with 18 bonds."""
+    atoms = list(ring)
+    for _, x, y, z in ring:
+        reach = math.hypot(x, y) or 1.0
+        for sign in (1.0, -1.0):
+            vx, vy, vz = x / reach, y / reach, sign * 0.8
+            length = math.hypot(vx, vy, vz)
+            atoms.append(("H", x + 1.09 * vx / length,
+                          y + 1.09 * vy / length, z + 1.09 * vz / length))
+    return atoms
+
+
+def _xtbopt_job(root, name, frames):
+    """A `name` job under `root` whose xtb optimisation steps are `frames`."""
+    folder = root / name
+    folder.mkdir()
+    (folder / "xtb.out").write_text(XTB_OPT_LOG)
+    (folder / "xtbopt.log").write_text(frames)
+
+
+def test_connectivity_labels_chair_reading_changes_as_conformer_warnings():
+    print("\nconnectivity: a chair reading change is a conformer warning, not a bond change")
+    import tempfile
+    from pathlib import Path
+
+    forward = ("ring 0-1-2-3-4-5 (C6): heuristic chair reading changed "
+               "(conformer warning): yes -> no")
+    reverse = ("ring 0-1-2-3-4-5 (C6): heuristic chair reading changed "
+               "(conformer warning): no -> yes")
+    forward_json = {"atoms": [0, 1, 2, 3, 4, 5],
+                    "before": "heuristic chair reading: yes",
+                    "after": "heuristic chair reading: no"}
+    reverse_json = {"atoms": [0, 1, 2, 3, 4, 5],
+                    "before": "heuristic chair reading: no",
+                    "after": "heuristic chair reading: yes"}
+
+    chair = _hydrogenated_ring(RING_CHAIR)
+    boat = _hydrogenated_ring(RING_BOAT)
+    forward_frames = (xtbopt_frame(chair, -5.07) + xtbopt_frame(chair, -5.08)
+                      + xtbopt_frame(boat, -5.085))
+    back_frames = (xtbopt_frame(boat, -5.07) + xtbopt_frame(chair, -5.08)
+                   + xtbopt_frame(chair, -5.085))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _xtbopt_job(root, "ring", forward_frames)
+        _xtbopt_job(root, "back", back_frames)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, text, err = run_orcamon([*argv, "connectivity", "ring"])
+        lines = text.splitlines()
+        check("the default comparison labels the chair-to-boat change as a warning, "
+              "with no bond change",
+              code == 0 and lines[:2] == [
+                  "first printed geometry -> cycle 3: no bond formed or broken (18 bonds)",
+                  forward], f"{code} {text!r} {err!r}")
+
+        code, doc, err = run_json([*argv, "connectivity", "ring"])
+        check("--json changes only the strings and reports no bond formed or broken",
+              code == 0 and doc is not None and doc["bonds"] == 18
+              and doc["formed"] == [] and doc["broken"] == []
+              and doc["rings"] == [forward_json], f"{code} {doc} {err!r}")
+
+        code, text, err = run_orcamon([*argv, "connectivity", "back"])
+        lines = text.splitlines()
+        check("the reverse comparison prints the reverse warning",
+              code == 0 and forward not in text
+              and lines[:2] == [
+                  "first printed geometry -> cycle 3: no bond formed or broken (18 bonds)",
+                  reverse], f"{code} {text!r} {err!r}")
+
+        code, doc, err = run_json([*argv, "connectivity", "back", "--cycle", "2"])
+        check("an addressed reverse --cycle 2 reports boat -> chair",
+              code == 0 and doc is not None and doc["rings"] == [reverse_json],
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = run_json([*argv, "connectivity", "ring", "--cycle", "1"])
+        check("an unchanged addressed --cycle 1 has no ring entry",
+              code == 0 and doc is not None and doc["rings"] == [],
+              f"{code} {doc} {err!r}")
+        code, text, err = run_orcamon([*argv, "connectivity", "ring", "--cycle", "1"])
+        check("an unchanged addressed --cycle 1 prints no ring line",
+              code == 0 and not any(line.startswith("ring ") for line in text.splitlines()),
+              f"{code} {text!r} {err!r}")
+
+        code, text, err = run_orcamon([*argv, "connectivity", "ring", "--list"])
+        lines = text.splitlines()
+        ring_at = next((k for k, line in enumerate(lines)
+                        if line.startswith("ring 0-1-2-3-4-5 ")), None)
+        current_at = next((k for k, line in enumerate(lines)
+                           if line.startswith("current bonds (18):")), None)
+        footer_at = next((k for k, line in enumerate(lines)
+                          if line.startswith("bonds: under 1.2 ")), None)
+        first_at = next((k for k, line in enumerate(lines)
+                         if line == "first printed geometry -> cycle 3: "
+                                    "no bond formed or broken (18 bonds)"), None)
+        check("--list keeps the warning after the bond summary and before the "
+              "current bonds and the bond-rule footer",
+              code == 0 and ring_at is not None and first_at is not None
+              and current_at is not None and footer_at is not None
+              and first_at < ring_at < current_at and ring_at < footer_at,
+              f"{code} {lines!r} {err!r}")
+
+        # A non-ring C-H bond that breaks in the same comparison is named too.
+        detached = list(boat)
+        detached[6] = ("H", 5.0, 0.0, 0.0)
+        mixed = root / "mixed"
+        mixed.mkdir()
+        (mixed / "xtb.out").write_text(XTB_OPT_LOG)
+        (mixed / "xtbopt.log").write_text(xtbopt_frame(chair, -5.07)
+                                          + xtbopt_frame(detached, -5.08)
+                                          + xtbopt_frame(detached, -5.085))
+        code, text, err = run_orcamon([*argv, "connectivity", "mixed"])
+        lines = text.splitlines()
+        check("a broken non-ring bond and a chair warning are both reported",
+              code == 0
+              and "first printed geometry -> cycle 3: 0 bonds formed, 1 broken" in lines
+              and forward in lines, f"{code} {text!r} {err!r}")
+        code, doc, err = run_json([*argv, "connectivity", "mixed"])
+        check("--json reports one broken bond beside the ring warning",
+              code == 0 and doc is not None and doc["bonds"] == 17
+              and len(doc["broken"]) == 1 and doc["rings"] == [forward_json],
+              f"{code} {doc} {err!r}")
+
+
+def test_ring_reading_warning_preserves_its_scope_and_keys():
+    print("\nconnectivity: the ring warning keeps its keys, schema and limits")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli.constants import SCHEMA
+    from orcamon.core import rings
+    from orcamon.core.report import REPORT_SCHEMA
+
+    ring = (0, 1, 2, 3, 4, 5)
+    check("the ring is canonical: smallest atom first, toward its smaller neighbour",
+          rings.six_rings(RING_CHAIR) == [ring], f"{rings.six_rings(RING_CHAIR)}")
+    check("an unchanged chair names no change", rings.shape_changes(RING_CHAIR, RING_CHAIR) == [],
+          f"{rings.shape_changes(RING_CHAIR, RING_CHAIR)}")
+
+    inverted = [("C", x, y, -z) for _, x, y, z in RING_CHAIR]
+    check("a chair mirrored through z keeps the reading and names no change",
+          rings.is_chair(RING_CHAIR, ring) is True
+          and rings.is_chair(inverted, ring) is True
+          and rings.shape_changes(RING_CHAIR, inverted) == [],
+          f"{rings.is_chair(inverted, ring)} {rings.shape_changes(RING_CHAIR, inverted)}")
+
+    planar = [("C", x, y, 0.0) for _, x, y, _ in RING_BOAT]
+    check("a boat flattened to the plane is not a chair and names no change",
+          rings.is_chair(RING_BOAT, ring) is False
+          and rings.is_chair(planar, ring) is False
+          and rings.shape_changes(RING_BOAT, planar) == [],
+          f"{rings.is_chair(RING_BOAT, ring)} {rings.is_chair(planar, ring)} "
+          f"{rings.shape_changes(RING_BOAT, planar)}")
+
+    # One C-C bond stretched past 1.2 x the two covalent radii: the ring is no
+    # longer a six-cycle in the after geometry, so it is a broken bond only.
+    # Atom 1 is swung outward and up, which also takes the reading off a chair.
+    opened = list(RING_CHAIR)
+    _, bx, by, bz = RING_CHAIR[1]
+    opened[1] = ("C", bx, by + 0.7, bz + 0.5)
+    cutoff = 1.2 * (0.76 + 0.76)
+    check("the stretched ring edge is past the bond cutoff and the other edges are not",
+          math.dist(opened[0][1:], opened[1][1:]) > cutoff
+          and all(math.dist(opened[k][1:], opened[(k + 1) % 6][1:]) < cutoff
+                  for k in (1, 2, 3, 4, 5))
+          and rings.is_chair(opened, ring) is False,
+          f"{math.dist(opened[0][1:], opened[1][1:]):.3f} cutoff {cutoff:.3f} "
+          f"{rings.is_chair(opened, ring)}")
+    check("a broken ring edge is not a shape change",
+          rings.shape_changes(RING_CHAIR, opened) == [],
+          f"{rings.shape_changes(RING_CHAIR, opened)}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        forward = root / "ring"
+        forward.mkdir()
+        (forward / "xtb.out").write_text(XTB_OPT_LOG)
+        (forward / "xtbopt.log").write_text(XTBOPT_RINGS)
+        broken = root / "opened"
+        broken.mkdir()
+        (broken / "xtb.out").write_text(XTB_OPT_LOG)
+        (broken / "xtbopt.log").write_text(
+            xtbopt_frame(RING_CHAIR, -5.07) + xtbopt_frame(opened, -5.08)
+            + xtbopt_frame(opened, -5.085))
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        code, doc, err = run_json([*argv, "connectivity", "ring"])
+        entry = doc["rings"][0] if code == 0 and doc else None
+        check("a nonempty ring entry carries exactly atoms, before and after",
+              code == 0 and doc is not None and entry is not None
+              and set(entry) == {"atoms", "before", "after"}
+              and entry["atoms"] == [0, 1, 2, 3, 4, 5],
+              f"{code} {doc} {err!r}")
+        check("the connectivity document keeps its schema and REPORT_SCHEMA is untouched",
+              code == 0 and doc is not None and doc["schema"] == SCHEMA
+              and REPORT_SCHEMA == 7, f"{code} {doc} REPORT_SCHEMA {REPORT_SCHEMA}")
+
+        code, doc, err = run_json([*argv, "connectivity", "opened"])
+        check("a ring opening reports the broken bond and no ring warning",
+              code == 0 and doc is not None and doc["bonds"] == 5
+              and len(doc["broken"]) == 1 and doc["rings"] == [],
               f"{code} {doc} {err!r}")
 
 
@@ -5628,7 +5839,8 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
             check("a cycle read after a cached parse is its own frame: the ring left its chair (D1)",
                   cached and code == 0 and doc is not None
                   and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
-                                        "before": "chair", "after": "not a chair"}],
+                                        "before": "heuristic chair reading: yes",
+                                        "after": "heuristic chair reading: no"}],
                   f"{cached} {code} {doc} {err!r}")
         finally:
             if saved is None:
@@ -6601,6 +6813,7 @@ BLACK_BOX_TESTS = [
     'test_explore_summary_is_the_same_on_a_second_render',
     'test_the_stand_in_neb_ts_ends_below_its_ts',
     'test_connectivity_names_a_ring_that_left_its_chair',
+    'test_connectivity_labels_chair_reading_changes_as_conformer_warnings',
     'test_run_reports_a_quick_finish',
     'test_sites_splits_nucleophiles_by_protomer_availability',
     'test_sites_lists_an_anionic_peroxide_as_an_electrophile',
@@ -6723,6 +6936,8 @@ TESTS = [
     "test_explore_summary_is_the_same_on_a_second_render",
     "test_the_stand_in_neb_ts_ends_below_its_ts",
     "test_connectivity_names_a_ring_that_left_its_chair",
+    "test_connectivity_labels_chair_reading_changes_as_conformer_warnings",
+    "test_ring_reading_warning_preserves_its_scope_and_keys",
     "test_an_xtb_optimisation_keeps_its_frames_as_it_grows",
     "test_a_renamed_run_carries_its_job_file",
     "test_the_runner_starts_and_stops_xtb_and_crest",

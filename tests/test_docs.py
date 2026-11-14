@@ -2341,6 +2341,54 @@ def test_the_docs_describe_building():
           "the skill does not name kept_atoms")
 
 
+def test_ring_warning_documentation_states_its_limits():
+    print("\nthe ring warning names its heuristic and its blind spots")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    rings = " ".join((root / "src" / "orcamon" / "core" / "rings.py")
+                     .read_text(encoding="utf-8").split())
+    building = " ".join((root / "src" / "orcamon" / "skill" / "building.md")
+                        .read_text(encoding="utf-8").split())
+    skill = {path.name: " ".join(path.read_text(encoding="utf-8").split())
+             for path in (root / "src" / "orcamon" / "skill").glob("*.md")}
+
+    limits = ["binary heuristic",
+              "not standard puckering classification or molecular identity",
+              "chair inversion", "non-chair-to-non-chair",
+              "broken ring edges are reported as bond changes",
+              "not as this warning"]
+    for name, text in (("core/rings.py", rings), ("skill/building.md", building)):
+        missing = [phrase for phrase in limits if phrase not in text.casefold()]
+        check(f"{name} states the binary heuristic and its limits",
+              not missing, f"{missing}")
+
+    additions = ["After they start the relaxation",
+                 "heuristic chair reading changed (conformer warning)",
+                 "`heuristic chair reading: yes`",
+                 "`heuristic chair reading: no`"]
+    missing = [phrase for phrase in additions if phrase not in building]
+    check("building.md names the warning, its yes/no readings and that the check "
+          "follows the relaxation", not missing, f"{missing}")
+    banned = ["changed shape (`chair` or `not a chair`)",
+              "placement moves the kept", "placement moves retained",
+              "moves the kept atoms", "moves the retained atoms"]
+    found = [phrase for phrase in banned if phrase in building]
+    check("building.md drops the old shape claim and the placement overclaim",
+          not found, f"{found}")
+
+    leaked = [name for name, text in [("core/rings.py", rings), *skill.items()]
+              if "different molecule" in text]
+    check("nothing calls a changed reading a different molecule", not leaked, f"{leaked}")
+    explore = " ".join((root / "src" / "orcamon" / "core" / "explore_plan.py")
+                       .read_text(encoding="utf-8").split())
+    check("the composition refusal keeps its different-molecules wording",
+          "different molecules" in explore, "the composition refusal is missing")
+    check("docking.md keeps its generic docking wording",
+          "The guest is docked onto the host" in skill["docking.md"],
+          "the docking description is missing")
+
+
 def test_the_docs_name_displace():
     print("\nthe README and the shipped skill describe displacing along a mode")
     from pathlib import Path
@@ -3015,6 +3063,7 @@ TESTS = [
     "test_explore_is_registered_and_named_in_the_skill",
     "test_the_docs_describe_the_barrier",
     "test_the_docs_describe_building",
+    "test_ring_warning_documentation_states_its_limits",
     "test_the_docs_name_displace",
     "test_the_readme_workflows_point_at_the_skill",
     "test_the_docs_describe_running_xtb_and_crest",

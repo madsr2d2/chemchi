@@ -1,17 +1,19 @@
 """The six-membered rings of a geometry's bond graph, and the chairs among them.
 
 After a relaxation the question is not only whether a bond broke but whether a
-ring flipped out of its chair: a clean bond graph whose every ring lies flat
-is a different molecule. `six_rings` finds the rings, `is_chair` reads one
-ring's six torsions, and `shape_changes` names the rings that changed shape
-between two geometries (D11). The graph is `geometry.bonds()`, the one bond
-rule the pane, edits and `connectivity` share.
+six-ring's chair reading moved. `six_rings` finds the rings, `is_chair` reads
+one ring's six torsions, and `shape_changes` names the rings whose reading
+changed between two geometries (D11). The graph is `geometry.bonds()`, the one
+bond rule the pane, edits and `connectivity` share.
 
-A chair (D11) has all six ring torsions above 30 degrees in magnitude, with
-consecutive torsions of opposite sign -- the up-down-up-down alternation a
-cyclohexane chair has. `shape_changes` keeps only a ring whose six bonds all
-exist in both geometries: a ring a bond broke is `connectivity`'s formed and
-broken report, not a shape change.
+The chair reading is a binary heuristic: all six ring torsions above 30
+degrees in magnitude, with consecutive torsions of opposite sign -- the
+up-down-up-down alternation a cyclohexane chair has. It is not standard
+puckering classification or molecular identity. A ring whose reading stays
+the same may still have changed shape: chair inversion keeps the reading, and
+a non-chair-to-non-chair change can be silent. `shape_changes` keeps only a
+ring whose six bonds all exist in both geometries: broken ring edges are
+reported as bond changes by `connectivity`, not as this warning.
 """
 from __future__ import annotations
 

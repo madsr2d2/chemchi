@@ -679,7 +679,8 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
                     "weak": _orders([row for row in found if row[4] == "weak"], bo_point),
                     "partial": _orders([row for row in found if row[4] == "partial"], bo_point),
                 },
-                "rings": [{"atoms": list(ring), "before": _chair(was), "after": _chair(now)}
+                "rings": [{"atoms": list(ring),
+                           "before": _chair_reading(was), "after": _chair_reading(now)}
                           for ring, was, now in shape]}
     if list_bonds:
         document["current"] = [
@@ -713,7 +714,8 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
     for ring, was, now in shape:
         lines.append(f"ring {'-'.join(map(str, ring))} "
                      f"({selection.formula(before_atoms, ring)}): "
-                     f"{_chair(was)} -> {_chair(now)}")
+                     f"heuristic chair reading changed (conformer warning): "
+                     f"{_yes_no(was)} -> {_yes_no(now)}")
     if list_bonds:
         lines.append(f"current bonds ({n}):")
         lines += [f"bond  {i} {after_atoms[i][0]}-{j} {after_atoms[j][0]}  "
@@ -724,8 +726,12 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
     return ConnectivityAnswer(document=document, lines=lines, bad=_bad(job), uncapped=True)
 
 
-def _chair(is_a_chair: bool) -> str:
-    return "chair" if is_a_chair else "not a chair"
+def _chair_reading(is_a_chair: bool) -> str:
+    return "heuristic chair reading: yes" if is_a_chair else "heuristic chair reading: no"
+
+
+def _yes_no(is_a_chair: bool) -> str:
+    return "yes" if is_a_chair else "no"
 
 
 def _changes(items, atoms) -> list[dict]:

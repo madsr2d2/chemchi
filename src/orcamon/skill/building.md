@@ -51,6 +51,13 @@ numbering, and `kept_atoms[i]` is the source index of product atom `i` for
 every `i` below `kept`, so the new atoms are the product range above `kept`.
 `removed` is a count per pick, not an atom index.
 
-After they start the relaxation, `orcamon connectivity` reports the bonds formed
-and broken and any six-membered ring that changed shape (`chair` or `not a
-chair`); use it before trusting the result.
+After they start the relaxation, `orcamon connectivity` reports the bonds
+formed and broken and any six-membered ring whose heuristic chair reading
+changed, as `ring 0-1-2-3-4-5 (C6): heuristic chair reading changed
+(conformer warning): yes -> no`; the readings it prints are `heuristic chair
+reading: yes` and `heuristic chair reading: no`. The chair reading is a binary
+heuristic, not standard puckering classification or molecular identity: a
+ring whose reading stays the same may still have changed shape, because chair
+inversion keeps the reading and a non-chair-to-non-chair change can be
+silent. Broken ring edges are reported as bond changes by `connectivity`, not
+as this warning. Use it before trusting the result.
