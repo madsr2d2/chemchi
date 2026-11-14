@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import crestsearch, jobload, reads
 from .errors import UsageError
+from .geometry import read_xyz_frames
 from .liveness import make_probe
 from .points import Address
 from .resolve import ResolveError
@@ -477,6 +478,15 @@ def job_end(view, job: str) -> JobEnd:
     return JobEnd("absent", status)
 
 
+def _frame_energy(comment) -> float | None:
+    """The energy a conformer frame's comment states first, or None when it
+    states none -- as `explore`'s pools number the frames they keep."""
+    try:
+        return float(str(comment).split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
 class Plan:
     """One run's plan: its partners, the conformers to dock, the docking job
     and the set's own paths. The lines a tier runs are built from it by the
@@ -485,7 +495,8 @@ class Plan:
     def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,  # noqa: PLR0913
                  timeout=None, dock: str = "ec", set_path: str = "set.json",
                  jobs: dict | None = None,
-                 conformers: int = DEFAULT_CONFORMERS):
+                 conformers: int = DEFAULT_CONFORMERS,
+                 supplied=()):
         self.run = run
         self.entry = entry
         self.drafts = drafts
@@ -496,6 +507,9 @@ class Plan:
         self.jobs = {"A": "partners/A", "B": "partners/B"}
         if jobs:
             self.jobs.update(jobs)
+        # The partners whose Start pool is a finished search copied in under
+        # `pool/<name>` rather than one this plan's search found (ADR 0028).
+        self.supplied = set(supplied or ())
         # The one docking job's name, and the partner set `propose --resolve`
         # reads. Every Candidate starts from the same Start pool.
         self.dock = dock
@@ -532,14 +546,27 @@ class Plan:
         return "A", "B"
 
     def _conformers(self, name: str) -> int:
-        """How many conformers the partner has, from a finished CREST run;
-        one before the search or for a rigid partner."""
+        """How many conformers the partner has, from a finished CREST run or
+        the finished search copied in as its supplied pool; one before the
+        search or for a rigid partner."""
         draft = self.drafts[name]
         if draft.rigid:
             return 1
+        if name in self.supplied:
+            return self._pool_conformers(name)
         if self.view is not None and self.view.finished(f"crest/{name}"):
             return len(self.view.scan(f"crest/{name}")) or 1
         return 1
+
+    def _pool_conformers(self, name: str) -> int:
+        """The frames a supplied partner's `pool/<name>/conformers.xyz` holds
+        that state an energy, as the pool's own poses are numbered."""
+        if self.tree is None:
+            return 1
+        frames = read_xyz_frames(self.tree / "pool" / name / "conformers.xyz")
+        stated = sum(1 for comment, _atoms in frames
+                     if _frame_energy(comment) is not None)
+        return stated or 1
 
     def refresh_roles(self):
         """Choose the guest again once CREST has run: the guest is the
@@ -580,9 +607,12 @@ class Plan:
         return self.jobs[name]
 
     def dock_job(self, name: str) -> str:
-        """The job the partner is docked from: its CREST job when it is
-        flexible, its own draft when it is rigid (`explore.md`)."""
-        return self.job(name) if self.drafts[name].rigid else f"crest/{name}"
+        """The job the partner is docked from: its supplied pool when it is
+        supplied, its CREST job when it is flexible, its own draft when it is
+        rigid (`explore.md`)."""
+        if self.drafts[name].rigid:
+            return self.job(name)
+        return f"pool/{name}" if name in self.supplied else f"crest/{name}"
 
 
 def gate(view: View, job: str, pairs) -> bool:

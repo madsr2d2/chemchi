@@ -970,7 +970,7 @@ def held_fallback_notes(tree, plan, nested=None) -> list:
             found.append(text)
     return found
 
-def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
+def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913, PLR0915
                 records: list | None = None, reader=None,
                 *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
@@ -979,7 +979,9 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
 
     A render reads each `answer.json` and `saddle.json` once: the plan's
     scans and the saddles are read here and passed to every row. `nested.json`
-    is read once here and passed to every row.
+    is read once here and passed to every row. The `pool` record is the plan's
+    one source for a one-molecule folder and one record per partner for a
+    pair, whose poses still come from its docking.
     With `strict`, a record that exists but does not parse raises
     `StatusRecordError` naming it; a missing record is a normal absence.
     `arm`, `cores`, `records` and `reader` are accepted for callers
@@ -1025,7 +1027,13 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
                                if other is not None
                                and other.changes == setdoc.changes), setdoc)
             sets[candidate["rank"]] = setdoc
-        source = ((plan.pool or {}).get("source")) or "dock"
+        pool = plan.pool or {}
+        if pool and pool.get("source") is None:
+            # A two-partner plan names each partner's own pool; the scans
+            # still start from the docking's poses.
+            source = "dock"
+        else:
+            source = pool.get("source") or "dock"
         pool_poses_list = source_poses(tree, source)
         poses = {pose.index: pose for pose in pool_poses_list}
     kept = _kept(tree, document, plan, sets=sets, poses=poses)
@@ -1053,7 +1061,13 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
                   plan=plan)
     counts["crest"] = _status_crest(tree, plan, strict=strict)
-    counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
+    if pool and pool.get("source") is None:
+        counts["pool"] = {
+            name: pool_record(tree, str(entry.get("source") or "derived"),
+                              name=name)
+            for name, entry in pool.items() if isinstance(entry, dict)}
+    else:
+        counts["pool"] = pool_record(tree, source, poses=pool_poses_list)
     counts["saddles"] = [saddle.as_dict()
                          for saddle in counts.get("saddles") or []]
     counts["candidates"] = [

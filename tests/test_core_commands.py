@@ -2828,9 +2828,9 @@ def test_a_supplied_pool_refuses_another_molecule_and_a_search_flag():
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
-def test_a_supplied_pool_is_refused_for_two_partners():
-    print("\n#397: --pool on a two-partner plan is refused: a pair starts from "
-          "its docking")
+def test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search():
+    print("\n#489: a two-partner --pool takes PARTNER=DIR, and a bare DIR or "
+          "a search flag beside it is refused")
     import tempfile
     from pathlib import Path
 
@@ -2842,9 +2842,48 @@ def test_a_supplied_pool_is_refused_for_two_partners():
                                   "--xtb", str(route_xtb(root)),
                                   "--cores", "1", "--pool", str(source))
         text = out + err
-        check("the two-partner plan refuses --pool and says why",
-              code == 2 and "--pool supplies one molecule's Start pool" in text,
+        check("a bare --pool DIR on a pair names the PARTNER=DIR form",
+              code == 2 and "PARTNER=DIR" in text
+              and "--pool A=DIR" in text,
               f"{code} {text[-500:]}")
+        for flag in ("--crest-ok", "--refresh-crest"):
+            code, out, err = explore_route(
+                root, folder, "--plan", "--xtb", str(route_xtb(root)),
+                "--cores", "1", "--pool", f"B={source}", flag, "B")
+            text = out + err
+            check(f"{flag} B beside --pool B=DIR is refused, naming B",
+                  code == 2 and f"{flag} B" in text
+                  and "supplied pool" in text, f"{code} {text[-500:]}")
+        check("the refusals write no pool and no plan",
+              not (folder / "pool").exists()
+              and not (folder / "plan.json").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
+
+
+def test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair():
+    print("\n#489: a two-partner pool of another molecule is refused, naming "
+          "both formulae, and copies nothing in")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        # Partner A's molecule (a 7-carbon alcohol), offered for B (propanol).
+        other = _finished_supplied_search(root, folder, conformers=2)
+        code, out, err = explore_route(root, folder, "--plan",
+                                  "--crest", str(bench_arm_standins(root)["crest"]),
+                                  "--xtb", str(route_xtb(root)),
+                                  "--cores", "1", "--pool", f"B={other}")
+        text = out + err
+        check("the pool of another molecule is refused with both formulae",
+              code == 2 and "the search is of another molecule" in text
+              and "(O1C7H8)" in text and "(O1C3H8)" in text,
+              f"{code} {text[-600:]}")
+        check("the refused plan copies nothing and writes no plan",
+              not (folder / "pool").exists()
+              and not (folder / "plan.json").exists(),
+              f"{sorted(path.name for path in folder.iterdir())}")
 
 
 def test_timings_name_every_job():
@@ -4096,7 +4135,8 @@ BLACK_BOX_TESTS = [
     'test_a_refused_or_missing_partner_is_a_usage_error',
     'test_a_reacted_pose_with_a_candidates_product_is_in_the_table',
     'test_charge_skips_reach_the_table_and_a_fresh_ts',
-    'test_a_supplied_pool_is_refused_for_two_partners',
+    'test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search',
+    'test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair',
     'test_push_is_gone',
     'test_host_point_writes_only_guest_jobs',
 ]
@@ -4186,7 +4226,8 @@ TESTS = [
     "test_a_flexible_molecules_changed_identity_refreshes_and_refuses_b",
     "test_a_supplied_pool_is_renumbered_into_the_molecules_order",
     "test_a_supplied_pool_refuses_another_molecule_and_a_search_flag",
-    "test_a_supplied_pool_is_refused_for_two_partners",
+    "test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search",
+    "test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair",
     "test_timings_name_every_job",
     "test_first_steps_are_counted_apart",
     "test_a_same_graph_reaction_is_counted_and_marked",

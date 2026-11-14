@@ -419,12 +419,18 @@ class Provenance(Document):
     constraints: list | None
     crest_version: str | None
     note: str
+    # The molecule's own charge and multiplicity, from the partner's draft:
+    # a pool has no job input for the docking to read them from. A record
+    # written before they were recorded keeps them out.
+    charge: object = MISSING
+    mult: object = MISSING
 
 
 def read_provenance(directory) -> Provenance | None:
     """A supplied pool's record: the finished search it was copied from, the
     identity that search carried and the note it is not the plan's own search.
-    None when the folder holds no readable record."""
+    None when the folder holds no readable record. A field the file does not
+    carry stays absent when the record is written again."""
     try:
         record = json.loads((Path(directory) / "provenance.json").read_text())
     except (OSError, ValueError):
@@ -432,7 +438,7 @@ def read_provenance(directory) -> Provenance | None:
     if not isinstance(record, dict):
         return None
     try:
-        return Provenance(**{item.name: record.get(item.name)
+        return Provenance(**{item.name: record.get(item.name, MISSING)
                              for item in fields(Provenance)})
     except TypeError:
         return None
@@ -469,20 +475,28 @@ def write_pool(directory, pool: DockingPool) -> None:
 # --------------------------------------------------------------------------
 # The queries over the records
 # --------------------------------------------------------------------------
-def pool_record(tree, source: str, poses=None) -> dict:
+def pool_record(tree, source: str, poses=None, name: str | None = None) -> dict:
     """A plan's pool as display reads it from the source now: its source, the
     members kept and the lowest energy. `poses`, when the caller already read
     them, is the pool read once. A supplied pool also names the search
     it was copied from, that search's runtype and whether an identity could be
-    read from it."""
-    if poses is None:
-        from .explore_planning import source_poses
+    read from it.
 
-        poses = source_poses(tree, source)
+    A two-partner plan's pool is per partner, and `name` reads that partner's
+    own: a supplied one from `pool/<name>/`, while a partner whose conformers
+    the plan derived or whose draft is its pose reads nothing."""
+    if source not in ("dock", "conf", "crest/A", "supplied"):
+        return {"source": source}
+    directory = Path(tree) / "pool" / name if name else Path(tree) / "pool"
+    if poses is None:
+        from .explore_planning import source_poses, supplied_pool
+
+        poses = (supplied_pool(directory) if name
+                 else source_poses(tree, source))
     lowest = min((pose.energy_eh for pose in poses), default=None)
     record = {"source": source, "members": len(poses), "lowest_eh": lowest}
     if source == "supplied":
-        provenance = read_provenance(Path(tree) / "pool")
+        provenance = read_provenance(directory)
         record["from"] = provenance.source if provenance is not None else None
         record["runtype"] = provenance.runtype if provenance is not None else None
         record["verified"] = (provenance.identity == "read"

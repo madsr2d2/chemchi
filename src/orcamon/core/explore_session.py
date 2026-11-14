@@ -41,7 +41,7 @@ class ExploreRequest:
     starts: int | None
     poses: int | None
     conformers: int | None
-    pool: str | None
+    pool: list | None
     crest_ok: list | None
     crest_floor: int | None
     refresh_crest: list | None

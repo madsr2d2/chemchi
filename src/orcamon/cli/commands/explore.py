@@ -95,11 +95,12 @@ def add_arguments(p) -> None:
                    help="with --plan or --ts for two partners: conformers docked "
                         "per flexible partner, spread through its energy-sorted list "
                         "(default: 10); a one-molecule plan reads its pool directly")
-    p.add_argument("--pool", metavar="DIR",
-                   help="with --plan for one molecule: use a finished conformer "
-                        "search's conformers as the Start pool instead of running "
-                        "one; the search is copied in and named as supplied, so no "
-                        "--crest-ok is asked and no CREST is needed")
+    p.add_argument("--pool", action="append", metavar="DIR|PARTNER=DIR",
+                   help="with --plan: use a finished conformer search's conformers "
+                        "as the Start pool instead of running one; a one-molecule "
+                        "plan takes DIR, a two-partner one A=DIR or B=DIR "
+                        "(repeatable). The search is copied in and named as supplied, "
+                        "so no --crest-ok is asked and no CREST is needed")
     p.add_argument("--crest-ok", action="append", metavar="A|B|all",
                    help="with --plan or --ts: consent to run this conformer "
                         "search (repeatable): A, B or all; a one-molecule folder "
@@ -196,7 +197,7 @@ def _status_is_finding(row: dict) -> bool:
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
-def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa: C901, PLR0912
+def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa: C901, PLR0912, PLR0915
                   folder=None) -> list:
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
@@ -229,8 +230,16 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa:
         plan = counts["plan"]
         lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
-        if (counts.get("pool") or {}).get("source") in ("conf", "supplied"):
-            lines.append(explanning.pool_line(counts["pool"]))
+        pool = counts.get("pool") or {}
+        if pool.get("source") in ("conf", "supplied"):
+            lines.append(explanning.pool_line(pool))
+        else:
+            # A two-partner plan names each partner's own pool: every supplied
+            # one keeps its own line.
+            for name in ("A", "B"):
+                entry = pool.get(name) or {}
+                if entry.get("source") == "supplied":
+                    lines.append(explanning.pool_line(entry, name))
         for name, record in (counts.get("crest") or {}).items():
             lines.append(exstatus.crest_line(name, record))
         skipped = plan.get("charged_skipped") or []

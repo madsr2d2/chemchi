@@ -91,7 +91,9 @@ def test_each_document_record_round_trips_its_base_bytes():
 
 def test_the_plan_rewrites_the_candidates_document_and_the_plan():
     print("\n#466: `explore --plan --starts N` reads a base-branch candidates "
-          "document and plan and writes the same bytes back")
+          "document and plan and writes every field back, its pool record now "
+          "naming each partner")
+    import json
     import tempfile
     from pathlib import Path
 
@@ -116,10 +118,17 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
               (folder / "candidates.json").read_bytes()
               == (base / "candidates.json").read_bytes(),
               f"{(folder / 'candidates.json').read_text()[:200]}")
-        check("plan.json is the bytes the base branch wrote",
-              (folder / "plan.json").read_bytes()
-              == (base / "plan.json").read_bytes(),
-              f"{(folder / 'plan.json').read_text()[:200]}")
+        written = json.loads((folder / "plan.json").read_text())
+        before = json.loads((base / "plan.json").read_text())
+        check("plan.json keeps every base-branch field but the pool record",
+              {key: value for key, value in written.items() if key != "pool"}
+              == {key: value for key, value in before.items()
+                  if key != "pool"},
+              f"{sorted(written)} {written.get('pool')}")
+        check("its pool record names each partner's own pool",
+              written.get("pool") == {"A": {"source": "rigid"},
+                                       "B": {"source": "rigid"}},
+              f"{written.get('pool')}")
 
 
 def test_propose_resolve_rewrites_a_base_set():

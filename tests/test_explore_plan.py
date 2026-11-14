@@ -2361,6 +2361,212 @@ def test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied():
               f"{code5} {out5[-500:]} {(err5 or '')[-300:]}")
 
 
+def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
+    print("\n#489: a two-partner plan copies a finished search in as one "
+          "partner's supplied pool, docks from it, and names it everywhere")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        shutil.rmtree(folder / "crest" / "B")
+        source = _finished_supplied_search(root, folder, conformers=5,
+                                          lowest=-30.25,
+                                          molecule=folder / "partners" / "B")
+        # Frames that differ along x, so a docked job shows which conformer it
+        # took from the pool.
+        (source / "crest_conformers.xyz").write_text(_ensemble_frames(
+            (folder / "partners" / "B" / "job.xyz").read_text(), 5,
+            lowest=-30.25, shift=1.0))
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--pool", f"B={source}")
+        text = out + err
+        plan = json.loads((folder / "plan.json").read_text())
+        line = ("pool B: supplied · 5 conformers · lowest -30.25000 Eh · "
+                "from 2_crest_rc (nci-mtd, not this plan's search)")
+        check("the pair plan exits 0 with one supplied and one derived pool",
+              code == 0 and plan["pool"] == {"A": {"source": "derived"},
+                                             "B": {"source": "supplied"}},
+              f"{code} {plan.get('pool')} {text[-600:]}")
+        check("it prints the supplied line and the search it kept",
+              line in text and "crest/A: reused" in text
+              and "crest/B" not in text, text[-800:])
+        check("it runs no search and copies no crest folder for B",
+              (folder / "crest" / "A").is_dir()
+              and not (folder / "crest" / "B").exists()
+              and sorted(plan["crest"]) == ["A"],
+              f"{sorted(path.name for path in (folder / 'crest').iterdir())} "
+              f"{sorted(plan['crest'])}")
+        frames = _xyz_frames(
+            (folder / "pool" / "B" / "conformers.xyz").read_text())
+        check("the dock takes its host conformers from the copied pool",
+              _same_x(_xyz_coords(folder / "dock" / "g1" / "host.xyz"),
+                      frames[0])
+              and _same_x(_xyz_coords(folder / "dock" / "h2" / "host.xyz"),
+                          frames[1]),
+              f"{_xyz_coords(folder / 'dock' / 'h2' / 'host.xyz')[0][1]} vs "
+              f"{frames[1][0][1]}")
+        reference = json.loads((folder / "reference.json").read_text())
+        check("B's reference entry is the pool's lowest frame",
+              reference["partners"] == [
+                  {"label": "A", "job": "crest/A", "source": "crest",
+                   "energy_eh": -12.51},
+                  {"label": "B", "job": "pool/B", "source": "supplied",
+                   "energy_eh": -30.25}],
+              f"{reference['partners']}")
+        code2, status_text, err2 = explore_route(root, folder, "--status")
+        check("--status prints the supplied partner's line",
+              code2 == 0 and line in status_text,
+              f"{code2} {status_text[-500:]} {(err2 or '')[:200]}")
+        code3, status, err3 = run_json(["--root", str(root), "--liveness",
+                                       "mtime", "--no-cache", "explore",
+                                       str(folder), "--status"])
+        check("--status --json carries a record per partner",
+              code3 == 0 and status is not None
+              and status["pool"]["B"]["source"] == "supplied"
+              and status["pool"]["B"]["members"] == 5
+              and status["pool"]["B"]["from"] == str(source)
+              and status["pool"]["B"]["verified"] is True
+              and status["pool"]["A"] == {"source": "derived"},
+              f"{code3} {status and status.get('pool')} {(err3 or '')[:200]}")
+        copied = folder / "pool" / "B" / "conformers.xyz"
+        before = copied.stat().st_mtime_ns
+        with _route_env(root, folder, root / "prepared"):
+            code4, out4, err4 = _route_plan_run(root, folder, standins, xtb)
+        kept = json.loads((folder / "plan.json").read_text())
+        check("a second plan without --pool keeps the supplied pool",
+              code4 == 0 and line in out4
+              and kept["pool"] == plan["pool"]
+              and copied.stat().st_mtime_ns == before,
+              f"{code4} {kept.get('pool')} {(out4 + err4)[-500:]}")
+        other = _finished_supplied_search(root / "other", folder, conformers=3,
+                                          lowest=-31.5,
+                                          molecule=folder / "partners" / "B")
+        with _route_env(root, folder, root / "prepared"):
+            code5, out5, err5 = _route_plan_run(root, folder, standins, xtb,
+                                                "--pool", f"B={other}")
+        record = json.loads(
+            (folder / "pool" / "B" / "provenance.json").read_text())
+        reference = json.loads((folder / "reference.json").read_text())
+        check("a second plan with --pool re-copies that partner's search",
+              code5 == 0 and record["source"] == str(other)
+              and record["conformers"] == 3
+              and reference["partners"][1]["energy_eh"] == -31.5,
+              f"{code5} {record.get('source')} {reference['partners']} "
+              f"{(out5 + err5)[-500:]}")
+        check("it docks again from the new pool, dropping the old host poses",
+              "h4" not in _plan_job_names(folder)
+              and "h3" in _plan_job_names(folder),
+              f"{_plan_job_names(folder)}")
+
+
+def test_a_pair_runs_no_search_for_a_supplied_pool():
+    print("\n#489: two supplied partners need no CREST, and one supplied "
+          "beside one derived runs exactly that one search")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        for name in "AB":
+            shutil.rmtree(folder / "crest" / name)
+        sources = {
+            name: _finished_supplied_search(
+                root / name.lower(), folder, conformers=4,
+                lowest=-20.0 - number,
+                molecule=folder / "partners" / name)
+            for number, name in enumerate("AB")}
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        missing = root / "no-such-crest"
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(
+                root, folder, standins, xtb, "--crest", str(missing),
+                "--pool", f"A={sources['A']}", "--pool", f"B={sources['B']}")
+        plan = json.loads((folder / "plan.json").read_text())
+        text = out + err
+        check("two supplied partners plan with no CREST on the path",
+              code == 0 and plan["pool"] == {"A": {"source": "supplied"},
+                                             "B": {"source": "supplied"}}
+              and not (folder / "crest" / "A").exists()
+              and not (folder / "crest" / "B").exists()
+              and plan["crest"] == {},
+              f"{code} {plan.get('pool')} {text[-600:]}")
+        check("each supplied partner keeps its own line",
+              "pool A: supplied · 4 conformers" in text
+              and "pool B: supplied · 4 conformers" in text,
+              text[-600:])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        shutil.rmtree(folder / "crest" / "A")
+        shutil.rmtree(folder / "crest" / "B")
+        source = _finished_supplied_search(root, folder, conformers=4,
+                                          molecule=folder / "partners" / "B")
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        crest = _crest_copies_prepared(root)
+        _prepare_crest(root, "A", conformers=3)
+        with _route_env(root, folder, root / "prepared"):
+            with _with_prepared_crest(root, root / "prepared"):
+                code, out, err = _route_plan_run(
+                    root, folder, standins, xtb, "--crest", str(crest),
+                    "--crest-ok", "A", "--pool", f"B={source}")
+        plan = json.loads((folder / "plan.json").read_text())
+        text = out + err
+        check("one supplied and one derived partner runs exactly A's search",
+              code == 0 and (folder / "crest" / "A" / "job.out").is_file()
+              and not (folder / "crest" / "B").exists()
+              and sorted(plan["crest"]) == ["A"]
+              and plan["pool"]["B"] == {"source": "supplied"},
+              f"{code} {sorted(plan['crest'])} {text[-600:]}")
+        check("the derived search's line names A alone",
+              "crest/A:" in text and "crest/B" not in text, text[-600:])
+
+
+def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
+    print("\n#489: a supplied search the plan cannot identify is taken, "
+          "recorded as unreadable, and its line says so")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        shutil.rmtree(folder / "crest" / "B")
+        source = _finished_supplied_search(root, folder, conformers=3,
+                                          molecule=folder / "partners" / "B")
+        (source / "job.toml").unlink()
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--pool", f"B={source}")
+        text = out + err
+        record = json.loads(
+            (folder / "pool" / "B" / "provenance.json").read_text())
+        check("the unreadable search is accepted and recorded as unreadable",
+              code == 0 and record["identity"] == "unreadable"
+              and record["identity_reason"] == "job.toml is missing",
+              f"{code} {record} {text[-500:]}")
+        check("its line says the identity is unreadable",
+              "pool B: supplied · 3 conformers · lowest -12.51000 Eh · from "
+              "2_crest_rc (identity unreadable, not this plan's search)" in text,
+              text[-700:])
+
+
 def test_a_one_molecule_screen_measures_the_folder_being_screened():
     print("\n#396: a screen run inside another one-molecule folder measures "
           "the screened folder's molecule")
@@ -5090,6 +5296,9 @@ TESTS = [
     "test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest",
     "test_a_rigid_molecules_plan_and_status_name_the_conf_pool",
     "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
+    "test_a_pair_plan_takes_a_supplied_pool_for_one_partner",
+    "test_a_pair_runs_no_search_for_a_supplied_pool",
+    "test_a_pair_accepts_a_supplied_search_without_a_readable_identity",
     "test_a_one_molecule_screen_measures_the_folder_being_screened",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_a_one_molecule_plan_keeps_charged_concerted",

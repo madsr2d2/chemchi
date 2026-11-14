@@ -343,27 +343,29 @@ def _pool_energy(lowest) -> str:
     return (f"lowest {lowest:.5f} Eh"
             if isinstance(lowest, (int, float)) else "lowest — Eh")
 
-def pool_line(record: dict) -> str:
+def pool_line(record: dict, name: str | None = None) -> str:
     """The one pool line a one-molecule plan and status print: a rigid
     molecule's `conf` ensemble, a flexible molecule's CREST reuse line, or the
     supplied search a supplied pool was copied from, which never claims to be
-    this plan's own search."""
+    this plan's own search. A two-partner plan prints one per supplied
+    partner, prefixed `pool <name>:`."""
+    prefix = f"pool {name}" if name else "pool"
     source = record.get("source")
     if source == "conf":
         members = record.get("members")
         count = f"{members} members" if members is not None else "— members"
-        return f"pool: conf · {count} · {_pool_energy(record.get('lowest_eh'))}"
+        return f"{prefix}: conf · {count} · {_pool_energy(record.get('lowest_eh'))}"
     if source == "supplied":
         members = record.get("members")
         count = (f"{members} conformers" if members is not None
                  else "— conformers")
         origin = record.get("from")
-        name = Path(str(origin)).name if origin else "—"
+        origin_name = Path(str(origin)).name if origin else "—"
         runtype = record.get("runtype")
-        return (f"pool: supplied · {count} · "
-                f"{_pool_energy(record.get('lowest_eh'))} · from {name} "
+        return (f"{prefix}: supplied · {count} · "
+                f"{_pool_energy(record.get('lowest_eh'))} · from {origin_name} "
                 f"({runtype or 'identity unreadable'}, not this plan's search)")
-    return "pool: " + str(source)
+    return f"{prefix}: " + str(source)
 
 def pool_poses(plan) -> list:
     """Every pose of the docking folder's Start pool, numbered and read as

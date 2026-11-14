@@ -104,6 +104,12 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
     # so `--point` addresses the poses by their pool number.
     if any(path.glob("g*/final_structures.xyz")):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
+    # A supplied pool: a finished search's conformers copied in beside their
+    # provenance, read as one path so a docking takes them by frame number
+    # (ADR 0028).
+    if ((path / "conformers.xyz").is_file()
+            and (path / "provenance.json").is_file()):
+        return JobRef(path, "pool", label_for(root, path, "pool"), program="crest")
     # A directory with an output but no input -- a copied result, say.
     stems = sorted(p.stem for p in path.glob("*.out"))
     if not stems:

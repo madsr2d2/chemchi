@@ -1733,7 +1733,7 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --ts) [--all] [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
-                       [--conformers N] [--pool DIR] [--crest-ok A|B|all]
+                       [--conformers N] [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all]
                        [--crest-floor N] [--refresh-crest A|B|all] [--charged-concerted]
                        [--no-irc] [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N]
                        [--json] [--max-lines N]
@@ -1783,8 +1783,10 @@ options:
   --conformers N        with --plan or --ts for two partners: conformers docked per
                         flexible partner, spread through its energy-sorted list
                         (default: 10); a one-molecule plan reads its pool directly
-  --pool DIR            with --plan for one molecule: use a finished conformer search's
-                        conformers as the Start pool instead of running one; the search
+  --pool DIR|PARTNER=DIR
+                        with --plan: use a finished conformer search's conformers as the
+                        Start pool instead of running one; a one-molecule plan takes
+                        DIR, a two-partner one A=DIR or B=DIR (repeatable). The search
                         is copied in and named as supplied, so no --crest-ok is asked
                         and no CREST is needed
   --crest-ok A|B|all    with --plan or --ts: consent to run this conformer search

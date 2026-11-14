@@ -22,7 +22,8 @@ from . import cresttoml
 from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
-from .explore_records import DockingPool, read_pool, write_pool
+from .explore_records import (DockingPool, read_pool, read_provenance,
+                              write_pool)
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .parser import Program
 
@@ -225,6 +226,56 @@ def pinned_dock_poses(directory, pin: bool = False) -> list:
     return rows
 
 
+def supplied_pool(directory) -> bool:
+    """Whether a folder is a supplied pool: a finished search's conformers
+    copied in beside the record of where they came from (ADR 0028)."""
+    directory = Path(directory)
+    return ((directory / "conformers.xyz").is_file()
+            and (directory / "provenance.json").is_file())
+
+
+def supplied_pool_charge(directory) -> tuple:
+    """The charge and multiplicity a supplied pool's provenance records, which
+    the plan wrote from the partner's own draft; `(None, None)` for a folder
+    that is not a supplied pool or records neither."""
+    if not supplied_pool(directory):
+        return None, None
+    record = read_provenance(directory)
+    if record is None:
+        return None, None
+    charge, mult = record.charge, record.mult
+    return (charge if isinstance(charge, int) else None,
+            mult if isinstance(mult, int) else None)
+
+
+def _supplied_pool_path(job) -> PathView | None:
+    """A supplied pool's conformers as a path: one point per frame of
+    `conformers.xyz`, numbered from 1 in the order the search wrote them, each
+    energy the first float in its comment and its dE from the lowest. A pool
+    is a supplied result, not a run: no termination line is asked for, and the
+    provenance beside it says where it came from (ADR 0028)."""
+    directory = job.state.path
+    if not supplied_pool(directory):
+        return None
+    frames = read_xyz_frames(directory / "conformers.xyz")
+    points = []
+    for number, (comment, atoms) in enumerate(frames, 1):
+        try:
+            energy = float(str(comment).split()[0])
+        except (ValueError, IndexError):
+            continue
+        points.append((number, energy, atoms))
+    if not points:
+        return None
+    lowest = min(energy for _number, energy, _atoms in points)
+    return PathView("ensemble", [PathPoint(
+        kind="ensemble", index=number, label=f"supplied conformer {number}",
+        energy=energy,
+        de_kj_mol=(energy - lowest) * EH_TO_KJ_PER_MOL, atoms=atoms,
+        source="conformers.xyz",
+    ) for number, energy, atoms in points], 0)
+
+
 def _xtb_dock_path(job) -> PathView | None:
     """An `xtb dock` job's final structures as a path: one point per pose at
     its pinned number, each labelled `<side> N · structure M` and carrying
@@ -254,6 +305,9 @@ def reaction_path(job) -> PathView | None:
     so a pane that decides to redraw by identity cannot redraw the same path
     twice and a rebuild cannot answer differently."""
     state = job.state
+    supplied = _supplied_pool_path(job)
+    if supplied is not None:
+        return supplied
     if state.program == Program.CREST:
         # A CREST run's result is its conformer ensemble, and only its own
         # termination line makes that ensemble a result (D6, D10).

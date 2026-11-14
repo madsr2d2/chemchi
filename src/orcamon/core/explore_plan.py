@@ -99,10 +99,12 @@ def _arm(options: ExploreRequest, binaries: dict):
 
 
 def _plan_crew(document: dict, view, cores: int,
-               conformers: int = chain.DEFAULT_CONFORMERS) -> chain.Plan:
+               conformers: int = chain.DEFAULT_CONFORMERS,
+               supplied=()) -> chain.Plan:
     """A chain plan for the folder's partner steps, dock and CREST: the CREST
     lines and the docking's host, guest and their chosen conformers need no
-    Candidate, only the partners and the run."""
+    Candidate, only the partners and the run. `supplied` names the partners
+    whose Start pool is a finished search the folder holds."""
     document = as_candidates(document)
     candidate = (document.candidates[0] if document.candidates
                  else {"rank": 0, "changes": []})
@@ -113,14 +115,16 @@ def _plan_crew(document: dict, view, cores: int,
         view, cores, timeout=exshared.plan_timeout,
         dock=explanning.docking_name(document, candidate), set_path="set.json",
         jobs=explanning.partner_jobs(document),
-        conformers=conformers)
+        conformers=conformers, supplied=supplied)
 
 
 def _crest_names(plan: chain.Plan) -> list[str]:
     """The partners whose search the plan decides: a rigid partner has no
-    CREST search at all, and a one-molecule plan has only A."""
+    CREST search at all, a supplied partner's conformers were copied from a
+    finished search, and a one-molecule plan has only A."""
     return [name for name in ("A", "B")
-            if name in plan.drafts and not plan.drafts[name].rigid]
+            if name in plan.drafts and not plan.drafts[name].rigid
+            and name not in plan.supplied]
 
 
 class _OneCrestPlan:
@@ -133,6 +137,7 @@ class _OneCrestPlan:
         self.solvent = solvent
         self.cores = cores
         self.jobs = {"A": job}
+        self.supplied: set = set()
 
     def job(self, name: str) -> str:
         return self.jobs[name]
@@ -535,6 +540,56 @@ def _one_crest_flags(options: ExploreRequest) -> None:
     _crest_flag_names(options.refresh_crest, "--refresh-crest", ("A",))
 
 
+def _pool_specs(values, partners: int) -> dict:
+    """The finished searches a `--pool` run names, by partner: `--pool DIR`
+    for a one-molecule plan, and `--pool A=DIR` or `--pool B=DIR`,
+    repeatable, for a two-partner one. A bare directory on a pair names no
+    partner and is refused with the form it takes (ADR 0028)."""
+    found: dict = {}
+    for value in values or []:
+        text = str(value)
+        name, sep, directory = text.partition("=")
+        if sep and name.strip().upper() in ("A", "B"):
+            name, directory = name.strip().upper(), directory.strip()
+            if not directory:
+                raise ExploreError(f"explore --plan: --pool {text}: {name}= "
+                                 "needs a finished search's directory")
+            if partners == 1 and name != "A":
+                raise ExploreError("explore --plan: --pool B= names no partner: "
+                                 "a one-molecule plan has only A")
+        elif partners == 1:
+            name, directory = "A", text
+        else:
+            raise ExploreError(
+                "explore --plan: --pool DIR names no partner: a two-partner "
+                "plan takes PARTNER=DIR (--pool A=DIR or --pool B=DIR)")
+        if name in found:
+            raise ExploreError(f"explore --plan: --pool names {name} twice: "
+                             "give one finished search per partner")
+        found[name] = directory
+    return found
+
+
+def _kept_supplied(folder: Path, old_plan) -> set:
+    """The supplied pools an earlier two-partner plan copied in, which a
+    replan without `--pool` keeps."""
+    pool = (old_plan.pool if old_plan else {}) or {}
+    return {name for name in ("A", "B")
+            if isinstance(pool.get(name), dict)
+            and pool[name].get("source") == "supplied"
+            and (folder / "pool" / name / "conformers.xyz").is_file()}
+
+
+def _pool_differs(folder: Path, name: str | None,
+                  search: _SuppliedSearch) -> bool:
+    """Whether the search this call names is a different one from the pool the
+    folder holds, for partner `name` or the folder's own: its conformers'
+    digest decides."""
+    directory = folder / "pool" / name if name else folder / "pool"
+    previous = exrecords.read_provenance(directory)
+    return previous is None or previous.sha256 != search.digest
+
+
 @dataclass
 class _PlanState:
     """What a planning tier and its shared wrapper exchange: the arm and
@@ -551,6 +606,8 @@ class _PlanState:
     view: object | None = None
     binaries: dict | None = None
     draft: object | None = None
+    pools: dict = field(default_factory=dict)
+    changed_pool: bool = False
 
 
 @contextlib.contextmanager
@@ -619,10 +676,11 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
     # none, as the two-partner plan keeps them.
     starts = pool.starts(document, options.starts)
     old_plan = exrecords.read_plan(folder)
+    named = _pool_specs(options.pool, 1)
     # A supplied pool is this call's when it names one, and the folder's when
     # an earlier plan copied one in.
     supplied = bool(
-        options.pool is not None
+        named
         or (((old_plan.pool if old_plan else {}) or {}).get("source") == "supplied"
             and (folder / "pool" / "conformers.xyz").is_file()))
     if supplied and (options.crest_ok or options.refresh_crest
@@ -669,8 +727,10 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
         view = state.view
         changed_pool = False
         if supplied:
-            if options.pool is not None:
-                changed_pool = _write_supplied_pool(options, folder, draft)
+            if named:
+                search = _read_supplied_search(named["A"], draft)
+                changed_pool = _pool_differs(folder, None, search)
+                _copy_supplied_pool(folder, None, search, draft)
             pool_source = "supplied"
             poses = explanning.supplied_pool(folder / "pool")
             if not poses:
@@ -837,19 +897,33 @@ def _row_atoms(rows) -> list:
     return atoms
 
 
-def _write_supplied_pool(options: ExploreRequest, folder: Path, draft) -> bool:  # noqa: C901
-    """Copy the finished search `--pool` names into `pool/` as the folder's
-    supplied pool, and record where it came from in `pool/provenance.json`:
-    the search's path, frame count, lowest energy, the file's digest, the
-    identity its own inputs carry (or the reason they cannot be read) and the
-    note that it is not the plan's own search. The frames are renumbered into
-    the molecule's own atom order when the search wrote another one; a search
-    of another molecule is refused. Returns whether the copied pool differs
-    from the one the folder held."""
+@dataclass
+class _SuppliedSearch:
+    """A finished search read as a pool: its frames renumbered into the
+    molecule's own atom order, and what its own inputs say it is."""
+    given: str
+    source: Path
+    text: str
+    digest: str
+    conformers: int
+    lowest: float
+    renumbered: bool
+    identity: dict | None
+    identity_reason: str | None
+    document: dict
+    crest_version: str | None
+
+
+def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
+    """Read the finished search `given` names as `draft`'s pool: its frames,
+    checked against the molecule's elements and bond graph and renumbered into
+    the molecule's own atom order when the search wrote another one. A search
+    of another molecule, of no frame, or with no energy in any frame is
+    refused; nothing is written (ADR 0028)."""
     from . import graph as graphs
     from .edit import bonded_pairs
 
-    source = Path(options.pool).expanduser()
+    source = Path(given).expanduser()
     if not source.is_absolute():
         source = Path.cwd() / source
     frames_path = source / "crest_conformers.xyz"
@@ -898,28 +972,45 @@ def _write_supplied_pool(options: ExploreRequest, folder: Path, draft) -> bool: 
         order = rows if mapping == list(range(len(mapping))) else [
             rows[mapping[index]] for index in range(len(mapping))]
         written.append(f"{len(order)}\n{comment}\n" + "\n".join(order) + "\n")
-    copied_text = "".join(written)
-    copied = folder / "pool" / "conformers.xyz"
-    digest = hashlib.sha256(copied_text.encode()).hexdigest()
-    previous = exrecords.read_provenance(folder / "pool")
-    previous = previous.sha256 if previous is not None else None
-    copied.parent.mkdir(parents=True, exist_ok=True)
-    copied.write_text(copied_text)
+    text = "".join(written)
     identity, reason = crestsearch.recorded(source)
     # A search whose whole identity cannot be read still says what `job.toml`
     # names for its runtype and constraints: the line claims that much, and
     # the record says the identity itself was unreadable.
-    document = cresttoml.read(source / "job.toml") or {}
-    exrecords.write_provenance(folder / "pool", exrecords.Provenance(
-        schema=1,
-        source=str(source),
-        given=str(options.pool),
-        conformers=len(energies),
-        lowest_eh=min(energies),
-        sha256=digest,
+    return _SuppliedSearch(
+        given=given, source=source, text=text,
+        digest=hashlib.sha256(text.encode()).hexdigest(),
+        conformers=len(energies), lowest=min(energies),
         renumbered=mapping != list(range(len(mapping))),
+        identity=identity, identity_reason=reason,
+        document=cresttoml.read(source / "job.toml") or {},
+        crest_version=crestsearch.version(source))
+
+
+def _copy_supplied_pool(folder: Path, name: str | None,
+                        search: _SuppliedSearch, draft) -> None:
+    """Copy a read search into `folder/pool/` as the folder's supplied pool,
+    or into `folder/pool/<name>/` as one partner's, and record where it came
+    from in its `provenance.json`: the search's path, frame count, lowest
+    energy, the file's digest, the identity its own inputs carry (or the
+    reason they cannot be read) and the note that it is not the plan's own
+    search. It also records the molecule's own charge and multiplicity, which
+    a pool has no job input for the docking to read."""
+    directory = folder / "pool" / name if name else folder / "pool"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "conformers.xyz").write_text(search.text)
+    identity = search.identity
+    document = search.document
+    exrecords.write_provenance(directory, exrecords.Provenance(
+        schema=1,
+        source=str(search.source),
+        given=search.given,
+        conformers=search.conformers,
+        lowest_eh=search.lowest,
+        sha256=search.digest,
+        renumbered=search.renumbered,
         identity="read" if identity is not None else "unreadable",
-        identity_reason=reason,
+        identity_reason=search.identity_reason,
         runtype=(identity or {}).get("runtype") or (
             cresttoml.runtype(document) if document else None),
         levels=(identity or {}).get("levels") or (
@@ -927,9 +1018,9 @@ def _write_supplied_pool(options: ExploreRequest, folder: Path, draft) -> bool: 
         quick=(identity or {}).get("quick"),
         constraints=(identity or {}).get("constraints") or (
             document.get("constraints") if document else None),
-        crest_version=crestsearch.version(source),
-        note="supplied; not the plan's own search"))
-    return previous != digest
+        crest_version=search.crest_version,
+        note="supplied; not the plan's own search",
+        charge=draft.charge, mult=draft.mult))
 
 
 def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view, arm,  # noqa: PLR0913
@@ -992,20 +1083,27 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
     folder = path.parent
     if len(document.partners) == 1:
         return _plan_one(options, document, path)
-    if options.pool is not None:
-        raise ExploreError("explore --plan: --pool supplies one molecule's Start "
-                         "pool; a two-partner run starts from its docking")
+    named = _pool_specs(options.pool, 2)
     if not any(candidate["screen"] is not None
                for candidate in document.candidates):
         raise ExploreError("explore --plan needs the product screen: run "
                          "--screen --solvent NAME first")
-    binaries = _plan_binaries(options)
     core_count = cores(options)
     notes: list = []
     starts = options.starts if options.starts is not None else int(
         document.starts or 2)
     starts = max(1, starts)
     old_plan = exrecords.read_plan(folder)
+    # A supplied partner's search is not this plan's to run, whether this
+    # call names it or an earlier plan copied it in.
+    supplied = set(named) | _kept_supplied(folder, old_plan)
+    for flag, values in (("--crest-ok", options.crest_ok),
+                         ("--refresh-crest", options.refresh_crest)):
+        refuse = _crest_flag_names(values, flag, ("A", "B")) & supplied
+        if refuse:
+            raise ExploreError(
+                f"explore --plan: {flag} {', '.join(sorted(refuse))} names a "
+                "supplied pool, which runs no conformer search")
     dock = (explanning.docking_name(document, document.candidates[0])
             if document.candidates else "dock")
     request = exrecords.read_request(folder / dock)
@@ -1044,12 +1142,41 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
     ceiling, reference = None, None
     crest_reports: list = []
     crest_records: dict = {}
+    partner_pools: dict = {}
+
+    def prepare(state):
+        reader_arm = exroute.Arm(None, exroute.step_environment())
+        try:
+            drafts = explanning.drafts_for(reader_arm, folder, document)
+        except exshared.ExploreError as exc:
+            raise ExploreError(str(exc)) from None
+        for name in sorted(supplied):
+            if name not in drafts:
+                raise ExploreError(
+                    f"explore --plan: the document names no partner {name}")
+            if drafts[name].rigid:
+                raise ExploreError(
+                    f"explore --plan: {name} is rigid, and its own draft is "
+                    "already its pose: --pool supplies a conformer search")
+        derived = [name for name in ("A", "B")
+                   if name in drafts and not drafts[name].rigid
+                   and name not in supplied]
+        # A supplied search is read before any search is decided: a refusal
+        # of it leaves the folder as it was.
+        state.pools = {name: _read_supplied_search(named[name], drafts[name])
+                       for name in sorted(named)}
+        state.changed_pool = any(_pool_differs(folder, name, search)
+                                 for name, search in state.pools.items())
+        return _plan_binaries(options, crest=bool(derived))
+
     with _plan_session(options, folder, core_count, document,
-                       lambda state: binaries) as state:
+                       prepare) as state:
         arm, env, job_env = state.arm, state.env, state.job_env
         view = state.view
         notes = state.notes
         started = state.started
+        changed_pool = state.changed_pool
+        rewrite_dock = rewrite_dock or changed_pool
         if rewrite_dock:
             running = _running_dock_jobs(
                 folder, _dock_jobs(folder, dock))
@@ -1059,9 +1186,21 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                     + ", ".join(running)
                     + "); the docking is not redone")
         try:
-            plan = _plan_crew(document, view, core_count, conformers)
+            plan = _plan_crew(document, view, core_count, conformers, supplied)
         except exshared.ExploreError as exc:
             raise ExploreError(str(exc)) from None
+        # Each partner's own pool: a supplied search the folder copied in, a
+        # search this plan derives, or a rigid partner's own draft.
+        partner_pools = {
+            name: {"source": ("supplied" if name in supplied
+                              else "rigid" if plan.drafts[name].rigid
+                              else "derived")}
+            for name in ("A", "B") if name in plan.drafts}
+        if (options.crest_floor is not None and supplied
+                and not _crest_names(plan)):
+            raise ExploreError(
+                "explore --plan: --crest-floor names no conformer search: "
+                "every flexible partner's pool is supplied")
         # The request is the plan's first step, before CREST:
         # a plan stopped in the long search still resumes with
         # the cap it was asked for.
@@ -1073,6 +1212,8 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         # write or delete anything.
         if rewrite_dock and (folder / dock).exists():
             shutil.rmtree(folder / dock)
+        for name, search in state.pools.items():
+            _copy_supplied_pool(folder, name, search, plan.drafts[name])
         for name, identity_digest in crest_consents:
             crestsearch.write_consent(folder, name,
                                       identity_digest)
@@ -1089,9 +1230,8 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
             if failure is not None:
                 notes.append(f"crest: {failure.reason}")
         unfinished = [
-            f"crest/{name}" for name in ("A", "B")
-            if not plan.drafts[name].rigid
-            and not view.finished(f"crest/{name}")]
+            f"crest/{name}" for name in _crest_names(plan)
+            if not view.finished(f"crest/{name}")]
         if unfinished:
             detail = "; ".join(notes)
             raise ExploreError(
@@ -1104,11 +1244,15 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         # guest and which conformers dock.
         plan.refresh_roles()
         old_reference = exrecords.read_reference(folder)
+        if changed_pool:
+            # A different supplied pool is a different zero: the reference is
+            # rewritten from it, as a first plan writes it.
+            old_reference = None
         reference = state.reference = old_reference
         if reference is None:
             try:
                 reference = _make_reference(
-                    arm, folder, document, binaries, env)
+                    arm, folder, document, state.binaries, env, supplied)
             except _ReferenceNotReady as exc:
                 notes.append(f"reference: "
                              f"{' '.join(str(exc).split())}")
@@ -1182,7 +1326,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
             "solvent": document.solvent,
             "ceiling": ceiling,
             "starts": starts,
-            "pool": {"source": "dock"},
+            "pool": partner_pools,
             "poses": exrecords.pose_entries(poses),
             "scans": merged,
             "charged_skipped": skipped,
@@ -1200,10 +1344,14 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
     bound = (kept_plan.nested_bound if kept_plan else bound)
+    records = {name: exrecords.pool_record(folder, entry["source"], name=name)
+               for name, entry in partner_pools.items()}
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
     proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
-    lines = [*crest_reports,
+    pool_lines = [explanning.pool_line(records[name], name)
+                  for name in ("A", "B") if name in supplied]
+    lines = [*pool_lines, *crest_reports,
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted, {proton} proton-transfer) \u00b7 "
              f"{_plan_pose_count(kept_plan, poses)} poses "
@@ -1226,6 +1374,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
              "charged_skipped": skipped,
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
+             "pool": records,
              "crest": crest_records,
              "nested_bound": bound}
     if stopped is not None:
@@ -1238,11 +1387,12 @@ class _ReferenceNotReady(Exception):
     call tries again."""
 
 
-def _make_reference(arm, folder: Path, document: dict, binaries: dict,
-                    env: dict) -> dict:
+def _make_reference(arm, folder: Path, document: dict, binaries: dict,  # noqa: PLR0913
+                    env: dict, supplied=()) -> dict:
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
-    internal xtb optimisation in a temporary folder, as the screen does."""
+    internal xtb optimisation in a temporary folder, as the screen does. A
+    supplied partner's is its copied pool's lowest frame (ADR 0028)."""
     from ..build import screen as chemistry
 
     document = as_candidates(document)
@@ -1277,6 +1427,16 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,
                              "energy_eh": min(result["energy"]
                                               for result in kept)})
         else:
+            if name in supplied:
+                poses = explanning.supplied_pool(folder / "pool" / name)
+                if not poses:
+                    raise _ReferenceNotReady(
+                        f"pool/{name} holds no frame that states an energy")
+                partners.append({"label": item["label"], "job": f"pool/{name}",
+                                 "source": "supplied",
+                                 "energy_eh": min(pose.energy_eh
+                                                  for pose in poses)})
+                continue
             crest = f"crest/{name}"
             if not chain.View(reader).finished(crest):
                 raise _ReferenceNotReady(

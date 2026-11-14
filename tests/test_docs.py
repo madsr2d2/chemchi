@@ -72,8 +72,9 @@ _SKILL_EXCLUDED = {
     "derive SRC --step S --cycle C --like TEMPLATE --qm-atoms SPEC "
     "--keywords ! … --draft DIR": "metasyntax after substitution: …",
     "explore FOLDER --plan [--ceiling KJ] [--starts N] [--poses N] "
-    "[--conformers N] [--crest-ok A|B|all] [--crest-floor N] "
-    "[--refresh-crest A|B|all]": "metasyntax after substitution: [...]",
+    "[--conformers N] [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all] "
+    "[--crest-floor N] [--refresh-crest A|B|all]":
+        "metasyntax after substitution: [...]",
     "explore FOLDER --ts [--no-irc]":
         "metasyntax after substitution: [--no-irc]",
     "measure JOB I J [K [L]]": "metasyntax after substitution: [K [L]]",
