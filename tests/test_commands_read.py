@@ -60,7 +60,6 @@ from support.fixtures import (
     _one_candidate,
     _one_molecule_image_document,
     _one_partner_draft,
-    _coords,
     _opt,
     _plan_folder,
     _plan_two_flexible,
@@ -89,8 +88,10 @@ from support.fixtures import (
     bench_pair_at,
     bench_pair_atoms,
     explore_route,
+    first_geometry_orders_job,
     irc_tree,
     partner_drafts,
+    resume_cut_patterns,
     route_xtb,
     run_json,
     run_orcamon,
@@ -1085,34 +1086,12 @@ def test_a_cache_entry_at_any_cut_point_resumes_like_a_fresh_parse():
     from orcamon.core import cache
     from orcamon.core.parser import new_parser, update_job
 
-    def coords(z):
-        return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
-                "---------------------------------\n"
-                f"  O      0.000000    0.000000    {z:.6f}\n"
-                "  H      0.960000    0.000000    0.000000\n"
-                "  H     -0.240000    0.930000    0.000000\n\n")
-
-    def cycle(number, z):
-        return ("         *                GEOMETRY OPTIMIZATION CYCLE   "
-                f"{number}            *\n" + coords(z)
-                + f"FINAL SINGLE POINT ENERGY      -75.9{number}0000\n")
-
-    cycles = cycle(1, 0.0) + cycle(2, 0.1) + cycle(3, 0.2)
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
-            cuts = [
-                ("at a frequency block",
-                 SYNTHETIC_OUTPUT.index("VIBRATIONAL FREQUENCIES")),
-                ("partway through a convergence table",
-                 SYNTHETIC_OUTPUT.index("          MAX gradient")),
-                ("after a cycle's block",
-                 cycles.index("         *                GEOMETRY OPTIMIZATION "
-                              "CYCLE   3")),
-            ]
-            for label, (phrase, cut) in enumerate(cuts):
-                text = cycles if label == 2 else SYNTHETIC_OUTPUT
+            for label, (name, text, cut) in enumerate(resume_cut_patterns()):
+                phrase = name.replace("_", " ")
                 job_dir = Path(tmp) / f"cut{label}"
                 job_dir.mkdir()
                 out = job_dir / "job.out"
@@ -1168,17 +1147,8 @@ def test_a_cached_connectivity_run_equals_the_cold_run():
     saved = os.environ.get("XDG_CACHE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
-        first = root / "bo_first"
-        first.mkdir(parents=True)
-        (first / "job.inp").write_text(_OPT_FREQ)
-        (first / "job.out").write_text(
-            _opt(1, [-80.00])
-            + "  Mayer bond orders larger than 0.100000\n"
-            + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
-            + "\n".join([_CYCLE.format(n=2), _coords(0.2),
-                         "FINAL SINGLE POINT ENERGY     -80.100000000",
-                         _TABLE.format(g=5e-3, c="YES")]) + "\n"
-            + _CONVERGED + "\n" + DONE + "\n")
+        root.mkdir(parents=True, exist_ok=True)
+        first_geometry_orders_job(root)
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
             argv = ["--root", str(root), "--liveness", "mtime",

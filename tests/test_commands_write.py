@@ -28,11 +28,9 @@ from support.fixtures import (
     _RADIUS_H,
     _ROUTE_SCAN_XTB,
     _Remote,
-    _TABLE,
     _Tree,
     _change_jobs,
     _charged_docker_job,
-    _coords,
     _count_passes,
     _crest_copies_prepared,
     _crest_plan,
@@ -79,6 +77,7 @@ from support.fixtures import (
     bench_pair_at,
     docker_job,
     explore_route,
+    first_geometry_orders_job,
     irc_tree,
     new_smiles_job,
     one_molecule_plan,
@@ -1917,17 +1916,7 @@ def test_bond_orders_reach_connectivity_and_select():
               code == 0 and doc is not None and doc["bond_orders"] is None,
               f"{code} {doc} {err!r}")
 
-        first = root / "bo_first"
-        first.mkdir()
-        (first / "job.inp").write_text(_OPT_FREQ)
-        (first / "job.out").write_text(
-            _opt(1, [-80.00])
-            + "  Mayer bond orders larger than 0.100000\n"
-            + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
-            + "\n".join([_CYCLE.format(n=2), _coords(0.2),
-                        "FINAL SINGLE POINT ENERGY     -80.100000000",
-                        _TABLE.format(g=5e-3, c="YES")]) + "\n"
-            + _CONVERGED + "\n" + DONE + "\n")
+        first_geometry_orders_job(root)
         code, doc, err = run_json([*argv, "connectivity", "bo_first"])
         orders = doc.get("bond_orders") if doc else None
         check("a block printed after an earlier cycle is used, and that point is named",

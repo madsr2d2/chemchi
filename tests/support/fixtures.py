@@ -2005,6 +2005,50 @@ def _freq_job(root, name, energy, thermos, freqs=None):
 _OPT_FREQ = "! B97-3c Opt Freq PAL4\n%maxcore 2000\n* xyz 0 1\nO 0 0 0\n*\n"
 
 
+def first_geometry_orders_job(root, name="bo_first"):
+    """A finished two-cycle optimisation whose Mayer bond orders are printed
+    after cycle 1 only: the first geometry's bond orders, for a cache
+    restoration to keep."""
+    job = Path(root) / name
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.inp").write_text(_OPT_FREQ)
+    (job / "job.out").write_text(
+        _opt(1, [-80.00])
+        + "  Mayer bond orders larger than 0.100000\n"
+        + "B(  0-O ,  1-H ) :   0.9963 B(  1-H ,  2-H ) :   0.3000 \n\n"
+        + "\n".join([_CYCLE.format(n=2), _coords(0.2),
+                    "FINAL SINGLE POINT ENERGY     -80.100000000",
+                    _TABLE.format(g=5e-3, c="YES")]) + "\n"
+        + _CONVERGED + "\n" + DONE + "\n")
+    return job
+
+
+def resume_cut_patterns():
+    """The three synthetic cut points a resumed parse is tested at, in the
+    order the test names them: (name, full text, cut offset)."""
+    def coords(z):
+        return ("CARTESIAN COORDINATES (ANGSTROEM)\n"
+                "---------------------------------\n"
+                f"  O      0.000000    0.000000    {z:.6f}\n"
+                "  H      0.960000    0.000000    0.000000\n"
+                "  H     -0.240000    0.930000    0.000000\n\n")
+
+    def cycle(number, z):
+        return ("         *                GEOMETRY OPTIMIZATION CYCLE   "
+                f"{number}            *\n" + coords(z)
+                + f"FINAL SINGLE POINT ENERGY      -75.9{number}0000\n")
+
+    cycles = cycle(1, 0.0) + cycle(2, 0.1) + cycle(3, 0.2)
+    return (
+        ("before_frequencies", SYNTHETIC_OUTPUT,
+         SYNTHETIC_OUTPUT.index("VIBRATIONAL FREQUENCIES")),
+        ("before_max_gradient", SYNTHETIC_OUTPUT,
+         SYNTHETIC_OUTPUT.index("          MAX gradient")),
+        ("before_cycle_3", cycles,
+         cycles.index("         *                GEOMETRY OPTIMIZATION CYCLE   3")),
+    )
+
+
 _OPTTS_FREQ = "! B97-3c OptTS Freq\n* xyzfile -1 2 start.xyz\n"
 
 

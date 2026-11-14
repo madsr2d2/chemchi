@@ -435,9 +435,139 @@ def test_compare_trees_liveness_reads_the_process_table():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _warm_scenario(label):
+    return next(scenario for scenario in compare_trees.scenarios()
+                if any(step.case.label == label for step in scenario.steps))
+
+
+def _case_blocks(output):
+    return set(re.findall(r"^case: (.*)$", output, re.MULTILINE))
+
+
+BO_FIRST_ORDERS = {
+    "source": "Mayer", "point": "cycle 1",
+    "weak": [{"atoms": [0, 2], "order": 0.0}],
+    "partial": [{"atoms": [1, 2], "order": 0.3}],
+}
+
+
+def _bond_orders(document):
+    """The Mayers a `connectivity --json` document reports: the source, the
+    point and each disagreement's atoms and order, without the elements and
+    distances the command also prints."""
+    orders = document.get("bond_orders") or {}
+    return {
+        "source": orders.get("source"),
+        "point": orders.get("point"),
+        "weak": [{"atoms": item.get("atoms"), "order": item.get("order")}
+                 for item in orders.get("weak") or []],
+        "partial": [{"atoms": item.get("atoms"), "order": item.get("order")}
+                    for item in orders.get("partial") or []],
+    }
+
+
+def test_compare_trees_warm_reads_detect_lost_first_geometry_orders():
+    print("\na cached read keeps the first geometry's Mayer orders, and "
+          "losing the relink is reported on the warm read alone")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        template = compare_trees.build_fixtures(scratch / "fixtures")
+        standins = compare_trees.build_standins(scratch / "bin")
+        scenario = _warm_scenario("connectivity[bo_first]:json:warm")
+        outcomes = compare_trees.run_scenario(
+            scenario, Path(CHECKOUT), template, scratch / "warm", standins)
+        orders = [_bond_orders(json.loads(outcome.stdout))
+                  for outcome in outcomes if outcome.code == 0]
+        check("the cold and warm reads both report the first geometry's orders",
+              len(orders) == 2 and orders == [BO_FIRST_ORDERS, BO_FIRST_ORDERS],
+              [(outcome.code, outcome.stdout[:300]) for outcome in outcomes])
+
+        refused = []
+        for index, other in enumerate(
+                scenario for scenario in compare_trees.scenarios()
+                if scenario.name.startswith("warm:")):
+            found = compare_trees.run_scenario(
+                other, Path(CHECKOUT), template, scratch / f"warm-{index}",
+                standins)
+            refused += [(step.case.label, outcome.code)
+                        for step, outcome in zip(other.steps, found)
+                        if outcome.code == 2]
+        check("no warm-read scenario is an exit-2 refusal", not refused,
+              refused[:6])
+
+        old = _copy_src(scratch, "old")
+        new = _copy_src(scratch, "new", [(
+            "src/orcamon/core/cache.py",
+            "    _relink(state, parser._start_point)\n", "")])
+        code, out, err = _tool(None, str(old), str(new), "--only", "connectivity")
+        blocks = _case_blocks(out)
+        check("the run exits 1", code == 1, (out + err)[-1200:])
+        check("the cold reads are equal",
+              not ({"connectivity[bo_first]:cold",
+                    "connectivity[bo_first]:json:cold"} & blocks), sorted(blocks))
+        check("both warm reads differ",
+              {"connectivity[bo_first]:warm",
+               "connectivity[bo_first]:json:warm"} <= blocks, sorted(blocks))
+
+
+RESUME_CRITERIA = {
+    "dE": {"value": -0.0000038757, "tol": 0.000005, "ok": False},
+    "RMS grad": {"value": 0.00045, "tol": 0.0001, "ok": False},
+    "MAX grad": {"value": 0.0025, "tol": 0.0003, "ok": False},
+    "RMS step": {"value": 0.0020825435, "tol": 0.002, "ok": False},
+    "MAX step": {"value": 0.0192646101, "tol": 0.004, "ok": True},
+}
+
+
+def test_compare_trees_resumed_reads_detect_lost_pending_convergence():
+    print("\nall three cuts resume a parse, and losing the pending step is "
+          "reported on the resumed read alone")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        template = compare_trees.build_fixtures(scratch / "fixtures")
+        standins = compare_trees.build_standins(scratch / "bin")
+        resumed = [scenario for scenario in compare_trees.scenarios({"conv"})
+                   if scenario.name.startswith("resume:")]
+        runs = {}
+        for index, scenario in enumerate(resumed):
+            runs[scenario.name] = compare_trees.run_scenario(
+                scenario, Path(CHECKOUT), template, scratch / f"resume-{index}",
+                standins)
+        check("every cut's resumed read answers",
+              all(found[1].stdout for found in runs.values()),
+              {name: found[1].code for name, found in runs.items()})
+        check("the before_max_gradient resumed read completes",
+              runs["resume:before_max_gradient"][1].code == 0
+              and runs["resume:before_max_gradient:json"][1].code == 0,
+              {name: found[1].code for name, found in runs.items()
+               if "before_max_gradient" in name})
+        document = json.loads(runs["resume:before_max_gradient:json"][1].stdout)
+        criteria = (document.get("cycles") or [{}])[0].get("criteria")
+        check("the resumed cycle-1 criteria are the synthetic values",
+              criteria == RESUME_CRITERIA, criteria)
+
+        old = _copy_src(scratch, "old")
+        new = _copy_src(scratch, "new", [(
+            "src/orcamon/core/cache.py",
+            "    _restore_parser_fields(parser, saved)\n",
+            "    _restore_parser_fields(parser, saved)\n"
+            "    parser._pending_step = None\n")])
+        code, out, err = _tool(None, str(old), str(new), "--only", "conv")
+        blocks = _case_blocks(out)
+        check("the run exits 1", code == 1, (out + err)[-1200:])
+        check("the before_max_gradient prefixes are equal",
+              not ({"conv[resume_before_max_gradient]:prefix",
+                    "conv[resume_before_max_gradient]:json:prefix"} & blocks),
+              sorted(blocks))
+        check("both resumed reads differ",
+              {"conv[resume_before_max_gradient]:resumed",
+               "conv[resume_before_max_gradient]:json:resumed"} <= blocks,
+              sorted(blocks))
+
+
 BLACK_BOX_TESTS = []
 
-SLOW_TESTS = []
+SLOW_TESTS = ["test_compare_trees_warm_reads_detect_lost_first_geometry_orders"]
 
 TESTS = [
     "test_compare_trees_every_command_has_a_matrix_entry",
@@ -453,6 +583,8 @@ TESTS = [
     "test_compare_trees_list_with_two_only_names",
     "test_compare_trees_a_missing_job_refusal_is_compared",
     "test_compare_trees_liveness_reads_the_process_table",
+    "test_compare_trees_warm_reads_detect_lost_first_geometry_orders",
+    "test_compare_trees_resumed_reads_detect_lost_pending_convergence",
 ]
 
 

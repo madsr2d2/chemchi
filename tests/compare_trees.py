@@ -19,6 +19,14 @@ runs once on a `fakehost:` remote root. Writers have their job root's files
 compared after each invocation. `view` runs against a stand-in live TUI; it is
 the only command whose case needs one.
 
+Some work is stateful, and is not one invocation. `Scenario` below is an
+ordered sequence of invocations on one tree, each prepared by its own step
+hook: a cold read followed by a warm one over the same cache, a parse resumed
+from an appended log, a plan re-run at a lower ceiling and the status after it,
+each tree run from a cold start. A scenario runs as one unit beside the
+single-invocation matrix cases; every step is compared, and a failed setup is
+reported as a difference, never skipped.
+
 Nothing here starts ORCA, xtb or CREST and nothing reads a real job: `PATH` is
 the stand-ins and the machine's programs less the schedulers, MPI, ssh and
 the job programs (`SYSTEM_DENIED`), every binary variable points at a stand-in,
@@ -43,6 +51,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +68,7 @@ from support.fixtures import (
     BRIDGE,
     DIOL_XYZ,
     SELECT_ATOMS,
+    _OPT_FREQ,
     _atoms_job,
     _barrier_jobs,
     _displace_job,
@@ -72,9 +82,11 @@ from support.fixtures import (
     bench_opt,
     bench_ts,
     docker_job,
+    first_geometry_orders_job,
     irc_tree,
     multilayer_job,
     neb_tree,
+    resume_cut_patterns,
 )
 
 # One invocation may not take longer than this; a case that does is reported as
@@ -145,7 +157,7 @@ MATRIX: dict[str, Entry] = {
                              "--amplitude", "0.1", "-o", "displaced.xyz"),),
                       jobs=("modes_all",), writer=True),
     "check": Entry(jobs=("opt_done", "ts/final", "scan_done")),
-    "connectivity": Entry(jobs=("opt_done", "ts/final")),
+    "connectivity": Entry(jobs=("opt_done", "ts/final", "bo_first")),
     "sites": Entry(args=(("--no-fukui",),), jobs=("water", "sel")),
     "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
                      writer=True,
@@ -208,7 +220,7 @@ print(json.dumps(document, sort_keys=True))
 
 @dataclass(frozen=True)
 class Case:
-    """One invocation of the matrix."""
+    """One invocation, in the matrix or as a scenario step."""
 
     label: str
     command: str
@@ -216,13 +228,37 @@ class Case:
     remote: bool = False
     parser: bool = False
     writer: bool = False
+    scenario: bool = False
 
     def display(self, root: str = "<ROOT>") -> str:
         if self.parser:
             scope = f" ({self.command})" if self.command else ""
             return f"parser actions{scope}"
         where = f"fakehost:{root}" if self.remote else root
-        return shlex.join(["--root", where, *self.args])
+        line = shlex.join(["--root", where, *self.args])
+        return f"{line} [{self.label}]" if self.scenario else line
+
+
+@dataclass(frozen=True)
+class ScenarioStep:
+    """One invocation of a stateful scenario, and the setup before it."""
+
+    case: Case
+    before: Callable[[Path], None] | None = None
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """An ordered sequence of invocations over one tree, run as one unit.
+
+    Every tree starts cold: `run_scenario` prepares the work folder once and
+    runs the steps in order without resetting it, so a later step sees what an
+    earlier one left in the cache, the job tree or the folder.
+    """
+
+    command: str
+    name: str
+    steps: tuple[ScenarioStep, ...]
 
 
 def _has_option(name: str, option: str, parsers: dict) -> bool:
@@ -239,9 +275,23 @@ def _has_required_positional(name: str, parsers: dict) -> bool:
                for action in parsers[name]._actions)
 
 
-def matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901, PLR0912
-    """The matrix as invocations, in command order, then the top-level help
-    and the parser comparison. `selected` restricts it to those commands."""
+def _matrix_case_label(name: str, job: str, variant: tuple[str, ...],
+                       multiple: bool) -> str:
+    """A case's stable name: the command, its job, and -- when the entry has
+    more than one argument list -- the variant's own words, so no two cases
+    in the matrix share a label."""
+    parts = []
+    if job:
+        parts.append(job)
+    if multiple and variant:
+        parts.extend(variant)
+    return f"{name}[{' '.join(parts)}]" if parts else name
+
+
+def _matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901, PLR0912
+    """The single-invocation matrix cases, in command order, then the
+    top-level help and the parser comparison. `selected` restricts it to
+    those commands. Scenario steps are added by `matrix_cases`."""
     parsers = subcommands(build_parser())
     cases: list[Case] = []
     for name, entry in MATRIX.items():
@@ -249,25 +299,28 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901,
             continue
         takes_job = _takes_job(name)
         variants = entry.args or ((),)
+        multiple = len(variants) > 1
         base_text: Case | None = None
         for variant in variants:
             if entry.jobs:
                 for job in entry.jobs:
                     args = (*variant, job) if not entry.job_first else (job, *variant)
-                    text = Case(f"{name}[{job}]", name, (name, *args), writer=entry.writer)
+                    label = _matrix_case_label(name, job, variant, multiple)
+                    text = Case(label, name, (name, *args), writer=entry.writer)
                     cases.append(text)
                     if base_text is None:
                         base_text = text
                     if _has_option(name, "--json", parsers):
-                        cases.append(Case(f"{name}[{job}]:json", name,
+                        cases.append(Case(f"{label}:json", name,
                                           (name, *args, "--json"), writer=entry.writer))
             else:
-                text = Case(name, name, (name, *variant), writer=entry.writer)
+                label = _matrix_case_label(name, "", variant, multiple)
+                text = Case(label, name, (name, *variant), writer=entry.writer)
                 cases.append(text)
                 if base_text is None:
                     base_text = text
                 if _has_option(name, "--json", parsers):
-                    cases.append(Case(f"{name}:json", name,
+                    cases.append(Case(f"{label}:json", name,
                                       (name, *variant, "--json"), writer=entry.writer))
         # The stand-in TUI answers view's text and --json cases; its refusal is
         # the remote case below, where no stand-in view document exists.
@@ -299,6 +352,132 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:  # noqa: C901,
     cases.append(Case(f"parser[{parser_scope}]" if parser_scope else "parser",
                       parser_scope, ("parser",), parser=True))
     return cases
+
+
+def matrix_cases(selected: set[str] | None = None) -> list[Case]:
+    """Every invocation the tool runs: the single-invocation matrix cases and
+    every stateful scenario's steps."""
+    base = _matrix_cases(selected)
+    scenarios_found = scenarios(selected, base)
+    return [*base, *(step.case for scenario in scenarios_found
+                     for step in scenario.steps)]
+
+
+# --- stateful scenarios ------------------------------------------------------
+
+# The commands whose successful cases are read once cold and once warm. This
+# is an explicit list, not `writer or not`: a writer does work, an action does
+# something else, and a read that refuses is not a successful read.
+READ_COMMANDS = (
+    "ls", "show", "files", "conv", "energies", "barrier", "geom", "measure",
+    "compare", "select", "check", "connectivity", "sites", "changes", "freqs",
+    "input", "notes", "errors", "tail", "wait", "skill",
+)
+
+# The read variants that exit 2: a refusal is a matrix case, never a warm
+# read's cold or warm half.
+WARM_REFUSALS = frozenset({
+    ("compare", ("opt_done", "broken")),
+    ("input", ("runs/crest_done",)),
+    ("changes", ("opt_done", "ts/final", "--against", "missing.json")),
+})
+
+# Scenario 1's kind, in one place: which matrix cases are read cold then warm.
+def _is_warm_read(case: Case) -> bool:
+    if case.command not in READ_COMMANDS or case.remote or case.parser:
+        return False
+    if case.label.endswith(":json"):
+        return False
+    if any(part in case.label for part in (":help", ":usage-", ":max-lines=")):
+        return False
+    return (case.command, tuple(case.args[1:])) not in WARM_REFUSALS
+
+
+def _warm_read_scenarios(base: list[Case], selected: set[str] | None) -> list[Scenario]:
+    """Scenario 1: each successful read, cold in one process and warm in the
+    next over the same root and cache. Text and `--json` start from their own
+    cold read, so neither warms the other."""
+    parsers = subcommands(build_parser())
+    found: list[Scenario] = []
+    for case in base:
+        if not _is_warm_read(case):
+            continue
+        if selected is not None and case.command not in selected:
+            continue
+        found.append(Scenario(
+            case.command, f"warm:{case.label}",
+            (ScenarioStep(Case(f"{case.label}:cold", case.command, case.args,
+                               scenario=True)),
+             ScenarioStep(Case(f"{case.label}:warm", case.command, case.args,
+                               scenario=True)))))
+        if _has_option(case.command, "--json", parsers):
+            args = (*case.args, "--json")
+            found.append(Scenario(
+                case.command, f"warm:{case.label}:json",
+                (ScenarioStep(Case(f"{case.label}:json:cold", case.command, args,
+                                   scenario=True)),
+                 ScenarioStep(Case(f"{case.label}:json:warm", case.command, args,
+                                   scenario=True)))))
+    return found
+
+
+def _write_resume_prefix(fixture: Path, name: str, text: str, cut: int) -> None:
+    """The job's first half: its input and the log cut at `cut`. A job that is
+    already there is left as it is, so a scenario run without a reset reads
+    the completed job its earlier run left (the isolation check plants that
+    omission)."""
+    job = Path(fixture) / name
+    if (job / "job.out").exists():
+        return
+    job.mkdir(parents=True, exist_ok=True)
+    (job / "job.inp").write_text(_OPT_FREQ)
+    (job / "job.out").write_text(text[:cut])
+
+
+def _append_resume_suffix(fixture: Path, name: str, text: str, cut: int) -> None:
+    """The job's second half, appended in place between the two reads."""
+    path = Path(fixture) / name / "job.out"
+    with path.open("a") as handle:
+        handle.write(text[cut:])
+
+
+def _resume_scenarios(selected: set[str] | None) -> list[Scenario]:
+    """Scenario 2: a log read at a cut, appended in place, and read again in
+    another process -- text and `--json` from their own runs."""
+    if selected is not None and "conv" not in selected:
+        return []
+    found: list[Scenario] = []
+    for cut_name, full_text, cut in resume_cut_patterns():
+        job = f"resume_{cut_name}"
+        prefix = lambda fixture, job=job, text=full_text, cut=cut: (
+            _write_resume_prefix(fixture, job, text, cut))
+        suffix = lambda fixture, job=job, text=full_text, cut=cut: (
+            _append_resume_suffix(fixture, job, text, cut))
+        found.append(Scenario(
+            "conv", f"resume:{cut_name}",
+            (ScenarioStep(Case(f"conv[{job}]:prefix", "conv", ("conv", job),
+                               scenario=True), before=prefix),
+             ScenarioStep(Case(f"conv[{job}]:resumed", "conv", ("conv", job),
+                               scenario=True), before=suffix))))
+        found.append(Scenario(
+            "conv", f"resume:{cut_name}:json",
+            (ScenarioStep(Case(f"conv[{job}]:json:prefix", "conv",
+                               ("conv", job, "--json"), scenario=True),
+                          before=prefix),
+             ScenarioStep(Case(f"conv[{job}]:json:resumed", "conv",
+                               ("conv", job, "--json"), scenario=True),
+                          before=suffix))))
+    return found
+
+
+def scenarios(selected: set[str] | None = None,
+              base: list[Case] | None = None) -> list[Scenario]:
+    """Every stateful scenario, in a stable order. `selected` restricts them
+    to those whose command is named, as `--only` does for the matrix."""
+    if base is None:
+        base = _matrix_cases(selected)
+    return [*_warm_read_scenarios(base, selected),
+            *_resume_scenarios(selected)]
 
 
 # --- normalisation -----------------------------------------------------------
@@ -353,6 +532,7 @@ def build_fixtures(directory: Path) -> Path:
     _displace_job(root)
     _water_job(root, "water")
     _atoms_job(root, "hex", SELECT_ATOMS)
+    first_geometry_orders_job(root)
     bench_opt(root / "bench", "opt", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
                                       ("H", 0.0, 1.0, 0.0)])
     bench_ts(root / "bench", "ts", [("O", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
@@ -466,6 +646,7 @@ class Outcome:
     code: int = 0
     timed_out: bool = False
     files: dict[str, bytes] | None = None
+    setup_failed: bool = False
 
 
 def _case_environment(tree: Path, work: Path, standins: Path) -> dict[str, str]:
@@ -535,11 +716,11 @@ def _write_view(work: Path, tree: Path, pid: int) -> None:
     path.write_text(json.dumps(document))
 
 
-def run_case(case: Case, tree: Path, template: Path, work: Path,  # noqa: PLR0913
-             standins: Path, helper_pid: int | None, selected: list[str] | None) -> Outcome:
-    """Run one case against one tree at `work`'s fixed paths."""
-    fixture = _prepare_work(work, template)
-    env = _case_environment(tree, work, standins)
+def _run_invocation(case: Case, tree: Path, fixture: Path, work: Path,  # noqa: PLR0913
+                    standins: Path, helper_pid: int | None,
+                    selected: list[str] | None, env: dict[str, str]) -> Outcome:
+    """Run one invocation against one tree at `work`'s fixed paths. The
+    fixture tree is already prepared, so a scenario's steps share it."""
     if case.parser:
         argv = [sys.executable, "-c", PARSER_HELPER, *(selected or [])]
     else:
@@ -568,6 +749,49 @@ def run_case(case: Case, tree: Path, template: Path, work: Path,  # noqa: PLR091
     return outcome
 
 
+def run_case(case: Case, tree: Path, template: Path, work: Path,  # noqa: PLR0913
+             standins: Path, helper_pid: int | None, selected: list[str] | None) -> Outcome:
+    """Run one case against one tree at `work`'s fixed paths."""
+    fixture = _prepare_work(work, template)
+    env = _case_environment(tree, work, standins)
+    return _run_invocation(case, tree, fixture, work, standins, helper_pid,
+                           selected, env)
+
+
+def run_scenario(scenario: Scenario, tree: Path, template: Path, work: Path,  # noqa: PLR0913
+                 standins: Path, helper_pid: int | None = None,
+                 selected: list[str] | None = None, reset: bool = True) -> list[Outcome]:
+    """Run one scenario's steps in order against one tree.
+
+    The work folder is prepared once, before the first step, and never reset
+    between steps: a later step reads what an earlier one left. A step whose
+    `before` raises is a setup failure -- reported, and never a skip -- and
+    the steps after it are marked the same way.
+    """
+    fixture = _prepare_work(work, template) if reset else work / "tree"
+    env = _case_environment(tree, work, standins)
+    outcomes: list[Outcome] = []
+    failed = False
+    for step in scenario.steps:
+        if failed:
+            outcomes.append(Outcome(
+                stderr="scenario setup failed: an earlier step failed\n",
+                code=-1, setup_failed=True))
+            continue
+        if step.before is not None:
+            try:
+                step.before(fixture)
+            except Exception as exc:  # a setup failure is a difference, never a skip
+                outcomes.append(Outcome(
+                    stderr=f"scenario setup failed: {exc}\n", code=-1,
+                    setup_failed=True))
+                failed = True
+                continue
+        outcomes.append(_run_invocation(
+            step.case, tree, fixture, work, standins, helper_pid, selected, env))
+    return outcomes
+
+
 # --- comparison --------------------------------------------------------------
 
 
@@ -592,6 +816,12 @@ def _text(data: bytes) -> str | None:
 def compare_outcomes(case: Case, old: Outcome, new: Outcome,
                      scratch: Path) -> list[Difference]:
     differences: list[Difference] = []
+    if old.setup_failed or new.setup_failed:
+        # A scenario whose setup failed is a failing scenario, even when both
+        # trees failed the same way: never an empty successful comparison.
+        differences.append(Difference(
+            "setup", normalise(old.stderr, scratch),
+            normalise(new.stderr, scratch)))
     if old.timed_out or new.timed_out:
         differences.append(Difference(
             "timeout", f"OLD: {'timed out' if old.timed_out else 'finished'}",
@@ -712,13 +942,48 @@ def _stop_helper(helper: subprocess.Popen) -> None:
         helper.wait()
 
 
+@dataclass
+class _Comparison:
+    """One run's fixed inputs, and the unit of work a worker takes: either a
+    single matrix case or one whole scenario."""
+
+    old_tree: Path
+    new_tree: Path
+    template: Path
+    standins: Path
+    helper_pid: int | None
+    chosen: list[str] | None
+    scratch: Path
+
+    def unit(self, indexed):
+        index, (kind, payload) = indexed
+        work = self.scratch / f"unit-{index}"
+        if kind == "case":
+            old = run_case(payload, self.old_tree, self.template, work,
+                           self.standins, self.helper_pid, self.chosen)
+            new = run_case(payload, self.new_tree, self.template, work,
+                           self.standins, self.helper_pid, self.chosen)
+            return [(payload, old, new)]
+        old = run_scenario(payload, self.old_tree, self.template, work,
+                           self.standins, self.helper_pid, self.chosen,
+                           reset=True)
+        new = run_scenario(payload, self.new_tree, self.template, work,
+                           self.standins, self.helper_pid, self.chosen,
+                           reset=True)
+        return [(step.case, before, after) for step, before, after
+                in zip(payload.steps, old, new)]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="compare_trees.py",
         description="Compare every orcamon invocation between two trees.")
     args = _usage(parser, argv)
     selected = set(args.only) if args.only else None
-    cases = matrix_cases(selected)
+    base_cases = _matrix_cases(selected)
+    scenario_units = scenarios(selected, base_cases)
+    cases = [*base_cases, *(step.case for scenario in scenario_units
+                            for step in scenario.steps)]
     if args.list:
         print(_list_cases(cases))
         return 0
@@ -739,23 +1004,19 @@ def main(argv: list[str] | None = None) -> int:
         blocks: list[str] = []
         invocations = len(cases)
         differences = 0
-
-        def one(index_case):
-            index, case = index_case
-            work = scratch / f"case-{index}"
-            old = run_case(case, old_tree, template, work, standins,
-                           helper_pid, sorted(selected) if selected else None)
-            new = run_case(case, new_tree, template, work, standins,
-                           helper_pid, sorted(selected) if selected else None)
-            return compare_outcomes(case, old, new, scratch)
-
-        jobs = min(args.jobs, len(cases)) or 1
+        units = ([("case", case) for case in base_cases]
+                 + [("scenario", scenario) for scenario in scenario_units])
+        comparison = _Comparison(
+            old_tree, new_tree, template, standins, helper_pid,
+            sorted(selected) if selected else None, scratch)
+        jobs = min(args.jobs, len(units)) or 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            results = list(pool.map(one, enumerate(cases)))
-        for case, found in zip(cases, results):
-            for difference in found:
-                blocks.append(_block(case, difference))
-                differences += 1
+            results = list(pool.map(comparison.unit, enumerate(units)))
+        for pairs in results:
+            for case, old, new in pairs:
+                for difference in compare_outcomes(case, old, new, scratch):
+                    blocks.append(_block(case, difference))
+                    differences += 1
         if blocks:
             print("\n".join(blocks))
         print(f"{invocations} invocation(s), {differences} difference(s)")
