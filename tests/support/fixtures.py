@@ -3828,6 +3828,168 @@ def _explore_folder(root, entries, products, source=None, partner_atoms=None):
     return folder, entries
 
 
+def _passive_reaction(root, name, entries, *, source=None, partner_atoms=None):
+    """A complete Reaction folder built without running a tier: the partner
+    sets and candidates.json are written, then the folder is moved to
+    `root/name` as a plan's own folder."""
+    import shutil
+    from pathlib import Path
+
+    root = Path(root)
+    folder, written = _explore_folder(root / f"_tmp_{name}", entries, None,
+                                      source=source, partner_atoms=partner_atoms)
+    target = root / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(folder), str(target))
+    shutil.rmtree(root / f"_tmp_{name}", ignore_errors=True)
+    return target, written
+
+
+def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
+                          ceiling=1500.0):
+    """A complete two-Candidate Reaction folder whose screen is recorded, so
+    `explore --plan` runs against it without a screen tier: one Candidate's
+    reaction energy is 0 kJ/mol, the other's is 1000 kJ/mol, and the ceiling
+    decides whether the second one is kept."""
+    import json
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    product = {"smiles": "CC", "charge": 0, "unpaired": 0}
+    entries = [
+        {"rank": 1, "entry": _two_heavy_entry(), "product": product},
+        {"rank": 2, "entry": _same_heavy_bonds_entry("c2", (2, 7),
+                                                     [(2, 6, "formed")]),
+         "product": product},
+    ]
+    folder, _ = _passive_reaction(
+        root, name, entries,
+        partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
+    base_kj = -40.0 * EH_TO_KJ_PER_MOL
+    document = json.loads((folder / "candidates.json").read_text())
+    for partner in document["partners"]:
+        partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
+    (folder / "reference.json").write_text(json.dumps(
+        {"schema": 1, "energy_eh": -40.0, "partners": []}))
+    xtb_dock_job(folder / "dock", 1, [(-41.0, _heavy_pair_atoms(2.0))])
+    document["ceiling"] = ceiling
+    document["solvent"] = "none"
+    document["open_shell"] = False
+    for candidate in document["candidates"]:
+        candidate["screen"] = {
+            "stable": True,
+            "product_energy_kj": base_kj + (
+                1000.0 if candidate["rank"] == high_rank else 0.0),
+            "above_ceiling": None,
+            "open_shell": False,
+        }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    return folder
+
+
+def install_recorded_saddle(folder, *, shared):
+    """Install one scan's recorded saddle and answer after the ceiling-1500
+    plan: the shared one-bond scan a later plan still holds, or Candidate 2's
+    own scan a lower ceiling drops. Returns the scan folder's name."""
+    from pathlib import Path
+
+    folder = Path(folder)
+    try:
+        plan = json.loads((folder / "plan.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
+    scans = plan.get("scans") if isinstance(plan, dict) else None
+    if not isinstance(scans, list):
+        raise RuntimeError("plan.json has no scans list")
+    document = json.loads((folder / "candidates.json").read_text())
+    if shared:
+        scan = next((item for item in scans
+                     if item.get("answer") == 1 and item.get("kind") == "one-bond"
+                     and item.get("bonds") == [[0, 5]]), None)
+    else:
+        scan = next((item for item in scans if item.get("answer") == 2), None)
+    if scan is None:
+        raise RuntimeError("plan.json holds no scan this fixture records")
+    name = explanning.scan_folder_name(scan)
+    atoms = _heavy_pair_atoms(2.0)
+    record = _route_saddle(folder, name, atoms, atoms)
+    if shared:
+        answer = 1
+        candidate = document["candidates"][0]
+    else:
+        record["answer"] = 2
+        (folder / "scans" / name / "saddle.json").write_text(json.dumps(record))
+        answer = 2
+        candidate = document["candidates"][1]
+    (folder / "scans" / name / "answer.json").write_text(json.dumps(
+        {"answer": answer, "atoms": scan["atoms"], "changes": scan["changes"],
+         "set": candidate["changes"]}, indent=1) + "\n")
+    return name
+
+
+def passive_mapped_folder(root, name):
+    """A complete one-Candidate mapped Reaction folder with the screen's one
+    consent point recorded: no ceiling, and a product energy at 0 kJ/mol."""
+    import json
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    entries = [{"rank": 1, "entry": _two_heavy_entry(),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
+    folder, _ = _passive_reaction(
+        root, name, entries, source={"kind": "mapped"},
+        partner_atoms=(_heavy_pair_atoms(2.0)[:5], _heavy_pair_atoms(2.0)[5:]))
+    document = json.loads((folder / "candidates.json").read_text())
+    for partner in document["partners"]:
+        partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
+    xtb_dock_job(folder / "dock", 1, [(-41.0, _heavy_pair_atoms(2.0))])
+    (folder / "reference.json").write_text(json.dumps(
+        {"schema": 1, "energy_eh": -40.0, "partners": []}))
+    document["source"] = {"kind": "mapped"}
+    document["ceiling"] = None
+    document["solvent"] = "none"
+    document["open_shell"] = False
+    document["candidates"][0]["screen"] = {
+        "stable": True,
+        "product_energy_kj": -40.0 * EH_TO_KJ_PER_MOL,
+        "above_ceiling": None,
+        "open_shell": False,
+    }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    return folder
+
+
+def install_mapped_nested_variant(folder, variant):
+    """Install a mapped Candidate's recorded Nested attempt and the screen
+    result `variant` names, after the tree's own `--plan` step."""
+    from pathlib import Path
+
+    folder = Path(folder)
+    try:
+        plan = json.loads((folder / "plan.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
+    if not isinstance(plan, dict) or not isinstance(plan.get("scans"), list):
+        raise RuntimeError("plan.json has no scans list")
+    exrecords.write_nested(folder, [{
+        "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],
+        "held": [0, 5], "scanned": [0, 1], "held_separation": 2.9,
+        "answer": 1, "atoms": [0, 1, 5, 6], "changes": [], "set": []}])
+    document = json.loads((folder / "candidates.json").read_text())
+    document["source"] = {"kind": "mapped"}
+    document["ceiling"] = None
+    document["open_shell"] = False
+    screen = document["candidates"][0]["screen"]
+    if variant == "unstable":
+        screen["stable"] = False
+    elif variant == "open-shell":
+        screen["open_shell"] = True
+    elif variant == "stable":
+        screen["stable"] = True
+        screen["open_shell"] = False
+    else:
+        raise ValueError(f"unknown mapped variant: {variant!r}")
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+
+
 @contextlib.contextmanager
 def _explore_chain_env(base, folder, prepared):
     """The stand-in ORCA's tree and prepared outputs, and its call log, set

@@ -547,11 +547,7 @@ def test_compare_trees_resumed_reads_detect_lost_pending_convergence():
               criteria == RESUME_CRITERIA, criteria)
 
         old = _copy_src(scratch, "old")
-        new = _copy_src(scratch, "new", [(
-            "src/orcamon/core/cache.py",
-            "    _restore_parser_fields(parser, saved)\n",
-            "    _restore_parser_fields(parser, saved)\n"
-            "    parser._pending_step = None\n")])
+        new = _copy_src(scratch, "new", [CACHE_PENDING_EDIT])
         code, out, err = _tool(None, str(old), str(new), "--only", "conv")
         blocks = _case_blocks(out)
         check("the run exits 1", code == 1, (out + err)[-1200:])
@@ -563,6 +559,301 @@ def test_compare_trees_resumed_reads_detect_lost_pending_convergence():
               {"conv[resume_before_max_gradient]:resumed",
                "conv[resume_before_max_gradient]:json:resumed"} <= blocks,
               sorted(blocks))
+
+
+def _scenario_named(name):
+    return next(scenario for scenario in compare_trees.scenarios()
+                if scenario.name == name)
+
+
+KEPT_BEFORE = ("    return every_kept(document, as_plan(plan), tree, "
+               "sets=sets, poses=poses)")
+KEPT_AFTER = ("    return exrecords.kept_for(tree, document, None, "
+              "sets=sets, poses=poses)")
+
+
+def test_compare_trees_replanned_status_detects_hidden_saddles():
+    print("\na lower ceiling's replan keeps a dropped scan's saddle in the "
+          "status, and hiding it is reported on the post-replan reads")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        template = compare_trees.build_fixtures(scratch / "fixtures")
+        standins = compare_trees.build_standins(scratch / "bin")
+
+        def run(folder, high_rank, shared):
+            scenario = _scenario_named(f"replan:{folder}")
+            outcomes = compare_trees.run_scenario(
+                scenario, Path(CHECKOUT), template, scratch / f"run-{folder}",
+                standins)
+            fixture = scratch / f"run-{folder}" / "tree" / folder
+            plan = json.loads((fixture / "plan.json").read_text())
+            saddle = next((fixture / "scans").glob("*/saddle.json")).parent.name
+            return (plan, saddle, json.loads(outcomes[3].stdout),
+                    outcomes[2].stdout)
+
+        shared_plan, shared_saddle, shared_status, shared_text = run(
+            "replan_shared", 1, True)
+        dropped_plan, dropped_saddle, dropped_status, dropped_text = run(
+            "replan_dropped", 2, False)
+        shared_bonds = [tuple(tuple(pair) for pair in scan["bonds"])
+                        for scan in shared_plan["scans"]]
+        check("the shared replan keeps only the merged shared scan and "
+              "Candidate 2's scans",
+              ((0, 5),) in shared_bonds and ((1, 6),) not in shared_bonds
+              and ((0, 5), (1, 6)) not in shared_bonds
+              and any(scan["answer"] == 2 for scan in shared_plan["scans"]),
+              shared_bonds)
+        check("the dropped replan keeps only Candidate 1's scans",
+              bool(dropped_plan["scans"])
+              and all(scan["answer"] == 1 for scan in dropped_plan["scans"]),
+              [(scan["bonds"], scan["answer"]) for scan in dropped_plan["scans"]])
+        for name, status, text, saddle in (
+                ("replan_shared", shared_status, shared_text, shared_saddle),
+                ("replan_dropped", dropped_status, dropped_text, dropped_saddle)):
+            check(f"{name}: the status keeps the historical saddle",
+                  status.get("ts") == 1
+                  and (status.get("funnel") or {}).get("saddles") == 1
+                  and len(status.get("saddles") or []) == 1,
+                  f"{status.get('ts')} {status.get('funnel')} "
+                  f"{status.get('saddles')}")
+            check(f"{name}: its text names the recorded scan",
+                  saddle in text, f"{saddle} {text[:400]}")
+        check("the shared saddle's folder is the shared scan's",
+              shared_saddle == "p1-0-5", shared_saddle)
+
+        old = _copy_src(scratch, "old")
+        new = _copy_src(scratch, "new", [(
+            "src/orcamon/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
+        code, out, err = _tool(None, str(old), str(new), "--only", "explore")
+        blocks = _case_blocks(out)
+        check("the run exits 1", code == 1, (out + err)[-1200:])
+        check("the plan and replan steps are equal",
+              not ({"explore[replan_shared]:plan-1500",
+                    "explore[replan_shared]:replan-250",
+                    "explore[replan_dropped]:plan-1500",
+                    "explore[replan_dropped]:replan-250"} & blocks),
+              sorted(blocks))
+        check("every post-replan status read differs",
+              {"explore[replan_shared]:status",
+               "explore[replan_shared]:status:json",
+               "explore[replan_dropped]:status",
+               "explore[replan_dropped]:status:json"} <= blocks,
+              sorted(blocks))
+
+
+def test_compare_trees_mapped_status_detects_stale_nested_attempts():
+    print("\na mapped Candidate the screen drops reads no pending Nested "
+          "attempt, and losing that filter is reported")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        template = compare_trees.build_fixtures(scratch / "fixtures")
+        standins = compare_trees.build_standins(scratch / "bin")
+        stages = {}
+        for variant in ("unstable", "open-shell", "stable"):
+            scenario = _scenario_named(f"mapped:{variant}")
+            outcomes = compare_trees.run_scenario(
+                scenario, Path(CHECKOUT), template,
+                scratch / f"run-{variant}", standins)
+            stages[variant] = json.loads(outcomes[2].stdout)["candidates"][0]["stage"]
+        check("the screen's two refusals read scans waiting and the kept one "
+              "reads nested scan waiting",
+              stages == {"unstable": "scans waiting",
+                         "open-shell": "scans waiting",
+                         "stable": "nested scan waiting"}, stages)
+
+        old = _copy_src(scratch, "old")
+        new = _copy_src(scratch, "new", [(
+            "src/orcamon/core/explore_records.py",
+            "by_screen=one_consent(document))", "by_screen=False)")])
+        code, out, err = _tool(None, str(old), str(new), "--only", "explore")
+        blocks = _case_blocks(out)
+        check("the run exits 1", code == 1, (out + err)[-1200:])
+        check("both excluded cases differ on both reads",
+              {"explore[mapped_unstable]:status",
+               "explore[mapped_unstable]:status:json",
+               "explore[mapped_open_shell]:status",
+               "explore[mapped_open_shell]:status:json"} <= blocks,
+              sorted(blocks))
+        check("the stable positive control stays equal",
+              not ({"explore[mapped_stable]:status",
+                    "explore[mapped_stable]:status:json"} & blocks),
+              sorted(blocks))
+
+
+CACHE_RELINK_EDIT = (
+    "src/orcamon/core/cache.py",
+    "    _relink(state, parser._start_point)\n", "")
+CACHE_PENDING_EDIT = (
+    "src/orcamon/core/cache.py",
+    "    _restore_parser_fields(parser, saved)\n",
+    "    _restore_parser_fields(parser, saved)\n"
+    "    parser._pending_step = None\n")
+
+
+def _checkout_with(scratch, name, edits):
+    return _copy_checkout(scratch, name, edits)
+
+
+def test_compare_trees_stateful_execution_preserves_each_step():
+    print("\nevery piece of the stateful runner is needed: each omission "
+          "misses the difference it exists to show")
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        old = _copy_src(scratch, "old")
+        warm_new = _copy_src(scratch, "warm-new", [CACHE_RELINK_EDIT])
+        resume_new = _copy_src(scratch, "resume-new", [CACHE_PENDING_EDIT])
+        kept_new = _copy_src(scratch, "kept-new", [(
+            "src/orcamon/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
+        mapped_new = _copy_src(scratch, "mapped-new", [(
+            "src/orcamon/core/explore_records.py",
+            "by_screen=one_consent(document))", "by_screen=False)")])
+
+        resetting = _checkout_with(scratch, "resetting", [(
+            "tests/compare_trees.py",
+            "    for step in scenario.steps:\n",
+            "    for step in scenario.steps:\n"
+            "        fixture = _prepare_work(work, template)\n")])
+        code, out, err = _tool(resetting, str(old), str(warm_new),
+                               "--only", "connectivity")
+        _, listed, _ = _tool(resetting, "--list", "--only", "connectivity")
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("resetting between steps misses the warm-connectivity loss",
+              code == 0
+              and _compare_summary(out) == (len(listed_cases), 0),
+              (out + err)[-1200:])
+
+        noappend = _checkout_with(scratch, "noappend", [(
+            "tests/compare_trees.py",
+            "        handle.write(text[cut:])", "        return")])
+        code, out, err = _tool(noappend, str(old), str(resume_new),
+                               "--only", "conv")
+        _, listed, _ = _tool(noappend, "--list", "--only", "conv")
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("omitting the append misses the resumed-convergence loss",
+              code == 0
+              and _compare_summary(out) == (len(listed_cases), 0),
+              (out + err)[-1200:])
+
+        noreplan = _checkout_with(scratch, "noreplan", [(
+            "tests/compare_trees.py",
+            "    steps = [*_replan_plan_steps(folder, high_rank, shared)]",
+            "    steps = [_replan_plan_steps(folder, high_rank, shared)[0]]")])
+        code, out, err = _tool(noreplan, str(old), str(kept_new),
+                               "--only", "explore")
+        _, listed, _ = _tool(noreplan, "--list", "--only", "explore")
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("omitting the replan misses the hidden saddle",
+              code == 0
+              and _compare_summary(out) == (len(listed_cases), 0),
+              (out + err)[-1200:])
+
+        nostatus = _checkout_with(scratch, "nostatus", [(
+            "tests/compare_trees.py",
+            "    steps.extend(_replan_status_steps(folder))", "    pass")])
+        code, out, err = _tool(nostatus, str(old), str(kept_new),
+                               "--only", "explore")
+        _, listed, _ = _tool(nostatus, "--list", "--only", "explore")
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("omitting the post-plan status misses the hidden saddle",
+              code == 0
+              and _compare_summary(out) == (len(listed_cases), 0),
+              (out + err)[-1200:])
+
+        nomapped = _checkout_with(scratch, "nomapped", [(
+            "tests/compare_trees.py",
+            'MAPPED_VARIANTS = ("unstable", "open-shell", "stable")',
+            "MAPPED_VARIANTS = ()")])
+        code, out, err = _tool(nomapped, str(old), str(mapped_new),
+                               "--only", "explore")
+        _, listed, _ = _tool(nomapped, "--list", "--only", "explore")
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("omitting the mapped scenarios misses the stale Nested attempt",
+              code == 0
+              and _compare_summary(out) == (len(listed_cases), 0),
+              (out + err)[-1200:])
+
+        planted = _copy_src(scratch, "planted", [(
+            "src/orcamon/cli/commands/conv.py",
+            "def _render(answer: ConvAnswer) -> Result:\n"
+            "    return Result(doc=answer.document, lines=answer.lines, "
+            "code=answer.code)\n",
+            "def _render(answer: ConvAnswer) -> Result:\n"
+            "    if (answer.document.get(\"job\") == "
+            "\"resume_before_max_gradient\"\n"
+            "            and not answer.document.get(\"cycles\")):\n"
+            "        return Result(doc=answer.document,\n"
+            "                      lines=[*answer.lines, "
+            "\"PLANTED no convergence data\"],\n"
+            "                      code=answer.code)\n"
+            "    return Result(doc=answer.document, lines=answer.lines, "
+            "code=answer.code)\n")])
+        code, out, err = _tool(None, str(old), str(planted), "--only", "conv")
+        blocks = _case_blocks(out)
+        check("the unmutated tool reports the first-step-only difference",
+              code == 1
+              and "conv[resume_before_max_gradient]:prefix" in blocks,
+              (out + err)[-1200:])
+        last_only = _checkout_with(scratch, "last-only", [(
+            "tests/compare_trees.py",
+            "        return [(step.case, before, after) for step, before, after\n"
+            "                in zip(payload.steps, old, new)]",
+            "        return [(payload.steps[-1].case, old[-1], new[-1])]")])
+        code, out, err = _tool(last_only, str(old), str(planted),
+                               "--only", "conv")
+        check("comparing only the last step misses it",
+              code == 0
+              and "conv[resume_before_max_gradient]:prefix" not in _case_blocks(out),
+              (out + err)[-1200:])
+
+        unsupported = _checkout_with(scratch, "unsupported", [(
+            "tests/support/fixtures.py",
+            '    scans = plan.get("scans") if isinstance(plan, dict) else None',
+            "    scans = None")])
+        code, out, err = _tool(unsupported, str(CHECKOUT), "--only", "explore")
+        check("a setup failure is an explicit failing scenario, never a skip",
+              code == 1 and "stream: setup" in out
+              and (_compare_summary(out)[1] or 0) > 0,
+              (out + err)[-1600:])
+
+
+def test_compare_trees_scenarios_are_isolated():
+    print("\nsame-tree scenarios run at one and two workers with no leakage, "
+          "and a missing reset is caught")
+    selected = ["--only", "connectivity", "--only", "conv", "--only", "explore"]
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        listed_code, listed, listed_err = _tool(None, "--list", *selected)
+        listed_cases = [line for line in listed.splitlines()
+                        if not line.startswith("note")]
+        check("--list exits 0", listed_code == 0, listed_err[-500:])
+        for jobs in ("1", "2"):
+            code, out, err = _tool(None, str(CHECKOUT), str(CHECKOUT),
+                                   *selected, "--jobs", jobs)
+            invocations, differences = _compare_summary(out)
+            check(f"--jobs {jobs} reports no difference",
+                  code == 0 and differences == 0, (out + err)[-1200:])
+            check(f"--jobs {jobs} counts every listed invocation",
+                  invocations == len(listed_cases),
+                  f"{invocations} invocations, {len(listed_cases)} listed")
+
+        resetless = _copy_checkout(scratch, "resetless", [(
+            "tests/compare_trees.py",
+            "        new = run_scenario(payload, self.new_tree, self.template, work,\n"
+            "                           self.standins, self.helper_pid, self.chosen,\n"
+            "                           reset=True)",
+            "        new = run_scenario(payload, self.new_tree, self.template, work,\n"
+            "                           self.standins, self.helper_pid, self.chosen,\n"
+            "                           reset=False)")])
+        code, out, err = _tool(resetless, str(CHECKOUT), "--only", "conv")
+        check("a missing reset is caught as a false prefix difference",
+              code == 1
+              and "conv[resume_before_max_gradient]:prefix" in _case_blocks(out),
+              (out + err)[-1600:])
 
 
 BLACK_BOX_TESTS = []
@@ -585,6 +876,10 @@ TESTS = [
     "test_compare_trees_liveness_reads_the_process_table",
     "test_compare_trees_warm_reads_detect_lost_first_geometry_orders",
     "test_compare_trees_resumed_reads_detect_lost_pending_convergence",
+    "test_compare_trees_replanned_status_detects_hidden_saddles",
+    "test_compare_trees_mapped_status_detects_stale_nested_attempts",
+    "test_compare_trees_stateful_execution_preserves_each_step",
+    "test_compare_trees_scenarios_are_isolated",
 ]
 
 

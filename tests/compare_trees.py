@@ -83,9 +83,13 @@ from support.fixtures import (
     bench_ts,
     docker_job,
     first_geometry_orders_job,
+    install_mapped_nested_variant,
+    install_recorded_saddle,
     irc_tree,
     multilayer_job,
     neb_tree,
+    passive_mapped_folder,
+    passive_replan_folder,
     resume_cut_patterns,
 )
 
@@ -162,8 +166,7 @@ MATRIX: dict[str, Entry] = {
     "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
                      writer=True,
                      missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
-    "explore": Entry(args=(("reaction", "--status"),),
-                     note="only its refusal: a full run needs an exploration plan fixture"),
+    "explore": Entry(args=(("reaction", "--status"),)),
     "changes": Entry(args=(("opt_done", "ts/final"),
                            ("opt_done", "ts/final", "--against", "missing.json")),
                      missing=(("opt_done", "no-such-job"),)),
@@ -470,6 +473,80 @@ def _resume_scenarios(selected: set[str] | None) -> list[Scenario]:
     return found
 
 
+def _replan_plan_steps(folder: str, high_rank: int, shared: bool) -> tuple[ScenarioStep, ...]:
+    """The ceiling-1500 plan and the recorded saddle plus the ceiling-250
+    replan: the two steps that make a dropped Candidate's history visible."""
+    plan = ScenarioStep(
+        Case(f"explore[{folder}]:plan-1500", "explore",
+             ("explore", folder, "--plan", "--cores", "1"),
+             writer=True, scenario=True),
+        before=lambda fixture, folder=folder, high_rank=high_rank: (
+            passive_replan_folder(fixture, folder, high_rank=high_rank,
+                                  ceiling=1500.0)))
+    replan = ScenarioStep(
+        Case(f"explore[{folder}]:replan-250", "explore",
+             ("explore", folder, "--plan", "--ceiling", "250", "--cores", "1"),
+             writer=True, scenario=True),
+        before=lambda fixture, folder=folder, shared=shared: (
+            install_recorded_saddle(Path(fixture) / folder, shared=shared)))
+    return (plan, replan)
+
+
+def _replan_status_steps(folder: str) -> tuple[ScenarioStep, ...]:
+    return (
+        ScenarioStep(Case(f"explore[{folder}]:status", "explore",
+                          ("explore", folder, "--status", "--cores", "1"),
+                          scenario=True)),
+        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
+                          ("explore", folder, "--status", "--json", "--cores", "1"),
+                          scenario=True)),
+    )
+
+
+def _replanned_scenario(folder: str, high_rank: int, shared: bool) -> Scenario:
+    """Scenario 3: plan at 1500, record a saddle, replan at 250, then read the
+    status that must still show what the dropped scan found."""
+    steps = [*_replan_plan_steps(folder, high_rank, shared)]
+    steps.extend(_replan_status_steps(folder))
+    return Scenario("explore", f"replan:{folder}", tuple(steps))
+
+
+MAPPED_VARIANTS = ("unstable", "open-shell", "stable")
+
+
+def _mapped_scenario(variant: str) -> Scenario:
+    """Scenario 4: a mapped folder's one plan, then the status of one screen
+    result and the Nested attempt it recorded."""
+    folder = f"mapped_{variant.replace('-', '_')}"
+    return Scenario("explore", f"mapped:{variant}", (
+        ScenarioStep(
+            Case(f"explore[{folder}]:plan", "explore",
+                 ("explore", folder, "--plan", "--cores", "1"),
+                 writer=True, scenario=True),
+            before=lambda fixture, folder=folder: passive_mapped_folder(
+                fixture, folder)),
+        ScenarioStep(
+            Case(f"explore[{folder}]:status", "explore",
+                 ("explore", folder, "--status", "--cores", "1"),
+                 scenario=True),
+            before=lambda fixture, folder=folder, variant=variant: (
+                install_mapped_nested_variant(Path(fixture) / folder, variant))),
+        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
+                          ("explore", folder, "--status", "--json", "--cores", "1"),
+                          scenario=True)),
+    ))
+
+
+def _explore_scenarios(selected: set[str] | None) -> list[Scenario]:
+    if selected is not None and "explore" not in selected:
+        return []
+    return [
+        _replanned_scenario("replan_shared", 1, True),
+        _replanned_scenario("replan_dropped", 2, False),
+        *[_mapped_scenario(variant) for variant in MAPPED_VARIANTS],
+    ]
+
+
 def scenarios(selected: set[str] | None = None,
               base: list[Case] | None = None) -> list[Scenario]:
     """Every stateful scenario, in a stable order. `selected` restricts them
@@ -477,7 +554,8 @@ def scenarios(selected: set[str] | None = None,
     if base is None:
         base = _matrix_cases(selected)
     return [*_warm_read_scenarios(base, selected),
-            *_resume_scenarios(selected)]
+            *_resume_scenarios(selected),
+            *_explore_scenarios(selected)]
 
 
 # --- normalisation -----------------------------------------------------------
