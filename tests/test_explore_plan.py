@@ -4219,6 +4219,438 @@ def test_a_typical_species_is_unchanged_by_the_budget():
               same and bounded != [], f"{len(bounded)} {len(unbounded)}")
 
 
+_POOLED_PRODUCTS = ("CC", "CCC", "CCCC", "CO", "CCO", "CCN", "CCCl", "CCBr",
+                    "CC(Cl)Br", "CCOC", "c1ccccc1", "C1CCCCC1")
+
+
+def _screened_folder(root, products, results, workers=1):
+    """One screen over `products` in `root/reaction`: its exit code, its
+    output and the document it wrote."""
+    import json
+
+    from pathlib import Path
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    folder = _screen_folder(root, products)
+    binary = screen_standin(root, results)
+    with screen_env(root):
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                       "none", "--xtb", str(binary),
+                                       "--cores", str(workers))
+    document = json.loads((folder / "candidates.json").read_text())
+    return code, out, err, document
+
+
+def _screen_process(root, folder, binary, workers=2):
+    """The screen as its own program in its own session, so a test can signal
+    the run together with the stand-ins it started. The program installs the
+    interrupt handler a terminal gives it: the suite's own background jobs
+    start with SIGINT ignored, and a child that inherits that ignores Ctrl-C."""
+    from pathlib import Path
+
+    program = Path(root) / "screen_child.py"
+    program.write_text(
+        "import signal, sys\n"
+        "def interrupt(signum, frame):\n"
+        "    raise KeyboardInterrupt\n"
+        "signal.signal(signal.SIGINT, interrupt)\n"
+        "from orcamon.cli import main\n"
+        "sys.exit(main(sys.argv[1:]))\n")
+    return subprocess.Popen(
+        [sys.executable, str(program),
+         "--root", str(root), "--liveness", "mtime", "--no-cache",
+         "explore", str(folder), "--screen", "--solvent", "none",
+         "--xtb", str(binary), "--cores", str(workers)],
+        start_new_session=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, env=child_environment())
+
+
+def _wait_for_recorded(folder, seconds=60, count=1):
+    """The document once `count` of its Candidates have a screen, or None when
+    they do not within `seconds`. A checkpoint being written reads as not yet
+    readable."""
+    import json
+    import time
+
+    from pathlib import Path
+
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            document = json.loads((Path(folder) / "candidates.json").read_text())
+        except (OSError, ValueError):
+            time.sleep(0.05)
+            continue
+        if sum(1 for candidate in document["candidates"]
+               if candidate.get("screen")) >= count:
+            return document
+        time.sleep(0.05)
+    return None
+
+
+def test_the_screen_pools_the_embedding_and_matches_the_serial_result():
+    print("\n#499: the screen's pool records what one worker records, "
+          "whatever order the species finish in")
+    import tempfile
+
+    from pathlib import Path
+
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    products = [{"smiles": value, "charge": 0, "unpaired": 0}
+                for value in _POOLED_PRODUCTS]
+    energies = {f"{value}|0|0": -30.0 - index
+                for index, value in enumerate(_POOLED_PRODUCTS)}
+    # The first key in submission order is the slowest, so four workers finish
+    # the species in the reverse of the order they were submitted.
+    results = {key: {"energy": value, "sleep": 0.3 - 0.02 * index}
+               for index, (key, value) in enumerate(energies.items())}
+    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        serial = _screened_folder(root / "one", products, results, 1)
+        pooled = _screened_folder(root / "four", products, results, 4)
+    check("both screens exit 0", serial[0] == 0 and pooled[0] == 0,
+          f"{serial[0]} {pooled[0]} {(serial[2] + pooled[2])[-300:]}")
+    check("four workers record exactly the Candidates one worker records",
+          serial[3]["candidates"] == pooled[3]["candidates"], "")
+    expected = [{"stable": True,
+                 "product_energy_kj": energies[f"{value}|0|0"] * EH_TO_KJ_PER_MOL,
+                 "above_ceiling": None, "open_shell": False}
+                for value in _POOLED_PRODUCTS]
+    check("each Candidate holds the energy the stand-in gave its own key",
+          [candidate["screen"] for candidate in pooled[3]["candidates"]]
+          == expected,
+          f"{[candidate['screen'] for candidate in pooled[3]['candidates']][:2]}")
+    check("the partners' energies are the stand-in's own",
+          [partner["energy_kj"] for partner in pooled[3]["partners"]]
+          == [-10.0 * EH_TO_KJ_PER_MOL, -20.0 * EH_TO_KJ_PER_MOL],
+          f"{[partner['energy_kj'] for partner in pooled[3]['partners']]}")
+
+
+def test_the_threaded_embedding_is_deterministic():
+    print("\n#499: four threads embed the same species exactly as one does")
+    from concurrent.futures import ThreadPoolExecutor
+
+    from orcamon.build import screen
+
+    smiles = ("CCO", "CC(Cl)Br", "C1CCCCC1", "CC(O)CC(C)O", "c1ccccc1", "CCN")
+    alone = [screen.species_forms(value, 0, 0) for value in smiles]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        together = list(pool.map(
+            lambda value: screen.species_forms(value, 0, 0), smiles))
+
+    def close(one, other):
+        return (len(one.atoms) == len(other.atoms)
+                and one.bonds == other.bonds
+                and all(first[0] == second[0]
+                        and abs(first[1] - second[1]) <= 1e-6
+                        and abs(first[2] - second[2]) <= 1e-6
+                        and abs(first[3] - second[3]) <= 1e-6
+                        for first, second in zip(one.atoms, other.atoms)))
+
+    same = all(len(one) == len(other)
+               and all(close(first, second) for first, second in zip(one, other))
+               for one, other in zip(alone, together))
+    check("every form of every species agrees in atoms and bonds",
+          same and all(alone), f"{[len(forms) for forms in together]}")
+
+
+def test_a_candidate_with_no_products_is_screened_at_once():
+    print("\n#499: a Candidate with no products records an empty, stable sum")
+    import json
+    import tempfile
+
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, [{"smiles": "CC", "charge": 0,
+                                        "unpaired": 0}])
+        document = json.loads((folder / "candidates.json").read_text())
+        document["candidates"].append({"rank": 2, "changes": [], "products": [],
+                                       "screen": None})
+        (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+        binary = screen_standin(root, {"O|0|0": {"energy": -10.0},
+                                       "C|0|0": {"energy": -20.0},
+                                       "CC|0|0": {"energy": -30.0}})
+        with screen_env(root):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                           "none", "--xtb", str(binary),
+                                           "--cores", "1")
+        written = json.loads((folder / "candidates.json").read_text())
+    check("the screen exits 0", code == 0, f"{code} {(out + err)[-300:]}")
+    check("the empty Candidate is stable with a product energy of 0",
+          written["candidates"][1]["screen"]
+          == {"stable": True, "product_energy_kj": 0, "above_ceiling": None,
+              "open_shell": False},
+          f"{written['candidates'][1]['screen']}")
+
+
+def test_the_candidates_checkpoint_survives_a_mid_write_failure():
+    print("\n#499: a checkpoint that fails mid-write leaves the previous one "
+          "whole")
+    import tempfile
+
+    from pathlib import Path
+
+    from unittest import mock
+
+    from orcamon.core import explore_records
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path = root / "candidates.json"
+        previous = '{"schema": 2, "previous": true}\n'
+        path.write_text(previous)
+        document = {"schema": 2, "partners": [], "bounds": {}, "region": None,
+                    "source": {"kind": "enumerated"}, "solvent": None,
+                    "open_shell": None, "ceiling": None, "starts": 1,
+                    "candidates": []}
+        real = Path.write_text
+
+        def half_then_fail(self, text, *args, **kwargs):
+            if Path(self).name.startswith("candidates.json"):
+                real(self, text[: len(text) // 2], *args, **kwargs)
+                raise OSError("the disk filled")
+            return real(self, text, *args, **kwargs)
+
+        with mock.patch.object(Path, "write_text", half_then_fail):
+            try:
+                explore_records.write_candidates(path, document)
+            except Exception:
+                pass
+        check("the previous checkpoint's bytes are intact",
+              path.read_text() == previous, path.read_text()[:60])
+        check("no half-written temporary is left beside it",
+              not list(root.glob("*.tmp")), f"{list(root.iterdir())}")
+
+        with mock.patch.object(explore_records.json, "dumps",
+                               side_effect=ValueError("a value that cannot be written")):
+            try:
+                explore_records.write_candidates(path, document)
+            except Exception:
+                pass
+        check("a record that cannot be serialised leaves the file too",
+              path.read_text() == previous, path.read_text()[:60])
+
+
+def test_a_species_that_raises_fails_only_its_key():
+    print("\n#499: a species whose embedding raises records its own key "
+          "unbuildable and the rest finish")
+    import json
+    import tempfile
+
+    from pathlib import Path
+
+    from unittest import mock
+
+    from orcamon.build import screen as chemistry
+
+    products = [{"smiles": value, "charge": 0, "unpaired": 0}
+                for value in ("CC", "CCC", "CCO")]
+    real = chemistry.species_forms
+
+    def raiser(smiles, charge, unpaired, **kwargs):
+        if smiles == "CCC":
+            raise RuntimeError("this species will not embed")
+        return real(smiles, charge, unpaired, **kwargs)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, products)
+        binary = screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}, {"energy": -31.0}, {"energy": -32.0}]))
+        with screen_env(root), mock.patch.object(chemistry, "species_forms",
+                                                 raiser):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                           "none", "--xtb", str(binary),
+                                           "--cores", "2")
+        written = json.loads((folder / "candidates.json").read_text())
+    check("the screen exits 0", code == 0, f"{code} {(out + err)[-400:]}")
+    check("the raising species' Candidate is unstable with no energy",
+          written["candidates"][1]["screen"]["stable"] is False
+          and written["candidates"][1]["screen"]["product_energy_kj"] is None,
+          f"{written['candidates'][1]['screen']}")
+    check("the other Candidates are recorded as usual",
+          [candidate["screen"]["stable"] for candidate in written["candidates"]]
+          == [True, False, True]
+          and written["candidates"][2]["screen"]["product_energy_kj"] is not None,
+          f"{[candidate['screen'] for candidate in written['candidates']]}")
+
+
+def test_a_partner_failure_records_no_candidate():
+    print("\n#499: a partner that cannot be optimised aborts the screen before "
+          "any Candidate is recorded")
+    import tempfile
+
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        products = [{"smiles": "CC", "charge": 0, "unpaired": 0}]
+        results = {"O|0|0": {"energy": -10.0, "converged": False},
+                   "C|0|0": {"energy": -20.0}, "CC|0|0": {"energy": -30.0}}
+        code, out, err, written = _screened_folder(root, products, results, 1)
+    check("the command ends with the partner error",
+          code != 0 and "a partner could not be optimised" in err,
+          f"{code} {err[-300:]}")
+    check("no Candidate gained a screen",
+          all(candidate["screen"] is None for candidate in written["candidates"]),
+          f"{[candidate['screen'] for candidate in written['candidates']]}")
+
+
+def test_the_screen_reports_embedding_progress():
+    print("\n#499: a long screen prints one progress line per chunk of "
+          "embedded products, on standard error")
+    import tempfile
+
+    from pathlib import Path
+
+    products = [{"smiles": "C" * size, "charge": 0, "unpaired": 0}
+                for size in range(2, 27)]
+    results = {"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        first = _screened_folder(root / "first", products, results, 2)
+        second = _screened_folder(root / "second", products, results, 2)
+    assert first[0] == 0 and second[0] == 0, (first[2], second[2])
+    lines = [line for line in first[2].splitlines()
+             if line.startswith("explore --screen: embedded ")]
+    expected = ([f"explore --screen: embedded {count} of 25 products"
+                 for count in range(2, 25, 2)]
+                + ["explore --screen: embedded 25 of 25 products"])
+    check("the progress lines are the documented cadence, in rising order",
+          lines == expected, f"{lines}")
+    check("standard output holds no progress line",
+          "embedded" not in first[1], first[1][-200:])
+    check("the stdout of the same screen is the same with the pool beside it",
+          first[1] == second[1], f"{first[1][-200:]} {second[1][-200:]}")
+
+
+def test_an_interrupt_keeps_the_recorded_candidates():
+    print("\n#499: Ctrl-C ends the species still running, keeps what the "
+          "screen recorded, and ends the command")
+    import json
+    import tempfile
+    import threading
+    import time
+
+    from pathlib import Path
+
+    from unittest import mock
+
+    from orcamon.core import explore_screen as screen_module
+
+    products = [{"smiles": value, "charge": 0, "unpaired": 0}
+                for value in _POOLED_PRODUCTS]
+    results = {f"{value}|0|0": {"energy": -30.0 - index}
+               for index, value in enumerate(_POOLED_PRODUCTS)}
+    # The first species takes a minute, so it is still running when the
+    # interrupt lands and every later Candidate is still to come.
+    results["CC|0|0"]["sleep"] = 60
+    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
+    real = screen_module.write_candidates
+    writes = []
+
+    def interrupted(path, document):
+        # The third checkpoint is where the terminal's Ctrl-C arrives; the
+        # handler's own write goes through.
+        writes.append(1)
+        if len(writes) == 3:
+            raise KeyboardInterrupt
+        return real(path, document)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, products)
+        binary = screen_standin(root, results)
+        idle = threading.active_count()
+        with screen_env(root), mock.patch.object(
+                screen_module, "write_candidates", interrupted):
+            started = time.monotonic()
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                           "none", "--xtb", str(binary),
+                                           "--cores", "2")
+            spent = time.monotonic() - started
+            deadline = time.monotonic() + 5
+            while (threading.active_count() > idle
+                   and time.monotonic() < deadline):
+                time.sleep(0.05)
+            left = threading.active_count() - idle
+        written = json.loads((folder / "candidates.json").read_text())
+    recorded = [candidate["screen"] for candidate in written["candidates"]]
+    check("the command ends on the interrupt within the bound",
+          code == 130 and spent < 15,
+          f"exit {code} in {spent:.1f} s {(out + err)[-300:]}")
+    check("the checkpoint keeps the Candidates recorded before the interrupt",
+          recorded[1] is not None and recorded[1]["product_energy_kj"] is not None,
+          f"{recorded}")
+    check("the species still running is not recorded",
+          recorded[0] is None, f"{recorded[:2]}")
+    check("no optimisation of the screen is left running", left <= 0,
+          f"{left} thread(s)")
+
+
+def test_the_screen_checkpoint_survives_a_kill():
+    print("\n#499: a killed screen keeps the Candidates it recorded, and a "
+          "rerun finishes the rest")
+    import json
+    import os
+    import signal
+    import tempfile
+
+    from pathlib import Path
+
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    products = [{"smiles": value, "charge": 0, "unpaired": 0}
+                for value in _POOLED_PRODUCTS]
+    energies = {f"{value}|0|0": -30.0 - index
+                for index, value in enumerate(_POOLED_PRODUCTS)}
+    slow = {**{key: {"energy": value} for key, value in energies.items()}}
+    slow["C1CCCCC1|0|0"] = {"energy": energies["C1CCCCC1|0|0"], "sleep": 60}
+    slow.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
+    clean = {**{key: {"energy": value} for key, value in energies.items()},
+             "O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root / "killed", products)
+        binary = screen_standin(root / "killed", slow)
+        with screen_env(root / "killed"):
+            process = _screen_process(root / "killed", folder, binary, 1)
+            try:
+                recorded = _wait_for_recorded(folder)
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=15)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+        kept = json.loads((folder / "candidates.json").read_text())
+        binary = screen_standin(root / "killed", clean)
+        with screen_env(root / "killed"):
+            code, out, err = explore_route(
+                root / "killed", folder, "--screen", "--solvent", "none",
+                "--xtb", str(binary), "--cores", "1")
+        finished = json.loads((folder / "candidates.json").read_text())
+        whole = _screened_folder(root / "clean", products, clean, 1)[3]
+    check("a Candidate survived the kill with its own record",
+          recorded is not None
+          and any(candidate["screen"] == {
+              "stable": True,
+              "product_energy_kj": energies[f"{value}|0|0"] * EH_TO_KJ_PER_MOL,
+              "above_ceiling": None, "open_shell": False}
+              for candidate, value in zip(kept["candidates"], _POOLED_PRODUCTS)
+              if candidate["screen"] is not None),
+          f"{[candidate['screen'] for candidate in kept['candidates']][:3]}")
+    check("the rerun screen exits 0", code == 0, f"{code} {(out + err)[-300:]}")
+    check("the rerun's file equals a clean run's",
+          finished["candidates"] == whole["candidates"],
+          f"{[candidate['screen'] for candidate in finished['candidates']][:2]}")
+
+
 def test_explore_screen_writes_at_intervals_not_per_candidate():
     print("\n#359 item 3: the screen records its results at intervals, not "
           "per Candidate")
@@ -5495,6 +5927,15 @@ TESTS = [
     "test_a_timed_out_embedding_is_a_failure",
     "test_the_budget_expiring_in_the_last_form_drops_the_species",
     "test_a_typical_species_is_unchanged_by_the_budget",
+    "test_the_screen_pools_the_embedding_and_matches_the_serial_result",
+    "test_the_threaded_embedding_is_deterministic",
+    "test_a_candidate_with_no_products_is_screened_at_once",
+    "test_the_candidates_checkpoint_survives_a_mid_write_failure",
+    "test_a_species_that_raises_fails_only_its_key",
+    "test_a_partner_failure_records_no_candidate",
+    "test_the_screen_reports_embedding_progress",
+    "test_an_interrupt_keeps_the_recorded_candidates",
+    "test_the_screen_checkpoint_survives_a_kill",
     "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
     "test_a_plan_stopped_in_crest_keeps_its_cap",

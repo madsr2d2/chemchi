@@ -265,9 +265,10 @@ energy is taken against the screen's partner sum until `reference.json` exists. 
 molecule, before `reference.json`, the screen optimises the molecule from its job
 geometry at GFN2 and uses that as the partner energy, which the reference replaces at
 `--plan`. A one-molecule screen needs no `new: smiles`. A product that rearranges under
-optimisation is unstable: the route never spends time on it. The screen runs in a
-temporary folder and writes no job. It prints the ceiling counts, and says to run
-`--plan` for the pool, poses and scans.
+optimisation is unstable: the route never spends time on it. The screen runs in a temporary
+folder and writes no job. It prints the ceiling counts, and says to run `--plan` for the
+pool, poses and scans. A long screen prints `explore --screen: embedded N of M products` on
+standard error, and a product that cannot be embedded within its budget counts as unstable.
 
 ## The plan
 
@@ -443,8 +444,7 @@ Candidate, `scan` kind, height, IRC-local barrier, end energies, imaginary modes
 verification and reaction; the height is blank for a Later step and a Not connected
 saddle, whose IRC-local barrier is their only barrier. `Unverified saddles (--no-irc)`,
 `H atom lost` and `No change of bonds` name their sections; a pose that reacted before a
-scan is listed once as `barrierless`. `## Known limits` closes the file with the list
-below.
+scan is listed once as `barrierless`. `## Known limits` closes the file with the list below.
 
 Every height and IRC-local barrier is a starting point, not a result: name
 `ts-multilevel.md`, a DFT `OptTS Freq` from the seed TS, and `barrier.md`'s single

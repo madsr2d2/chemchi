@@ -877,7 +877,7 @@ def partner_drafts(root, partners):
     return None
 
 
-_SCREEN_XTB = r'''import json, os, shutil, sys
+_SCREEN_XTB = r'''import json, os, shutil, sys, time
 if "--version" in sys.argv:
     print("   * xtb version 6.7.1 (fake, screen)")
     sys.exit(0)
@@ -890,6 +890,9 @@ lines = open(geometry).read().splitlines()
 key = lines[1].strip()
 results = json.load(open(os.environ["FAKE_XTB_RESULTS"]))
 answer = results.get(key, {"energy": -40.0})
+sleep = answer.get("sleep")
+if sleep:
+    time.sleep(sleep)
 print(f"          :: TOTAL ENERGY               {answer['energy']} Eh", flush=True)
 if answer.get("converged", True):
     print("GEOMETRY OPTIMIZATION CONVERGED", flush=True)

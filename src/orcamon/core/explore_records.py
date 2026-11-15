@@ -13,6 +13,7 @@ mapping itself hands it to the reader's `as_*` function, and the record's
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -97,10 +98,21 @@ def as_reference(reference):
 
 
 def _write(path, record) -> bool:
-    """Write a record, or a dictionary a caller built, as one JSON document."""
+    """Write a record, or a dictionary a caller built, as one JSON document:
+    a temporary file beside the target is replaced over it, so a write that
+    fails leaves the previous document whole (ADR 0052). The record is
+    serialised before the file is made, so a value that cannot be written
+    never reaches the target."""
     target = Path(path)
     replaced = target.exists()
-    target.write_text(json.dumps(_json(record), indent=1) + "\n", encoding="utf-8")
+    text = json.dumps(_json(record), indent=1) + "\n"
+    temporary = target.with_name(f"{target.name}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return replaced
 
 
