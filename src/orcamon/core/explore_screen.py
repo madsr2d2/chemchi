@@ -8,6 +8,7 @@ standard library at module level.
 """
 from __future__ import annotations
 
+import signal
 import subprocess
 import sys
 import tempfile
@@ -313,11 +314,29 @@ def _partner_energy(partners: list, screens: list) -> None:
         partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
 
-def _completed(futures):
+def _interrupt_handler():
+    """The SIGINT handler the screen keeps, or None off the main thread,
+    where no handler can be set."""
+    if threading.current_thread() is not threading.main_thread():
+        return None
+    return signal.getsignal(signal.SIGINT)
+
+
+def _keep_interrupt(handler) -> None:
+    """Put the person's SIGINT handler back. RDKit's embedding installs its
+    own handler and leaves it in place, so after the first species a Ctrl-C
+    would reach neither Python nor the screen's stop (ADR 0052)."""
+    if handler is not None:
+        signal.signal(signal.SIGINT, handler)
+
+
+def _completed(futures, handler=None):
     """Each future as it finishes. The wait is bounded, so a Ctrl-C reaches
-    the screen within `SCREEN_POLL_S` rather than at the next species."""
+    the screen within `SCREEN_POLL_S` rather than at the next species, and
+    each wait first restores the SIGINT handler an embedding replaced."""
     waiting = set(futures)
     while waiting:
+        _keep_interrupt(handler)
         done, waiting = wait(waiting, timeout=SCREEN_POLL_S,
                              return_when=FIRST_COMPLETED)
         yield from done
@@ -342,7 +361,7 @@ def _candidate_screen(candidate: dict, built: dict) -> dict:
 
 
 def _record_screened(futures: dict, pending: list, document: dict,
-                     path: Path) -> None:
+                     path: Path, handler=None) -> None:
     """Record each pending Candidate the moment every one of its product keys
     has an answer, and checkpoint `candidates.json` every
     `SCREEN_WRITE_CHUNKS` of the records, so a kill keeps the work the screen
@@ -364,7 +383,7 @@ def _record_screened(futures: dict, pending: list, document: dict,
             recorded += 1
     if recorded:
         write_candidates(path, document)
-    for future in _completed(futures):
+    for future in _completed(futures, handler):
         key = futures[future]
         built[key] = future.result()
         for index in waiting.get(key, ()):
@@ -399,6 +418,7 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
 
     binary = xtb_binary(options)
     _env_path, env = environment(options)
+    handler = _interrupt_handler()
     if len(document.partners) == 1:
         # One molecule's base is its own geometry: there is no partner SMILES
         # to embed, and before `reference.json` exists this optimisation is
@@ -407,6 +427,7 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
                                     chemistry, path.parent)]]
     else:
         partners = [_partner_forms(item, chemistry) for item in document.partners]
+    _keep_interrupt(handler)
     # The distinct product keys, in the order the Candidates name them, so
     # the tasks are submitted in that order and no result depends on which
     # species finishes first.
@@ -426,7 +447,7 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
                    for key, product in asked.items()}
         _partner_energy(document.partners,
                        _partner_screens(partners, partner_futures))
-        _record_screened(futures, pending, document, path)
+        _record_screened(futures, pending, document, path, handler)
     except KeyboardInterrupt:
         # A stop keeps what the screen finished: the species still running end
         # with it, the queued ones never start, and the checkpoint holds every
@@ -443,6 +464,8 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
         raise
     else:
         pool.shutdown(wait=True)
+    finally:
+        _keep_interrupt(handler)
 
 
 def run_screen(options: ExploreRequest, document: dict, path: Path) -> dict | None:

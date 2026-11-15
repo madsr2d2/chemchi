@@ -4651,6 +4651,69 @@ def test_the_screen_checkpoint_survives_a_kill():
           f"{[candidate['screen'] for candidate in finished['candidates']][:2]}")
 
 
+def test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded():
+    print("\n#499: Ctrl-C after the species are embedded stops the screen and "
+          "keeps the checkpoint: RDKit's embedding leaves its own SIGINT "
+          "handler installed, which would swallow the signal")
+    import json
+    import os
+    import signal
+    import tempfile
+    import time
+
+    from pathlib import Path
+
+    from orcamon.core.explore_screen import SCREEN_POLL_S
+
+    products = [{"smiles": value, "charge": 0, "unpaired": 0}
+                for value in _POOLED_PRODUCTS]
+    results = {f"{value}|0|0": {"energy": -30.0 - index}
+               for index, value in enumerate(_POOLED_PRODUCTS)}
+    results["C1CCCCC1|0|0"]["sleep"] = 60
+    results.update({"O|0|0": {"energy": -10.0}, "C|0|0": {"energy": -20.0}})
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, products)
+        binary = screen_standin(root, results)
+        with screen_env(root):
+            process = _screen_process(root, folder, binary, 1)
+            try:
+                recorded = _wait_for_recorded(folder, count=len(products) - 1)
+                # An embedding still running holds RDKit's own handler, which
+                # takes the signal for itself; the stop is asked once every
+                # species is embedded and the screen has had a poll to put
+                # the person's handler back.
+                seen = [process.stdout.readline() for _line in range(len(products))]
+                time.sleep(2 * SCREEN_POLL_S)
+                # Only the program is signalled, not its group: the sleeping
+                # stand-in must not end on its own and let the screen finish.
+                os.kill(process.pid, signal.SIGINT)
+                started = time.time()
+                try:
+                    output = process.communicate(timeout=15)[0]
+                    took = time.time() - started
+                except subprocess.TimeoutExpired:
+                    took = None
+                    output = ""
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    output = process.communicate()[0]
+            kept = json.loads((folder / "candidates.json").read_text())
+    check("the screen recorded the quick Candidates first", recorded is not None)
+    check("every species was embedded before the stop",
+          seen[-1].strip() == f"explore --screen: embedded {len(products)} of "
+          f"{len(products)} products", f"{seen}")
+    check("the interrupt ends the screen within 15 s", took is not None,
+          f"{took} {output[-4000:]}")
+    check("it exits as an interrupt", process.returncode == 130,
+          f"{process.returncode}")
+    check("the checkpoint keeps the recorded Candidates and not the stopped one",
+          sum(1 for candidate in kept["candidates"] if candidate["screen"])
+          == len(products) - 1 and kept["candidates"][-1]["screen"] is None,
+          f"{[bool(candidate['screen']) for candidate in kept['candidates']]}")
+
+
 def test_a_partner_is_exempt_from_the_embedding_budget():
     print("\n#498: a budget of zero still embeds the partners, because a "
           "partner that cannot be embedded aborts the screen")
@@ -5975,6 +6038,7 @@ TESTS = [
     "test_the_screen_reports_embedding_progress",
     "test_an_interrupt_keeps_the_recorded_candidates",
     "test_the_screen_checkpoint_survives_a_kill",
+    "test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded",
     "test_a_partner_is_exempt_from_the_embedding_budget",
     "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
