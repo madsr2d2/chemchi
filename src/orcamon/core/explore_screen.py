@@ -118,7 +118,10 @@ def _partner_forms(item: dict, chemistry) -> list:
     # states, as a product does: an anion screened neutral shifts every
     # reaction energy of the pair.
     state = chemistry.stated_state(smiles)
-    forms = chemistry.species_forms(smiles, *state) if state is not None else []
+    # A partner is exempt from the products' budget (ADR 0052): a partner that
+    # cannot be embedded aborts the screen, and it is embedded once.
+    forms = (chemistry.species_forms(smiles, *state, budget=None)
+             if state is not None else [])
     if not forms:
         raise ExploreError(f"partner {item['label']} ({smiles}) could not be embedded: "
                          "the screen cannot optimise it")

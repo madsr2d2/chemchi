@@ -4125,6 +4125,100 @@ def test_the_screen_expands_unassigned_stereo():
               f"exit {code} calls {len(optimised)} {(out + err)[:300]}")
 
 
+def test_the_embed_budget_bounds_a_slow_species():
+    print("\n#498: a species that will not embed within its budget gives no "
+          "forms and does not hold the screen")
+    import time
+
+    from unittest import mock
+
+    from orcamon.build import screen
+
+    cage = ("C1CC2CC3CC4CC5CC6CC7CC8CC9CC%10CC%11CC1C%11C%10C9C8C7C6C5C4C3C2")
+    with mock.patch.object(screen, "EMBED_BUDGET_S", 1.0):
+        started = time.monotonic()
+        built = screen.species_forms(cage, 0, 0)
+        spent = time.monotonic() - started
+    check("the budgeted species is unbuildable", built == [], f"{len(built)}")
+    check("and the call returns within the budget's bound", spent < 8.0,
+          f"{spent:.2f} s")
+
+
+def test_a_timed_out_embedding_is_a_failure():
+    print("\n#498: a timed-out embedding answers a negative conformer id, "
+          "which is a failure rather than a conformer")
+    from unittest import mock
+
+    from rdkit.Chem import AllChem
+    from orcamon.build import screen
+
+    calls = []
+
+    def timed_out(mol, count, params, **kwargs):
+        calls.append(getattr(params, "timeout", None))
+        return [-1]
+
+    with mock.patch.object(AllChem, "EmbedMultipleConfs", timed_out):
+        built = screen.species_forms("CCO", 0, 0)
+    check("a negative id gives no form, though [-1] is truthy",
+          built == [] and len(calls) == 2
+          and all(isinstance(timeout, int) and timeout >= 1
+                  for timeout in calls), f"{built} {calls}")
+
+
+def test_the_budget_expiring_in_the_last_form_drops_the_species():
+    print("\n#498: a species whose later form runs out of budget is dropped "
+          "whole, never partly")
+    from unittest import mock
+
+    from rdkit.Chem import AllChem
+    from orcamon.build import screen
+
+    clock = [0.0]
+    calls = []
+    real = AllChem.EmbedMultipleConfs
+    forms = len(screen.species_forms("CC(O)CC(C)O", 0, 0))
+    assert forms > 1, f"the species has {forms} form(s): the last cannot expire"
+
+    def crossing_embed(mol, count, params, **kwargs):
+        calls.append(1)
+        if len(calls) == forms:
+            # The last form's embedding meets the budget's edge and times
+            # out: RDKit answers a negative id and the clock is past.
+            clock[0] = 5.0
+            return [-1]
+        return real(mol, count, params, **kwargs)
+
+    with mock.patch.object(screen.time, "monotonic", lambda: clock[0]), \
+            mock.patch.object(AllChem, "EmbedMultipleConfs", crossing_embed):
+        built = screen.species_forms("CC(O)CC(C)O", 0, 0, budget=1.0)
+    check("the forms that finished before the expiry are not returned either",
+          built == [] and len(calls) == forms, f"{built} {len(calls)} {forms}")
+    check("and the species has forms when it does not expire",
+          forms > 1 and screen.species_forms("CC(O)CC(C)O", 0, 0) != [], "")
+
+
+def test_a_typical_species_is_unchanged_by_the_budget():
+    print("\n#498: the budget leaves a species that fits inside it exactly as "
+          "it was, and never drops one of its forms")
+    from orcamon.build import screen
+
+    for smiles in ("CCO", "C[C@H](N)C(=O)O", "CC(O)CC(C)O", "[OH-]"):
+        bounded = screen.species_forms(smiles, 0, 0)
+        unbounded = screen.species_forms(smiles, 0, 0, budget=None)
+        same = (len(bounded) == len(unbounded)
+                and all(one.bonds == other.bonds
+                        and all(abs(a[1] - b[1]) <= 1e-6
+                                and abs(a[2] - b[2]) <= 1e-6
+                                and abs(a[3] - b[3]) <= 1e-6
+                                and a[0] == b[0]
+                                for a, b in zip(one.atoms, other.atoms))
+                        and len(one.atoms) == len(other.atoms)
+                        for one, other in zip(bounded, unbounded)))
+        check(f"{smiles}: the default budget gives the unbounded forms",
+              same and bounded != [], f"{len(bounded)} {len(unbounded)}")
+
+
 def test_explore_screen_writes_at_intervals_not_per_candidate():
     print("\n#359 item 3: the screen records its results at intervals, not "
           "per Candidate")
@@ -5397,6 +5491,10 @@ TESTS = [
     "test_a_failed_plan_keeps_charged_concerted",
     "test_the_screen_retries_a_failed_embedding",
     "test_the_screen_expands_unassigned_stereo",
+    "test_the_embed_budget_bounds_a_slow_species",
+    "test_a_timed_out_embedding_is_a_failure",
+    "test_the_budget_expiring_in_the_last_form_drops_the_species",
+    "test_a_typical_species_is_unchanged_by_the_budget",
     "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
     "test_a_plan_stopped_in_crest_keeps_its_cap",
