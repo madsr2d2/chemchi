@@ -4651,6 +4651,45 @@ def test_the_screen_checkpoint_survives_a_kill():
           f"{[candidate['screen'] for candidate in finished['candidates']][:2]}")
 
 
+def test_a_partner_is_exempt_from_the_embedding_budget():
+    print("\n#498: a budget of zero still embeds the partners, because a "
+          "partner that cannot be embedded aborts the screen")
+    import json
+    import tempfile
+
+    from pathlib import Path
+
+    from unittest import mock
+
+    from orcamon.build import screen as chemistry
+    from orcamon.core.units import EH_TO_KJ_PER_MOL
+
+    products = [{"smiles": "CCO", "charge": 0, "unpaired": 0}]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, products)
+        binary = screen_standin(root, _screen_results(
+            products, [{"energy": -30.0}]))
+        with screen_env(root), mock.patch.object(chemistry, "EMBED_BUDGET_S",
+                                                 0.0):
+            code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                          "none", "--xtb", str(binary),
+                                          "--cores", "1")
+        written = json.loads((folder / "candidates.json").read_text())
+    check("the screen exits 0 with no partner error",
+          code == 0 and "partner could not be optimised" not in (out + err),
+          f"{code} {(out + err)[-300:]}")
+    check("both partners are still embedded and energied",
+          [partner["energy_kj"] for partner in written["partners"]]
+          == [-10.0 * EH_TO_KJ_PER_MOL, -20.0 * EH_TO_KJ_PER_MOL],
+          f"{[partner['energy_kj'] for partner in written['partners']]}")
+    check("a product under the same budget is unbuildable",
+          written["candidates"][0]["screen"]
+          == {"stable": False, "product_energy_kj": None, "above_ceiling": None,
+              "open_shell": False},
+          f"{written['candidates'][0]['screen']}")
+
+
 def test_explore_screen_writes_at_intervals_not_per_candidate():
     print("\n#359 item 3: the screen records its results at intervals, not "
           "per Candidate")
@@ -5936,6 +5975,7 @@ TESTS = [
     "test_the_screen_reports_embedding_progress",
     "test_an_interrupt_keeps_the_recorded_candidates",
     "test_the_screen_checkpoint_survives_a_kill",
+    "test_a_partner_is_exempt_from_the_embedding_budget",
     "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
     "test_a_plan_stopped_in_crest_keeps_its_cap",
