@@ -397,6 +397,23 @@ def _record_screened(futures: dict, pending: list, document: dict,
     write_candidates(path, document)
 
 
+def _partner_species(options: ExploreRequest, document: dict, path: Path,
+                     chemistry, handler) -> list:
+    """Each partner's forms, embedded in this thread. The person's SIGINT
+    handler is put back however the embedding ends, since RDKit's would
+    otherwise outlive the screen (ADR 0052)."""
+    try:
+        if len(document.partners) == 1:
+            # One molecule's base is its own geometry: there is no partner
+            # SMILES to embed, and before `reference.json` exists this
+            # optimisation is what every reaction energy is measured from.
+            return [[_molecule_form(options, document.partners[0],
+                                    chemistry, path.parent)]]
+        return [_partner_forms(item, chemistry) for item in document.partners]
+    finally:
+        _keep_interrupt(handler)
+
+
 def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
     """The product screen (ADR 0052): as one pool, optimise every distinct
     product species of the Candidates not yet screened -- a task per species
@@ -419,15 +436,7 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
     binary = xtb_binary(options)
     _env_path, env = environment(options)
     handler = _interrupt_handler()
-    if len(document.partners) == 1:
-        # One molecule's base is its own geometry: there is no partner SMILES
-        # to embed, and before `reference.json` exists this optimisation is
-        # what every reaction energy is measured from.
-        partners = [[_molecule_form(options, document.partners[0],
-                                    chemistry, path.parent)]]
-    else:
-        partners = [_partner_forms(item, chemistry) for item in document.partners]
-    _keep_interrupt(handler)
+    partners = _partner_species(options, document, path, chemistry, handler)
     # The distinct product keys, in the order the Candidates name them, so
     # the tasks are submitted in that order and no result depends on which
     # species finishes first.
@@ -445,6 +454,8 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
                            for forms in partners for found in forms]
         futures = {pool.submit(_screened, task, product): key
                    for key, product in asked.items()}
+        for _done in _completed(partner_futures, handler):
+            pass
         _partner_energy(document.partners,
                        _partner_screens(partners, partner_futures))
         _record_screened(futures, pending, document, path, handler)

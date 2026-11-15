@@ -4714,6 +4714,51 @@ def test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded():
           f"{[bool(candidate['screen']) for candidate in kept['candidates']]}")
 
 
+def test_a_real_interrupt_reaches_the_screen_while_a_partner_optimises():
+    print("\n#499: Ctrl-C while a partner's optimisation runs and the product "
+          "species embed on the other workers stops the screen")
+    import os
+    import signal
+    import tempfile
+    import time
+
+    from pathlib import Path
+
+    from orcamon.core.explore_screen import SCREEN_POLL_S
+
+    smiles = _POOLED_PRODUCTS[:6]
+    products = [{"smiles": value, "charge": 0, "unpaired": 0} for value in smiles]
+    results = {f"{value}|0|0": {"energy": -30.0 - index}
+               for index, value in enumerate(smiles)}
+    results.update({"O|0|0": {"energy": -10.0, "sleep": 60},
+                    "C|0|0": {"energy": -20.0}})
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _screen_folder(root, products)
+        binary = screen_standin(root, results)
+        with screen_env(root):
+            process = _screen_process(root, folder, binary, 4)
+            try:
+                seen = [process.stdout.readline() for _line in range(len(products))]
+                time.sleep(2 * SCREEN_POLL_S)
+                os.kill(process.pid, signal.SIGINT)
+                try:
+                    process.communicate(timeout=15)
+                    ended = True
+                except subprocess.TimeoutExpired:
+                    ended = False
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate()
+    check("every species was embedded before the stop",
+          seen[-1].strip() == f"explore --screen: embedded {len(products)} of "
+          f"{len(products)} products", f"{seen}")
+    check("the interrupt ends the screen within 15 s", ended)
+    check("it exits as an interrupt", process.returncode == 130,
+          f"{process.returncode}")
+
+
 def test_a_partner_is_exempt_from_the_embedding_budget():
     print("\n#498: a budget of zero still embeds the partners, because a "
           "partner that cannot be embedded aborts the screen")
@@ -6039,6 +6084,7 @@ TESTS = [
     "test_an_interrupt_keeps_the_recorded_candidates",
     "test_the_screen_checkpoint_survives_a_kill",
     "test_a_real_interrupt_reaches_the_screen_after_rdkit_has_embedded",
+    "test_a_real_interrupt_reaches_the_screen_while_a_partner_optimises",
     "test_a_partner_is_exempt_from_the_embedding_budget",
     "test_explore_screen_writes_at_intervals_not_per_candidate",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
