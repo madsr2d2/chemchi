@@ -2534,6 +2534,66 @@ def test_a_pair_runs_no_search_for_a_supplied_pool():
               "crest/A:" in text and "crest/B" not in text, text[-600:])
 
 
+def _ts_without_crest(root, folder, standins, xtb, *extra):
+    missing = root / "no-such-crest"
+    with _route_env(root, folder, root / "prepared"):
+        code, out, err = explore_route(
+            root, folder, "--ts", "--orca", str(standins["orca"]),
+            "--xtb", str(xtb), "--crest", str(missing), "--cores", "1",
+            *extra)
+    return code, out + err
+
+
+def test_ts_asks_for_crest_only_while_a_search_can_run():
+    print("\n#490: --ts resolves CREST from the plan: only a derived partner "
+          "with no finished search recorded asks for it")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root)
+        for name in "AB":
+            shutil.rmtree(folder / "crest" / name)
+        sources = {
+            name: _finished_supplied_search(
+                root / name.lower(), folder, conformers=4,
+                lowest=-20.0 - number,
+                molecule=folder / "partners" / name)
+            for number, name in enumerate("AB")}
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(
+                root, folder, standins, xtb, "--crest", str(root / "no-crest"),
+                "--pool", f"A={sources['A']}", "--pool", f"B={sources['B']}")
+        assert code == 0, (out, err)
+        plan = json.loads((folder / "plan.json").read_text())
+        code, text = _ts_without_crest(root, folder, standins, xtb, "--no-irc")
+        check("--ts on two supplied partners resolves no CREST",
+              "chain needs" not in text and "crest not found" not in text,
+              f"{code} {text[-600:]}")
+        # A plan that still derives A's search, with no finished one
+        # recorded, asks for CREST again.
+        plan["pool"]["A"] = {"source": "derived"}
+        (folder / "plan.json").write_text(json.dumps(plan, indent=1))
+        code, text = _ts_without_crest(root, folder, standins, xtb)
+        check("--ts with a search still to derive refuses naming CREST",
+              code != 0 and "chain needs ORCA, xtb and CREST" in text,
+              f"{code} {text[-600:]}")
+        # A rigid partner beside a flexible one whose search the plan
+        # records as finished: no search can run, so no CREST is asked for.
+        plan["pool"] = {"A": {"source": "derived"}, "B": {"source": "rigid"}}
+        plan["crest"] = {"A": {"state": "reused"}}
+        (folder / "plan.json").write_text(json.dumps(plan, indent=1))
+        code, text = _ts_without_crest(root, folder, standins, xtb, "--no-irc")
+        check("--ts on a rigid partner and a finished search resolves no CREST",
+              "chain needs" not in text and "crest not found" not in text,
+              f"{code} {text[-600:]}")
+
+
 def test_a_pair_accepts_a_supplied_search_without_a_readable_identity():
     print("\n#489: a supplied search the plan cannot identify is taken, "
           "recorded as unreadable, and its line says so")
@@ -5298,6 +5358,7 @@ TESTS = [
     "test_a_supplied_pool_plans_with_no_crest_and_says_it_is_supplied",
     "test_a_pair_plan_takes_a_supplied_pool_for_one_partner",
     "test_a_pair_runs_no_search_for_a_supplied_pool",
+    "test_ts_asks_for_crest_only_while_a_search_can_run",
     "test_a_pair_accepts_a_supplied_search_without_a_readable_identity",
     "test_a_one_molecule_screen_measures_the_folder_being_screened",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",

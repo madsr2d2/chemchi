@@ -16,6 +16,23 @@ from .explore_summary import write_route_table
 from . import explore_route as exroute
 
 
+def _route_needs_crest(document: dict, plan) -> bool:
+    """Whether a conformer search could still run under `plan`: a derived
+    partner (neither rigid nor supplied) whose finished search the plan does
+    not record. The plan's own pool sources decide, as `--plan` decided
+    which searches exist; a pair plan that names no partner's source keeps
+    asking for CREST."""
+    if len(document.partners) < 2:
+        return False
+    pool = plan.pool or {}
+    sources = {name: pool[name].get("source") for name in ("A", "B")
+               if isinstance(pool.get(name), dict)}
+    if not sources:
+        return True
+    return any(source == "derived" and name not in (plan.crest or {})
+               for name, source in sources.items())
+
+
 def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
     stages, the gate, the merge and one IRC per distinct saddle.
@@ -30,7 +47,7 @@ def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) 
         who = "a --plan" if owner == "plan" else "another --ts"
         raise ExploreError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
-    binaries = _binaries(options, crest=len(document.partners) > 1)
+    binaries = _binaries(options, crest=_route_needs_crest(document, plan))
     core_count = cores(options)
     notes: list = []
     interrupted = False
