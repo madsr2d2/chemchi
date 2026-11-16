@@ -60,3 +60,24 @@ The grid cell that bins the atoms is the longest limit any pair present can
 have, and at least 1.0 Å when two hydrogens are present. For hydrogens alone
 the radii cell is 0.744 Å, which put two hydrogens 0.9 Å apart two cells apart
 and missed them.
+
+## Amended 2026-11-16: one constructor from supplied bonds
+
+`build/molecule.py`'s `supplied_bond_mol(symbols, bonds, coordinates=None)`
+builds a fresh unsanitised RDKit molecule from an explicit atom inventory and
+the bond pairs orcamon read: atom order kept, every atom explicit, the pairs as
+single bonds, disconnected fragments kept, a 3D conformer only when
+coordinates are given. It initialises the property cache
+(`UpdatePropertyCache(strict=False)`) and the ring information
+(`FastFindRings`) and nothing else, and never perceives connectivity. An
+unknown symbol is found by table lookup before RDKit sees it, because RDKit
+prints a C++ error to stderr for one.
+
+The constructors that built a molecule from supplied pairs now use it:
+`ensemble._molecule`, `enumeration._products` (which adds its own empty
+conformer for `DetermineBondOrders`) and `enumeration._symmetry_key` (which
+sets the formed and broken bonds' types on the molecule it returns). Not
+replaced: `build/core.py`'s fragment join, which copies atoms and bond types
+from RDKit molecules rather than building from supplied pairs, and the two
+`DetermineBonds` paths in `build/core.py` and `build/sites.py`, which
+perceive bonds from an xyz block and stay outside this ADR's scope.

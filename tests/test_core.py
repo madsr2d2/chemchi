@@ -1032,6 +1032,118 @@ def test_a_followed_path_point_is_addressed():
           steer.geometry_address(FileGeometry([], "input geometry"), False) == [])
 
 
+def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
+    print("\nthe RDKit adapter builds exactly the atoms and bonds it is given (ADR 0058)")
+    import copy
+    import os
+    import tempfile
+
+    from rdkit import Chem
+    from rdkit.Chem import rdDetermineBonds
+
+    from orcamon.build import BuildError
+    from orcamon.build.molecule import supplied_bond_mol
+
+    with tempfile.TemporaryFile() as captured:
+        saved_stderr = os.dup(2)
+        os.dup2(captured.fileno(), 2)
+        try:
+            symbols = ["O", "H", "H", "C"]
+            pairs = [(1, 0), (0, 2)]
+            coordinates = [(0.0, 0.0, 0.0), (0.96, 0.0, 0.0), (-0.24, 0.93, 0.0),
+                           (5.0, 5.0, 5.0)]
+            given = copy.deepcopy((symbols, pairs, coordinates))
+            mol = supplied_bond_mol(symbols, pairs, coordinates)
+            check("atoms keep their symbols and order",
+                  [a.GetSymbol() for a in mol.GetAtoms()] == ["O", "H", "H", "C"])
+            check("the edge set is exactly the supplied pairs, single bonds",
+                  sorted(tuple(sorted((b.GetBeginAtomIdx(), b.GetEndAtomIdx())))
+                         for b in mol.GetBonds()) == [(0, 1), (0, 2)]
+                  and all(b.GetBondType() == Chem.BondType.SINGLE for b in mol.GetBonds()))
+            conformer = mol.GetConformer()
+            check("the conformer is 3D and holds the coordinates to 1e-12",
+                  conformer.Is3D() and mol.GetNumConformers() == 1
+                  and all(abs(conformer.GetAtomPosition(i)[axis] - coordinates[i][axis]) < 1e-12
+                          for i in range(4) for axis in range(3)))
+            check("every atom is explicit: no implicit H, the lone carbon stays C",
+                  all(a.GetNoImplicit() and a.GetNumImplicitHs() == 0 for a in mol.GetAtoms())
+                  and mol.GetAtomWithIdx(3).GetTotalNumHs() == 0
+                  and mol.GetAtomWithIdx(3).GetDegree() == 0)
+            check("two fragments: the water and the lone carbon",
+                  len(Chem.GetMolFrags(mol)) == 2)
+            check("without coordinates there is no conformer",
+                  supplied_bond_mol(["C", "C"], [(0, 1)]).GetNumConformers() == 0)
+            check("the caller's lists are unchanged", (symbols, pairs, coordinates) == given)
+
+            penta = supplied_bond_mol(["C"] + ["H"] * 5, [(0, k) for k in range(1, 6)])
+            check("the molecule is unsanitised: five bonds to a carbon are accepted",
+                  penta.GetAtomWithIdx(0).GetDegree() == 5
+                  and penta.GetAtomWithIdx(0).GetValence(Chem.ValenceType.EXPLICIT) == 5)
+            empty = supplied_bond_mol([], [])
+            check("empty input gives an empty molecule with no conformer",
+                  empty.GetNumAtoms() == 0 and empty.GetNumBonds() == 0
+                  and empty.GetNumConformers() == 0)
+
+            # The initialisation the docstring states is what each operation needs.
+            ring = supplied_bond_mol(["C"] * 6 + ["H"] * 6,
+                                     [(k, (k + 1) % 6) for k in range(6)]
+                                     + [(k, 6 + k) for k in range(6)])
+            info = ring.GetRingInfo()
+            check("ring queries work on the returned molecule",
+                  info.NumRings() == 1 and sorted(info.AtomRings()[0]) == [0, 1, 2, 3, 4, 5]
+                  and info.IsAtomInRingOfSize(0, 6) and not info.IsAtomInRingOfSize(6, 6))
+            ethene = supplied_bond_mol(["C", "C", "H", "H", "H", "H"],
+                                       [(0, 1), (0, 2), (0, 3), (1, 4), (1, 5)])
+            ethene.AddConformer(Chem.Conformer(ethene.GetNumAtoms()), assignId=True)
+            rdDetermineBonds.DetermineBondOrders(ethene, charge=0, embedChiral=False)
+            Chem.SanitizeMol(ethene)
+            check("DetermineBondOrders on the returned molecule (the products path) finds C=C",
+                  ethene.GetBondBetweenAtoms(0, 1).GetBondType() == Chem.BondType.DOUBLE
+                  and Chem.MolToSmiles(ethene) == "[H]C([H])=C([H])[H]")
+            water = supplied_bond_mol(symbols[:3], pairs, coordinates[:3])
+            rdDetermineBonds.DetermineBondOrders(water, charge=0)
+            Chem.SanitizeMol(water)
+            check("DetermineBondOrders with the supplied coordinates (the ensemble path) keeps water",
+                  Chem.MolToSmiles(water) == "[H]O[H]"
+                  and [a.GetSymbol() for a in water.GetAtoms()] == ["O", "H", "H"])
+
+            # The supplied pairs, not the distances, are the connectivity.
+            far = supplied_bond_mol(["C", "C", "H", "H"], [(0, 1)],
+                                    [(0.0, 0.0, 0.0), (5.0, 0.0, 0.0),
+                                     (10.0, 0.0, 0.0), (11.0, 0.0, 0.0)])
+            check("two atoms 5 Å apart supplied as bonded are bonded; two 1.0 Å apart supplied apart are not",
+                  [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in far.GetBonds()] == [(0, 1)])
+
+            cases = [
+                ("unknown element", (["C", "Xx"], [(0, 1)]), "Xx"),
+                ("index out of range", (["C", "C"], [(0, 2)]), "outside"),
+                ("negative index", (["C", "C"], [(-1, 1)]), "outside"),
+                ("self-bond", (["C", "C"], [(1, 1)]), "itself"),
+                ("duplicate bond", (["C", "C"], [(0, 1), (0, 1)]), "twice"),
+                ("duplicate bond, other orientation", (["C", "C"], [(0, 1), (1, 0)]), "twice"),
+                ("coordinates of another length", None, "coordinates"),
+            ]
+            outcomes = []
+            for name, arguments, word in cases:
+                try:
+                    if arguments is None:
+                        supplied_bond_mol(["C", "C"], [], [(0.0, 0.0, 0.0)])
+                    else:
+                        supplied_bond_mol(*arguments)
+                except BuildError as error:
+                    outcomes.append((name, word in str(error)))
+                else:
+                    outcomes.append((name, False))
+        finally:
+            os.dup2(saved_stderr, 2)
+            os.close(saved_stderr)
+        captured.seek(0)
+        noise = captured.read().decode(errors="replace")
+    check("every error case raises a BuildError naming it",
+          all(ok for _name, ok in outcomes) and len(outcomes) == 7, f"{outcomes}")
+    check("nothing wrote to standard error", noise == "", noise[:300])
+
+
 def test_the_covalent_bond_rule():
     print("\nbonds come from the two covalent radii, and only from them (D2)")
     from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
@@ -3911,6 +4023,7 @@ TESTS = [
     "test_finishing_a_written_draft",
     "test_a_followed_path_point_is_addressed",
     "test_the_covalent_bond_rule",
+    "test_supplied_bond_mol_adapter_preserves_its_contract",
     "test_edits_move_one_side_and_report_contacts",
     "test_set_angle_turns_one_arm",
     "test_an_angle_edit_reports_near_misses",

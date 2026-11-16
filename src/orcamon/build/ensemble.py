@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from rdkit import Chem, RDLogger
 from rdkit.Chem import AllChem, rdDetermineBonds
-from rdkit.Geometry import Point3D
 
 from . import BuildError
+from .molecule import supplied_bond_mol
 
 # The pool's size and the seed of its embedding: fixed, so the same job has
 # the same members.
@@ -28,19 +28,8 @@ RDLogger.DisableLog("rdApp.*")
 def _molecule(atoms, bonds, charge: int):
     """The job's atoms and bonds as an RDKit molecule with bond orders, its
     coordinates the job geometry's and its atom order kept."""
-    rw = Chem.RWMol()
-    for element, _x, _y, _z in atoms:
-        atom = Chem.Atom(element)
-        atom.SetNoImplicit(True)
-        rw.AddAtom(atom)
-    for first, second in bonds:
-        rw.AddBond(int(first), int(second), Chem.BondType.SINGLE)
-    mol = rw.GetMol()
-    conformer = Chem.Conformer(len(atoms))
-    conformer.Set3D(True)
-    for index, (_element, x, y, z) in enumerate(atoms):
-        conformer.SetAtomPosition(index, Point3D(float(x), float(y), float(z)))
-    mol.AddConformer(conformer, assignId=True)
+    mol = supplied_bond_mol([atom[0] for atom in atoms], bonds,
+                            [tuple(atom[1:4]) for atom in atoms])
     try:
         rdDetermineBonds.DetermineBondOrders(mol, charge=charge)
         Chem.SanitizeMol(mol)

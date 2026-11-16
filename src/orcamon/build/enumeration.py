@@ -36,6 +36,7 @@ from rdkit.Chem import rdDetermineBonds
 
 from ..core import bondset, graph as graphs
 from ..core.candidates import charge_separation
+from .molecule import supplied_bond_mol
 
 # RDKit's complaints about valence are expected while the enumeration tries
 # combinations, and are not the command's output.
@@ -118,14 +119,7 @@ def _products(labels, bonds, charge, *, allow_charged_fragments=True):
     assign valid bond orders and sanitise the result. `allow_charged_fragments`
     is passed to RDKit: False draws a homolysis as radicals rather than an ion
     pair."""
-    rw = Chem.RWMol()
-    for element in labels:
-        atom = Chem.Atom(element)
-        atom.SetNoImplicit(True)
-        rw.AddAtom(atom)
-    for first, second in bonds:
-        rw.AddBond(first, second, Chem.BondType.SINGLE)
-    mol = rw.GetMol()
+    mol = supplied_bond_mol(list(labels), list(bonds))
     mol.AddConformer(Chem.Conformer(mol.GetNumAtoms()), assignId=True)
     try:
         rdDetermineBonds.DetermineBondOrders(
@@ -178,18 +172,12 @@ def _symmetry_key(labels, before, after) -> str:
     """The set's symmetry class: RDKit's canonical SMILES of the set encoded
     as one molecule, its kept bonds single, formed bonds double and broken
     bonds triple."""
-    rw = Chem.RWMol()
-    for element in labels:
-        atom = Chem.Atom(element)
-        atom.SetNoImplicit(True)
-        rw.AddAtom(atom)
-    for first, second in before & after:
-        rw.AddBond(first, second, KEPT_BOND)
-    for first, second in after - before:
-        rw.AddBond(first, second, FORMED_BOND)
-    for first, second in before - after:
-        rw.AddBond(first, second, BROKEN_BOND)
-    return Chem.MolToSmiles(rw.GetMol(), canonical=True)
+    kept, formed, broken = sorted(before & after), sorted(after - before), sorted(before - after)
+    mol = supplied_bond_mol(list(labels), kept + formed + broken)
+    for kind, pairs in ((FORMED_BOND, formed), (BROKEN_BOND, broken)):
+        for first, second in pairs:
+            mol.GetBondBetweenAtoms(first, second).SetBondType(kind)
+    return Chem.MolToSmiles(mol, canonical=True)
 
 
 def _product_graph(labels, bonds) -> "graphs.Graph":
