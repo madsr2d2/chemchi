@@ -17,6 +17,7 @@ from . import graph as cgr
 
 from . import explore_shared as shared
 from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, scan_target
+from .geometry import bonds
 
 
 
@@ -124,7 +125,7 @@ def drafts_for(arm: chain.ArmLike, tree: Path | str,
         rigid = bool((sites.get("flexibility") or {}).get("rigid", True))
         found[name] = chain.Draft(name, partner.get("smiles") or "",
                                   data.get("charge"), data.get("mult"), atoms,
-                                  chain.bond_pairs(atoms), rigid)
+                                  bonds(atoms), rigid)
     return found
 
 def plan_for(arm: chain.ArmLike, tree: Path | str,  # noqa: PLR0913

@@ -3269,9 +3269,9 @@ def _one_molecule_irc_ends(atoms):
     which breaks the C0-C1 bond and keeps C0-C2 and C1-C2."""
     import math
 
-    from orcamon.core.edit import bonded_pairs
+    from orcamon.core.geometry import bonds
 
-    pairs = bonded_pairs(atoms)
+    pairs = bonds(atoms)
     hydrogens = sorted({j for i, j in pairs
                         if i == 0 and atoms[j][0] == "H"}
                        | {i for i, j in pairs if j == 0 and atoms[i][0] == "H"})
@@ -3455,7 +3455,7 @@ def _route_end(tree, scan, side, atoms, energy=-20.0):
 
 def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: PLR0913
                   verified=True):
-    from orcamon.core import chain
+    from orcamon.core.geometry import bonds
 
     _route_end(tree, scan, "F", rc)
     _route_end(tree, scan, "B", pc)
@@ -3463,7 +3463,7 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
         (tree / "scans" / scan / "irc" / f"min{side}.xtbopt.xyz").write_text(
             exroute.scan_xyz(atoms, "energy: -20.0 gnorm: 0.001"))
     reaction = exspecies.reaction_between(
-        [atom[0] for atom in rc], chain.bond_pairs(rc), chain.bond_pairs(pc))
+        [atom[0] for atom in rc], bonds(rc), bonds(pc))
     record = {
         "scan": scan, "kind": "one-bond", "answer": 1,
         "job": f"scans/{scan}/full", "energy_eh": energy,
@@ -4157,8 +4157,7 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
     `numbers` narrows the ECs and the docking's guests, so a test can play a
     Candidate with fewer."""
     import json
-    from orcamon.core import chain
-    from orcamon.core.geometry import read_xyz
+    from orcamon.core.geometry import bonds, read_xyz
 
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True, exist_ok=True)
@@ -4177,9 +4176,9 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
     entry_atoms += [(offset + number + 1, element, 1)
                     for number, (element, *_rest) in enumerate(atoms_b)]
     entry_bonds = [(one + 1, other + 1, "kept")
-                   for one, other in chain.bond_pairs(atoms_a)]
+                   for one, other in bonds(atoms_a)]
     entry_bonds += [(offset + one + 1, offset + other + 1, "kept")
-                    for one, other in chain.bond_pairs(atoms_b)]
+                    for one, other in bonds(atoms_b)]
     host = next(number for number, atom in enumerate(atoms_a)
                 if atom[0] == "C")
     guest = next(number for number, atom in enumerate(atoms_b)

@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from . import bondset, chain
+from . import bondset, chain, geometry
 from . import graph as cgr
 from .geometry import read_xyz
 
@@ -31,9 +31,9 @@ def _saddle_end(tree, record, side: str):
     if not atoms:
         return None
     elements = [atom[0] for atom in atoms]
-    bonds = chain.bond_pairs(atoms)
-    return {"elements": elements, "bonds": bonds,
-            "species": species_of(elements, bonds)}
+    pairs = geometry.bonds(atoms)
+    return {"elements": elements, "bonds": pairs,
+            "species": species_of(elements, pairs)}
 
 def lone_h(species: Species | None) -> bool:
     if species is None:
@@ -115,10 +115,8 @@ def pose_reaction(document: BondSet | dict, atoms: list, bonds: dict | None=None
     either partner's order; the order that differs least is taken, as
     `propose --resolve` reads one."""
     document = as_set(document)
-    from .edit import bonded_pairs
-
     observed = {tuple(sorted(pair)) for pair in
-                (bonds if bonds is not None else bonded_pairs(atoms))}
+                (bonds if bonds is not None else geometry.bonds(atoms))}
     elements = [atom[0] for atom in atoms]
     best = None
     for order in (document.partners, document.partners[::-1]):

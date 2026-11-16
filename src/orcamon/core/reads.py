@@ -681,7 +681,7 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
         document["current"] = [
             {"atoms": [i, j], "elements": [after_atoms[i][0], after_atoms[j][0]],
              "distance": round(math.dist(after_atoms[i][1:], after_atoms[j][1:]), 3)}
-            for i, j in edit.bonded_pairs(after_atoms)]
+            for i, j in bonds(after_atoms)]
     lines = []
     if formed or broken:
         lines.append(f"{first_name} -> {last_name}: "
@@ -715,7 +715,7 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
         lines.append(f"current bonds ({n}):")
         lines += [f"bond  {i} {after_atoms[i][0]}-{j} {after_atoms[j][0]}  "
                   f"{math.dist(after_atoms[i][1:], after_atoms[j][1:]):.3f} Å"
-                  for i, j in edit.bonded_pairs(after_atoms)]
+                  for i, j in bonds(after_atoms)]
     lines.append("bonds: under 1.2 × the sum of the two covalent radii (Cordero 2008), "
                  "1.0 Å between hydrogens")
     return ConnectivityAnswer(document=document, lines=lines, bad=_bad(job), uncapped=True)
@@ -804,7 +804,7 @@ def _one_system(a_atoms: list, b_atoms: list) -> None:
 
 
 def _bond_pairs(atoms: list) -> set:
-    return {tuple(pair) for pair in edit.bonded_pairs(atoms)}
+    return {tuple(pair) for pair in bonds(atoms)}
 
 
 def _listed(atoms: list, pairs) -> str:
@@ -1496,10 +1496,10 @@ def read_sites(request: SitesRequest) -> SitesAnswer:
     fukui = None if request.no_fukui else _fukui(request, atoms, charge, mult, warnings)
     # The class is the atom's orbit in the geometry's bond graph, named by
     # its smallest atom: the same rule the enumeration's `classes` use, over
-    # the same `bonded_pairs(atoms)` the set file records. The orbit search is
+    # the same `bonds(atoms)` the set file records. The orbit search is
     # the slowest step on a large molecule and only labels rows, so it runs
     # only when a role found a row to label.
-    bond_list = edit.bonded_pairs(atoms)
+    bond_list = bonds(atoms)
     orbits = (graph.orbits(graph.graph(
         [atom[0] for atom in atoms], [(i, j, "") for i, j in bond_list]))
         if found else [])

@@ -795,19 +795,19 @@ def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
             await pilot.pause(0.3)
 
             calls = []
-            real_bonded_pairs = edit.bonded_pairs
+            real_bonds = edit.bonds
             saved_cache = edit._PAIRS
 
             def counted(atoms):
                 calls.append(atoms)
-                return real_bonded_pairs(atoms)
+                return real_bonds(atoms)
 
-            edit.bonded_pairs = counted
+            edit.bonds = counted
             try:
                 await pilot.press("plus")
                 await pilot.pause(0.3)
             finally:
-                edit.bonded_pairs = real_bonded_pairs
+                edit.bonds = real_bonds
                 edit._PAIRS = saved_cache
 
             check("a second + computes the bonds of the geometry it moves once",

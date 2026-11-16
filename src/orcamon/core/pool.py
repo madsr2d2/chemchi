@@ -35,7 +35,7 @@ from . import bondset, candidates
 from .bondset import BondSet
 from .candidates import as_candidates
 from . import graph as graphs
-from .edit import bonded_pairs
+from .geometry import bonds
 from .explore_document import Document, to_json
 from .units import EH_TO_KJ_PER_MOL
 
@@ -104,7 +104,7 @@ def _elements(atoms) -> list:
 
 def _pose_graph(atoms) -> "graphs.Graph":
     return graphs.graph(_elements(atoms),
-                        [(i, j, "") for i, j in bonded_pairs(atoms)])
+                        [(i, j, "") for i, j in bonds(atoms)])
 
 
 def _internal_contacts(atoms, mapped: list) -> tuple:

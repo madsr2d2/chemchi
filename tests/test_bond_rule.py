@@ -106,6 +106,38 @@ def test_sites_agrees_a_smiles_with_an_h_h_bond():
               f"{code} {doc} {err!r}")
 
 
+def test_an_irc_end_reads_an_h_h_pair_as_bonded():
+    print("\nexplore: an IRC end's species holds two hydrogens 0.9 Å apart as one molecule")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core import explore_species as exspecies
+
+    # The reactant end holds H2 at 0.9 Å beside a lone C-H; the product end
+    # has pulled the pair to 1.4 Å. The step breaks one H-H bond.
+    def end(path, distance):
+        atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+                 ("H", 4.0, 0.0, 0.0), ("H", 4.0 + distance, 0.0, 0.0)]
+        path.write_text(f"4\n\n{_xyz(atoms)}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        end(tree / "rc.xyz", 0.9)
+        end(tree / "pc.xyz", 1.4)
+        reaction, rc, pc = exspecies.record_reaction(
+            tree, {"scan": "s", "ends": {"rc": "rc", "pc": "pc"}})
+        check("the reactant end's bonds hold the H-H pair, the product end's do not",
+              rc is not None and pc is not None
+              and rc["bonds"] == [(0, 1), (2, 3)] and pc["bonds"] == [(0, 1)],
+              f"{rc} {pc}")
+        check("the reactant end is two molecules, the product end three",
+              len(rc["species"].molecules) == 2 and len(pc["species"].molecules) == 3,
+              f"{rc['species'].molecules} {pc['species'].molecules}")
+        check("the step breaks one H-H bond",
+              reaction is not None and reaction["changes"]["broken"] == [("H", "H")]
+              and reaction["changes"]["formed"] == [], f"{reaction}")
+
+
 def test_the_pane_and_snapshot_draw_an_h_h_bond():
     print("\nthe geometry text and `snapshot` draw two hydrogens 0.9 Å apart bonded")
     import tempfile
@@ -166,6 +198,7 @@ TESTS = [
     "test_check_sees_an_h_h_cut_at_the_qm_boundary",
     "test_connectivity_reads_an_h_h_pair_as_a_bond_against_the_bond_orders",
     "test_sites_agrees_a_smiles_with_an_h_h_bond",
+    "test_an_irc_end_reads_an_h_h_pair_as_bonded",
     "test_the_pane_and_snapshot_draw_an_h_h_bond",
     "test_the_conformer_pool_drops_a_member_whose_h_h_bond_formed",
 ]

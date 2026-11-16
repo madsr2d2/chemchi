@@ -2,8 +2,9 @@
 
 The package's exploration no longer writes drafts the replaced chain ran: its
 `Drafts` cache reads what `orcamon new`, `input` and `sites` wrote, and only
-the benchmark's arm still builds partners that way. `Draft` and `bond_pairs`
-stay in the package, where `sites` and the xtb-scan route read them.
+the benchmark's arm still builds partners that way. `Draft` and the
+bond rule (`geometry.bonds`) stay in the package, where `sites` and the
+xtb-scan route read them.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from orcamon.core.chain import Draft, bond_pairs
+from orcamon.core.chain import Draft
+from orcamon.core.geometry import bonds
 
 
 class ArmError(Exception):
@@ -107,7 +109,7 @@ class Drafts:
         except ValueError:
             flexibility = {}
         return Draft(name, smiles, data.get("charge"), data.get("mult"), atoms,
-                     bond_pairs(atoms), bool(flexibility.get("rigid")))
+                     bonds(atoms), bool(flexibility.get("rigid")))
 
     def ensure(self, tree: Path, name: str, smiles: str, meant=None) -> Draft:
         tree = Path(tree)

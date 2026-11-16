@@ -20,8 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import bondset, candidates, chain, liveness, pool, runner
-from .edit import bonded_pairs
-from .geometry import read_xyz, read_xyz_frames
+from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
@@ -306,7 +305,7 @@ def read_end(path: Path | str) -> dict | None:
         return None
     return {"energy_eh": energy, "atoms": atoms,
             "elements": [atom[0] for atom in atoms],
-            "bonds": chain.bond_pairs(atoms)}
+            "bonds": bonds(atoms)}
 
 def _job_converged(view, job: str) -> bool:
     """Whether an ORCA optimisation converged, from `show --json`'s own
@@ -357,7 +356,7 @@ def _bonds_without(atoms, held) -> set:
     """A geometry's bonds with the held bond left out, so a held bond at any
     separation neither passes nor fails the species comparison."""
     pair = tuple(sorted(held))
-    return {tuple(bond) for bond in bonded_pairs(atoms)
+    return {tuple(bond) for bond in bonds(atoms)
             if tuple(sorted(bond)) != pair}
 
 def _proton_donor(scan: dict, pose) -> tuple | None:
@@ -392,7 +391,7 @@ def _frame_is_pose_species(atoms, pose, scan: dict, held) -> bool:
         return True
     hydrogen, other = donor
     return tuple(sorted((hydrogen, other))) in {
-        tuple(sorted(bond)) for bond in bonded_pairs(atoms)}
+        tuple(sorted(bond)) for bond in bonds(atoms)}
 
 def _pose_file_is(pose, job: Path) -> bool:
     """Whether a scan's written start geometry is the pool pose: the marker

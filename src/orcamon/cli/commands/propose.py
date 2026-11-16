@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, explore_records, graph
+from ...core import bondset, candidates, explore_records, geometry, graph
 from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
 from ._shared import (Kind, Command, Common, Result, UsageError, load_job, output,
@@ -125,8 +125,6 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
     job's own atom order, and the SMILES its lineage was built from."""
     import glob
 
-    from ...core.edit import bonded_pairs
-
     point = requested_point(job, Address())
     atoms = point.atoms
     return {
@@ -137,7 +135,7 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
                 opts, ref, exclude=tuple(glob.escape(name) for name in exclude)),
             warnings),
         "elements": [atom[0] for atom in atoms],
-        "bonds": [list(pair) for pair in bonded_pairs(atoms)],
+        "bonds": [list(pair) for pair in geometry.bonds(atoms)],
     }
 
 
@@ -841,7 +839,6 @@ def _picked(flags: ProposeRequest) -> dict:
 def _resolved(opts, set_path: str, argument: str) -> dict:
     """The partner set resolved onto one encounter complex's atoms."""
     from ...core import pool
-    from ...core.edit import bonded_pairs
 
     try:
         document = explore_records.read_set(set_path)
@@ -852,16 +849,16 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
                          "--resolve takes a partner set")
     job = load_job(opts, argument)
     atoms = requested_point(job, Address()).atoms
-    bonds = bonded_pairs(atoms)
+    pairs = geometry.bonds(atoms)
     observed = graph.graph([atom[0] for atom in atoms],
-                           [(i, j, "") for i, j in bonds])
+                           [(i, j, "") for i, j in pairs])
     plan = bondset.partner_graph(document)
 
     # One mapping for every change, so a hydrogen that forms one bond and
     # breaks another is the same hydrogen in both. Among the symmetry-
     # equivalent mappings, the one that puts the set's forming pairs closest,
     # a bond formed inside a partner counted too (ADR 0023).
-    found = pool.resolve(document, atoms, bonds)
+    found = pool.resolve(document, atoms, pairs)
     if found is None:
         if graph.mapping(_product_graph(document), observed) is not None:
             raise UsageError(f"{argument} already holds the set's product")

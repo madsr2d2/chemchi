@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import selection
-from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
 from .orca_input import (
     OPTIMIZER_RUN_TYPES, COMMENT_RE, PAL_RE, atom_references, initial_hessian, qm_atoms,
@@ -565,7 +564,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     qm = qm_atoms(text) if inp.multilayer and atoms else None
     if qm and atoms is not None:
         boundary_h: list[tuple[int, int, float]] = []
-        for a, b in bonded_pairs(atoms):
+        for a, b in bonds(atoms):
             if (a in qm) == (b in qm):
                 continue
             q, e = (a, b) if a in qm else (b, a)

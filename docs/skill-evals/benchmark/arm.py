@@ -19,10 +19,11 @@ from . import cgr, listing
 
 from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, Children, Draft, Plan, View,
-    bond_limit, bond_pairs, execute,
+    execute,
     gate, pal_keyword, pal_value, physical_cores,
     reset_children, stop_children,
 )
+from orcamon.core.geometry import bonds  # noqa: F401 -- re-exported as procedure.bonds
 from .oldchain import ArmError, Drafts, parse_xyz, run_env, run_key  # noqa: F401 -- procedure.<name>
 
 

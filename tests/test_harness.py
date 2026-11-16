@@ -1290,6 +1290,33 @@ def test_the_benchmark_listing_needs_no_rdkit():
           f"{done.returncode} {(done.stdout + done.stderr)[-400:]}")
 
 
+def test_benchmark_cgr_stays_independent():
+    print("\nthe benchmark's own cgr.py is the yardstick: it imports nothing from orcamon")
+    import ast
+    from pathlib import Path
+
+    def orcamon_imports(source: str) -> list[str]:
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                found += [a.name for a in node.names
+                          if a.name.split(".")[0] == "orcamon"]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and (node.module or "").split(".")[0] == "orcamon":
+                    found.append(node.module)
+        return found
+
+    repo = Path(__file__).resolve().parents[1]
+    source = (repo / "docs" / "skill-evals" / "benchmark" / "cgr.py").read_text()
+    check("the benchmark's cgr.py has no orcamon import at any depth",
+          orcamon_imports(source) == [], f"{orcamon_imports(source)}")
+    planted = source + "\n\ndef _late():\n    from orcamon.core import graph\n    return graph\n"
+    check("a function-level `from orcamon.core import graph` is found",
+          orcamon_imports(planted) == ["orcamon.core"], f"{orcamon_imports(planted)}")
+    check("a plain `import orcamon.core.graph` is found",
+          orcamon_imports("def f():\n    import orcamon.core.graph\n") == ["orcamon.core.graph"])
+
+
 def test_the_benchmark_converter_converts_a_reactions_file():
     print("\n#259: the converter writes the scopes, forming bonds and bond states it "
           "is given, and refuses an unbalanced reaction")
@@ -3259,7 +3286,7 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
         current = sorted(tuple(sorted(bond["atoms"]))
                          for bond in (document or {}).get("current", []))
         reading = sorted(tuple(sorted(pair)) for pair in
-                         procedure.bond_pairs(procedure.parse_xyz(
+                         procedure.bonds(procedure.parse_xyz(
                              (job / "job.xyz").read_text())))
         check("connectivity reads the 1.15 contact as a bond and the 1.25 as none",
               code == 0 and current == [(0, 1)], f"{code} {document} {err}")
@@ -5004,6 +5031,7 @@ TESTS = [
     "test_the_benchmark_reference_products_keep_the_charge_rule",
     "test_the_benchmark_set_leaves_the_scenarios_alone",
     "test_the_benchmark_listing_needs_no_rdkit",
+    "test_benchmark_cgr_stays_independent",
     "test_the_benchmark_converter_converts_a_reactions_file",
     "test_the_benchmark_solution_set_is_valid",
     "test_the_benchmark_scores_the_solution_barrierless_rule",

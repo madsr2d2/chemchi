@@ -14,13 +14,14 @@ ring cannot move alone, and `move=ATOM` names the outer atom whose arm moves
 instead. Three atoms that are not a bond angle, or are in a line, are refused:
 the vertex must bond both arms and the plane must exist (D2).
 
-Bonds in this module follow `bonded_pairs` (D3): the drawing rule `bonds()`
-(D2) plus H-H pairs closer than `H_H_BOND_CUTOFF`. Two hydrogens an edit
-pushes under 1.0 Å are a clash it must see, and `bonds()` alone can miss the
-ones between the H-H covalent limit (0.744 Å) and 1.0 Å. A hydrogen bond is
-not a bond under the covalent rule (the O-H limit is 1.164 Å), so an edit
-that merely brings a hydrogen near an acceptor is not refused as making a new
-bond.
+Bonds in this module follow `geometry.bonds` (D3), the one bond rule (D2, ADR
+0058): 1.2 × the sum of the covalent radii, and two hydrogens bonded under
+1.0 Å. Two hydrogens an edit pushes under 1.0 Å are a clash it must see. A
+hydrogen bond is not a bond under the covalent rule (the O-H limit is
+1.164 Å), so an edit that merely brings a hydrogen near an acceptor is not
+refused as making a new bond. Before ADR 0058 the edit module had its own
+`bonded_pairs`, the drawing rule plus the H-H pairs under 1.0 Å, because the
+drawing rule's H-H limit was 0.744 Å.
 
 An angle here is the change of EVERY dihedral X-I-J-Y across the edited bond
 (D4) -- X on I's side, Y on J's side -- turning the moving side about the axis

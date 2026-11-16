@@ -12,46 +12,6 @@ from dataclasses import dataclass
 from .geometry import bonds, check_in_range, cross, dot, measure
 from .selection import cli_ranges
 
-# D3: the renderer's covalent rule can miss two hydrogens between the H-H
-# limit (0.744 Å) and 1.0 Å, and an edit that pushes them that close must
-# still see a real, close pair.
-H_H_BOND_CUTOFF = 1.0
-
-
-def bonded_pairs(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
-    """The edit bond rule (D3): the drawing rule (D2) plus close H-H pairs.
-
-    `bonds(atoms)` gives every pair under 1.2 × the sum of the two covalent
-    radii; an H-H pair under `H_H_BOND_CUTOFF` that it missed is added too,
-    because two hydrogens an edit pushes under 1.0 Å are a clash it must see.
-    A hydrogen bond is not a bond under the covalent rule (the O-H limit is
-    1.164 Å), so an edit that merely brings a hydrogen near an acceptor is not
-    refused as making a new bond. Pairs are `(i, j)` with `i < j`, sorted and
-    without duplicates.
-    """
-    kept = set(bonds(atoms))
-    # H-H pairs are found by binning the hydrogens into 1 Å cells and looking
-    # in the 27 neighbouring ones, the same grid idea as `bonds()`.
-    grid: dict[tuple[int, int, int], list[int]] = {}
-    for i, (element, x, y, z) in enumerate(atoms):
-        if element == "H":
-            grid.setdefault((math.floor(x), math.floor(y), math.floor(z)), []).append(i)
-    cutoff2 = H_H_BOND_CUTOFF * H_H_BOND_CUTOFF
-    for (cx, cy, cz), members in grid.items():
-        near: list[int] = []
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    near.extend(grid.get((cx + dx, cy + dy, cz + dz), ()))
-        for i in members:
-            for j in near:
-                if j <= i:
-                    continue
-                if math.dist(atoms[i][1:], atoms[j][1:]) ** 2 < cutoff2:
-                    kept.add((i, j))
-    return sorted(kept)
-
-
 # One-entry cache of the bonds of the geometry an edit STARTS from (D12).
 # Holds the atom LIST -- not its id -- for the reason the TUI's `_bond_cache`
 # does: a freed list's address can come back on a new one; the tuple is read
@@ -60,20 +20,20 @@ _PAIRS: tuple = (None, [])
 
 
 def _pairs_for(atoms: list) -> list[tuple[int, int]]:
-    """`bonded_pairs(atoms)`, cached for the one geometry an edit works on
+    """`bonds(atoms)`, cached for the one geometry an edit works on
     (D12): a TUI `+` runs `selection_problem` and the preview on the same
     list, so the 51 ms bond search of a large system must not run once per
     call.
 
     `rotate_bond`, `set_dihedral`, `set_distance` and `set_angle` ask for
     the bonds of the geometry they start from; `_contacts` keeps computing
-    `bonded_pairs(after)` every time, because each edit reaches a different
+    `bonds(after)` every time, because each edit reaches a different
     geometry. Callers must not mutate the returned list."""
     global _PAIRS
     cached = _PAIRS
     if cached[0] is atoms:
         return cached[1]
-    pairs = bonded_pairs(atoms)
+    pairs = bonds(atoms)
     _PAIRS = (atoms, pairs)
     return pairs
 
@@ -244,7 +204,7 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
     """The bonds the motion formed between the two sides, and the closest new
     contact between them (D1).
 
-    `new_bonds` are the pairs of `bonded_pairs(after)` that were not bonded
+    `new_bonds` are the pairs of `bonds(after)` that were not bonded
     before, are not the edited bond, and have exactly one atom in `moved`: a
     pair inside the moving side was already there. `closest` is the smallest
     distance over every moved/unmoved pair that is not already a bond,
@@ -257,7 +217,7 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
     known = set(before_pairs)
     moving = set(moved)
     new_bonds = []
-    for a, b in bonded_pairs(after):
+    for a, b in bonds(after):
         if (a, b) in known or (a, b) == edited or (a in moving) == (b in moving):
             continue
         new_bonds.append((a, b, math.dist(after[a][1:], after[b][1:])))
@@ -627,7 +587,7 @@ def move_text(group: list, reference: list, move: GroupMove) -> str:
 
 def bond_changes(before_atoms: list, after_atoms: list) -> tuple[list, list, int]:
     """`(formed, broken, bonds after)` between two geometries of one size,
-    under the same D3 bond rule an edit uses.
+    under the same bond rule an edit uses (`geometry.bonds`, ADR 0058).
 
     Each entry is `(a, b, distance_before, distance_after)` with `a < b`, and
     both lists are sorted. The shared rule is the point: "what did the run do
@@ -637,8 +597,8 @@ def bond_changes(before_atoms: list, after_atoms: list) -> tuple[list, list, int
     compared atom for atom."""
     if len(before_atoms) != len(after_atoms):
         raise EditError(f"the two geometries have {len(before_atoms)} and {len(after_atoms)} atoms: they cannot be compared")
-    before = bonded_pairs(before_atoms)
-    after = bonded_pairs(after_atoms)
+    before = bonds(before_atoms)
+    after = bonds(after_atoms)
     before_set, after_set = set(before), set(after)
     formed = [(a, b, math.dist(before_atoms[a][1:], before_atoms[b][1:]),
                math.dist(after_atoms[a][1:], after_atoms[b][1:]))

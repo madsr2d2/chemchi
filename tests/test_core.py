@@ -1032,31 +1032,23 @@ def test_a_followed_path_point_is_addressed():
           steer.geometry_address(FileGeometry([], "input geometry"), False) == [])
 
 
-def test_the_edit_bond_rule():
-    print("\nthe edit bond rule drops hydrogen bonds and finds close H-H pairs")
-    from orcamon.core.edit import bonded_pairs
-    from orcamon.core.geometry import ATOMIC_NUMBERS
+def test_the_covalent_bond_rule():
+    print("\nbonds come from the two covalent radii, and only from them (D2)")
+    from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
     HH = [("H", 0.0, 0.0, 0.0), ("H", 0.9, 0.0, 0.0), ("H", 5.0, 0.0, 0.0),
           ("H", 6.1, 0.0, 0.0), ("O", 5.0, 1.39, 0.0), ("O", 6.1, 1.41, 0.0)]
-
     check("an atom and a hydrogen bond under 1.2 × their covalent radii, so a hydrogen bond is not one",
-          bonded_pairs(F) == [(0, 1), (0, 2), (1, 3), (3, 4)], f"{bonded_pairs(F)}")
+          bonds(F) == [(0, 1), (0, 2), (1, 3), (3, 4)], f"{bonds(F)}")
     check("two hydrogens closer than 1.0 Å are bonded, and an O-H at 1.39 Å is not",
-          bonded_pairs(HH) == [(0, 1), (4, 5)], f"{bonded_pairs(HH)}")
+          bonds(HH) == [(0, 1), (4, 5)], f"{bonds(HH)}")
     check("the atomic numbers run H through Rn in periodic-table order",
           ATOMIC_NUMBERS["H"] == 1 and ATOMIC_NUMBERS["C"] == 6
           and ATOMIC_NUMBERS["O"] == 8 and ATOMIC_NUMBERS["K"] == 19
           and ATOMIC_NUMBERS["Rn"] == 86 and len(ATOMIC_NUMBERS) == 86,
           f"{len(ATOMIC_NUMBERS)} elements")
-
-
-def test_the_covalent_bond_rule():
-    print("\nbonds come from the two covalent radii, and only from them (D2)")
-    from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
-
     check("the fixture bonds under 1.2 × the sum of the two covalent radii",
           bonds(SELECT_ATOMS) == [(0, 1), (0, 2), (0, 3), (1, 2), (3, 4), (3, 6),
                                   (4, 5), (7, 8), (7, 9)],
@@ -1716,20 +1708,20 @@ def test_an_edit_reuses_the_bonds_it_starts_from():
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
 
     calls = []
-    real_bonded_pairs = edit.bonded_pairs
+    real_bonds = edit.bonds
     saved_cache = edit._PAIRS
 
     def counted(atoms):
         calls.append(atoms)
-        return real_bonded_pairs(atoms)
+        return real_bonds(atoms)
 
-    edit.bonded_pairs = counted
+    edit.bonds = counted
     edit._PAIRS = (None, [])
     try:
         set_value(F, (0, 1, 3), 90.0)
         set_value(F, (0, 1, 3), 90.0)
     finally:
-        edit.bonded_pairs = real_bonded_pairs
+        edit.bonds = real_bonds
         edit._PAIRS = saved_cache
 
     check("two set_values on the same list search its bonds once, plus once per new geometry",
@@ -3918,7 +3910,6 @@ TESTS = [
     "test_a_check_result_renders_itself",
     "test_finishing_a_written_draft",
     "test_a_followed_path_point_is_addressed",
-    "test_the_edit_bond_rule",
     "test_the_covalent_bond_rule",
     "test_edits_move_one_side_and_report_contacts",
     "test_set_angle_turns_one_arm",

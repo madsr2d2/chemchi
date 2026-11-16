@@ -954,7 +954,7 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
     of another molecule, of no frame, or with no energy in any frame is
     refused; nothing is written (ADR 0028)."""
     from . import graph as graphs
-    from .edit import bonded_pairs
+    from .geometry import bonds
 
     source = Path(given).expanduser()
     if not source.is_absolute():
@@ -981,9 +981,9 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
             f"({_composition(observed)}) and this molecule holds "
             f"{len(wanted)} atoms ({_composition(wanted)})")
     plan_graph = graphs.graph(
-        wanted, [(i, j, "") for i, j in bonded_pairs(draft.atoms)])
+        wanted, [(i, j, "") for i, j in bonds(draft.atoms)])
     frame_graph = graphs.graph(
-        observed, [(i, j, "") for i, j in bonded_pairs(atoms[0])])
+        observed, [(i, j, "") for i, j in bonds(atoms[0])])
     mapping = (list(range(len(plan_graph)))
                if graphs.identity_isomorphism(plan_graph, frame_graph)
                else next(iter(graphs.mappings(plan_graph, frame_graph)), None))
