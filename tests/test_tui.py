@@ -1438,8 +1438,8 @@ def test_the_tui_deletes_a_folder_row():  # noqa: PLR0915
                 os.environ["XDG_STATE_HOME"] = saved
 
 
-def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
-    print("\nd on a job that may still be running warns and offers no confirm, "
+def test_the_tui_deletes_a_running_job_after_a_warning():  # noqa: PLR0915
+    print("\nd on a job that may still be running warns but still confirms, "
           "for its file row or a folder holding one (delete)")
     import asyncio
     import tempfile
@@ -1480,45 +1480,43 @@ def test_the_tui_refuses_to_delete_a_running_job():  # noqa: PLR0915
             busy = root / "busy" / "calc.inp"
             await pilot.press("d")
             await until(lambda: isinstance(app.screen, DeletePrompt))
-            check("d on a running job warns, naming it, its status and no confirm",
+            check("d on a running job warns, naming it, its status and delete anyway",
                   isinstance(app.screen, DeletePrompt)
-                  and subtitle() == "esc close"
+                  and subtitle() == "⏎ delete anyway · esc cancel"
                   and "busy" in payload() and "running" in payload(),
                   f"{subtitle()!r} {payload()!r}")
 
-            await pilot.press("enter")
-            await pilot.pause(0.2)
-            check("enter cannot confirm the warning and removes nothing",
-                  busy.is_file() and isinstance(app.screen, DeletePrompt),
-                  f"{busy.is_file()} {type(app.screen).__name__}")
             await pilot.press("escape")
             await until(lambda: not isinstance(app.screen, DeletePrompt))
-            check("escape closes the warning, still removing nothing",
+            check("escape cancels the warning, removing nothing",
                   busy.is_file(), f"{busy.is_file()}")
+
+            await pilot.press("d")
+            await until(lambda: isinstance(app.screen, DeletePrompt))
+            await pilot.press("enter")
+            await until(lambda: not busy.exists())
+            check("enter deletes the running job once the person insists",
+                  not busy.exists(), f"{busy.is_file()}")
 
             table.move_cursor(row=table.get_row_index("dir:grp"))
             await pilot.press("d")
             await until(lambda: isinstance(app.screen, DeletePrompt))
             check("d on a folder holding a running job warns with the count",
-                  isinstance(app.screen, DeletePrompt) and subtitle() == "esc close"
+                  isinstance(app.screen, DeletePrompt)
+                  and subtitle() == "⏎ delete anyway · esc cancel"
                   and "1 of its jobs" in payload(), f"{subtitle()!r} {payload()!r}")
 
             await pilot.press("enter")
-            await pilot.pause(0.2)
-            check("the folder warning removes nothing",
-                  (root / "grp" / "a" / "calc.inp").is_file()
-                  and (root / "grp" / "keep.txt").is_file()
-                  and isinstance(app.screen, DeletePrompt),
-                  f"{sorted(p.name for p in (root / 'grp').iterdir())}")
-            await pilot.press("escape")
-            await until(lambda: not isinstance(app.screen, DeletePrompt))
+            await until(lambda: not (root / "grp").exists())
+            check("enter deletes the folder and everything under it",
+                  not (root / "grp").exists(), f"{(root / 'grp').exists()}")
 
             app._select_label("idle")
             await pilot.pause(0.2)
             idle = root / "idle" / "calc.inp"
             await pilot.press("d")
             await until(lambda: isinstance(app.screen, DeletePrompt))
-            check("a job that is not running still offers the confirm",
+            check("a job that is not running still offers the plain confirm",
                   subtitle() == "⏎ delete · esc cancel", f"{subtitle()!r}")
             await pilot.press("enter")
             await until(lambda: not idle.exists())
@@ -4196,7 +4194,7 @@ TESTS = [
     "test_the_tui_survives_a_missing_geometry_pane",
     "test_the_tui_deletes_a_file_row",
     "test_the_tui_deletes_a_folder_row",
-    "test_the_tui_refuses_to_delete_a_running_job",
+    "test_the_tui_deletes_a_running_job_after_a_warning",
     "test_the_tui_refuses_to_delete_a_gone_row",
     "test_the_tui_deletes_through_a_link_only_the_link",
     "test_the_tui_reports_a_partial_delete_failure",

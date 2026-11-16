@@ -211,7 +211,8 @@ _Avoid_: order, group
 **Delete**:
 Removing a jobs-list row from the machine that holds it: one file, or a folder
 with everything under it, permanently and only once the person confirms it. A
-job that may still be running is never deleted.
+job that may still be running is warned about first, and the person may still
+confirm (ADR 0053).
 _Avoid_: remove, clean, trash
 
 **Removed job**:

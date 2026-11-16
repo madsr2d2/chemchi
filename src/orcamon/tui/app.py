@@ -812,26 +812,26 @@ class DeletePrompt(OverlayScreen):
     """`d`: confirm removing one row's target -- a file, or a folder with
     everything under it (delete).
 
-    A normal target offers confirm: `⏎` deletes, `esc` cancels. A job that may
-    still be running offers no confirm (`confirm` False): the popup only warns,
-    its border reads `esc close`, and `⏎` does nothing. Either way the message
-    names what the confirmation is about."""
+    A normal target offers confirm: `⏎` deletes, `esc` cancels. A target that
+    may still be running (`force` True) warns in the same popup and still
+    confirms: its border reads `⏎ delete anyway · esc cancel`, so the person
+    can remove it after reading what is running. Either way the message names
+    what the confirmation is about."""
 
     BINDINGS = [("enter", "confirm", "Delete"), ("escape", "cancel", "Cancel")]
 
-    def __init__(self, message: str, confirm: bool = True) -> None:
+    def __init__(self, message: str, force: bool = False) -> None:
         super().__init__()
         self._message = message
-        self._confirm = confirm
+        self._force = force
 
     def compose(self) -> ComposeResult:
-        keys = "⏎ delete · esc cancel" if self._confirm else "esc close"
+        keys = "⏎ delete anyway · esc cancel" if self._force else "⏎ delete · esc cancel"
         with popup("delete", keys):
             yield Static(self._message)
 
     def action_confirm(self) -> None:
-        if self._confirm:
-            self.dismiss(True)
+        self.dismiss(True)
 
     def action_cancel(self) -> None:
         self.dismiss(False)
@@ -3515,15 +3515,16 @@ class MonitorApp(App):
         self._opening_armed = False
         self._rebuild_rows(to_top=self.jobs_list.cycle_sort(column))
 
-    def delete_selected(self, row: jobtree.Row | None) -> None:  # noqa: C901
+    def delete_selected(self, row: jobtree.Row | None) -> None:
         """`d`: confirm removing the selected row -- one file, or a folder with
         everything under it -- then remove it, drop its rows at once and rescan
         (delete). The folder's popup names the directory and how many files and
-        Jobs it holds. A Job that may still be running is never deleted: its
-        row, or a folder holding one, opens the warning-only popup instead. A
-        remote root refuses outright, and a row whose path is no longer on disk
-        says so and rescans. Nothing selected, an empty list or a row that
-        names neither a Job nor a folder does nothing."""
+        Jobs it holds. A Job that may still be running is warned about, naming
+        the Job or the count, and its popup still confirms (`⏎` deletes anyway):
+        the person may insist. A remote root refuses outright, and a row whose
+        path is no longer on disk says so and rescans. Nothing selected, an
+        empty list or a row that names neither a Job nor a folder does
+        nothing."""
         if row is None:
             return
         reason = self.delete_refused()
@@ -3533,37 +3534,10 @@ class MonitorApp(App):
         path = jobtree.row_path(row, self.root, self._tree_paths, self._tree_files)
         if path is None:
             return
-        if row.job is not None:
-            job = next((one for one in self.jobs if one.label == row.job), None)
-            if job is None or not os.path.lexists(path) or not _job_on_disk(job):
-                self._nothing_to_delete()
-                return
-            if may_still_run(job):
-                self.push_screen(DeletePrompt(
-                    f"{job.label} may still be running ({job.status.value}): "
-                    "not deleted", confirm=False))
-                return
-            message = f"delete {path}?"
-        elif row.folder is not None:
-            if path.is_symlink():
-                # A link row: the link goes and nothing it points at is named,
-                # walked or removed (delete).
-                message = f"delete {path}?"
-            elif path.is_dir():
-                under = self._jobs_under(row.folder, parsed_only=False)
-                running = [one for one in under if may_still_run(one)]
-                if running:
-                    self.push_screen(DeletePrompt(
-                        f"{path}/: {len(running)} of its jobs may still be running: "
-                        "not deleted", confirm=False))
-                    return
-                message = (f"delete {path}/ and everything in it "
-                           f"({_files_under(path)} files, {len(under)} jobs)?")
-            else:
-                self._nothing_to_delete()
-                return
-        else:
+        request = self._delete_request(row, path)
+        if request is None:
             return
+        message, force = request
 
         def done(answer: bool | None) -> None:
             if not answer:
@@ -3573,7 +3547,38 @@ class MonitorApp(App):
             else:
                 self._delete_file(path, row.job)
 
-        self.push_screen(DeletePrompt(message), done)
+        self.push_screen(DeletePrompt(message, force=force), done)
+
+    def _delete_request(self, row: jobtree.Row, path: Path) -> tuple[str, bool] | None:
+        """The confirmation text for a row's target and whether it warns that
+        something may still be running (delete). None means there is nothing
+        to delete: the row names neither a Job nor a folder, its target is
+        gone, or a folder row no longer points at a directory."""
+        if row.job is not None:
+            job = next((one for one in self.jobs if one.label == row.job), None)
+            if job is None or not os.path.lexists(path) or not _job_on_disk(job):
+                self._nothing_to_delete()
+                return None
+            if may_still_run(job):
+                return (f"delete {path}? {job.label} may still be running "
+                        f"({job.status.value})", True)
+            return f"delete {path}?", False
+        if row.folder is None:
+            return None
+        if path.is_symlink():
+            # A link row: the link goes and nothing it points at is named,
+            # walked or removed (delete).
+            return f"delete {path}?", False
+        if not path.is_dir():
+            self._nothing_to_delete()
+            return None
+        under = self._jobs_under(row.folder, parsed_only=False)
+        running = [one for one in under if may_still_run(one)]
+        message = (f"delete {path}/ and everything in it "
+                   f"({_files_under(path)} files, {len(under)} jobs)?")
+        if running:
+            return f"{message} {len(running)} of its jobs may still be running", True
+        return message, False
 
     def _delete_file(self, path: Path, label: str) -> None:
         """Remove one file, then take its row off the list at once and rescan,
