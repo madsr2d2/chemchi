@@ -52,7 +52,7 @@ select = ["F", "E9", "C901", "PLR0912", "PLR0913", "PLR0915", "RUF100"]
 # of an unannotated function anyway, so a stale assumption cannot hide. An
 # imported module outside these roots is followed silently for its types
 # without adding its errors to the report; an installed package with no stubs
-# gets a named override below rather than a global `ignore_errors`.
+# gets a named override below rather than a global suppression.
 # `mypy_path` is `src` so the command resolves the checkout it runs in, not
 # whichever editable install site-packages happens to hold.
 [tool.mypy]
