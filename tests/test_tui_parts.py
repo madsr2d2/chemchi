@@ -1053,6 +1053,52 @@ def test_the_pane_opens_with_every_hydrogen_shown():
               shown > 0 and hidden == 0, f"{shown} shown, {hidden} hidden")
 
 
+def test_a_scrubbed_cycle_without_coordinates_draws_the_borrowed_cycles_orders():
+    print("\na scrubbed cycle that printed no coordinates draws the bond orders "
+          "of the cycle whose geometry it borrows")
+    import tempfile
+    from pathlib import Path
+
+    from support.fixtures import _CYCLE, _OPT_FREQ, _coords
+
+    from orcamon.core.job import Job
+    from orcamon.core.liveness import Liveness
+    from orcamon.tui.app import TextGeometry
+
+    def mayer(order):
+        return ("Mayer bond orders larger than 0.100000\n"
+                f"B(  0-O ,  1-H ) :   {order:.4f} B(  0-O ,  2-H ) :   {order:.4f}\n\n")
+
+    def energy(value):
+        return f"FINAL SINGLE POINT ENERGY     {value:.9f}\n"
+
+    # Cycle 3 prints an energy and no coordinates, so it borrows cycle 2's.
+    out = "".join([
+        _CYCLE.format(n=1) + "\n", _coords(0.0), "\n", mayer(0.91), energy(-76.1),
+        _CYCLE.format(n=2) + "\n", _coords(0.1), "\n", mayer(0.92), energy(-76.2),
+        _CYCLE.format(n=3) + "\n", energy(-76.3),
+        _CYCLE.format(n=4) + "\n", _coords(0.3), "\n", mayer(0.94), energy(-76.4)])
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "run"
+        folder.mkdir()
+        (folder / "job.inp").write_text(_OPT_FREQ)
+        (folder / "job.out").write_text(out)
+        job = Job(folder, "job", Path(tmp))
+        job.refresh(Liveness(True, "process"))
+        job.publish()
+        # The pane is shown what the chart hands it: a point of the snapshot.
+        scrubbed = next(p for p in job.snapshot.state.points if p.cycle == 3)
+        pane = TextGeometry()
+        pane.session.show(job, scrubbed, job.snapshot)
+        shown = pane.session.atoms_for(job, scrubbed)
+        second = next(p for p in job.snapshot.state.points if p.cycle == 2)
+        check("the pane shows cycle 2's geometry for cycle 3", shown is second.atoms, "")
+        orders, label = pane._orders_for(job, scrubbed)
+        check("and draws cycle 2's orders, not the newest cycle's",
+              orders is not None and orders.orders == {(0, 1): 0.92, (0, 2): 0.92}
+              and label is None, f"{orders} {label}")
+
+
 def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
     print("\nD16: orders come from the shown point, fall back to the first printed "
           "geometry while following, and are read once per point")
@@ -4484,6 +4530,7 @@ TESTS = [
     "test_a_text_click_falls_back_when_the_map_cannot_decide",
     "test_the_pane_opens_with_every_hydrogen_shown",
     "test_the_pane_draws_bond_orders_from_the_shown_point",
+    "test_a_scrubbed_cycle_without_coordinates_draws_the_borrowed_cycles_orders",
     "test_text_fog_mixes_only_the_far_third",
     "test_text_fog_holds_still_under_rotation",
     "test_the_chart_arrows_follow_the_plotted_x",

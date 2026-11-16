@@ -985,12 +985,15 @@ class RotatableGeometryImage(Widget):
         the same way."""
         if job is None or self.mode_index is not None or self.session.edits:
             return None, None
-        _atoms, shown = geometry_shown(job, self.session.point)
+        # The pane's point is one of the snapshot's, so the point it borrows
+        # a geometry from is looked up in the snapshot too.
+        data = self.session.data_for(job)
+        _atoms, shown = geometry_shown(data, self.session.point)
         shown_block = None if shown is None else getattr(shown, "bond_orders", None)
         start = None
         if shown is not None and shown_block is None:
-            start = next((candidate for candidate in job.state.points
-                          if candidate.atoms is job.state.start_atoms), None)
+            start = next((candidate for candidate in data.state.points
+                          if candidate.atoms is data.state.start_atoms), None)
         start_block = None if start is None else getattr(start, "bond_orders", None)
         cached = self._orders_cache
         if (cached is not None and cached[0] is job and cached[1] is shown
