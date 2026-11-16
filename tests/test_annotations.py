@@ -93,6 +93,11 @@ def test_the_annotation_scan_is_clean():
                            cwd=CHECKOUT, capture_output=True, text=True)
     check("a scan that finds no module is not clean", empty.returncode == 1,
           f"exit={empty.returncode} {empty.stdout!r}")
+    misspelt = subprocess.run([sys.executable, "tools/annotations.py", "--roots",
+                               "src/orcamon/core", "src/orcamon/clii"],
+                              cwd=CHECKOUT, capture_output=True, text=True)
+    check("one misspelt root among several is not clean", misspelt.returncode == 1,
+          f"exit={misspelt.returncode} {misspelt.stdout[-200:]!r}")
     root = Path(CHECKOUT)
     hook = (root / ".pre-commit-config.yaml").read_text()
     workflow = (root / ".github" / "workflows" / "tests.yml").read_text()

@@ -6,8 +6,9 @@ annotated.
 It prints one `path:line: function parameter` line per missing annotation,
 then a total `N unannotated public parameters in M modules under
 src/orcamon/core and src/orcamon/cli`, and exits 1 when N is above 0. `M`
-counts the modules scanned, as `tools/reachability.py` does, and a scan that
-finds no module exits 1 too, so a wrong root cannot read as clean.
+counts the modules scanned, as `tools/reachability.py` does. A root that is
+not a directory, or a scan that finds no module, exits 1 too, so a wrong root
+cannot read as clean.
 
 What it scans:
 
@@ -194,6 +195,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="the roots to scan, from the base")
     args = parser.parse_args(argv)
     base = Path(args.base)
+    absent = [root for root in args.roots if not (base / root).is_dir()]
+    if absent:
+        print(f"no such root: {', '.join(absent)}")
+        return 1
     roots = [base / root for root in args.roots if (base / root).is_dir()]
     exported = private_exports(roots)
     missing: list[tuple[str, int, str, str]] = []
