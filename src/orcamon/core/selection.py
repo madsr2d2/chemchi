@@ -201,38 +201,18 @@ def invert(n: int, sel: frozenset[int]) -> frozenset[int]:
 
 def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
     """Every bond of the graph that is not a bridge, `(min, max)`: the bonds a
-    ring closes (D8). Tarjan's search, iterative, so a 2000-atom chain cannot
-    hit the recursion limit."""
-    n = len(adj)
-    order, low = [-1] * n, [0] * n
-    bridges, counter = set(), 0
-    for root in range(n):
-        if order[root] != -1:
-            continue
-        order[root] = low[root] = counter
-        counter += 1
-        stack = [(root, -1, iter(adj[root]))]
-        while stack:
-            v, parent, neighbours = stack[-1]
-            advanced = False
-            for w in neighbours:
-                if w == parent:
-                    continue
-                if order[w] == -1:
-                    order[w] = low[w] = counter
-                    counter += 1
-                    stack.append((w, v, iter(adj[w])))
-                    advanced = True
-                    break
-                low[v] = min(low[v], order[w])
-            if not advanced:
-                stack.pop()
-                if parent != -1:
-                    low[parent] = min(low[parent], low[v])
-                    if low[v] > order[parent]:
-                        bridges.add((min(parent, v), max(parent, v)))
-    every = {(min(a, b), max(a, b)) for a in range(n) for b in adj[a]}
-    return every - bridges
+    ring closes (D8). RDKit's ring perception on the supplied graph decides
+    it: a bond is in a ring exactly when it is not a bridge, and RDKit's ring
+    search is iterative, so a 2000-atom chain cannot hit the recursion limit.
+    The graph is the supplied bonds only, with every atom stood in by carbon,
+    which ring membership does not read (ADR 0058)."""
+    from ..build.molecule import supplied_bond_mol
+
+    pairs = sorted({(min(a, b), max(a, b)) for a in range(len(adj)) for b in adj[a]})
+    mol = supplied_bond_mol(["C"] * len(adj), pairs)
+    rings = mol.GetRingInfo()
+    return {pair for pair, bond in zip(pairs, mol.GetBonds())
+            if rings.NumBondRings(bond.GetIdx()) > 0}
 
 
 def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:  # noqa: C901

@@ -1210,6 +1210,155 @@ def test_formula_uses_atom_inventory_and_hill_order():
               f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
 
 
+def test_ring_migration_preserves_all_cycle_contracts():  # noqa: C901, PLR0915
+    print("\nthe ring queries keep every cycle contract: six-cycles beyond a ring basis, "
+          "ties, spiro joins, the eight-atom cutoff")
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from orcamon.build.molecule import supplied_bond_mol
+    from orcamon.core.geometry import bonds
+    from orcamon.core.rings import six_rings
+    from orcamon.core.selection import (SelectionError, adjacency, ring_bonds, ring_system,
+                                        small_ring, smallest_ring)
+
+    def embedded(count, pairs):
+        """Atoms of a 3D embedding of the carbon graph `pairs`, and its SSSR size;
+        the embedding is only a source of coordinates, and must read back as `pairs`."""
+        mol = supplied_bond_mol(["C"] * count, pairs)
+        params = AllChem.ETKDGv3()
+        params.randomSeed = 7
+        conformer = mol.GetConformer(AllChem.EmbedMolecule(mol, params))
+        atoms = [("C", *conformer.GetAtomPosition(i)) for i in range(count)]
+        read = bonds(atoms) == sorted(tuple(sorted(pair)) for pair in pairs)
+        return atoms, len(Chem.GetSSSR(mol)), read
+
+    def error(call):
+        try:
+            call()
+        except SelectionError as raised:
+            return str(raised)
+        return None
+
+    def cycle(count):
+        return [(i, (i + 1) % count) for i in range(count)]
+
+    def sort(pairs):
+        return sorted(tuple(sorted(pair)) for pair in pairs)
+
+    decalin = [*cycle(6), (5, 6), (6, 7), (7, 8), (8, 9), (9, 0)]
+    atoms, basis, read = embedded(10, decalin)
+    adj = adjacency(10, decalin)
+    check("fused (decalin-like): the two six-rings, once each", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 4, 5), (0, 5, 6, 7, 8, 9)],
+          f"{read} {six_rings(atoms)}")
+    check("fused: every bond is a ring bond, and one ring system holds all ten atoms",
+          ring_bonds(adj) == set(sort(decalin)) and ring_system(adj, 3) == frozenset(range(10)),
+          f"{sorted(ring_bonds(adj))}")
+    check("equal-shortest rings through one atom: the first neighbour's ring wins the tie",
+          smallest_ring(adj, 0) == frozenset({0, 1, 2, 3, 4, 5})
+          and smallest_ring(adj, 7) == frozenset({0, 5, 6, 7, 8, 9})
+          and small_ring(adj, 0, 5) == frozenset({0, 1, 2, 3, 4, 5}),
+          f"{sorted(smallest_ring(adj, 0))} {sorted(small_ring(adj, 0, 5) or [])}")
+    pentagon = [*cycle(6), (5, 6), (6, 7), (7, 8), (8, 0)]
+    check("a strictly smaller ring through a later neighbour replaces the first (5 over 6)",
+          smallest_ring(adjacency(9, pentagon), 0) == frozenset({0, 5, 6, 7, 8}))
+
+    spiro = [*cycle(6), (0, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 0)]
+    atoms, basis, read = embedded(11, spiro)
+    adj = adjacency(11, spiro)
+    check("spiro[5.5]: the two six-rings meeting at one atom", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 4, 5), (0, 6, 7, 8, 9, 10)],
+          f"{read} {six_rings(atoms)}")
+    check("spiro: a ring system crosses the spiro join, so one atom reaches all eleven",
+          ring_system(adj, 3) == frozenset(range(11)) and ring_system(adj, 9) == frozenset(range(11)))
+    tailed = adjacency(12, [*spiro, (3, 11)])
+    check("a tail on a ring is no ring bond, and its atom is in no ring",
+          ring_bonds(tailed) == set(sort(spiro))
+          and error(lambda: ring_system(tailed, 11)) == "atom 11 is in no ring"
+          and error(lambda: smallest_ring(tailed, 11)) == "atom 11 is in no ring",
+          f"{sorted(ring_bonds(tailed))}")
+
+    norbornane = [(0, 1), (1, 2), (2, 3), (0, 4), (4, 5), (5, 3), (0, 6), (6, 3)]
+    atoms, basis, read = embedded(7, norbornane)
+    adj = adjacency(7, norbornane)
+    check("bridged (norbornane-like): its one six-cycle", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 5, 4)], f"{read} {six_rings(atoms)}")
+    check("bridged: the smallest ring through a bond or atom is a five-ring",
+          small_ring(adj, 0, 1) == frozenset({0, 1, 2, 3, 6})
+          and smallest_ring(adj, 1) == frozenset({0, 1, 2, 3, 6})
+          and smallest_ring(adj, 4) == frozenset({0, 3, 4, 5, 6}))
+
+    octane = [(0, 1), (1, 2), (2, 3), (0, 4), (4, 5), (5, 3), (0, 6), (6, 7), (7, 3)]
+    atoms, basis, read = embedded(8, octane)
+    check("bicyclo[2.2.2]octane: three six-cycles, though a ring basis holds two", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 5, 4), (0, 1, 2, 3, 7, 6), (0, 4, 5, 3, 7, 6)]
+          and basis == 2, f"{read} {six_rings(atoms)} basis {basis}")
+
+    cyclobutane_pair = [(0, 1), (1, 2), (2, 3), (3, 0), (3, 4), (4, 5), (5, 0)]
+    atoms, basis, read = embedded(6, cyclobutane_pair)
+    check("bicyclo[2.2.0]hexane: the outer six-cycle is in no ring basis (two four-rings)", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 4, 5)] and basis == 2,
+          f"{read} {six_rings(atoms)} basis {basis}")
+
+    chorded = [*cycle(6), (0, 3)]
+    atoms, basis, read = embedded(6, chorded)
+    adj = adjacency(6, chorded)
+    check("chorded six-ring: the outer six-cycle is found beside the two four-rings", read
+          and six_rings(atoms) == [(0, 1, 2, 3, 4, 5)], f"{read} {six_rings(atoms)}")
+    check("chorded: the chord's smallest ring is the first four-ring, and atom 4's is the other",
+          small_ring(adj, 0, 3) == frozenset({0, 1, 2, 3})
+          and smallest_ring(adj, 0) == frozenset({0, 1, 2, 3})
+          and smallest_ring(adj, 4) == frozenset({0, 3, 4, 5}))
+
+    verdicts = []
+    for count in (8, 9, 12):
+        ring = adjacency(count, cycle(count))
+        found = small_ring(ring, 0, 1)
+        verdicts.append((count, None if found is None else len(found),
+                         smallest_ring(ring, 0) == frozenset(range(count)),
+                         ring_bonds(ring) == set(sort(cycle(count)))))
+    check("the eight-atom cutoff: an 8-ring is a small ring, a 9- and a 12-ring are not; "
+          "the other queries have no cutoff",
+          verdicts == [(8, 8, True, True), (9, None, True, True), (12, None, True, True)],
+          f"{verdicts}")
+
+    import random
+
+    def connected_without(count, pairs, left_out):
+        """Whether the two ends of `left_out` still meet with that bond removed."""
+        seen, stack = {left_out[0]}, [left_out[0]]
+        rest = [pair for pair in pairs if pair != left_out]
+        while stack:
+            here = stack.pop()
+            for one, other in rest:
+                for near, far in ((one, other), (other, one)):
+                    if near == here and far not in seen:
+                        seen.add(far)
+                        stack.append(far)
+        return left_out[1] in seen
+
+    random.seed(5)
+    wrong = []
+    for _trial in range(400):
+        count = random.randint(2, 30)
+        pairs = sorted({tuple(sorted(random.sample(range(count), 2)))
+                        for _ in range(random.randint(0, 2 * count))})
+        expected = {pair for pair in pairs if connected_without(count, pairs, pair)}
+        if ring_bonds(adjacency(count, pairs)) != expected:
+            wrong.append((count, pairs))
+    check("ring_bonds equals an independent 'its ends still meet without it' test on 400 random graphs",
+          wrong == [], f"{wrong[:1]}")
+
+    chain = [(i, i + 1) for i in range(4)]
+    atoms, basis, read = embedded(5, chain)
+    adj = adjacency(5, chain)
+    check("an acyclic chain has no six-ring, no ring bond, and no ring through an atom", read
+          and six_rings(atoms) == [] and ring_bonds(adj) == set()
+          and error(lambda: smallest_ring(adj, 2)) == "atom 2 is in no ring"
+          and error(lambda: ring_system(adj, 2)) == "atom 2 is in no ring")
+
+
 def test_the_covalent_bond_rule():
     print("\nbonds come from the two covalent radii, and only from them (D2)")
     from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
@@ -4089,6 +4238,7 @@ TESTS = [
     "test_finishing_a_written_draft",
     "test_a_followed_path_point_is_addressed",
     "test_formula_uses_atom_inventory_and_hill_order",
+    "test_ring_migration_preserves_all_cycle_contracts",
     "test_the_covalent_bond_rule",
     "test_supplied_bond_mol_adapter_preserves_its_contract",
     "test_edits_move_one_side_and_report_contacts",

@@ -98,3 +98,36 @@ order even without carbon; that is corrected, so a no-carbon refusal now names
 every count written, an atom-count refusal) is not a Hill formula and is
 unchanged, and `CalcMolFormula`'s uses in `build/smiles.py` and `build/core.py`
 keep their charged notation.
+
+## Amended 2026-11-16: ring queries, replaced or retained one by one
+
+Each ring query was held to its contract before a replacement was allowed;
+`test_ring_migration_preserves_all_cycle_contracts` pins the contracts on
+fused, spiro, bridged, chorded, tied and macrocyclic graphs.
+
+- **`selection.ring_bonds`: replaced.** A bond is in a ring exactly when it is
+  not a bridge, and RDKit's ring information on a supplied-bond molecule
+  (`supplied_bond_mol`, which runs `FastFindRings`) says so: the same answer as
+  an independent "do its ends still meet without it" test on 400 random graphs
+  (and on 7,000 more in the investigation), and the 2000-atom chain still runs
+  with no recursion. The Tarjan search is gone. It costs a molecule build per
+  call (2000-atom chain: 7 ms against 2 ms), which only `ring_system` pays.
+- **`selection.smallest_ring`: retained.** Its contract is the first strictly
+  smallest ring by neighbour order, so a tie (the shared atom of a decalin) goes
+  to the lowest neighbour's ring. RDKit's ring basis names its own member of a
+  tie and no order.
+- **`selection.small_ring`: retained.** The caller needs the ring's atoms, with
+  the same tie rule; RDKit's `MinBondRingSize` gives only the size.
+- **`selection.ring_system`: retained.** A walk over the ring bonds, which RDKit
+  has no query for; it now sits on the replaced `ring_bonds`.
+- **`rings.six_rings`: retained.** The contract is every simple six-atom cycle.
+  RDKit's SSSR holds two rings for bicyclo[2.2.2]octane, which has three
+  six-cycles, and for bicyclo[2.2.0]hexane the outer six-cycle is in no basis,
+  so a basis cannot be the answer. `FindAllSubgraphsOfLengthN(mol, 6)` could
+  be filtered to the cycles, but the canonical order the callers rely on
+  would still be written here, so it replaces the path walk with a filter of the
+  same size. Measured here: on a 74-atom steroid the walk takes 0.5 ms and the
+  subgraph route 7 ms with its filter; on a 198-atom chain with one ring the
+  walk takes 1.1 ms and the subgraph search alone under 1 ms. Performance does
+  not decide it and there is nothing to delete, so the walk stays.
+- `rings.is_chair` and `shape_changes` (the chair heuristic) are not replaced.
