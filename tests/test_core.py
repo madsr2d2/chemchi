@@ -1877,6 +1877,116 @@ def test_edits_move_one_side_and_report_contacts():
           and broken == [] and bonds_after == 5)
 
 
+def _the_edits_turn_in_closed_form(close, atoms):
+    import math
+
+    from orcamon.core.edit import EditError, rotate_bond, set_angle, set_dihedral
+
+    # The seams: the same turn through the three edits, in closed form.
+    phi = math.radians(-170.0)
+    D = [("H", -0.5, 1.0, 0.0), ("C", 0.0, 0.0, 0.0), ("O", 1.5, 0.0, 0.0),
+         ("N", 2.0, math.cos(phi), math.sin(phi))]
+    wrapped = set_dihedral(D, 0, 1, 2, 3, 170.0)
+    check("a dihedral from -170 to 170 turns the short way, -20 degrees across -180",
+          close(wrapped.atoms[3], (2.0, math.cos(math.radians(170.0)), math.sin(math.radians(170.0))))
+          and wrapped.moved == [2, 3] and round(wrapped.after, 6) == 170.0,
+          str(wrapped.atoms[3]))
+    check("the atoms on the fixed side stay put", wrapped.atoms[:3] == D[:3])
+    spun = rotate_bond(D, 1, 2, 90.0)
+    check("rotate_bond turns the moving arm by +90 about the bond",
+          close(spun.atoms[3], (2.0, math.cos(phi + math.pi / 2), math.sin(phi + math.pi / 2))),
+          str(spun.atoms[3]))
+    A = [("O", 1.3, 0.0, 0.0), ("H", 2.3, 0.0, 0.0), ("C", 0.0, 0.0, 0.0),
+         ("N", 0.0, 1.4, 0.0), ("H", 0.0, 2.4, 0.0)]
+    opened = set_angle(A, 0, 2, 3, 120.0)
+    check("set_angle turns the C arm from 90 to 120 about the vertex, in the plane",
+          opened.moved == [3, 4]
+          and close(opened.atoms[3], (1.4 * math.cos(math.radians(120.0)), 1.4 * math.sin(math.radians(120.0)), 0.0))
+          and close(opened.atoms[4], (2.4 * math.cos(math.radians(120.0)), 2.4 * math.sin(math.radians(120.0)), 0.0))
+          and opened.atoms[:3] == A[:3],
+          str(opened.atoms[3:]))
+    RING = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("C", 0.75, 1.3, 0.0)]
+    try:
+        rotate_bond(RING, 0, 1, 30.0)
+        refused = ""
+    except EditError as error:
+        refused = str(error)
+    check("a ring bond is refused", "ring" in refused, refused)
+    try:
+        rotate_bond(atoms, 0, 5, 30.0)
+        refused = ""
+    except EditError as error:
+        refused = str(error)
+    check("a pair that is not a bond is refused", refused == "atoms 0 and 5 are not bonded: 2.29 Å apart", refused)
+
+
+def test_rotation_migration_preserves_subset_and_sign():
+    print("\nthe turn of an edit keeps its subset, its handedness and its coordinates")
+    import copy
+
+    from orcamon.core.edit import _turn
+
+    # Atom 0 is the origin; no other atom is on the z axis or on the x axis.
+    ATOMS = [("C", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.5), ("N", 0.0, 2.0, -1.0),
+             ("O", -1.5, 0.5, 2.0), ("S", 3.0, 1.0, 1.0), ("F", 0.5, -1.0, -2.0)]
+    MOVED = [3, 1, 2]
+    ORIGIN = (0.0, 0.0, 0.0)
+
+    def close(got, want):
+        return all(abs(a - b) <= 1e-10 for a, b in zip(got[1:], want))
+
+    def turned(origin, axis, degrees, moved=MOVED):
+        before = copy.deepcopy(ATOMS)
+        out = _turn(ATOMS, moved, origin, axis, degrees)
+        assert ATOMS == before
+        return out
+
+    def agrees(out, expected):
+        return (len(out) == len(ATOMS)
+                and all(o[0] == a[0] for o, a in zip(out, ATOMS))
+                and all(close(out[i], want) for i, want in expected.items()))
+
+    # +90 degrees about +z maps (x, y, z) to (-y, x, z): written out by hand.
+    z_quarter = {1: (0.0, 1.0, 0.5), 2: (-2.0, 0.0, -1.0), 3: (-0.5, -1.5, 2.0)}
+    out = turned(ORIGIN, (0.0, 0.0, 1.0), 90.0)
+    check("+90 about +z: (1,0,.5) -> (0,1,.5), (0,2,-1) -> (-2,0,-1), (-1.5,.5,2) -> (-.5,-1.5,2)",
+          agrees(out, z_quarter), str(out[1:4]))
+    check("a non-unit axis (0,0,2) turns the same", agrees(turned(ORIGIN, (0.0, 0.0, 2.0), 90.0), z_quarter))
+    check("-270 degrees is +90", agrees(turned(ORIGIN, (0.0, 0.0, 1.0), -270.0), z_quarter))
+    check("450 degrees is +90", agrees(turned(ORIGIN, (0.0, 0.0, 1.0), 450.0), z_quarter))
+    check("a reversed axis (0,0,-3) turns -90 the way +z turns +90",
+          agrees(turned(ORIGIN, (0.0, 0.0, -3.0), -90.0), z_quarter))
+    check("-90 about +z maps (x, y, z) to (y, -x, z)",
+          agrees(turned(ORIGIN, (0.0, 0.0, 1.0), -90.0),
+                 {1: (0.0, -1.0, 0.5), 2: (2.0, 0.0, -1.0), 3: (0.5, 1.5, 2.0)}))
+    check("180 about z maps (x, y, z) to (-x, -y, z)",
+          agrees(turned(ORIGIN, (0.0, 0.0, 1.0), 180.0),
+                 {1: (-1.0, 0.0, 0.5), 2: (0.0, -2.0, -1.0), 3: (1.5, -0.5, 2.0)}))
+    check("-180 equals +180", agrees(turned(ORIGIN, (0.0, 0.0, 1.0), -180.0),
+                                      {1: (-1.0, 0.0, 0.5), 2: (0.0, -2.0, -1.0), 3: (1.5, -0.5, 2.0)}))
+    check("360 degrees is the identity",
+          agrees(turned(ORIGIN, (0.0, 0.0, 1.0), 360.0), {i: ATOMS[i][1:] for i in range(6)}))
+    check("+90 about +x maps (x, y, z) to (x, -z, y)",
+          agrees(turned(ORIGIN, (4.0, 0.0, 0.0), 90.0),
+                 {1: (1.0, -0.5, 0.0), 2: (0.0, 1.0, 2.0), 3: (-1.5, -2.0, 0.5)}))
+    # An origin off the axis: p' = origin + R (p - origin).
+    check("+90 about z through (1,1,0)",
+          agrees(turned((1.0, 1.0, 0.0), (0.0, 0.0, 1.0), 90.0),
+                 {1: (2.0, 1.0, 0.5), 2: (0.0, 0.0, -1.0), 3: (1.5, -1.5, 2.0)}))
+
+    out = turned(ORIGIN, (0.0, 0.0, 1.0), 90.0)
+    check("only the moved atoms change; the others are the same objects",
+          all(out[i] is ATOMS[i] for i in (0, 4, 5)) and all(out[i] != ATOMS[i] for i in MOVED))
+    check("the result is a new list and the input keeps its values",
+          out is not ATOMS and ATOMS[1] == ("H", 1.0, 0.0, 0.5))
+    check("no atom moved leaves every atom as it was",
+          all(a is b for a, b in zip(_turn(ATOMS, [], ORIGIN, (0.0, 0.0, 1.0), 90.0), ATOMS)))
+    check("atoms on the axis do not move",
+          _turn([("C", 0.0, 0.0, 3.0)], [0], ORIGIN, (0.0, 0.0, 5.0), 77.0) == [("C", 0.0, 0.0, 3.0)])
+
+    _the_edits_turn_in_closed_form(close, ATOMS)
+
+
 def test_set_angle_turns_one_arm():
     print("\nset_angle turns one arm about the vertex and keeps every bond length")
     from orcamon.core.edit import (EditError, selection_problem, set_angle, set_dihedral,
@@ -4242,6 +4352,7 @@ TESTS = [
     "test_the_covalent_bond_rule",
     "test_supplied_bond_mol_adapter_preserves_its_contract",
     "test_edits_move_one_side_and_report_contacts",
+    "test_rotation_migration_preserves_subset_and_sign",
     "test_set_angle_turns_one_arm",
     "test_an_angle_edit_reports_near_misses",
     "test_an_edit_reuses_the_bonds_it_starts_from",

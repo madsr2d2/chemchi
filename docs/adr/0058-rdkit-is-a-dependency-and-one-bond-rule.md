@@ -131,3 +131,25 @@ fused, spiro, bridged, chorded, tied and macrocyclic graphs.
   walk takes 1.1 ms and the subgraph search alone under 1 ms. Performance does
   not decide it and there is nothing to delete, so the walk stays.
 - `rings.is_chair` and `shape_changes` (the chair heuristic) are not replaced.
+
+## Amended 2026-11-16: the edit turn, retained
+
+`edit._turn` (Rodrigues' formula on the atoms of the already-chosen moving side)
+stays. `test_rotation_migration_preserves_subset_and_sign` pins its contract with
+closed-form expectations: right-hand rule, a non-unit or reversed axis, an
+off-axis origin, 180, -270, 360 and 450 degrees, only the moved atoms changed
+(the rest the same objects), order and elements kept, the input unchanged, and
+`set_dihedral`, `rotate_bond` and `set_angle` through the same turn.
+
+The RDKit route is `rdMolTransforms.TransformConformer` on a conformer of the
+moved atoms built through `supplied_bond_mol`. It matched `_turn` to 4e-15 Å on
+300 random subsets, axes, origins and angles up to 720 degrees, so parity is not
+what decides it. Two things do. RDKit has no call that takes an axis, an origin
+and an angle: `TransformConformer` takes a 4x4 numpy matrix, so the matrix is
+Rodrigues' formula again, written with numpy, which the core may not import
+(`geometry.principal_axes` says so); and `SetDihedralDeg` always moves the side
+of the last atom, whatever its size (on a 6-atom chain it moved the 3-atom side
+over the 2-atom one), where the edit's smaller-side, tie and `move=` policy is
+the contract. The route deletes no code and costs more:
+0.025 ms against 0.007 ms for 10 atoms and 0.14 ms against 0.05 ms for 100, near
+parity (1.0 against 0.9 ms) at 1000 atoms. Nothing is gained, so the turn stays.
