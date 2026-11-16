@@ -2922,7 +2922,8 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
-    from orcamon.core import explore_planning, explore_records, explore_status
+    from orcamon.core import (explore_kept, explore_planning, explore_records,
+                              explore_shared, explore_status)
 
     if not wanted:
         raise SystemExit("--benchmark --arm procedure --dry --tree needs --entries")
@@ -2947,12 +2948,12 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):
-        print(explore_planning.pool_line(explore_records.pool_record(tree, source)))
+        print(explore_planning.pool_line(explore_kept.pool_record(tree, source)))
     elif source == "crest/A":
         for name, record in (plan.crest or {}).items():
             print(explore_status.crest_line(name, record))
     for scan in plan.scans:
-        print(f"scan {explore_planning.scan_folder_name(scan)}: {scan['kind']} "
+        print(f"scan {explore_shared.scan_folder_name(scan)}: {scan['kind']} "
               f"pose {scan['pose']} bonds {scan['bonds']}")
     return 0
 

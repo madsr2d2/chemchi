@@ -230,12 +230,12 @@ def route_records(tree, document: dict) -> list:
     """The route's finished saddles with the reaction their IRC ends show, as
     the scoring reads them. A saddle whose ends could not be read has no
     reaction and is not here."""
-    from orcamon.core import explore_records, explore_status
+    from orcamon.core import explore_kept, explore_records, explore_status
 
     tree = Path(tree)
     found = []
     for record in explore_records.read_saddles(
-            tree, explore_records.kept_for(tree)):
+            tree, explore_kept.kept_for(tree)):
         if record.reaction is None:
             continue
         marks = explore_status.route_marks(tree, document, record)

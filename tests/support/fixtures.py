@@ -3914,7 +3914,7 @@ def install_recorded_saddle(folder, *, shared):
         scan = next((item for item in scans if item.get("answer") == 2), None)
     if scan is None:
         raise RuntimeError("plan.json holds no scan this fixture records")
-    name = explanning.scan_folder_name(scan)
+    name = exshared.scan_folder_name(scan)
     atoms = _heavy_pair_atoms(2.0)
     record = _route_saddle(folder, name, atoms, atoms)
     if shared:

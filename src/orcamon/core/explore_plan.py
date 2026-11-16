@@ -1346,7 +1346,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
     bound = (kept_plan.nested_bound if kept_plan else bound)
-    records = {name: exrecords.pool_record(folder, entry["source"], name=name)
+    records = {name: exkept.pool_record(folder, entry["source"], name=name)
                for name, entry in partner_pools.items()}
     one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
     concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
@@ -1430,7 +1430,7 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,  # noqa: 
                                               for result in kept)})
         else:
             if name in supplied:
-                poses = explanning.supplied_pool(folder / "pool" / name)
+                poses = expools.supplied_pool(folder / "pool" / name)
                 if not poses:
                     raise _ReferenceNotReady(
                         f"pool/{name} holds no frame that states an energy")

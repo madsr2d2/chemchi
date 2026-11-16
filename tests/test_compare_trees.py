@@ -568,7 +568,7 @@ def _scenario_named(name):
 
 KEPT_BEFORE = ("    return every_kept(document, as_plan(plan), tree, "
                "sets=sets, poses=poses)")
-KEPT_AFTER = ("    return exrecords.kept_for(tree, document, None, "
+KEPT_AFTER = ("    return exkept.kept_for(tree, document, None, "
               "sets=sets, poses=poses)")
 
 
@@ -663,7 +663,7 @@ def test_compare_trees_mapped_status_detects_stale_nested_attempts():
 
         old = _copy_src(scratch, "old")
         new = _copy_src(scratch, "new", [(
-            "src/orcamon/core/explore_records.py",
+            "src/orcamon/core/explore_kept.py",
             "by_screen=one_consent(document))", "by_screen=False)")])
         code, out, err = _tool(None, str(old), str(new), "--only", "explore")
         blocks = _case_blocks(out)
@@ -705,7 +705,7 @@ def test_compare_trees_stateful_execution_preserves_each_step():
         kept_new = _copy_src(scratch, "kept-new", [(
             "src/orcamon/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
         mapped_new = _copy_src(scratch, "mapped-new", [(
-            "src/orcamon/core/explore_records.py",
+            "src/orcamon/core/explore_kept.py",
             "by_screen=one_consent(document))", "by_screen=False)")])
 
         resetting = _checkout_with(scratch, "resetting", [(
