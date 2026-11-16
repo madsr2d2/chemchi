@@ -26,8 +26,8 @@ Keep the standalone runner and `tests/run_all.py` instead of adopting pytest.
 
 ## Consequences
 
-- The core and CLI still need no third-party package, and a test run needs only
-  Python and the extras the suites already use.
+- A test run needs no test framework: Python, the package's dependencies and
+  the extras the suites already use (amended 2026-11-16, below).
 - The ordered `TESTS` list stays explicit: a new test must be added to it, and
   a name not listed never runs.
 - `tests/run_all.py` discovers files by name, so a new area file needs no
@@ -35,3 +35,10 @@ Keep the standalone runner and `tests/run_all.py` instead of adopting pytest.
   `--fast`, `--jobs` and name-pattern arguments.
 - Every run's contract is one final `N failure(s)` line with a matching exit
   status, which CI and people read the same way.
+
+## Amended 2026-11-16: RDKit is a dependency
+
+This file said "The core and CLI still need no third-party package". The
+package now depends on RDKit, so the core and the CLI may import it (ADR 0058);
+only `core/remote_helper.py` is standalone standard library. The decision
+itself, the standalone runner, is unchanged.

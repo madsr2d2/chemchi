@@ -13,7 +13,8 @@ kept atoms first, in their order, and appends the fragment's heavy atoms and
 their hydrogens (D7).
 
 RDKit and numpy are imported at module level: this module is only ever
-imported by `orcamon build`, behind the `build` extra (D3).
+imported by `orcamon build`, which keeps them out of the CLI's startup
+(ADR 0058).
 """
 from __future__ import annotations
 

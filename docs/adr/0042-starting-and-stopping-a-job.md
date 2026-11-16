@@ -38,4 +38,12 @@ command line holds decide (`program_pids`). SIGTERM to all of them, then
 SIGKILL to any still alive after `grace` seconds. A zombie counts as gone, and
 `os.waitpid` reaps one where it is ours to reap.
 
-Linux `/proc`, standard library only: this is what an agents-only server has.
+Linux `/proc`, read with plain file reads and no psutil (amended 2026-11-16, below).
+
+## Amended 2026-11-16: RDKit is a dependency
+
+This file said the `/proc` reads are "standard library only: this is what an
+agents-only server has". The reads stay plain file reads, but the reason is
+no longer that the package has no third-party tier: RDKit is a declared
+dependency (ADR 0058), and the core may import it. Only `core/remote_helper.py`
+is standalone standard library.

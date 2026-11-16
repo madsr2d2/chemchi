@@ -305,6 +305,81 @@ def test_barrier_refuses_a_job_that_did_not_finish():
               "forward" not in out and "forward" not in err, out + err)
 
 
+def test_lightweight_commands_do_not_eagerly_import_rdkit():
+    print("\nstartup, help and the lightweight reads never import RDKit")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.cli.commands import COMMANDS
+
+    # A fresh process per command, so a module-level import anywhere in what the
+    # command loads is seen; an in-process run shares sys.modules with every
+    # test before it, which no assertion could tell from a lazy import.
+    blocker = (
+        "import os, sys\n"
+        "class _Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'rdkit' or name.startswith('rdkit.'):\n"
+        "            with open(os.environ['ORCAMON_RDKIT_ATTEMPTS'], 'a') as log:\n"
+        "                log.write(name + '\\n')\n"
+        "            raise ImportError('rdkit is blocked by the test: ' + name)\n"
+        "sys.meta_path.insert(0, _Block())\n")
+
+    def start(argv, attempts, blocked, env_extra=None):
+        env = child_environment(pythonpath=[blocked],
+                                ORCAMON_RDKIT_ATTEMPTS=str(attempts),
+                                **(env_extra or {}))
+        done = subprocess.run([sys.executable, "-m", "orcamon", *argv], env=env,
+                              capture_output=True, text=True, timeout=120)
+        tried = attempts.read_text().split() if attempts.exists() else []
+        attempts.unlink(missing_ok=True)
+        return done.returncode, done.stderr, tried
+
+    with tempfile.TemporaryDirectory(prefix="orcamon_rdkit_") as tmp:
+        blocked = Path(tmp) / "blocked"
+        blocked.mkdir()
+        (blocked / "sitecustomize.py").write_text(blocker)
+        attempts = Path(tmp) / "attempts.log"
+
+        code, err, tried = start(["--help"], attempts, blocked)
+        check("orcamon --help exits 0 and never asks for rdkit",
+              code == 0 and not tried, f"code={code} tried={tried} {err[-200:]}")
+        code, err, tried = start(["--version"], attempts, blocked)
+        check("orcamon --version exits 0 and never asks for rdkit",
+              code == 0 and not tried, f"code={code} tried={tried} {err[-200:]}")
+        refused = []
+        for command in COMMANDS:
+            code, err, tried = start([command.name, "--help"], attempts, blocked)
+            if code != 0 or tried:
+                refused.append((command.name, code, tried, err[-120:]))
+        check("every command's --help exits 0 and never asks for rdkit",
+              not refused and len(COMMANDS) >= 30, f"{refused}")
+
+        with _Tree() as t:
+            one_job = str(t.dirs["opt_done"])
+            reads = [["--root", one_job, "--liveness", "test", "ls"]]
+            reads += [[*t.args, name, "opt_done"] for name in
+                      ("show", "conv", "energies", "files", "freqs", "errors",
+                       "input", "geom", "notes", "tail")]
+            refused = []
+            for argv in reads:
+                code, err, tried = start(argv, attempts, blocked)
+                if code != 0 or tried:
+                    refused.append((argv[-2:], code, tried, err[-120:]))
+            check("ls and the lightweight reads over a tree exit 0 and never ask for rdkit",
+                  not refused, f"{refused}")
+
+        done = subprocess.run(
+            [sys.executable, "-c", "from orcamon.build import smiles"],
+            env=child_environment(pythonpath=[blocked],
+                                  ORCAMON_RDKIT_ATTEMPTS=str(attempts)),
+            capture_output=True, text=True, timeout=120)
+        tried = attempts.read_text().split() if attempts.exists() else []
+        check("the control: importing a chemistry module fails and is logged, so the blocker bites",
+              done.returncode != 0 and "rdkit" in tried, f"{done.returncode} {tried}")
+
+
 def test_a_job_argument_names_one_job():
     print("\na JOB argument resolves to one job, or is refused with the candidates")
     with _Tree() as t:
@@ -3809,6 +3884,7 @@ SLOW_TESTS = [
 TESTS = [
     "test_run_wait_stop_and_derive_are_processes_and_a_read_is_not",
     "test_the_chains_stop_is_a_process_and_ends_the_stand_in_orca",
+    "test_lightweight_commands_do_not_eagerly_import_rdkit",
     "test_a_job_argument_names_one_job",
     "test_a_finished_freq_job_with_no_frequencies_is_flagged",
     "test_a_docker_job_shows_the_docked_complex",

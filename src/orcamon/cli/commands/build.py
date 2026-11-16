@@ -81,9 +81,9 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
     unknown charge is refused (D6), as is a multilayer source, whose QMAtoms
     are set afterwards (D8). `--note TEXT` gives the draft its own Note,
     written one comment line per line of TEXT after its Provenance lines
-    (D5); it is refused with `-o`, which writes no input. RDKit is an optional
-    extra (D3): the build package is imported here and its absence is a usage
-    error."""
+    (D5); it is refused with `-o`, which writes no input. The build package is
+    imported here, inside the handler, so RDKit is not loaded at startup
+    (ADR 0058)."""
     job = request.job
     if request.draft is not None:
         orca_only(job, "build --draft")

@@ -2307,6 +2307,41 @@ def test_the_gate_commands_agree():
     check("CLAUDE.md's Tests block names every gate", not missing, f"{missing}")
 
 
+def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
+    print("\nthe metadata: RDKit in dependencies, exactly tui, procs and dev as extras")
+    import re
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    with open(root / "pyproject.toml", "rb") as handle:
+        project = tomllib.load(handle)["project"]
+    dependencies = project.get("dependencies", [])
+    check("rdkit is a dependency, not an extra",
+          any(re.match(r"rdkit\b", item) for item in dependencies)
+          and not any(re.match(r"rdkit\b", item)
+                      for group in project.get("optional-dependencies", {}).values()
+                      for item in group),
+          f"{dependencies} {project.get('optional-dependencies')}")
+    check("the extras are exactly tui, procs and dev",
+          set(project.get("optional-dependencies", {})) == {"tui", "procs", "dev"},
+          f"{sorted(project.get('optional-dependencies', {}))}")
+
+    claim = re.compile(r"\[build\]|build.{0,20}extra|optional extra|starts without it",
+                       re.IGNORECASE)
+    live = [root / "README.md", root / "CLAUDE.md", root / "GLOSSARY.md",
+            root / "LANDSCAPE.md", root / "pyproject.toml",
+            *sorted((root / "src").rglob("*.py")), *sorted((root / "src").rglob("*.md")),
+            *sorted((root / "docs" / "agents").rglob("*.md"))]
+    found = [(path.name, line.strip()) for path in live
+             for line in path.read_text(encoding="utf-8").splitlines() if claim.search(line)]
+    check("no live file calls RDKit optional or names a build extra",
+          not found, f"{found}")
+    check("the empty RDKit guard is gone",
+          not any("_require" "_rdkit" in path.read_text(encoding="utf-8")
+                  for path in sorted((root / "src").rglob("*.py"))), "")
+
+
 def test_the_type_checker_config_is_one_route():
     print("\nthe type checker: one config over core and cli, one command everywhere")
     import tomllib
@@ -3406,6 +3441,7 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
+    "test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three",
     "test_the_tui_shows_the_stale_skill_line_at_start",
     "test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line",
     "test_the_skill_names_every_command",

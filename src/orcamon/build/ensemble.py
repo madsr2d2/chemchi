@@ -7,7 +7,7 @@ ETKDG, keeps the job's atom order, and optimises every member at GFN2 under
 member.
 
 RDKit is imported at module level: only `orcamon explore --plan` imports this
-module, and it does so behind the `build` extra.
+module, which keeps RDKit out of the CLI's startup (ADR 0058).
 """
 from __future__ import annotations
 

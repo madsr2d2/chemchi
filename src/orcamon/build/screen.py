@@ -10,7 +10,7 @@ with the one bond rule the package uses (`core.geometry.bonds`), so "the bond
 graph changed" means the same thing here as in every other command.
 
 RDKit is imported at module level: only `orcamon explore --screen` imports
-this module, and it does so behind the `build` extra.
+this module, which keeps RDKit out of the CLI's startup (ADR 0058).
 """
 from __future__ import annotations
 

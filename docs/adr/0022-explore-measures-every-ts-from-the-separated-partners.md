@@ -54,8 +54,8 @@ for a first step only (a later or not-connected step's start is not the
 partners, so its height is hidden and its state stands as a mark; ADR 0031),
 and every distinct TS with all its imaginary modes, its Candidate and its
 Seed set. Species are named by enumeration's bond-order assignment's SMILES,
-computed by the CLI because the core never imports `build`, or by formula
-when no assignment is given or RDKit is missing. The header counts first
+computed by the CLI, or by formula when no assignment is given (amended
+2026-11-16, below). The header counts first
 steps, `TS found` and reactions, and the file closes with each connected
 step's Seed set to refine.
 
@@ -90,3 +90,12 @@ Rejected:
 - **Recording a TS with an unreadable IRC end nowhere.** It passed the gate
   and cost a search; it is listed in its own group, as not connected, and
   `TS found` counts it.
+
+## Amended 2026-11-16: RDKit is a dependency
+
+This file said species are named by SMILES "computed by the CLI because the
+core never imports `build`, or by formula when no assignment is given or RDKit
+is missing". RDKit is a declared dependency (ADR 0058) and cannot be missing,
+and the core now imports `build` lazily inside the functions that need it
+(`core/explore_screen.py`, `core/reads.py`, `core/explore_plan.py`). A species
+is named by its SMILES when an assignment is given and by formula otherwise.

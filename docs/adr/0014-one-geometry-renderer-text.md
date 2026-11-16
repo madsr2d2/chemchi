@@ -23,8 +23,16 @@ Distance labels, the one drawing rule the text pane lacked, are ported from the 
 
 ## The dependency removal
 
-`images` is gone from the package metadata, and no module of the pane imports numpy or Pillow. The core and the CLI remain standard library only, and installing orcamon with `tui` no longer pulls a scientific stack for a pane that was removed.
+`images` is gone from the package metadata, and no module of the pane imports numpy or Pillow. Installing orcamon with `tui` no longer pulls a scientific stack for a pane that was removed (amended 2026-11-16, below).
 
 ## Rejected
 
 Keeping a second renderer "just for pictures": a rasteriser under another name is the same second set of drawing rules. A fallback alphabet for older terminals: it doubles the rules again. Probing the terminal and degrading with a note: the pane is text everywhere, so there is nothing to probe. Sixel or iTerm2 inline images, a web or browser viewer, and a new TUI key for distances are all out of scope.
+
+## Amended 2026-11-16: RDKit is a dependency
+
+This file said "The core and the CLI remain standard library only". That tier
+is gone: RDKit is a declared dependency, installed with the package, and the
+core and the CLI may import it (ADR 0058). The `tui` extra still carries only
+Textual and its plotting packages, imported lazily inside the handler as
+before, and `images` stays out of the metadata.

@@ -165,6 +165,80 @@ def _annotations_newer_than_36(source: str) -> list[str]:
     return sorted(set(offenders))
 
 
+def _literal_dynamic_import(node) -> str | None:
+    """The literal module name of an `__import__(...)` or
+    `importlib.import_module(...)` call node, else None."""
+    import ast
+
+    if not (isinstance(node, ast.Call) and node.args):
+        return None
+    function = node.func
+    dynamic = ((isinstance(function, ast.Name) and function.id == "__import__")
+               or (isinstance(function, ast.Attribute) and function.attr == "import_module"))
+    first = node.args[0]
+    if dynamic and isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return first.value
+    return None
+
+
+def _imports_outside_the_standard_library(source: str) -> list[str]:
+    """Every module `source` imports that the helper's standalone run cannot
+    resolve: an `import` or `from` at any depth, a relative import, and an
+    `__import__` or `importlib.import_module` call with a literal name."""
+    import ast
+    import sys
+
+    stdlib = set(sys.stdlib_module_names)
+    named = []
+    offenders = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            named += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                offenders.append("." * node.level + (node.module or ""))
+            elif node.module:
+                named.append(node.module)
+        elif (literal := _literal_dynamic_import(node)) is not None:
+            named.append(literal)
+    offenders += [name for name in named if name.split(".")[0] not in stdlib]
+    return sorted(set(offenders))
+
+
+def test_remote_helper_imports_only_the_standard_library():
+    print("\nthe remote helper: every import, at any depth, is the standard library")
+    from pathlib import Path
+
+    from orcamon.core import remote_helper
+
+    source = Path(remote_helper.__file__).read_text()
+    check("the helper's own imports are all standard library",
+          _imports_outside_the_standard_library(source) == [],
+          f"{_imports_outside_the_standard_library(source)}")
+
+    plants = {
+        "numpy": source + "\n\ndef _planted():\n    import numpy\n",
+        "rdkit": source + "\n\ndef _planted():\n    if True:\n        from rdkit import Chem\n",
+        "orcamon": source + "\n\ndef _planted():\n    try:\n        import orcamon.core\n"
+                            "    except ImportError:\n        pass\n",
+        "yaml": source + "\n\nif False:\n    import yaml\n",
+        "psutil": source + "\n\nthing = __import__(\"psutil\")\n",
+        "tomli": source + "\n\nimport importlib\nthing = importlib.import_module(\"tomli\")\n",
+    }
+    for name, planted in plants.items():
+        found = _imports_outside_the_standard_library(planted)
+        check(f"a planted nested import of {name} is named",
+              found == [name if name != "orcamon" else "orcamon.core"], f"{found}")
+    relative = _imports_outside_the_standard_library(
+        source + "\n\ndef _planted():\n    from . import liveness\n")
+    check("a relative import fails, since the helper runs standalone",
+          relative == ["."], f"{relative}")
+    annotated = _imports_outside_the_standard_library(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import numpy\n")
+    check("an import under TYPE_CHECKING counts",
+          annotated == ["numpy"], f"{annotated}")
+
+
 def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     print("\nthe remote helper: 3.6 source, listing, chunks, squeue, processes")
     import ast
@@ -888,6 +962,7 @@ TESTS = [
     "test_a_remote_first_sync_in_several_calls_keeps_the_opening",
     "test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror",
     "test_the_tui_refuses_to_delete_on_a_remote_root",
+    "test_remote_helper_imports_only_the_standard_library",
     "test_the_remote_helper_answers_in_its_protocol",
     "test_a_remote_root_is_mirrored",
     "test_a_remote_root_knows_what_runs_there",

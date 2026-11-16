@@ -11,7 +11,7 @@ explains it. `--enumerate` writes every Candidate the pair could undergo
 within the bounds, and `--pick` writes one of them.
 
 RDKit is imported only inside the handler, as `new --smiles` does, so the
-CLI starts without loading it.
+CLI's startup does not load it (ADR 0058).
 """
 from __future__ import annotations
 
@@ -172,11 +172,6 @@ def _resolved_out_example(ec_job: str) -> str:
     return str((job.parent if job.parent != Path(".") else job) / "set.json")
 
 
-def _require_rdkit() -> None:
-    """Import RDKit here, inside the handler, so the CLI starts without it."""
-    from rdkit import Chem  # noqa: F401
-
-
 def _molecule_graph(mol):
     """`mol`'s atoms and bonds as a `graph.Graph`: elements as node labels and
     the connectivity unlabelled, which is what a partner graph holds."""
@@ -263,8 +258,6 @@ def _match_fragments(pieces: list, partners: list) -> list:
 
 def _from_mapped(partners: list, reaction: str) -> dict:
     """The set of an atom-mapped reaction, on the partners' atoms."""
-    _require_rdkit()
-
     if ">>" not in reaction:
         raise UsageError("--mapped: the reaction has no '>>' between its reactant "
                          "and product sides")
@@ -349,8 +342,6 @@ def _formula(elements) -> str:
 def _product_side(smiles: str):
     """The product's atoms and bonds as one graph over its own order: each
     dot-separated molecule in turn, with every hydrogen explicit."""
-    _require_rdkit()
-
     labels: list = []
     bonds: set = set()
     pieces = [piece for piece in smiles.split(".") if piece]
