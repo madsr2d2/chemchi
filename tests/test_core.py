@@ -1067,13 +1067,86 @@ def test_the_covalent_bond_rule():
           bonds([("Fe", 0.0, 0.0, 0.0), ("N", 2.0, 0.0, 0.0)]) == [(0, 1)])
     check("an element outside the table takes part in no bond",
           bonds([("Xx", 0.0, 0.0, 0.0), ("C", 1.0, 0.0, 0.0)]) == [])
-    check("two hydrogens bond at 0.74 Å (the H-H limit) but not at 0.75 Å",
+    check("two hydrogens bond under 1.0 Å, not at 1.0 Å or past it (ADR 0058)",
           bonds([("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]) == [(0, 1)]
-          and bonds([("H", 0.0, 0.0, 0.0), ("H", 0.75, 0.0, 0.0)]) == [])
+          and bonds([("H", 0.0, 0.0, 0.0), ("H", 0.75, 0.0, 0.0)]) == [(0, 1)]
+          and bonds([("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)]) == [])
     check("the radii table covers the periodic table, with Cordero's values",
           set(COVALENT_RADII) == set(ATOMIC_NUMBERS)
           and COVALENT_RADII["C"] == 0.76 and COVALENT_RADII["H"] == 0.31
           and COVALENT_RADII["Fe"] == 1.32 and COVALENT_RADII["Cs"] == 2.44)
+    _bond_search_against_the_oracle()
+
+
+def _oracle_bonds(atoms):
+    """The rule written out in the test: every pair, the test's own radii for
+    the elements it uses, 1.2 × their sum, two hydrogens under 1.0 Å, strict."""
+    import math
+
+    radii = {"H": 0.31, "C": 0.76, "O": 0.66, "V": 1.53}
+    found = []
+    for i in range(len(atoms)):
+        for j in range(i + 1, len(atoms)):
+            (one, *p), (other, *q) = atoms[i], atoms[j]
+            if one not in radii or other not in radii:
+                continue
+            limit = 1.0 if one == other == "H" else 1.2 * (radii[one] + radii[other])
+            if math.dist(p, q) < limit:
+                found.append((i, j))
+    return found
+
+
+def _bond_search_against_the_oracle():
+    """The bond search finds exactly the pairs the rule names, at every
+    boundary; `test_the_covalent_bond_rule` runs it."""
+    import random
+
+    from orcamon.core.geometry import bonds
+
+    def pair(a, b, d, along=(1.0, 0.0, 0.0), at=(0.0, 0.0, 0.0)):
+        return [(a, *at), (b, *(at[k] + d * along[k] for k in range(3)))]
+
+    cases = []
+    for d in (0.7439, 0.744, 0.999, 1.0, 1.001):
+        cases.append((f"H-H at {d} Å", pair("H", "H", d)))
+    # C-H limit 1.2 × (0.76 + 0.31) = 1.284 Å; O-H 1.2 × (0.66 + 0.31) = 1.164 Å;
+    # V-C 1.2 × (1.53 + 0.76) = 2.748 Å.
+    for one, other, limit in (("C", "H", 1.284), ("O", "H", 1.164), ("V", "C", 2.748)):
+        for d in (limit - 1e-6, limit + 1e-6):
+            cases.append((f"{one}-{other} at {d:.6f} Å", pair(one, other, d)))
+    cases.append(("an unknown element beside everything",
+                  [("Xx", 0.0, 0.0, 0.0), ("H", 0.5, 0.0, 0.0), ("C", 0.0, 0.8, 0.0),
+                   ("O", 0.0, 0.0, 0.9), ("Xx", 0.3, 0.3, 0.3)]))
+    cases.append(("negative coordinates", pair("C", "H", 1.1, at=(-3.2, -0.05, -7.4))
+                  + pair("H", "H", 0.9, at=(-2.0, -2.0, -2.0))))
+    # Two hydrogens 0.9 Å apart that the 0.744 Å grid cell put two cells apart.
+    cases.append(("H-only pair across a cell boundary, along x",
+                  [("H", 0.70, 0.0, 0.0), ("H", 1.60, 0.0, 0.0)]))
+    cases.append(("H-only pair across a cell boundary, on a diagonal",
+                  [("H", 0.70, 0.10, 0.0), ("H", 1.50, 0.512, 0.0)]))
+    cases.append(("the same pair in negative coordinates",
+                  [("H", -1.60, 0.0, 0.0), ("H", -0.70, 0.0, 0.0)]))
+    cases.append(("only two hydrogens, 0.9 Å apart", pair("H", "H", 0.9)))
+    cases.append(("no atoms", []))
+    for name, atoms in cases:
+        got, want = bonds(atoms), _oracle_bonds(atoms)
+        check(f"{name}: the bonds are the oracle's", got == want, f"{got} != {want}")
+
+    # Many atoms of the elements the oracle knows, plus an unknown one, in a box
+    # small enough that bonds, near misses and cell edges all occur.
+    rng = random.Random(473)
+    for trial in range(30):
+        atoms = [(rng.choice(["H", "H", "H", "C", "O", "V", "Xx"]),
+                  rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0))
+                 for _ in range(60)]
+        got, want = bonds(atoms), _oracle_bonds(atoms)
+        check(f"random geometry {trial}: the bonds are the oracle's", got == want,
+              f"{sorted(set(got) ^ set(want))}")
+    hydrogens = [("H", rng.uniform(-2.0, 2.0), rng.uniform(-2.0, 2.0), rng.uniform(-2.0, 2.0))
+                 for _ in range(150)]
+    got, want = bonds(hydrogens), _oracle_bonds(hydrogens)
+    check("150 hydrogens alone: the bonds are the oracle's, and there are some",
+          got == want and len(want) > 20, f"{len(got)} vs {len(want)}")
 
 
 def test_atom_ranges_read_and_write():

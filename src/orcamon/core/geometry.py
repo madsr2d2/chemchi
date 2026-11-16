@@ -31,8 +31,8 @@ DEFAULT_ELEMENT_COLOR = "#c060c0"
 
 # Covalent radii in angstrom, Cordero et al., Dalton Trans. 2008, 2832; Mn,
 # Fe and Co are the low-spin values. Two atoms are bonded under D2 when their
-# distance is below BOND_TOLERANCE times the sum of their radii, and an
-# element missing from the table takes part in no bond.
+# distance is below BOND_TOLERANCE times the sum of their radii (two hydrogens:
+# below H_H_BOND), and an element missing from the table takes part in no bond.
 COVALENT_RADII: dict[str, float] = {
     "H": 0.31, "He": 0.28, "Li": 1.28, "Be": 0.96, "B": 0.84, "C": 0.76, "N": 0.71,
     "O": 0.66, "F": 0.57, "Ne": 0.58, "Na": 1.66, "Mg": 1.41, "Al": 1.21, "Si": 1.11,
@@ -48,7 +48,8 @@ COVALENT_RADII: dict[str, float] = {
     "Pt": 1.36, "Au": 1.36, "Hg": 1.32, "Tl": 1.45, "Pb": 1.46, "Bi": 1.48, "Po": 1.40,
     "At": 1.50, "Rn": 1.50,
 }
-BOND_TOLERANCE = 1.2  # angstrom: a bond is under this multiple of the radii sum
+BOND_TOLERANCE = 1.2  # a bond is under this multiple of the radii sum
+H_H_BOND = 1.0  # angstrom: two hydrogens are bonded under this distance (ADR 0058)
 
 # Atomic numbers, H (1) to Rn (86) in periodic-table order: `check` sums these
 # to count a whole system's electrons against its multiplicity (D6).
@@ -287,43 +288,76 @@ def cross(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]:
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def bonds(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
-    """The one bond rule (D2): i and j are bonded when they are closer than
-    `BOND_TOLERANCE * (r_i + r_j)`, with `r` the element's Cordero covalent
-    radius (`COVALENT_RADII`). An element missing from the table takes part in
-    no bond.
+def bond_limit(one: str, other: str) -> float:
+    """The longest distance the one bond rule (D2) reads as a bond between
+    these two elements: `BOND_TOLERANCE * (r_one + r_other)`, except for two
+    hydrogens, which are bonded under `H_H_BOND` (ADR 0058). Both elements
+    must be in `COVALENT_RADII`."""
+    if one == "H" and other == "H":
+        return H_H_BOND
+    return BOND_TOLERANCE * (COVALENT_RADII[one] + COVALENT_RADII[other])
 
-    The pane, `snapshot`, selection, edits, `connectivity` and `check` all
-    call this, so what is drawn as bonded is exactly what every walk and edit
-    sees. The search bins the atoms into a grid of cells sized by the longest
-    bond the geometry's elements can make (`2 * BOND_TOLERANCE * max radius`)
-    and looks in the 27 neighbouring cells, so it is linear in the atom count
-    rather than quadratic (300 atoms is ~2,000 distance checks, not 45,000).
-    Returns `(i, j)` pairs with `i < j`, sorted."""
+
+def _bond_cell(atoms: list) -> float:
+    """The grid cell `bonds` bins `atoms` into: the longest limit any pair of
+    them can have, so a bonded pair is never more than one cell apart. That is
+    twice `BOND_TOLERANCE` times the largest radius present, and at least
+    `H_H_BOND` when two hydrogens are present, since a hydrogen-only geometry
+    has a radii limit (0.744 Å) below the H-H one. 0.0 when no atom can bond."""
     radii = [COVALENT_RADII[atom[0]] for atom in atoms if atom[0] in COVALENT_RADII]
     if not radii:
-        return []
+        return 0.0
     cell = 2.0 * BOND_TOLERANCE * max(radii)
+    if sum(1 for atom in atoms if atom[0] == "H") >= 2:
+        cell = max(cell, H_H_BOND)
+    return cell
+
+
+def _cells_around(grid: dict[tuple[int, int, int], list[int]],
+                  key: tuple[int, int, int]) -> list[int]:
+    """The atoms in the cell `key` and the 26 cells around it."""
+    cx, cy, cz = key
+    near: list[int] = []
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                near.extend(grid.get((cx + dx, cy + dy, cz + dz), ()))
+    return near
+
+
+def bonds(atoms: list) -> list[tuple[int, int]]:
+    """The one bond rule (D2, ADR 0058): i and j are bonded when they are
+    closer than `bond_limit` of their elements, which is `BOND_TOLERANCE *
+    (r_i + r_j)` with `r` the element's Cordero covalent radius
+    (`COVALENT_RADII`), except that two hydrogens are bonded under `H_H_BOND`
+    (1.0 Å) instead of 0.744 Å. An element missing from the table takes part
+    in no bond; every cutoff is strict.
+
+    The pane, `snapshot`, selection, edits, `connectivity`, `check` and
+    exploration all call this, so what is drawn as bonded is exactly what every
+    walk and edit sees. The search bins the atoms into a grid of cells sized by
+    the longest bond the geometry can make (`_bond_cell`) and looks in the 27
+    neighbouring cells, so it is linear in the atom count for a bounded density
+    rather than quadratic (300 atoms is ~2,000 distance checks, not 45,000).
+    Returns `(i, j)` pairs with `i < j`, sorted."""
+    cell = _bond_cell(atoms)
+    if not cell:
+        return []
     grid: dict[tuple[int, int, int], list[int]] = {}
     for i, (element, x, y, z) in enumerate(atoms):
         if element not in COVALENT_RADII:
             continue
         grid.setdefault((math.floor(x / cell), math.floor(y / cell), math.floor(z / cell)), []).append(i)
     found = []
-    for (cx, cy, cz), members in grid.items():
-        near: list[int] = []
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for dz in (-1, 0, 1):
-                    near.extend(grid.get((cx + dx, cy + dy, cz + dz), ()))
+    for key, members in grid.items():
+        near = _cells_around(grid, key)
         for i in members:
             element_i, xi, yi, zi = atoms[i]
-            r_i = COVALENT_RADII[element_i]
             for j in near:
                 if j <= i:
                     continue
                 element_j, xj, yj, zj = atoms[j]
-                limit = BOND_TOLERANCE * (r_i + COVALENT_RADII[element_j])
+                limit = bond_limit(element_i, element_j)
                 if (xi - xj) ** 2 + (yi - yj) ** 2 + (zi - zj) ** 2 < limit * limit:
                     found.append((i, j))
     return sorted(found)

@@ -3343,6 +3343,19 @@ def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
           "the README's sites block is missing")
 
 
+def test_the_glossary_defines_the_bond():
+    print("\nthe glossary defines the Bond: the 1.2 tolerance and the 1.0 Å H-H exception")
+    from pathlib import Path
+
+    glossary = (Path(__file__).resolve().parents[1] / "GLOSSARY.md").read_text()
+    start = glossary.find("**Bond**:")
+    entry = " ".join(glossary[start:glossary.find("\n\n", start)].split()) if start >= 0 else ""
+    check("GLOSSARY.md has a Bond entry", start >= 0, "no **Bond**: entry")
+    check("it gives the 1.2 tolerance on the covalent radii and the 1.0 Å H-H exception",
+          "1.2 times the sum of their covalent radii" in entry
+          and "two hydrogens, which are bonded under 1.0 Å" in entry, entry)
+
+
 def test_the_glossary_defines_a_candidate_site():
     print("\nthe glossary defines a candidate site under Reactions and barriers")
     from pathlib import Path
@@ -3501,6 +3514,7 @@ TESTS = [
     "test_the_built_distribution_carries_the_licence_and_no_job_output",
     "test_the_docs_name_the_pair_view",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
+    "test_the_glossary_defines_the_bond",
     "test_the_glossary_defines_a_candidate_site",
     "test_the_docs_name_the_reacting_pair",
     "test_the_docs_name_the_start_pool",

@@ -24,7 +24,8 @@ orcamon ships none of those engines, and RDKit is a BSD Python package.
 - The client mirror installs nothing; the compute machine has the chemistry
   stack. A light client runs a chemistry command over SSH. orcamon builds no
   automatic remote dispatch for that.
-- One bond rule: `core.geometry.bonds`, with its one radii table.
+- One bond rule: `core.geometry.bonds`, with its one radii table, and two
+  hydrogens bonded under 1.0 Å (see the amendment below).
 
 ## The measurements behind the bond rule
 
@@ -43,3 +44,19 @@ are not freshly reproduced benchmarks, and no real geometry is a fixture.
 
 The 500-600 line removal the work was expected to give is an estimate, not a
 target.
+
+## Amended 2026-11-16: two hydrogens are bonded under 1.0 Å
+
+`geometry.bonds` carries the one H-H exception: two hydrogens are bonded when
+they are closer than 1.0 Å, where the radii rule alone gave 0.744 Å (1.2 × 2 ×
+0.31). Every other pair keeps 1.2 × the sum of the Cordero radii, an element
+outside the table bonds with nothing, and every cutoff is strict. The edit and
+chain rules already read 1.0 Å, so the change shows where the drawing rule was
+the only one in play: the pane and `snapshot`, selection walks, the QM-cut
+check, `connectivity`'s bond-order disagreements, the sites agreement and
+exploration screening, for a hydrogen pair at `0.744 <= d < 1.0` Å.
+
+The grid cell that bins the atoms is the longest limit any pair present can
+have, and at least 1.0 Å when two hydrogens are present. For hydrogens alone
+the radii cell is 0.744 Å, which put two hydrogens 0.9 Å apart two cells apart
+and missed them.

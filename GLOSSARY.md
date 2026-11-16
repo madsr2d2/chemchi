@@ -381,6 +381,14 @@ _Avoid_: imported pool, external search, stand-in pool
 **Reacting pair**:
 Retired; a Candidate's start is a pose of the **Start pool**.
 
+**Bond**:
+Two atoms of a geometry closer than 1.2 times the sum of their covalent radii
+(Cordero 2008), except two hydrogens, which are bonded under 1.0 Å. An element
+outside the radii table takes part in no bond, and every cutoff is strict.
+One rule (`geometry.bonds`) gives the bonds the geometry pane draws, a
+selection walks, and `connectivity`, `check`, `sites` and the exploration read.
+_Avoid_: contact, connection
+
 **Bond-change set**:
 Every bond a step forms or breaks, between the partners or within either, or
 within the one molecule, named on its atoms up to symmetry. In an exploration
