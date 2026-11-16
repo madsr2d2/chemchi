@@ -1144,6 +1144,72 @@ def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
     check("nothing wrote to standard error", noise == "", noise[:300])
 
 
+def test_formula_uses_atom_inventory_and_hill_order():
+    print("\na formula counts the atoms given, in true Hill order, and the commands print it so")
+    import tempfile
+    from pathlib import Path
+
+    from orcamon.core.selection import formula
+    from support.fixtures import partner_drafts, propose_product, run_json, run_orcamon
+
+    def inventory(*symbols):
+        return [(symbol, 0.0, 0.0, 0.0) for symbol in symbols]
+
+    cases = [
+        ("the empty inventory", [], ""),
+        ("hydrogen bromide, no carbon: alphabetical", ["Br", "H"], "BrH"),
+        ("water", ["H", "H", "O"], "H2O"),
+        ("sodium chloride, no carbon", ["Cl", "Na"], "ClNa"),
+        ("a methyl radical inventory: no inferred hydrogens, no radical mark",
+         ["C", "H", "H", "H"], "CH3"),
+        ("an unknown symbol is kept and counted", ["C", "Xx", "H", "H", "Xx"], "CH2Xx2"),
+        ("carbon, then hydrogen, then the rest alphabetically",
+         ["C", "C", "H", "O", "N", "S"], "C2HNOS"),
+        ("two disconnected fragments counted together (CH4 and H2O)",
+         ["C", "H", "H", "H", "H", "O", "H", "H"], "CH6O"),
+        ("a charged job's inventory has no charge suffix", ["N", "H", "H", "H", "H"], "H4N"),
+    ]
+    for name, symbols, expected in cases:
+        got = formula(inventory(*symbols), range(len(symbols)))
+        check(f"{name}: {expected!r}", got == expected, f"{got!r}")
+    methanol = inventory("C", "H", "H", "H", "O", "H")
+    check("a subset counts the selected atoms only",
+          formula(methanol, {4, 5}) == "HO" and formula(methanol, {0, 4}) == "CO",
+          f"{formula(methanol, {4, 5})!r} {formula(methanol, {0, 4})!r}")
+    check("with no selection every atom is counted",
+          formula(inventory("O", "H", "H")) == "H2O", f"{formula(inventory('O', 'H', 'H'))!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "hbr").mkdir()
+        (root / "hbr" / "job.inp").write_text("! B97-3c\n* xyz 0 1\nH 0 0 0\nBr 1.41 0 0\n*\n")
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, doc, err = run_json([*argv, "select", "hbr", "--atoms", "0,1"])
+        check("select --json names a no-carbon pick BrH",
+              code == 0 and doc is not None and doc["formula"] == "BrH", f"{code} {doc} {err!r}")
+        code, out, err = run_orcamon([*argv, "select", "hbr", "--atoms", "0,1"])
+        check("select's text line names it BrH too",
+              code == 0 and out.splitlines()[0].startswith("2 atoms BrH \u00b7 "),
+              f"{code} {out[:200]!r} {err!r}")
+
+        (root / "ammonium").mkdir()
+        (root / "ammonium" / "job.inp").write_text(
+            "! B97-3c\n* xyz 1 1\nN 0 0 0\nH 0.6 0.6 0.6\nH -0.6 -0.6 0.6\n"
+            "H -0.6 0.6 -0.6\nH 0.6 -0.6 -0.6\n*\n")
+        code, doc, err = run_json([*argv, "select", "ammonium", "--atoms", "0,1,2,3,4"])
+        check("a charged job's pick has no charge suffix in its formula",
+              code == 0 and doc is not None and doc["formula"] == "H4N", f"{code} {doc} {err!r}")
+
+        partners = Path(tmp) / "partners"
+        partners.mkdir()
+        failed = partner_drafts(partners, [("A", "Br"), ("B", "O")])
+        code, out, err = propose_product(partners, "O")
+        check("propose --product refuses a product of another formula, both in true Hill order",
+              failed is None and code == 2
+              and "the product's formula is H2O, the partners' is BrH3O" in (out + err),
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+
+
 def test_the_covalent_bond_rule():
     print("\nbonds come from the two covalent radii, and only from them (D2)")
     from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
@@ -4022,6 +4088,7 @@ TESTS = [
     "test_a_check_result_renders_itself",
     "test_finishing_a_written_draft",
     "test_a_followed_path_point_is_addressed",
+    "test_formula_uses_atom_inventory_and_hill_order",
     "test_the_covalent_bond_rule",
     "test_supplied_bond_mol_adapter_preserves_its_contract",
     "test_edits_move_one_side_and_report_contacts",

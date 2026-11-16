@@ -10,6 +10,7 @@ import math
 import re
 from collections import deque
 from dataclasses import dataclass
+from typing import Iterable
 
 from .geometry import ATOMIC_NUMBERS, check_in_range
 from .orca_input import atom_token, atoms_of
@@ -379,12 +380,15 @@ def clean_cuts(atoms: list, adj: list[list[int]], sel: frozenset[int]) -> frozen
         result |= grow_by
 
 
-def formula(atoms: list, sel: set | frozenset | tuple) -> str:
-    """The group's Hill formula: C first, then H, then the other elements
-    alphabetically when carbon is present; every element alphabetically
-    without it. A count of one is not written, `""` for none."""
+def formula(atoms: list, sel: Iterable[int] | None = None) -> str:
+    """The Hill formula of the atoms `sel` picks (every atom when it is
+    `None`): C first, then H, then the other elements alphabetically when
+    carbon is present; every element alphabetically without it. It counts the
+    atoms given, never inferred hydrogens, charge or radicals. A count of one
+    is not written, `""` for none. Only `atom[0]`, the symbol, is read, and an
+    unknown symbol takes its alphabetical place (ADR 0058)."""
     counts: dict[str, int] = {}
-    for i in sel:
+    for i in (range(len(atoms)) if sel is None else sel):
         counts[atoms[i][0]] = counts.get(atoms[i][0], 0) + 1
     if not counts:
         return ""

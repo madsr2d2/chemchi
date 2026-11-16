@@ -81,3 +81,20 @@ replaced: `build/core.py`'s fragment join, which copies atoms and bond types
 from RDKit molecules rather than building from supplied pairs, and the two
 `DetermineBonds` paths in `build/core.py` and `build/sites.py`, which
 perceive bonds from an xyz block and stay outside this ADR's scope.
+
+## Amended 2026-11-16: one formula, true Hill order
+
+`selection.formula` is the one formula function: the atom inventory of the
+atoms given, never inferred hydrogens, charge or radical notation. With carbon
+the order is C, H, then the rest alphabetically; without it every element is
+alphabetical (`BrH`, `H2O`, `ClNa`). A count of one is not written, an unknown
+symbol takes its alphabetical place and is never dropped. It stays plain
+Python: on rdkit 2026.03.6 `CalcMolFormula` gave `HBr`, `HB` and `HAc` for
+inventories with no carbon, which is not Hill order, and `Chem.Atom` on an
+unknown symbol prints a C++ error to stderr. `propose --product`'s formula
+refusal and the exploration's species names used a carbon-and-hydrogen-first
+order even without carbon; that is corrected, so a no-carbon refusal now names
+`BrH3O` where it named `H3BrO`. `explore_plan._composition` (first-seen order,
+every count written, an atom-count refusal) is not a Hill formula and is
+unchanged, and `CalcMolFormula`'s uses in `build/smiles.py` and `build/core.py`
+keep their charged notation.

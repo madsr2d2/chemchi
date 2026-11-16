@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, explore_records, geometry, graph
+from ...core import bondset, candidates, explore_records, geometry, graph, selection
 from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
 from ._shared import (Kind, Command, Common, Result, UsageError, load_job, output,
@@ -325,18 +325,6 @@ def _from_mapped(partners: list, reaction: str) -> dict:
 # --- the given product ------------------------------------------------------
 
 
-def _formula(elements) -> str:
-    """A formula as the refusal names it: carbon, hydrogen, then the other
-    elements in alphabetical order, each count written unless it is one."""
-    counts: dict = {}
-    for element in elements:
-        counts[element] = counts.get(element, 0) + 1
-    ordered = ([element for element in ("C", "H") if element in counts]
-               + sorted(element for element in counts if element not in ("C", "H")))
-    return "".join(element + (str(counts[element]) if counts[element] != 1 else "")
-                   for element in ordered)
-
-
 def _product_side(smiles: str):
     """The product's atoms and bonds as one graph over its own order: each
     dot-separated molecule in turn, with every hydrogen explicit."""
@@ -535,8 +523,8 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
     product_labels, product_bonds = _product_side(smiles)
     if sorted(partner_labels) != sorted(product_labels):
         raise UsageError(f"--product: the product's formula is "
-                         f"{_formula(product_labels)}, the partners' is "
-                         f"{_formula(partner_labels)}")
+                         f"{selection.formula([(e,) for e in product_labels])}, the partners' is "
+                         f"{selection.formula([(e,) for e in partner_labels])}")
     search = _Inference(partner_labels, partner_bonds, partner_of,
                         product_labels, product_bonds, bound=bound)
     mappings = search.smallest()

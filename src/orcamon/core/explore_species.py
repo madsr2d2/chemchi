@@ -258,17 +258,6 @@ def _molecule_signature(labels, bonds) -> tuple:
     return (tuple(sorted(labels)), tuple(sorted(degree.values())), len(bonds),
             tuple(sorted(colours)))
 
-def _hill_formula(labels) -> str:
-    """A molecule's formula in the Hill order: C, H, then the rest by
-    element name."""
-    counts: dict = {}
-    for element in labels:
-        counts[element] = counts.get(element, 0) + 1
-    order = ([element for element in ("C", "H") if element in counts]
-             + sorted(element for element in counts if element not in ("C", "H")))
-    return "".join(element + (str(counts[element]) if counts[element] > 1 else "")
-                   for element in order)
-
 class Species:
     """A species at an IRC end: the multiset of molecules it holds, each
     molecule its connected bond graph with atoms unmapped."""
@@ -279,19 +268,6 @@ class Species:
         self.molecules = tuple(
             (tuple(labels), tuple(sorted(tuple(sorted(pair)) for pair in bonds)))
             for labels, bonds in molecules)
-
-    @property
-    def key(self) -> str:
-        """A stable key for a name a caller computes once per species."""
-        return " | ".join(
-            sorted(f"{_molecule_signature(labels, bonds)}:{_hill_formula(labels)}"
-                   for labels, bonds in self.molecules))
-
-    @property
-    def formula(self) -> str:
-        """The species' formula: its molecules' formulas, joined."""
-        return " + ".join(sorted(_hill_formula(labels)
-                                 for labels, _bonds in self.molecules))
 
 def _same_molecule(one, other) -> bool:
     if _molecule_signature(*one) != _molecule_signature(*other):
