@@ -14,7 +14,7 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
 .venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 103 source files"
-.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 0 modules under src/orcamon/core and src/orcamon/cli"
+.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 103 modules under src/orcamon/core and src/orcamon/cli"
 .venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
 .venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
 ```

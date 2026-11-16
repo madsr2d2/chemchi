@@ -89,7 +89,7 @@ def partner(document: BondSet | dict, label: str) -> dict:
     return next(item for item in as_set(document).partners if item["label"] == label)
 
 
-def element(document: BondSet | dict, atom: tuple) -> str:
+def element(document: BondSet | dict, atom: tuple[str, int] | list) -> str:
     """The element of a `[label, index]` atom pair."""
     label, index = atom
     return partner(document, label)["elements"][index]

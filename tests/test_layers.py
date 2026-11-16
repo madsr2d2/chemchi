@@ -388,8 +388,17 @@ class _PrivateNameScan(ast.NodeVisitor):
             self._hit(node.attr, node.lineno)
         self.generic_visit(node)
 
+    def _outer_parts(self, node):
+        """Defaults and decorators run in the enclosing scope, before the
+        function's own names shadow anything."""
+        for expression in (*getattr(node, "decorator_list", ()),
+                           *node.args.defaults,
+                           *(d for d in node.args.kw_defaults if d is not None)):
+            self.visit(expression)
+
     def _visit_function(self, node):
         names = _scope_names(node)
+        self._outer_parts(node)
         for annotation in _annotations(node):
             self._string_references(annotation)
             self.visit(annotation)
@@ -402,6 +411,7 @@ class _PrivateNameScan(ast.NodeVisitor):
     visit_AsyncFunctionDef = _visit_function
 
     def visit_Lambda(self, node):
+        self._outer_parts(node)
         self.shadowed.append(_scope_names(node))
         self.visit(node.body)
         self.shadowed.pop()
@@ -470,6 +480,21 @@ def test_core_imports_no_private_name_across_modules():
             ("a string annotation",
              "from . import explore_route as exroute\n\n"
              "def f(x: \"exroute._route_owner\"):\n    return x\n", ["_route_owner"]),
+            ("a default value through an imported module",
+             "from . import geometry as geo\n\n"
+             "def f(v=geo._normalize):\n    return v\n", ["_normalize"]),
+            ("a keyword-only default",
+             "from . import geometry as geo\n\n"
+             "def f(*, v=geo._normalize):\n    return v\n", ["_normalize"]),
+            ("a decorator through an imported module",
+             "from . import geometry as geo\n\n"
+             "@geo._normalize\ndef f():\n    return 1\n", ["_normalize"]),
+            ("a lambda default",
+             "from . import geometry as geo\n\n"
+             "f = lambda v=geo._normalize: v\n", ["_normalize"]),
+            ("a default where a parameter takes the module's name",
+             "from . import geometry as geo\n\n"
+             "def f(geo=geo._normalize):\n    return geo\n", ["_normalize"]),
             ("a module's own private use",
              "def _helper():\n    return 1\n\ndef f():\n    return _helper()\n", []),
             ("a dunder import", "from .geometry import __name__\n", []),

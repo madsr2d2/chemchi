@@ -84,9 +84,15 @@ def test_the_annotation_scan_is_clean():
     last = lines[-1] if lines else ""
     check("the scan exits 0", done.returncode == 0,
           f"exit={done.returncode} {done.stderr[-400:]}")
-    check("its last line is the total",
-          last.startswith("0 unannotated public parameters in ")
-          and "under src/orcamon/core and src/orcamon/cli" in last, f"{last!r}")
+    scanned = sum(1 for root in ("src/orcamon/core", "src/orcamon/cli")
+                  for _path in (Path(CHECKOUT) / root).rglob("*.py"))
+    check("its last line is the total over every module it scanned",
+          last == f"0 unannotated public parameters in {scanned} modules "
+                  "under src/orcamon/core and src/orcamon/cli", f"{last!r} ({scanned})")
+    empty = subprocess.run([sys.executable, "tools/annotations.py", "--roots", "nowhere"],
+                           cwd=CHECKOUT, capture_output=True, text=True)
+    check("a scan that finds no module is not clean", empty.returncode == 1,
+          f"exit={empty.returncode} {empty.stdout!r}")
     root = Path(CHECKOUT)
     hook = (root / ".pre-commit-config.yaml").read_text()
     workflow = (root / ".github" / "workflows" / "tests.yml").read_text()

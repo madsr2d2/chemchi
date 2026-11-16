@@ -297,8 +297,8 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
 
 
 def _ceiling_kj(document: Candidates | dict):
-    document = as_candidates(document)
     """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None."""
+    document = as_candidates(document)
     value = document.ceiling
     return None if value is None else round(value, 1)
 

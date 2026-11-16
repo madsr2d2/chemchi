@@ -184,8 +184,10 @@ def make_job(request: NewRequest) -> NewAnswer:
     atoms = read_structure(source)
     if not atoms:
         return NewAnswer(code=EXIT_USAGE, error=f"no atoms in {request.file}")
-    result, _written = _write(request, atoms, str(request.file),
-                             request.charge or 0, request.mult or 1)
+    charge, mult = request.charge, request.mult
+    # `_missing_charge_or_mult` has refused a None; a stated 0 is kept as given.
+    assert charge is not None and mult is not None
+    result, _written = _write(request, atoms, str(request.file), charge, mult)
     return result
 
 

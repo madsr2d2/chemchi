@@ -3318,6 +3318,26 @@ def test_check_reads_a_crest_toml():  # noqa: PLR0915
               f"{code} {doc} {err}")
 
 
+def test_new_keeps_the_multiplicity_it_is_given():
+    print("\nnew: a stated --mult 0 is written as given and refused by the check")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "h2.xyz").write_text("2\n\nH 0 0 0\nH 0 0 0.74\n")
+        code, out, err = run_orcamon(["--root", str(root), "new", str(root / "h2.xyz"),
+                                      "--charge", "0", "--mult", "0",
+                                      "--draft", str(root / "job"), "--no-focus"])
+        inp = root / "job" / "job.inp"
+        text = inp.read_text() if inp.is_file() else ""
+        check("the input carries charge 0 and multiplicity 0, not a default",
+              "* xyzfile 0 0 " in text, text)
+        check("the check refuses multiplicity 0 for two electrons and exits 1",
+              code == 1 and "multiplicity 0 is impossible with 2 electrons" in out + err,
+              f"{code} {out!r} {err!r}")
+
+
 def test_input_describes_a_crest_toml():
     print("\ninput: a CREST TOML job says what it asks CREST to do")
     import tempfile
@@ -4087,6 +4107,7 @@ BLACK_BOX_TESTS = [
     'test_check_reads_an_xtb_or_crest_job',
     'test_check_reads_a_crest_toml',
     'test_input_describes_a_crest_toml',
+    'test_new_keeps_the_multiplicity_it_is_given',
     'test_input_reads_the_log_and_every_line',
 ]
 
@@ -4177,6 +4198,7 @@ TESTS = [
     "test_an_xtb_optimisation_has_geometries",
     "test_check_reads_an_xtb_or_crest_job",
     "test_check_reads_a_crest_toml",
+    "test_new_keeps_the_multiplicity_it_is_given",
     "test_input_describes_a_crest_toml",
     "test_input_reads_the_log_and_every_line",
 ]

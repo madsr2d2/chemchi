@@ -644,7 +644,7 @@ python3 -m venv .venv
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # last line "0 failure(s)"
 .venv/bin/ruff check .                                    # "All checks passed!"
 .venv/bin/mypy                                            # "Success: no issues found in 103 source files"
-.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 0 modules ..."
+.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 103 modules ..."
 .venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
 .venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
 ```

@@ -797,7 +797,7 @@ def saddle_members(document: candidates.Candidates | dict, saddles: list,
     return found
 
 
-def same_saddle(one: tuple, other: tuple) -> bool:
+def same_saddle(one: Pass | Saddle | dict, other: Pass | Saddle | dict) -> bool:
     """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
     the lowest imaginary mode within 5 cm-1."""
     energy, imaginary = _saddle_facts(one)

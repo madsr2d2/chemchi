@@ -11,6 +11,7 @@ click and every drawing goes through.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -280,7 +281,7 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
     return right, up
 
 
-def cross(a: tuple, b: tuple) -> tuple[float, float, float]:
+def cross(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]:
     """The cross product `a x b` of two 3-vectors: right-handed, so
     `cross((1, 0, 0), (0, 1, 0))` is `(0, 0, 1)`."""
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
@@ -376,7 +377,7 @@ def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float
     return axes
 
 
-def view_along(axis: tuple) -> tuple[float, float]:
+def view_along(axis: Sequence[float]) -> tuple[float, float]:
     """(elev, azim) in degrees for an eye on +axis:
     `elev = degrees(asin(z))`, `azim = degrees(atan2(y, x))` -- the inverse
     of `camera_forward`."""
@@ -396,7 +397,7 @@ def check_in_range(indices: list | tuple | set | frozenset[int],
             raise ValueError(f"atom {i} is out of range: the geometry has {n} atoms (0-{n - 1})")
 
 
-def dot(a: tuple, b: tuple) -> float:
+def dot(a: Sequence[float], b: Sequence[float]) -> float:
     """The dot product `a . b` of two 3-vectors."""
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -410,7 +411,7 @@ def _angle_degrees(p0, p1, p2) -> float:
     return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
 
 
-def dihedral_degrees(p0: tuple, p1: tuple, p2: tuple, p3: tuple) -> float:
+def dihedral_degrees(p0: Sequence[float], p1: Sequence[float], p2: Sequence[float], p3: Sequence[float]) -> float:
     """The IUPAC torsion (D6), in degrees and in (-180, 180]: positive when,
     looking from `p1` to `p2`, the `p0` end must turn clockwise to eclipse
     the `p3` end. `x` and `y` are the standard signed pair, `y` scaled by the
