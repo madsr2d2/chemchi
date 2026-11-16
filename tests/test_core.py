@@ -1114,8 +1114,15 @@ def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
             check("two atoms 5 Å apart supplied as bonded are bonded; two 1.0 Å apart supplied apart are not",
                   [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in far.GetBonds()] == [(0, 1)])
 
+            heavy = supplied_bond_mol(["Ra", "Cl", "Cl", "U", "Og"], [(0, 1), (0, 2)])
+            check("an element past Rn that RDKit knows is accepted, in order",
+                  [a.GetSymbol() for a in heavy.GetAtoms()] == ["Ra", "Cl", "Cl", "U", "Og"]
+                  and heavy.GetNumBonds() == 2)
+
             cases = [
                 ("unknown element", (["C", "Xx"], [(0, 1)]), "Xx"),
+                ("a symbol past the periodic table's last element", (["C", "Uue"], []), "Uue"),
+                ("a symbol in the wrong case", (["C", "CL"], []), "CL"),
                 ("index out of range", (["C", "C"], [(0, 2)]), "outside"),
                 ("negative index", (["C", "C"], [(-1, 1)]), "outside"),
                 ("self-bond", (["C", "C"], [(1, 1)]), "itself"),
@@ -1140,7 +1147,7 @@ def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
         captured.seek(0)
         noise = captured.read().decode(errors="replace")
     check("every error case raises a BuildError naming it",
-          all(ok for _name, ok in outcomes) and len(outcomes) == 7, f"{outcomes}")
+          all(ok for _name, ok in outcomes) and len(outcomes) == len(cases), f"{outcomes}")
     check("nothing wrote to standard error", noise == "", noise[:300])
 
 

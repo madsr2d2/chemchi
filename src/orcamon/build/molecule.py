@@ -13,15 +13,20 @@ from __future__ import annotations
 from rdkit import Chem
 from rdkit.Geometry import Point3D
 
-from ..core.geometry import ATOMIC_NUMBERS
 from . import BuildError
+
+# RDKit's own elements, 1 to 118, read by atomic number: asking the periodic
+# table about a symbol it does not know prints a C++ error to standard error,
+# so a symbol is checked against this set before RDKit is handed it.
+_ELEMENTS = frozenset(Chem.GetPeriodicTable().GetElementSymbol(number)
+                      for number in range(1, 119))
 
 
 def _checked(symbols, bonds, coordinates) -> list[tuple[int, int]]:
     """The bond pairs as ints, or BuildError for the first thing wrong."""
     for index, symbol in enumerate(symbols):
-        if symbol not in ATOMIC_NUMBERS:
-            raise BuildError(f"atom {index}: {symbol!r} is not an element orcamon knows")
+        if symbol not in _ELEMENTS:
+            raise BuildError(f"atom {index}: {symbol!r} is not a chemical element")
     count = len(symbols)
     seen: set[tuple[int, int]] = set()
     pairs: list[tuple[int, int]] = []
@@ -61,8 +66,8 @@ def supplied_bond_mol(symbols: list[str], bonds: list[tuple[int, int]],
     adds) and needs nothing more; sanitising, and any perception, are the
     caller's.
 
-    `symbols` and `bonds` are only read. A symbol that is not an element of
-    `ATOMIC_NUMBERS` (checked before RDKit sees it, since RDKit prints a C++
+    `symbols` and `bonds` are only read. A symbol that is not one of RDKit's
+    118 elements (checked before RDKit sees it, since RDKit prints a C++
     error for an unknown one), a bond index out of range, a bond from an atom
     to itself, a bond given twice (in either orientation) or coordinates that
     do not match the atoms raise `BuildError` naming the problem.
