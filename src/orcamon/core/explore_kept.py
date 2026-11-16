@@ -134,7 +134,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
     return found
 
 
-def _scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
+def scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
                       sets: dict | None = None, poses: dict | None = None,
                       cache: dict | None = None) -> bool:
     """Whether a Candidate shares a scan: a one-bond scan
@@ -207,7 +207,7 @@ def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0
                          for pose in source_poses(tree, source)}
             first = scan.get("answer")
             for candidate in ordered:
-                if _scan_shared_with(tree, scan, candidate, sets=sets,
+                if scan_shared_with(tree, scan, candidate, sets=sets,
                                      poses=poses, cache=cache):
                     first = candidate["rank"]
                     break

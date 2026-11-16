@@ -24,17 +24,17 @@ from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, _scan_target, scan_folder_name
-from .explore_kept import _scan_shared_with, chosen, every_kept
-from .explore_planning import _heavy_changes, _set_heavy_changes, partner_jobs
+from .explore_shared import BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, scan_target, scan_folder_name
+from .explore_kept import scan_shared_with, chosen, every_kept
+from .explore_planning import heavy_changes, set_heavy_changes, partner_jobs
 from .explore_pools import source_poses
 from .candidates import as_candidates
-from .explore_records import (Answer, Pass, _same_saddle, as_plan, as_saddle,
+from .explore_records import (Answer, Pass, same_saddle, as_plan, as_saddle,
                               read_answers,
                               read_passes, read_reference, read_saddles, read_set,
                               route_scan_entries, saddle_members, saddle_path,
                               write_answer, write_nested, write_pass, write_saddle)
-from .explore_species import _record_reaction, candidate_graph, graph_mapping, reaction_between
+from .explore_species import record_reaction, candidate_graph, graph_mapping, reaction_between
 
 def route_pid_path(tree) -> Path:
     return Path(tree) / ROUTE_PID
@@ -79,7 +79,7 @@ def folder_owner(tree) -> str | None:
     """The kind of writing tier holding the folder: `plan` or `route` while
     its record names a live process, else None. A refusal names the tier it
     found, so a second tier is told what is running."""
-    if _route_owner(tree, plans=True) != "running":
+    if route_owner(tree, plans=True) != "running":
         return None
     try:
         fields = route_pid_path(tree).read_text().split()
@@ -87,7 +87,7 @@ def folder_owner(tree) -> str | None:
         return None
     return fields[3] if len(fields) > 3 else "route"
 
-def _route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
+def route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
     """The route that owns the folder's jobs: `running` while the pid it
     wrote is alive, `stopped` when it left its stop marker, `failed` when it
     wrote a pid and that process is gone without a stop, and None when no
@@ -168,7 +168,7 @@ def scan_input(scan: dict, atoms, held_value: float | None = None,
         if scan["kind"] == "proton-transfer":
             target = bondset.covalent_sum(atoms[first][0], atoms[second][0])
         else:
-            target = _scan_target(elements, changes[tuple(sorted((first, second)))])
+            target = scan_target(elements, changes[tuple(sorted((first, second)))])
         lines.append(f"  2: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
         lines.append("$end")
         return "\n".join(lines) + "\n"
@@ -181,7 +181,7 @@ def scan_input(scan: dict, atoms, held_value: float | None = None,
     for number, bond in enumerate(scan["bonds"], 1):
         first, second = sorted(bond)
         begin = math.dist(atoms[first][1:], atoms[second][1:])
-        target = _scan_target(elements, changes[tuple(sorted(bond))])
+        target = scan_target(elements, changes[tuple(sorted(bond))])
         lines.append(f"  {number}: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
     lines.append("$end")
     return "\n".join(lines) + "\n"
@@ -276,7 +276,7 @@ def end_command(xtb, side: str, solvent: str | None, charge: int,
     return command + ["--chrg", str(charge), "--uhf", str(mult - 1),
                       "--cycles", "500", "--namespace", f"min{side}"]
 
-def _comment_energy(comment: str) -> float | None:
+def comment_energy(comment: str) -> float | None:
     match = re.search(r"energy:\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)",
                       comment)
     if match is not None:
@@ -295,7 +295,7 @@ def read_end(path) -> dict | None:
     lines = text.splitlines()
     if len(lines) < 2:
         return None
-    energy = _comment_energy(lines[1])
+    energy = comment_energy(lines[1])
     try:
         atoms = read_xyz(path)
     except (OSError, ValueError):
@@ -444,13 +444,13 @@ def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # 
         if not record.verified:
             continue
         name = record.scan
-        reaction = _record_reaction(tree, record)[0]
+        reaction = record_reaction(tree, record)[0]
         if reaction is None:
             continue
         if rank not in (members.get(name) or set()):
             entry = next((item for item in entries
                           if scan_folder_name(item) == name), None)
-            if entry is None or not _scan_shared_with(
+            if entry is None or not scan_shared_with(
                     tree, entry, candidate, sets=sets, poses=poses):
                 continue
         if _reaction_hits(document, candidate, reaction):
@@ -465,7 +465,7 @@ def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
     rise = (profile[-1][0] - profile[0][0]) if profile else 0.0
     first, second = change["bond"]
     begin = math.dist(pose.atoms[first][1:], pose.atoms[second][1:])
-    target = _scan_target([atom[0] for atom in pose.atoms], change)
+    target = scan_target([atom[0] for atom in pose.atoms], change)
     return (1.0 if scan_guess(profile) is None else 0.0, rise,
             abs(begin - target))
 
@@ -481,7 +481,7 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PL
     attempts = []
     for candidate in document.candidates:
         setdoc = sets.get(candidate["rank"])
-        if setdoc is None or len(_set_heavy_changes(setdoc)) < 2:
+        if setdoc is None or len(set_heavy_changes(setdoc)) < 2:
             continue
         if _candidate_has_hit(tree, document, candidate, saddles, members,
                               entries, sets, poses):
@@ -497,7 +497,7 @@ def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PL
             pairs = [tuple(sorted(pair)) for pair in found.changes]
             changes = [{"bond": list(pair), "kind": change["kind"]}
                        for pair, change in zip(pairs, setdoc.changes)]
-            heavy = _heavy_changes(changes, pose.atoms)
+            heavy = heavy_changes(changes, pose.atoms)
             if len(heavy) < 2:
                 continue
             ranked = sorted(heavy, key=lambda change: _nested_rank(
@@ -730,7 +730,7 @@ class RouteRun:
                 nested_passes,
                 key=lambda item: (item.energy_eh, item.scan)):
             same = [record for record in [*existing, *accepted]
-                    if _same_saddle(pass_record, record)]
+                    if same_saddle(pass_record, record)]
             if same:
                 if any(record.scan == pass_record.scan
                        for record in same):
@@ -756,7 +756,7 @@ class RouteRun:
         geometry, held_value, held_auto, refused = _held_geometry(
             self.tree, self.entries, scan, pose)
         finished = ((job / "job.out").is_file()
-                    and _normal_termination(job / "job.out"))
+                    and normal_termination(job / "job.out"))
         if (refused and not finished and (job / "pose.xyz").is_file()
                 and not _pose_file_is(pose, job)):
             for name in ("pose.xyz", "scan.inp", "job.out", "xtbscan.log"):
@@ -805,7 +805,7 @@ class RouteRun:
                                self.charge, self.mult)
         (job / "job.xtb").write_text(" ".join(command) + "\n")
         finished = ((job / "job.out").is_file()
-                    and _normal_termination(job / "job.out"))
+                    and normal_termination(job / "job.out"))
         if not finished:
             start = time.time()
             try:
@@ -929,7 +929,7 @@ class RouteRun:
         for candidate in sorted(self.passes, key=lambda item: (item.energy_eh,
                                                               item.scan)):
             same = [record for record in existing
-                    if _same_saddle(candidate, record)]
+                    if same_saddle(candidate, record)]
             if same:
                 # A saddle an earlier run recorded stays that one, even when
                 # this pass is slightly lower. The scan that
@@ -941,7 +941,7 @@ class RouteRun:
                     merged_into[candidate.scan] = same[0].scan
                 continue
             absorbed = next((known for known in kept
-                             if _same_saddle(candidate, known)), None)
+                             if same_saddle(candidate, known)), None)
             if absorbed is not None:
                 merged_into[candidate.scan] = absorbed.scan
                 continue
@@ -1192,7 +1192,7 @@ def pair_charge_mult(arm, tree, document: dict) -> tuple:
         mult += int(data.get("mult") or 1) - 1
     return charge, max(1, mult)
 
-def _normal_termination(path) -> bool:
+def normal_termination(path) -> bool:
     try:
         text = Path(path).read_text(errors="replace")
     except OSError:
@@ -1339,7 +1339,7 @@ def interrupt_signals():
     with signal_handlers(interrupt):
         yield
 
-def _preexisting(tree) -> set:
+def preexisting_jobs(tree) -> set:
     """Every job folder the tree already holds, so a draft a cut run left is
     run again rather than written again."""
     found = set()
@@ -1458,7 +1458,7 @@ def drive(arm, tree, env, view, steps: list, preexisting: set,  # noqa: C901, PL
                 # any other.
                 if done.returncode == USAGE:
                     raise Refused(f"{job or line}: {text or 'refused'}")
-                if job and _normal_termination(Path(tree) / job / "job.out"):
+                if job and normal_termination(Path(tree) / job / "job.out"):
                     # `run` can report an exit inside its settle window for a
                     # program that actually finished: its own termination line
                     # is the finish.
@@ -1503,4 +1503,4 @@ def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | No
             return None
     path.parent.mkdir(parents=True, exist_ok=True)
     return drive(arm, tree, env, view, [chain.Pick(candidate["rank"])],
-                 _preexisting(tree))
+                 preexisting_jobs(tree))

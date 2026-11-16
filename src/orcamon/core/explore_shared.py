@@ -280,7 +280,7 @@ HELD_FALLBACK_MARKER = "held-fallback"
 # xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
 BOHR_PER_ANGSTROM = 1.8897
 
-def _scan_target(elements, change: dict) -> float:
+def scan_target(elements, change: dict) -> float:
     """The length a scanned bond moves to: a formed bond its covalent sum, a
     broken bond 1.6 times it."""
     first, second = change["bond"]
@@ -327,6 +327,6 @@ REMOVED_CHAIN_JOBS = tuple(
     for stage in ("opt", "align/s*", "aligned", "aligned-constrained",
                   "push/s*", "push/ts", "target", "ts"))
 
-_FAILURE_MARKERS = ("ORCA finished by error termination",
+FAILURE_MARKERS = ("ORCA finished by error termination",
                     "ORCA TERMINATED ABNORMALLY",
                     "aborting the run", "abnormal termination of xtb")

@@ -26,7 +26,7 @@ from . import explore_status as exstatus
 from . import explore_kept as exkept, explore_pools as expools
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
-from .explore_screen import SCREEN_TIMEOUT_S, _optimise, _partner_forms
+from .explore_screen import SCREEN_TIMEOUT_S, optimise, partner_forms
 from .candidates import as_candidates
 from .explore_records import (as_plan, read_set,
                               write_candidates)
@@ -65,7 +65,7 @@ def _plan_arm(options: ExploreRequest, binaries: dict):
     return exroute.Arm(None, env)
 
 
-def _binaries(options: ExploreRequest, crest: bool = True) -> dict:
+def route_binaries(options: ExploreRequest, crest: bool = True) -> dict:
     """The ORCA, xtb and, when the chain runs a search, CREST a chain tier
     runs, by flag or by the person's own variables, as `run` resolves them. A
     one-molecule route starts no search, so it needs no CREST."""
@@ -85,7 +85,7 @@ def _binaries(options: ExploreRequest, crest: bool = True) -> dict:
         raise ExploreError(f"an exploration's chain needs {wanted} ({exc})") from None
 
 
-def _arm(options: ExploreRequest, binaries: dict):
+def route_arm(options: ExploreRequest, binaries: dict):
     """The chain's arm: an environment naming the binaries the chain's steps
     run. `XTBEXE` is resolved in `run`'s order -- the process, else the root's
     `.orcamon.env`, else the xtb binary -- so a project's wrapper reaches an
@@ -1034,7 +1034,7 @@ def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view,
     wrapper can stop them on a timeout or an interrupt."""
     document = as_candidates(document)
     one_plan = _OneCrestPlan(draft, document.solvent, cores)
-    preexisting = exroute._preexisting(folder)
+    preexisting = exroute.preexisting_jobs(folder)
     old_plan = exrecords.read_plan(folder)
     (crest_steps, found_reports, found_records, pending,
      consents) = _plan_crest(options, one_plan, folder, view, preexisting,
@@ -1206,7 +1206,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
         # The request is the plan's first step, before CREST:
         # a plan stopped in the long search still resumes with
         # the cap it was asked for.
-        preexisting = exroute._preexisting(folder)
+        preexisting = exroute.preexisting_jobs(folder)
         (crest_steps, crest_reports, crest_records,
          crest_pending, crest_consents) = _plan_crest(
             options, plan, folder, view, preexisting, old_plan)
@@ -1406,10 +1406,10 @@ def _make_reference(arm, folder: Path, document: dict, binaries: dict,  # noqa: 
         name = "A" if position == 0 else "B"
         if drafts[name].rigid:
             try:
-                forms = _partner_forms(item, chemistry)
+                forms = partner_forms(item, chemistry)
             except ExploreError as exc:
                 raise _ReferenceNotReady(str(exc)) from None
-            results = [_optimise(binaries["xtb"], found,
+            results = [optimise(binaries["xtb"], found,
                                  document.solvent, env)
                        for found in forms]
             kept = [result for result in results

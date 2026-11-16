@@ -408,7 +408,7 @@ def _angle_degrees(p0, p1, p2) -> float:
     return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
 
 
-def _dihedral_degrees(p0, p1, p2, p3) -> float:
+def dihedral_degrees(p0, p1, p2, p3) -> float:
     """The IUPAC torsion (D6), in degrees and in (-180, 180]: positive when,
     looking from `p1` to `p2`, the `p0` end must turn clockwise to eclipse
     the `p3` end. `x` and `y` are the standard signed pair, `y` scaled by the
@@ -426,7 +426,7 @@ def measure(atoms, indices) -> tuple[str, float]:
     degrees) between ORCA's 0-based atom numbers -- the numbers the
     pane labels.
 
-    A dihedral is signed by the IUPAC rule (D6); see `_dihedral_degrees`.
+    A dihedral is signed by the IUPAC rule (D6); see `dihedral_degrees`.
     A count outside 2-4, an atom the geometry does not have and two names for
     one atom are ValueError, never a quietly wrong number."""
     if not 2 <= len(indices) <= 4:
@@ -442,7 +442,7 @@ def measure(atoms, indices) -> tuple[str, float]:
         return "distance", math.sqrt(dx * dx + dy * dy + dz * dz)
     if len(indices) == 3:
         return "angle", _angle_degrees(*points)
-    return "dihedral", _dihedral_degrees(*points)
+    return "dihedral", dihedral_degrees(*points)
 
 
 def measurement_text(kind, indices, value) -> str:

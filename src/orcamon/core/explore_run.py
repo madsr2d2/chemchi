@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import explore_records as exrecords
 from . import explore_shared as exshared
-from .explore_plan import _arm, _binaries, run_plan
+from .explore_plan import route_arm, route_binaries, run_plan
 from .explore_session import ExploreRequest, cores
 from .explore_shared import ExploreError
 from .explore_summary import write_route_table
@@ -47,11 +47,11 @@ def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) 
         who = "a --plan" if owner == "plan" else "another --ts"
         raise ExploreError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
-    binaries = _binaries(options, crest=_route_needs_crest(document, plan))
+    binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
     core_count = cores(options)
     notes: list = []
     interrupted = False
-    arm = _arm(options, binaries)
+    arm = route_arm(options, binaries)
     env = arm.check_env(folder)
     try:
         result = exroute.run_route(exroute.RouteInputs(

@@ -14,16 +14,16 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
 from . import explore_kept as exkept
-from .explore_kept import _scan_shared_with, chosen, every_kept, one_consent, pool_record
+from .explore_kept import scan_shared_with, chosen, every_kept, one_consent, pool_record
 from .explore_pools import source_poses
-from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, _FAILURE_MARKERS, scan_folder_name
+from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
 from .candidates import as_candidates
-from .explore_records import (as_plan, _record_name, _same_saddle,
+from .explore_records import (as_plan, record_name, same_saddle,
                               answer_ranks, plan_path, read_answers,
                               read_nested, read_passes, read_plan, read_reference,
                               read_saddles, saddle_members)
-from .explore_route import _comment_energy, _normal_termination, _route_owner
-from .explore_species import _lone_h, _matches_answering_candidate, _record_reaction, _reverse_reaction, docking_answer, reactant_species, same_species
+from .explore_route import comment_energy, normal_termination, route_owner
+from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, docking_answer, reactant_species, same_species
 
 def _plain(record):
     """A record as the plain mapping a table reads, or the mapping itself."""
@@ -58,7 +58,7 @@ def route_marks(tree, document: dict, record: dict,
     the reaction is shown the other way, so its heading, barrier and RC
     energy all start from the partners."""
     record = _plain(record)
-    reaction, rc, pc = _record_reaction(tree, record)
+    reaction, rc, pc = record_reaction(tree, record)
     if reaction is None:
         return {"reaction": None, "first_step": False, "same_graph": False,
                 "h_atom_lost": False, "no_change": True, "hit": False}
@@ -68,7 +68,7 @@ def route_marks(tree, document: dict, record: dict,
     rc_first = rc is not None and same_species(rc["species"], reactants)
     pc_first = pc is not None and same_species(pc["species"], reactants)
     reverse = pc_first and not rc_first
-    shown = _reverse_reaction(reaction) if reverse else reaction
+    shown = reverse_reaction(reaction) if reverse else reaction
     barrier = record.get("barrier_kj")
     rc_energy = record.get("rc_energy_eh")
     pc_energy = record.get("pc_energy_eh")
@@ -81,10 +81,10 @@ def route_marks(tree, document: dict, record: dict,
         "first_step": bool(rc_first or pc_first),
         "same_graph": (not no_change and rc is not None and pc is not None
                        and same_species(rc["species"], pc["species"])),
-        "h_atom_lost": (_lone_h(rc["species"] if rc else None)
-                        or _lone_h(pc["species"] if pc else None)),
+        "h_atom_lost": (lone_h(rc["species"] if rc else None)
+                        or lone_h(pc["species"] if pc else None)),
         "no_change": no_change,
-        "hit": _matches_answering_candidate(tree, document, record, shown,
+        "hit": matches_answering_candidate(tree, document, record, shown,
                                             answers, members),
         "barrier_kj": barrier,
         "rc_energy_eh": rc_energy,
@@ -129,7 +129,7 @@ def route_states(tree, document: dict, saddles: list) -> dict:
     for record in saddles:
         if not record.get("verified"):
             continue
-        _reaction, rc, pc = _record_reaction(tree, record)
+        _reaction, rc, pc = record_reaction(tree, record)
         if rc is None or pc is None:
             continue
         first = _species_node(nodes, rc["species"])
@@ -314,7 +314,7 @@ def _folded_passes(saddles: list, passes: list) -> dict:
         into = record.get("merged_into")
         if into not in kept:
             into = next((saddle.get("scan") for saddle in saddles
-                         if _same_saddle(record, saddle)), None)
+                         if same_saddle(record, saddle)), None)
         if into is not None:
             found.setdefault(into, []).append((name, record))
     return found
@@ -555,7 +555,7 @@ def crest_spread(folder) -> float | None:
     frames = read_xyz_frames(Path(folder) / "crest_conformers.xyz")
     energies = []
     for comment, _atoms in frames:
-        energy = _comment_energy(comment)
+        energy = comment_energy(comment)
         if energy is None:
             break
         energies.append(energy)
@@ -579,7 +579,7 @@ def _crest_facts(tree, name: str, strict: bool = False):
     except OSError as exc:
         if strict:
             raise StatusRecordError(
-                f"{_record_name(tree, folder / 'job.out')}: "
+                f"{record_name(tree, folder / 'job.out')}: "
                 f"{getattr(exc, 'strerror', None) or exc}") from None
         return None, None
     conformers = state.crest.conformer_count
@@ -666,7 +666,7 @@ def removed_chain_folder(tree) -> str | None:
         return None
     for pattern in REMOVED_CHAIN_JOBS:
         for path in sorted(tree.glob(pattern)):
-            return _record_name(tree, path.parent)
+            return record_name(tree, path.parent)
     return None
 
 def _number(value, sign: str = "") -> str:
@@ -736,7 +736,7 @@ def _scan_ended(tree, name: str) -> bool:
     return (Path(tree) / "scans" / name / "scan" / "job.out").is_file()
 
 def _scan_finished(tree, name: str) -> bool:
-    return _normal_termination(Path(tree) / "scans" / name / "scan" / "job.out")
+    return normal_termination(Path(tree) / "scans" / name / "scan" / "job.out")
 
 def _job_died(path) -> bool:
     """Whether an output shows its program ended in an error. A job whose
@@ -751,7 +751,7 @@ def _job_died(path) -> bool:
             line.strip() == "normal termination of xtb"
             for line in text.splitlines()):
         return False
-    return any(marker in text for marker in _FAILURE_MARKERS)
+    return any(marker in text for marker in FAILURE_MARKERS)
 
 def _job_finished(path) -> bool:
     try:
@@ -763,7 +763,7 @@ def _job_finished(path) -> bool:
 def _waiting_state(tree) -> str:
     """A guess whose next stage has not started: `running` only while the
     route that owns it is alive, `stopped` once it has gone."""
-    return "running" if _route_owner(tree) == "running" else "stopped"
+    return "running" if route_owner(tree) == "running" else "stopped"
 
 def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     """One guess's furthest job: `finished`, `failed`, `stopped` or
@@ -790,7 +790,7 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
                 # The full OptTS's own folder is written before its job
                 # starts: the guess waits for that stage.
                 return _waiting_state(tree)
-            owner = _route_owner(tree)
+            owner = route_owner(tree)
             if owner == "running":
                 return "running"
             if owner == "stopped":
@@ -806,7 +806,7 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
         return "running"
     if runner.stopped_marker_path(path.parent, "job").is_file():
         return "stopped"
-    owner = _route_owner(tree)
+    owner = route_owner(tree)
     if owner == "running":
         return "running"
     if owner == "stopped":
@@ -838,7 +838,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     scans = []
     for scan in all_scans:
         name = scan_folder_name(scan)
-        if ranks.get(name) == rank or _scan_shared_with(
+        if ranks.get(name) == rank or scan_shared_with(
                 tree, scan, candidate, sets=sets, poses=poses, cache=bonds):
             scans.append(scan)
     guesses = [scan for scan in scans
@@ -863,7 +863,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         # A scan not yet ended never started or is in flight: no job died,
         # so a crashed route's scans still wait. A route
         # that is running or stopped keeps precedence over the scan kind.
-        owner = _route_owner(tree)
+        owner = route_owner(tree)
         unfinished = [scan for scan in scans
                       if not _scan_ended(tree, scan_folder_name(scan))]
         if owner == "running":
@@ -879,7 +879,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         unfinished = [scan for scan in scans
                       if not _scan_finished(tree,
                                             scan_folder_name(scan))]
-        owner = _route_owner(tree)
+        owner = route_owner(tree)
         if not unfinished:
             stage = "no peak"
         elif all(_job_died(Path(tree) / "scans" / scan_folder_name(scan)
@@ -935,7 +935,7 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
         pending = [attempt for attempt in attempts
                    if not _scan_finished(tree, scan_folder_name(attempt))]
         if pending:
-            owner = _route_owner(tree)
+            owner = route_owner(tree)
             if owner == "running":
                 stage = "running"
             elif owner == "stopped":

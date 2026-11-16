@@ -3762,7 +3762,7 @@ def test_a_stopped_routes_guess_reads_stopped_while_a_plan_docks():
             deadline = time.time() + 60
             while time.time() < deadline and not (root / "docking").exists():
                 time.sleep(0.2)
-            owner = exroute._route_owner(folder)
+            owner = exroute.route_owner(folder)
             during = (exstatus._guess_state(folder, "s1"),
                       exstatus._guess_state(folder, "s2"))
             print(f"  before plan: {before}; owner during plan: {owner}; "
@@ -5416,7 +5416,7 @@ def test_explore_arm_resolves_xtbexe_like_run():
     import tempfile
     from pathlib import Path
     from types import SimpleNamespace
-    from orcamon.core.explore_plan import _arm as explore_arm
+    from orcamon.core.explore_plan import route_arm as explore_arm
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

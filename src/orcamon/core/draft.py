@@ -18,7 +18,7 @@ from .cresttoml import FLAGS_PREFIX, MTD_RUNTYPES, ORCA_TEMPLATE
 from .inputcheck import InputCheck, check_input
 from .job import Job
 from .liveness import Liveness
-from .orca_input import _COORDS_RE, _QMATOMS_RE, initial_hessian
+from .orca_input import COORDS_RE, QMATOMS_RE, initial_hessian
 from .selection import format_ranges
 
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
@@ -206,7 +206,7 @@ def _before_geometry(text: str, block: str) -> str:
     """`text` with `block` (a string ending in a newline) inserted on its own
     lines just before its `*` geometry line; `text` unchanged when it has
     none, so the caller raises its own no-geometry error on the final text."""
-    m = _COORDS_RE.search(text)
+    m = COORDS_RE.search(text)
     if m is None:
         return text
     line_start = text.rfind("\n", 0, m.start()) + 1
@@ -426,7 +426,7 @@ def with_qm_atoms(text: str, atoms) -> str:
     `derive --like JOB` -- and an empty `atoms` would leave the QM region
     empty. Everything else, including the `QMAtoms` spelling, whitespace and
     `end`, is kept."""
-    for m in _QMATOMS_RE.finditer(text):
+    for m in QMATOMS_RE.finditer(text):
         line_start = text.rfind("\n", 0, m.start()) + 1
         if "#" not in text[line_start:m.start()]:
             break
@@ -672,7 +672,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,  # noqa: C901, PLR0
         written_text = with_neb_end(
             written_text, neb[1], images=neb[3],
             guess_file=None if neb[4] is None else TS_GUESS_NAME)
-    m = _COORDS_RE.search(written_text)
+    m = COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
             raise DraftError("the input's geometry is `%coords`: a draft replaces only "
@@ -961,7 +961,7 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
         written_text = with_qm_atoms(written_text, qm_atoms)
     if scan is not None:
         written_text = with_scan(written_text, *scan)
-    m = _COORDS_RE.search(written_text)
+    m = COORDS_RE.search(written_text)
     if m is None:
         if job.input is not None and job.input.coords_kind == "%coords":
             raise DraftError("the input's geometry is `%coords`: a draft replaces only "

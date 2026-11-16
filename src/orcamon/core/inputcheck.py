@@ -27,7 +27,7 @@ from . import selection
 from .edit import bonded_pairs
 from .geometry import ATOMIC_NUMBERS, bonds, read_xyz
 from .orca_input import (
-    OPTIMIZER_RUN_TYPES, _COMMENT_RE, _PAL_RE, atom_references, initial_hessian, qm_atoms,
+    OPTIMIZER_RUN_TYPES, COMMENT_RE, PAL_RE, atom_references, initial_hessian, qm_atoms,
 )
 
 # The NEB end file a `%neb` block names (D19): `NEB_End_XYZFile
@@ -131,7 +131,7 @@ def _unbalanced_blocks(text: str) -> list:  # noqa: C901
     block, and a block ORCA reads with an `end` still open at the geometry
     line or the end of the file. A `%compound` script, and everything after
     its opener, is not examined."""
-    lines = _COMMENT_RE.sub("", text).splitlines(keepends=True)
+    lines = COMMENT_RE.sub("", text).splitlines(keepends=True)
     covered = [False] * len(lines)
     findings: list[Finding] = []
     for i, line in enumerate(lines):
@@ -178,7 +178,7 @@ def _block_lines(text: str, name: str) -> list:
     """Every `%name` block in the input: its lines from the opener to where
     its body stops (exclusive), the opener's line index, and that stop. A
     `%compound` script ends the walk, as it does for the block check."""
-    lines = _COMMENT_RE.sub("", text).splitlines()
+    lines = COMMENT_RE.sub("", text).splitlines()
     found = []
     i = 0
     while i < len(lines):
@@ -407,7 +407,7 @@ def _pal_keyword_errors(keywords: list) -> list[Finding]:
     the `%pal nprocs n end` form that takes the same count."""
     errors = []
     for keyword in keywords:
-        m = _PAL_RE.match(keyword)
+        m = PAL_RE.match(keyword)
         if m is None:
             continue
         n = int(m.group(1))
@@ -474,7 +474,7 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     # The file has to exist; its atoms are compared with the input's geometry
     # only where that geometry is read at all (`%coords` is not). The NEB-TS
     # TS guess is read the same way, from a `TS` line inside `%neb`.
-    end = _NEB_END_RE.search(_COMMENT_RE.sub("", text))
+    end = _NEB_END_RE.search(COMMENT_RE.sub("", text))
     if end is not None:
         errors += _named_xyz_findings(
             job, end.group(1), atoms, "neb_end_file",
@@ -536,7 +536,7 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
         # freedom: the seed forward (3 × atoms), the frequencies central
         # (6 × atoms). The estimate is "about": ORCA prints 3N − 2 / 6N − 6.
         numhess = re.search(r"^\s*NumHess\s+true\b",
-                            _COMMENT_RE.sub("", text), re.I | re.M) is not None
+                            COMMENT_RE.sub("", text), re.I | re.M) is not None
         runs = {r.lower() for r in inp.run_types}
         # D7: `Calc_Hess` is read by the optimizer only; a frequency-only job
         # computes its one Hessian whatever `%geom` says.
@@ -608,7 +608,7 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
 
     run_set = {r.lower() for r in inp.run_types}
     calc_hess = hess == {"kind": "Calc_Hess", "value": True}
-    recalc = re.search(r"^\s*Recalc_Hess\b", _COMMENT_RE.sub("", text), re.I | re.M) is not None
+    recalc = re.search(r"^\s*Recalc_Hess\b", COMMENT_RE.sub("", text), re.I | re.M) is not None
     if "scan" in run_set and (calc_hess or recalc):
         warnings.append(Finding("scan_hessian",
                                 "a relaxed scan keeps Calc_Hess or Recalc_Hess: a scan is "

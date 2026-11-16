@@ -370,7 +370,7 @@ def write_provenance(directory, record: Provenance) -> None:
 # --------------------------------------------------------------------------
 # The queries over the records
 # --------------------------------------------------------------------------
-def _record_name(tree, path) -> str:
+def record_name(tree, path) -> str:
     """A record's path as `--status` reports it: relative to the route."""
     try:
         return str(Path(path).relative_to(Path(tree)))
@@ -390,7 +390,7 @@ def _read_record(tree, path, strict: bool):
     except (OSError, UnicodeDecodeError) as exc:
         if strict:
             raise StatusRecordError(
-                f"{_record_name(tree, path)}: "
+                f"{record_name(tree, path)}: "
                 f"{getattr(exc, 'strerror', None) or exc}") from None
         return None
     try:
@@ -398,7 +398,7 @@ def _read_record(tree, path, strict: bool):
     except ValueError as exc:
         if strict:
             raise StatusRecordError(
-                f"{_record_name(tree, path)}: {exc}") from None
+                f"{record_name(tree, path)}: {exc}") from None
         return None
 
 
@@ -747,7 +747,7 @@ def saddle_members(document, saddles: list, answers: dict,
         if own is not None:
             ranks.add(own)
         for pass_name, record in passes:
-            if not _same_saddle(record, saddle):
+            if not same_saddle(record, saddle):
                 continue
             answer = answers.get(pass_name)
             if answer is not None:
@@ -762,7 +762,7 @@ def saddle_members(document, saddles: list, answers: dict,
     return found
 
 
-def _same_saddle(one, other) -> bool:
+def same_saddle(one, other) -> bool:
     """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
     the lowest imaginary mode within 5 cm-1."""
     energy, imaginary = _saddle_facts(one)

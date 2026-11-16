@@ -10,7 +10,7 @@ from . import graph as cgr
 from .geometry import read_xyz
 
 from .explore_kept import kept_sets
-from .explore_planning import _partner_offsets, plan_for, pool_poses
+from .explore_planning import partner_offsets, plan_for, pool_poses
 from .bondset import as_set
 from .candidates import as_candidates
 from .explore_records import (as_saddle, read_answers,
@@ -34,19 +34,19 @@ def _saddle_end(tree, record, side: str):
     return {"elements": elements, "bonds": bonds,
             "species": species_of(elements, bonds)}
 
-def _lone_h(species) -> bool:
+def lone_h(species) -> bool:
     if species is None:
         return False
     return any(len(labels) == 1 and labels[0] == "H"
                for labels, _bonds in species.molecules)
 
-def _record_reaction(tree, record):
+def record_reaction(tree, record):
     rc, pc = _saddle_end(tree, record, "rc"), _saddle_end(tree, record, "pc")
     if rc is None or pc is None:
         return None, rc, pc
     return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
 
-def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PLR0913
+def matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PLR0913
                                  reaction, answers: dict | None = None,
                                  members: set | None = None) -> bool:
     """Whether a reaction is the set of any Candidate whose guess is this
@@ -75,7 +75,7 @@ def _matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PL
             return True
     return False
 
-def _reverse_reaction(reaction: dict) -> dict:
+def reverse_reaction(reaction: dict) -> dict:
     """The same reaction read from the other end: its reverse graph, and
     formed and broken swapped."""
     return {"graph": reaction["reverse"], "reverse": reaction["graph"],
@@ -373,7 +373,7 @@ def candidate_graph(document: dict, candidate: dict):
     document = as_candidates(document)
     from . import graph as cgr
 
-    offsets = _partner_offsets(document)
+    offsets = partner_offsets(document)
     elements, before = [], set()
     for partner in document.partners:
         offset = offsets[partner["label"]]

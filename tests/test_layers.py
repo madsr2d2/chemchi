@@ -21,6 +21,7 @@ no output out): `BLACK_BOX_TESTS` is empty.
 """
 import ast
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -252,6 +253,278 @@ def test_a_planted_cycle_is_named_with_its_modules():
               f"{problems_in(root)}")
 
 
+def _private(name):
+    """Whether `name` is an underscore name: not a dunder, which is exempt."""
+    return name.startswith("_") and not name.startswith("__")
+
+
+def _imported_module(module, is_package, node):
+    """The dotted module a `from` import reads from, relative levels resolved
+    against the importing module and its package-ness."""
+    if not node.level:
+        return node.module or ""
+    package = module if is_package else module.rsplit(".", 1)[0]
+    parts = package.split(".") if package else []
+    if node.level > 1:
+        parts = parts[:len(parts) - (node.level - 1)]
+    if node.module:
+        parts += node.module.split(".")
+    return ".".join(parts)
+
+
+def _module_exists(dotted, root):
+    """Whether `dotted` names a module file or package under `root`."""
+    path = Path(root).parent.joinpath(*dotted.split("."))
+    return path.with_suffix(".py").is_file() or (path / "__init__.py").is_file()
+
+
+def _root_name(node):
+    """The `Name` an attribute chain starts from, or None."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _scope_names(function):
+    """A function's parameters and its own locally assigned names, not those
+    of a function nested inside it."""
+    args = function.args
+    names = {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    for extra in (args.vararg, args.kwarg):
+        if extra is not None:
+            names.add(extra.arg)
+
+    def collect(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.Lambda, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+                names.add(child.id)
+            collect(child)
+
+    collect(function)
+    return names
+
+
+def _annotations(function):
+    """Every annotation on a function's parameters and its return."""
+    args = function.args
+    found = [arg.annotation for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+             if arg.annotation]
+    for extra in (args.vararg, args.kwarg):
+        if extra is not None and extra.annotation:
+            found.append(extra.annotation)
+    if function.returns:
+        found.append(function.returns)
+    return found
+
+
+# `module._name` inside a string annotation, such as `x: "exroute._route_owner"`.
+_TEXT_REFERENCE = re.compile(r"\b([A-Za-z_]\w*)\.(_\w+)\b")
+
+
+class _PrivateNameScan(ast.NodeVisitor):
+    """The (line, name) of every cross-module private name a module uses.
+
+    A name is a hit when it is imported from another orcamon module, when it
+    is reached as an attribute through a module an import binds at module
+    scope, or when a string annotation names it. A module's own private names,
+    dunder names and public imports are not hits; nor is an attribute reached
+    through a name a function rebinds as a parameter or a local."""
+
+    def __init__(self, module, is_package, root):
+        self.module = module
+        self.is_package = is_package
+        self.root = root
+        self.bindings = {}
+        self.hits = []
+        self.shadowed = [set()]
+
+    def scan(self, tree):
+        self._bindings(tree.body)
+        self.visit(tree)
+        return self.hits
+
+    def _bindings(self, body):
+        """Name -> orcamon module for every module-scope import binding, an
+        `if`/`try` body included."""
+        for node in body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("orcamon") and _module_exists(alias.name, self.root):
+                        self.bindings[alias.asname or alias.name.split(".")[0]] = (
+                            alias.name if alias.asname else alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                target = _imported_module(self.module, self.is_package, node)
+                for alias in node.names:
+                    candidate = f"{target}.{alias.name}"
+                    if not _private(alias.name) and _module_exists(candidate, self.root):
+                        self.bindings[alias.asname or alias.name] = candidate
+            elif isinstance(node, (ast.If, ast.Try)):
+                self._bindings(node.body)
+                self._bindings(node.orelse)
+                for handler in getattr(node, "handlers", ()):
+                    self._bindings(handler.body)
+                self._bindings(getattr(node, "finalbody", ()))
+
+    def _hit(self, name, line):
+        self.hits.append((line, name))
+
+    def _in_shadow(self, name):
+        return any(name in scope for scope in self.shadowed)
+
+    def visit_ImportFrom(self, node):
+        target = _imported_module(self.module, self.is_package, node)
+        if target.startswith("orcamon"):
+            for alias in node.names:
+                if _private(alias.name):
+                    self._hit(alias.name, node.lineno)
+
+    def visit_Attribute(self, node):
+        root = _root_name(node)
+        if (_private(node.attr) and root is not None and root in self.bindings
+                and not self._in_shadow(root)):
+            self._hit(node.attr, node.lineno)
+        self.generic_visit(node)
+
+    def _visit_function(self, node):
+        names = _scope_names(node)
+        for annotation in _annotations(node):
+            self._string_references(annotation)
+            self.visit(annotation)
+        self.shadowed.append(names)
+        for child in node.body:
+            self.visit(child)
+        self.shadowed.pop()
+
+    visit_FunctionDef = _visit_function
+    visit_AsyncFunctionDef = _visit_function
+
+    def visit_Lambda(self, node):
+        self.shadowed.append(_scope_names(node))
+        self.visit(node.body)
+        self.shadowed.pop()
+
+    def visit_AnnAssign(self, node):
+        self._string_references(node.annotation)
+        self.generic_visit(node)
+
+    def _string_references(self, annotation):
+        for node in ast.walk(annotation):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for first, second in _TEXT_REFERENCE.findall(node.value):
+                    if (_private(second) and first in self.bindings
+                            and not self._in_shadow(first)):
+                        self._hit(second, node.lineno)
+
+
+def private_name_hits(module, source, is_package, root):
+    """(line, name) for every cross-module private name `source` uses."""
+    return _PrivateNameScan(module, is_package, Path(root)).scan(ast.parse(source))
+
+
+def core_private_imports(root):
+    """One line per cross-module private name a core module uses, naming the
+    file, the line and the name."""
+    found = []
+    for module, (path, is_package) in source_modules(Path(root)).items():
+        if module != "orcamon.core" and not module.startswith("orcamon.core."):
+            continue
+        for line, name in private_name_hits(
+                module, path.read_text(encoding="utf-8"), is_package, root):
+            found.append(f"{path}:{line}: {name}")
+    return found
+
+
+def test_core_imports_no_private_name_across_modules():
+    print("\ncore imports no private name from another module, however it reaches it")
+    with tempfile.TemporaryDirectory() as base:
+        root = _tree(base, {
+            "core/__init__.py": "",
+            "core/geometry.py": "def _normalize(v):\n    return v\n\n"
+                                "def bonds(atoms):\n    return []\n",
+            "core/explore_route.py": "def _route_owner(tree):\n    return 'running'\n",
+        })
+        rows = [
+            ("a top-level import", "from .geometry import _normalize\n", ["_normalize"]),
+            ("a lazy import", "def f():\n    from .geometry import _normalize\n"
+                              "    return _normalize\n", ["_normalize"]),
+            ("a TYPE_CHECKING import",
+             "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+             "    from .geometry import _normalize\n", ["_normalize"]),
+            ("an import under try",
+             "try:\n    from .geometry import _normalize\nexcept ImportError:\n"
+             "    _normalize = None\n", ["_normalize"]),
+            ("an import under if",
+             "if True:\n    from .geometry import _normalize\n", ["_normalize"]),
+            ("a parent-relative import", "from ..geometry import _normalize\n", ["_normalize"]),
+            ("an absolute import",
+             "from orcamon.core.geometry import _normalize\n", ["_normalize"]),
+            ("an attribute through `from . import`",
+             "from . import explore_route as exroute\n\n"
+             "def f(tree):\n    return exroute._route_owner(tree)\n", ["_route_owner"]),
+            ("an attribute through `import`",
+             "import orcamon.core.geometry as geo\n\n"
+             "def f(v):\n    return geo._normalize(v)\n", ["_normalize"]),
+            ("a string annotation",
+             "from . import explore_route as exroute\n\n"
+             "def f(x: \"exroute._route_owner\"):\n    return x\n", ["_route_owner"]),
+            ("a module's own private use",
+             "def _helper():\n    return 1\n\ndef f():\n    return _helper()\n", []),
+            ("a dunder import", "from .geometry import __name__\n", []),
+            ("a public import", "from .geometry import bonds\n\n"
+                                "def f(atoms):\n    return bonds(atoms)\n", []),
+            ("a parameter shadowing an imported module",
+             "from . import explore_route as exroute\n\n"
+             "def f(exroute):\n    return exroute._route_owner()\n", []),
+            ("a local shadowing an imported module",
+             "from . import explore_route as exroute\n\n"
+             "def f():\n    exroute = object()\n    return exroute._route_owner\n", []),
+        ]
+        subject = root / "core" / "subject.py"
+        for name, source, expected in rows:
+            subject.write_text(source, encoding="utf-8")
+            hits = private_name_hits("orcamon.core.subject", source, False, root)
+            check(f"{name}: {expected or 'no hit'}",
+                  sorted(found for _line, found in hits) == sorted(expected),
+                  f"{hits}")
+    real = Path(CHECKOUT) / "src" / "orcamon"
+    modules = source_modules(real)
+    check("the scan sees core's modules",
+          sum(1 for name in modules if name.startswith("orcamon.core")) > 50,
+          f"{sum(1 for name in modules if name.startswith('orcamon.core'))}")
+    problems = core_private_imports(real)
+    check("no core module imports another's private name", not problems,
+          "\n".join(problems))
+
+
+def _function_names(text):
+    """The top-level function names a module's source defines."""
+    return {node.name for node in ast.parse(text).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def shared_function_names(one, others):
+    """The top-level function names `one`'s source and any of `others` share."""
+    names = _function_names(one)
+    return sorted(names & set().union(*(_function_names(text) for text in others)))
+
+
+def test_chain_and_exploration_share_no_function_name():
+    print("\nno top-level function name is shared between the chain and exploration")
+    core = Path(CHECKOUT) / "src" / "orcamon" / "core"
+    chain = (core / "chain.py").read_text(encoding="utf-8")
+    exploration = [path.read_text(encoding="utf-8")
+                   for path in sorted(core.glob("explore_*.py"))]
+    check("the scan sees exploration's modules", len(exploration) > 5, f"{len(exploration)}")
+    shared = shared_function_names(chain, exploration)
+    check("no top-level function name is in both", not shared, f"{shared}")
+    planted = "def shared_name():\n    pass\n"
+    check("a planted shared name is found",
+          shared_function_names(planted, [planted]) == ["shared_name"], "")
+
+
 BLACK_BOX_TESTS = []
 
 TESTS = [
@@ -260,6 +533,8 @@ TESTS = [
     "test_a_wrong_way_import_is_named_with_its_module_and_line",
     "test_only_the_launcher_may_reach_the_tui_from_the_command_tier",
     "test_a_planted_cycle_is_named_with_its_modules",
+    "test_core_imports_no_private_name_across_modules",
+    "test_chain_and_exploration_share_no_function_name",
 ]
 
 SLOW_TESTS = []

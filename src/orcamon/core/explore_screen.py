@@ -161,7 +161,7 @@ def _xtb(command, cwd, env, running: _Running | None):
     return subprocess.CompletedProcess(command, process.returncode, out, "")
 
 
-def _optimise(binary, species, solvent: str | None, env: dict,
+def optimise(binary, species, solvent: str | None, env: dict,
               running: _Running | None = None) -> dict:
     """One species' GFN2 optimisation in a throwaway folder: its final energy,
     whether the optimisation converged, and the bond graph it ended with. The
@@ -222,7 +222,7 @@ def _molecule_form(options: ExploreRequest, item: dict, chemistry, folder: Path)
                              bonds=chemistry.geometry_bonds(atoms))
 
 
-def _partner_forms(item: dict, chemistry) -> list:
+def partner_forms(item: dict, chemistry) -> list:
     """A partner's stereoisomers, embedded: its SMILES may leave a centre
     open, and the partner's energy is measured from the lowest that holds."""
     smiles = item.get("smiles")
@@ -277,7 +277,7 @@ def _screened(task: _Task, product: dict) -> list:
         forms = []
     finally:
         task.progress.finished()
-    return [(found, _optimise(task.binary, found, task.solvent, task.env,
+    return [(found, optimise(task.binary, found, task.solvent, task.env,
                               task.running))
             for found in forms]
 
@@ -406,7 +406,7 @@ def _partner_species(options: ExploreRequest, document: dict, path: Path,
             # optimisation is what every reaction energy is measured from.
             return [[_molecule_form(options, document.partners[0],
                                     chemistry, path.parent)]]
-        return [_partner_forms(item, chemistry) for item in document.partners]
+        return [partner_forms(item, chemistry) for item in document.partners]
     finally:
         _keep_interrupt(handler)
 
@@ -446,7 +446,7 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
                  running)
     pool = ThreadPoolExecutor(max_workers=cores(options))
     try:
-        partner_futures = [pool.submit(_optimise, binary, found, solvent_name,
+        partner_futures = [pool.submit(optimise, binary, found, solvent_name,
                                        env, running)
                            for forms in partners for found in forms]
         futures = {pool.submit(_screened, task, product): key

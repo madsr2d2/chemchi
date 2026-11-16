@@ -16,7 +16,7 @@ from .explore_records import as_reference, read_set
 from . import graph as cgr
 
 from . import explore_shared as shared
-from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, _scan_target
+from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, scan_target
 
 
 
@@ -47,7 +47,7 @@ def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
 # --------------------------------------------------------------------------
 # The Candidates document as the chain reads it
 # --------------------------------------------------------------------------
-def _partner_offsets(document: dict) -> dict:
+def partner_offsets(document: dict) -> dict:
     document = as_candidates(document)
     offsets, offset = {}, 0
     for partner in document.partners:
@@ -59,7 +59,7 @@ def entry_for(document: dict, candidate: dict) -> dict:
     """One Candidate's set as the chain's `entry`: the partners' atoms in one
     numbering, and their kept bonds."""
     document = as_candidates(document)
-    offsets = _partner_offsets(document)
+    offsets = partner_offsets(document)
     atoms, bonds = [], []
     for position, partner in enumerate(document.partners):
         for index, element in enumerate(partner["elements"]):
@@ -231,7 +231,7 @@ def _scan_key(scan: dict) -> tuple:
 def _is_hydrogen(element: str) -> bool:
     return element == "H"
 
-def _heavy_changes(changes: list, atoms) -> list:
+def heavy_changes(changes: list, atoms) -> list:
     """The changed bonds with a heavy atom at each end."""
     return [change for change in changes
             if not any(_is_hydrogen(atoms[atom][0])
@@ -263,14 +263,14 @@ def _held_heavy_bond(changes: list, atoms, h: int, donor: int,
     heavy atom with the H's donor or acceptor, the largest pose-to-target
     change on a tie; a set with no such forming bond holds the changed heavy
     bond with the largest change."""
-    heavy = _heavy_changes(changes, atoms)
+    heavy = heavy_changes(changes, atoms)
     if not heavy:
         return None
 
     def change_size(change: dict) -> float:
         first, second = change["bond"]
         begin = math.dist(atoms[first][1:], atoms[second][1:])
-        target = _scan_target([atom[0] for atom in atoms], change)
+        target = scan_target([atom[0] for atom in atoms], change)
         return abs(begin - target)
 
     forming = [change for change in heavy if change["kind"] == cgr.FORMED]
@@ -302,7 +302,7 @@ def _proton_scans(changes: list, atoms, pose, rank: int, candidate: dict):
             scans.append(scan)
     return scans
 
-def _set_heavy_changes(setdoc: dict) -> list:
+def set_heavy_changes(setdoc: dict) -> list:
     """A set's changed bonds with a heavy atom at each end."""
     setdoc = as_set(setdoc)
     return [change for change in setdoc.changes
@@ -318,7 +318,7 @@ def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
         setdoc = sets.get(candidate["rank"])
         if setdoc is None:
             continue
-        if len(_set_heavy_changes(setdoc)) < 2:
+        if len(set_heavy_changes(setdoc)) < 2:
             continue
         count += len(pool.shortlist(setdoc, poses, starts))
     return NESTED_HOLDS * count

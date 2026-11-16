@@ -17,7 +17,7 @@ reported as bond changes by `connectivity`, not as this warning.
 """
 from __future__ import annotations
 
-from .geometry import _dihedral_degrees, bonds
+from .geometry import dihedral_degrees, bonds
 
 RING_SIZE = 6
 # D11: under this magnitude a torsion is not a chair's climb, and a sign that
@@ -68,7 +68,7 @@ def is_chair(atoms: list, ring) -> bool:
     torsions = []
     for k in range(RING_SIZE):
         i, j, l, m = (ring[(k + step) % RING_SIZE] for step in range(4))
-        torsions.append(_dihedral_degrees(
+        torsions.append(dihedral_degrees(
             atoms[i][1:], atoms[j][1:], atoms[l][1:], atoms[m][1:]))
     if any(abs(torsion) <= CHAIR_MIN_TORSION for torsion in torsions):
         return False

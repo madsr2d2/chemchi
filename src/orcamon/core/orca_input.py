@@ -41,11 +41,11 @@ MULTIPLICITY_NAMES = {
     6: "sextet", 7: "septet",
 }
 
-_COMMENT_RE = re.compile(r"#.*$", re.M)
+COMMENT_RE = re.compile(r"#.*$", re.M)
 # `* xyz 0 1`, `*xyzfile -1 2 geom.xyz`, `* int 0 1`, `* pdbfile 0 1 x.pdb` ...
 # The file form names its file after the multiplicity, on the same line --
 # `[ \t]`, not `\s`, so an inline block's first atom is not read as one.
-_COORDS_RE = re.compile(
+COORDS_RE = re.compile(
     r"^\s*\*\s*(xyzfile|xyz|internal|int|gzmtfile|gzmt|pdbfile)\s+(-?\d+)\s+(\d+)(?:[ \t]+(\S+))?",
     re.I | re.M,
 )
@@ -60,7 +60,7 @@ _LAYER_MULT_RE = re.compile(r"\bmult_(\w+)\s+(\d+)", re.I)
 _QMMM_RE = re.compile(r"%qmmm\b", re.I)
 _SCAN_RE = re.compile(r"%geom\b.*?^\s*scan\b", re.I | re.M | re.S)
 _NPROCS_RE = re.compile(r"\bnprocs\s+(\d+)", re.I)
-_PAL_RE = re.compile(r"^pal(\d+)$", re.I)
+PAL_RE = re.compile(r"^pal(\d+)$", re.I)
 _MAXCORE_RE = re.compile(r"%maxcore\s+(\d+)", re.I)
 
 # Every atom-number syntax an ORCA input uses: a `{...}` group (QMAtoms,
@@ -70,7 +70,7 @@ _MAXCORE_RE = re.compile(r"%maxcore\s+(\d+)", re.I)
 _BRACE_RE = re.compile(r"\{([^{}]*)\}")
 _SCAN_COORD_RE = re.compile(r"^\s*([BAD])\s+(\d+(?:\s+\d+)*)\s*=", re.M)
 _RANGE_RE = re.compile(r"(-?\d+):(-?\d+)")
-_QMATOMS_RE = re.compile(r"qmatoms\s*\{([^}]*)\}", re.I)
+QMATOMS_RE = re.compile(r"qmatoms\s*\{([^}]*)\}", re.I)
 # The implicit-solvation models ORCA names as a `!` token, with the solvent
 # in parentheses (`ddCOSMO(Water)`) or absent (`CPCM-X`).
 _SOLVATION_MODELS = {"ddcosmo", "cpcmx", "cpcm-x", "alpb", "cpcm", "smd", "cosmo"}
@@ -132,7 +132,7 @@ class JobInput:
     @property
     def method(self) -> str:
         return " ".join(k for k in self.keywords if k.lower() not in RUN_TYPE_KEYWORDS
-                        and not _PAL_RE.match(k))
+                        and not PAL_RE.match(k))
 
 
 def read_input(path: Path) -> JobInput | None:
@@ -160,7 +160,7 @@ def whole_system_charge(document: JobInput | None) -> tuple[int | None, int | No
 
 
 def parse_input(text: str) -> JobInput:  # noqa: C901, PLR0912
-    text = _COMMENT_RE.sub("", text)
+    text = COMMENT_RE.sub("", text)
     job = JobInput()
 
     for line in text.splitlines():
@@ -170,13 +170,13 @@ def parse_input(text: str) -> JobInput:  # noqa: C901, PLR0912
     for k in job.keywords:
         if k.lower() in RUN_TYPE_KEYWORDS:
             job.run_types.append(k)
-        m = _PAL_RE.match(k)
+        m = PAL_RE.match(k)
         if m:
             job.nprocs = int(m.group(1))
     if _SCAN_RE.search(text):
         job.run_types.append("Scan")
 
-    m = _COORDS_RE.search(text)
+    m = COORDS_RE.search(text)
     if m:
         job.charge, job.mult = int(m.group(2)), int(m.group(3))
         job.coords_kind = m.group(1).lower()
@@ -233,7 +233,7 @@ def _inline_atoms(rest: str) -> list:
     return atoms
 
 
-def _atom_token(token: str) -> list[int] | None:
+def atom_token(token: str) -> list[int] | None:
     """One word of an atom list: an integer, an inclusive range `a:b` (read
     backwards when written that way), or None when it is neither."""
     m = _RANGE_RE.fullmatch(token)
@@ -247,12 +247,12 @@ def _atom_token(token: str) -> list[int] | None:
         return None
 
 
-def _atoms_of(tokens: list[str]) -> list[int] | None:
+def atoms_of(tokens: list[str]) -> list[int] | None:
     """Every token expanded, or None when one is neither an integer nor a
     range: a group that holds a value is not an atom list."""
     atoms = []
     for token in tokens:
-        expanded = _atom_token(token)
+        expanded = atom_token(token)
         if expanded is None:
             return None
         atoms.extend(expanded)
@@ -271,8 +271,8 @@ def _reference_atoms(content: str) -> list[int] | None:
         return None
     arity = _GROUP_ARITY.get(tokens[0].upper())
     if arity is not None:
-        return _atoms_of(tokens[1:1 + arity]) if len(tokens) > arity else None
-    return _atoms_of(tokens)
+        return atoms_of(tokens[1:1 + arity]) if len(tokens) > arity else None
+    return atoms_of(tokens)
 
 
 def atom_references(text: str) -> list[tuple[str, list[int]]]:
@@ -285,7 +285,7 @@ def atom_references(text: str) -> list[tuple[str, list[int]]]:
     a number past the geometry's end is a job that dies on startup or, worse,
     optimises something else. A range `a:b` is inclusive; the name is the
     group as written so a finding can quote it."""
-    text = _COMMENT_RE.sub("", text)
+    text = COMMENT_RE.sub("", text)
     found: list[tuple[int, tuple[str, list[int]]]] = []
     for m in _BRACE_RE.finditer(text):
         atoms = _reference_atoms(m.group(1))
@@ -305,10 +305,10 @@ def qm_atoms(text: str) -> set | None:
     The QM region the INPUT asks for, which is a different set from the one
     the output prints -- ORCA adds link atoms of its own -- so `check` reads
     the QM boundary off this one, not off the parsed output."""
-    m = _QMATOMS_RE.search(_COMMENT_RE.sub("", text))
+    m = QMATOMS_RE.search(COMMENT_RE.sub("", text))
     if m is None:
         return None
-    atoms = _atoms_of(m.group(1).replace(",", " ").split())
+    atoms = atoms_of(m.group(1).replace(",", " ").split())
     return None if atoms is None else set(atoms)
 
 
@@ -341,10 +341,10 @@ def named_atom_groups(text: str) -> list[tuple[str, list[int]]]:
     `QMATOMS`) so a caller can key on it; a caller that needs one set
     of atoms keeps the last of a repeated name, as ORCA does. A group whose
     words are not atoms or ranges is skipped, not guessed at."""
-    text = _COMMENT_RE.sub("", text)
+    text = COMMENT_RE.sub("", text)
     groups = []
     for m in _REGION_GROUP_RE.finditer(text):
-        atoms = _atoms_of(m.group(2).split())
+        atoms = atoms_of(m.group(2).split())
         if atoms is not None:
             groups.append((_REGION_NAMES[m.group(1).lower()], atoms))
     return groups
@@ -370,7 +370,7 @@ def initial_hessian(text: str) -> dict | None:
     An `inhess Read`/`inhess Generate` line reads or writes a Hessian file,
     named by the first `InHessName "..."`; otherwise `Calc_Hess true` says
     ORCA computes one. Both are reported in the input's own shape (D12)."""
-    text = _COMMENT_RE.sub("", text)
+    text = COMMENT_RE.sub("", text)
     m = _INHESS_RE.search(text)
     if m:
         name = _INHESS_NAME_RE.search(text)
@@ -388,10 +388,10 @@ def constraints(text: str) -> list[list[int]]:
     ORCA writes one atom (`{ C 5 C }`) or an inclusive range
     (`{ C 128:136 C }`); a group a value slipped into is skipped, not
     guessed at."""
-    text = _COMMENT_RE.sub("", text)
+    text = COMMENT_RE.sub("", text)
     found = []
     for m in _CONSTRAINT_RE.finditer(text):
-        atoms = _atoms_of(m.group(1).split())
+        atoms = atoms_of(m.group(1).split())
         if atoms is not None:
             found.append(atoms)
     return found

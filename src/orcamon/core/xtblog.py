@@ -48,7 +48,7 @@ _WALL_TIME_RE = re.compile(
 # Both termination lines carry "termination of xtb"; 'abnormal termination of
 # xtb' even CONTAINS the success sentence, so only the anchored forms tell
 # them apart.
-_NORMAL_END_RE = re.compile(r"^\s*normal termination of xtb\s*$")
+NORMAL_END_RE = re.compile(r"^\s*normal termination of xtb\s*$")
 _ABNORMAL_END_RE = re.compile(r"^\s*abnormal termination of xtb\s*$")
 _ERROR_RE = re.compile(r"^\[ERROR\]")
 # The program's own marker that this run is a relaxed surface scan; the
@@ -194,7 +194,7 @@ class XtbParser(Parser):
                     )
                 self._after_total = False
 
-        if _NORMAL_END_RE.match(line):
+        if NORMAL_END_RE.match(line):
             self.state.normal_completion = True
 
         if _ABNORMAL_END_RE.match(line):

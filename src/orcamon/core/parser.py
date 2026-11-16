@@ -31,7 +31,7 @@ CRASH_RE = re.compile(
 # optimisations: a pair that reacts as it docks breaks the guest's topology
 # in every one.
 _DOCKER_TOPOLOGY_RE = re.compile(r"topology was considered broken")
-_NORMAL_DONE_RE = re.compile(r"ORCA TERMINATED NORMALLY")
+NORMAL_DONE_RE = re.compile(r"ORCA TERMINATED NORMALLY")
 _OPT_DONE_RE = re.compile(r"OPTIMIZATION HAS CONVERGED|OPTIMIZATION RUN DONE")
 # ORCA wraps this sentence, and not always at the same word:
 #     The optimization did not converge but reached the maximum number of
@@ -902,7 +902,7 @@ class Parser:
         if _DOCKER_TOPOLOGY_RE.search(line):
             self.state.docker.topology_broken = True
 
-        if _NORMAL_DONE_RE.search(line):
+        if NORMAL_DONE_RE.search(line):
             self.state.normal_completion = True
 
         m = _CONVERGED_REASON_RE.search(line)

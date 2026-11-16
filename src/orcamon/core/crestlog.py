@@ -72,7 +72,7 @@ _RUNTIME_RE = re.compile(
     r"CREST runtime \(total\)\s+(\d+)\s+d,\s+(\d+)\s+h,"
     r"\s+(\d+)\s+min,\s+(\d+(?:\.\d+)?)\s+sec"
 )
-_SUCCESS_RE = re.compile(r"^\s*CREST terminated normally\.\s*$")
+SUCCESS_RE = re.compile(r"^\s*CREST terminated normally\.\s*$")
 # CREST spells it "recieved"; both spellings are accepted. The message names
 # the signal it caught, which is how an interrupted run is told from one that
 # ran to the end by itself.
@@ -248,7 +248,7 @@ class CrestParser(Parser):
             d, h, mi, s = m.groups()
             self.state.wall_time_s = int(d) * 86400 + int(h) * 3600 + int(mi) * 60 + float(s)
 
-        if _SUCCESS_RE.match(line):
+        if SUCCESS_RE.match(line):
             self.state.normal_completion = True
             # An `ancopt` run announced its own geometry above; only a run
             # that named none falls back to the fixed-name ensemble (D6, D8).

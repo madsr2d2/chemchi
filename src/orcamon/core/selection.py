@@ -12,7 +12,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from .geometry import ATOMIC_NUMBERS, check_in_range
-from .orca_input import _atom_token, _atoms_of
+from .orca_input import atom_token, atoms_of
 
 
 class SelectionError(ValueError):
@@ -64,10 +64,10 @@ def parse_ranges(text: str, n: int) -> frozenset[int]:
     tokens = [token for token in re.split(r"[\s,]+", text) if token]
     if not tokens:
         raise SelectionError("no atoms given")
-    atoms = _atoms_of(tokens)
+    atoms = atoms_of(tokens)
     if atoms is None:
-        # `_atoms_of` says one token is bad; `_atom_token` finds which to name.
-        bad = next(token for token in tokens if _atom_token(token) is None)
+        # `atoms_of` says one token is bad; `atom_token` finds which to name.
+        bad = next(token for token in tokens if atom_token(token) is None)
         raise SelectionError(f"not an atom number or range: {bad!r}")
     check_in_range(atoms, n)
     return frozenset(atoms)

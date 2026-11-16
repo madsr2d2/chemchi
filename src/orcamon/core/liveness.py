@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from . import runner
-from .crestlog import _SUCCESS_RE
+from .crestlog import SUCCESS_RE
 from .discovery import discover
-from .parser import _NORMAL_DONE_RE, Program
+from .parser import NORMAL_DONE_RE, Program
 from .runner import input_stem
-from .xtblog import _NORMAL_END_RE
+from .xtblog import NORMAL_END_RE
 
 _PROC = Path("/proc")
 
@@ -393,9 +393,9 @@ def _looks_finished(job_dir: Path) -> bool:
         except OSError:
             return False
         lines = tail.splitlines()
-        if not (any(_NORMAL_DONE_RE.search(line) for line in lines)
-                or any(_SUCCESS_RE.match(line) for line in lines)
-                or any(_NORMAL_END_RE.match(line) for line in lines)):
+        if not (any(NORMAL_DONE_RE.search(line) for line in lines)
+                or any(SUCCESS_RE.match(line) for line in lines)
+                or any(NORMAL_END_RE.match(line) for line in lines)):
             return False
     return True
 
