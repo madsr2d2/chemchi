@@ -3761,10 +3761,10 @@ def test_the_walk_does_not_hold_the_screen():
     import asyncio
     import time as _time
 
-    import orcamon.tui.app as app_module
+    import orcamon.tui.scan as scan_module
     from orcamon.tui.app import MonitorApp
 
-    real_discover = app_module.discover
+    real_discover = scan_module.discover
 
     def slow_discover(*args, **kwargs):
         _time.sleep(3)
@@ -3790,12 +3790,12 @@ def test_the_walk_does_not_hold_the_screen():
             check("the rows appear when the walk returns", appeared,
                   f"{[job.label for job in app.jobs]}")
 
-    app_module.discover = slow_discover
+    scan_module.discover = slow_discover
     try:
         with _Tree() as t:
             asyncio.run(drive(t))
     finally:
-        app_module.discover = real_discover
+        scan_module.discover = real_discover
 
 
 def test_the_relisting_matches_a_full_walk():

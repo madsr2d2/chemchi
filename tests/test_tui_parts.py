@@ -3906,6 +3906,69 @@ def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
         asyncio.run(drive(t))
 
 
+def test_a_render_while_the_scan_holds_the_job_shows_its_last_snapshot():
+    print("\nthe snapshot render: a job the scan thread holds is rendered from "
+          "its last snapshot, not skipped (ADR 0055)")
+    import asyncio
+    import threading
+
+    from orcamon.tui.app import MonitorApp
+
+    async def drive(t):
+        app = MonitorApp(t.root, liveness="test", notify_mode="off")
+        async with app.run_test(size=(180, 50)) as pilot:
+            await _settle(app, pilot)
+            running = next(job for job in app.jobs if job.label == "scan_running")
+            app._select_label("scan_running")
+            read = await _until(lambda: running.parsed
+                                and "cycle 1" in _summary_text(app), 15, pilot)
+            first = _summary_text(app)
+            check("the running job is read and its summary shows its cycle 1",
+                  read, f"{first!r}")
+            # Another job on screen: the render that follows has to replace it.
+            app._select_label("opt_done")
+            moved = await _until(lambda: "cycle 3" in _summary_text(app), 15, pilot)
+            check("another job is on screen first", moved, f"{_summary_text(app)!r}")
+
+            # The scan thread's stand-in: another thread holds the job's lock
+            # while the job's output grows. Nothing public can hold it
+            # otherwise.
+            held, release = threading.Event(), threading.Event()
+
+            def hold():
+                with running.lock:
+                    held.set()
+                    release.wait(30)
+
+            holder = threading.Thread(target=hold, daemon=True)
+            holder.start()
+            try:
+                held.wait(5)
+                out = running.out_path
+                out.write_text(out.read_text() + _CYCLE.format(n=2) + "\n"
+                               + _coords(0.5) + "FINAL SINGLE POINT ENERGY     "
+                               "-80.123456789\n")
+                app._select_label("scan_running")
+                shown = await _until(lambda: "cycle 1" in _summary_text(app),
+                                     15, pilot)
+                check("the render is not skipped: the pane shows the job's last "
+                      "snapshot, with the first read's content, while the read "
+                      "of the grown file waits on the lock",
+                      shown and "cycle 2" not in _summary_text(app),
+                      f"{_summary_text(app)!r}")
+                check("the geometry pane is given the job too",
+                      app.query_one("#geometry").session.job is running, "")
+            finally:
+                release.set()
+                holder.join(5)
+            filled = await _until(lambda: "cycle 2" in _summary_text(app), 15, pilot)
+            check("when the lock is released and the scan reads again, the pane "
+                  "shows the new content", filled, f"{_summary_text(app)!r}")
+
+    with _Tree() as t:
+        asyncio.run(drive(t))
+
+
 def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
     print("\nthe opened Job: released on leaving, resumed from its cache on return")
     import asyncio
@@ -4408,6 +4471,7 @@ TESTS = [
     "test_the_pane_resolves_a_mode_once_per_geometry",
     "test_snapshot_prints_a_text_structure",
     "test_opening_a_job_shows_its_status_at_once_and_fills_on_read",
+    "test_a_render_while_the_scan_holds_the_job_shows_its_last_snapshot",
     "test_moving_away_releases_a_job_and_reopening_resumes_its_cache",
     "test_a_short_terminal_gives_the_rows_to_the_job_list",
     "test_the_opening_follows_the_first_pass",

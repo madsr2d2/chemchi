@@ -3,10 +3,12 @@ input, how it stands and what about it needs attention. No Textual here --
 the TUI and the CLI hold the same objects."""
 from __future__ import annotations
 
+import copy
 import shlex
 import threading
 import time
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 
 from .cheap import newest_program_age
@@ -45,6 +47,44 @@ class InputText:
     error: str | None = None
 
 
+# The fields of a parsed record that are never copied into a snapshot: a
+# geometry's atoms are replaced by the parser, never changed in place, and a
+# pending edit recognises the geometry it was made on by the identity of that
+# list, so a snapshot shares them.
+SHARED_FIELDS = frozenset({"atoms", "start_atoms"})
+
+
+def _copied(value):
+    """A copy of a container a parser changes in place, so a reader iterating
+    the copy cannot be broken by the parser's next append. Its elements are
+    shared."""
+    if isinstance(value, (deque, list, set)):
+        return copy.copy(value)
+    if isinstance(value, dict):
+        return {key: _copied(item) for key, item in value.items()}
+    if is_dataclass(value) and not isinstance(value, type):
+        return _frozen_record(value)
+    return value
+
+
+def _frozen_record(record):
+    """A copy of a parsed record whose containers are copies, recursively
+    through the records it holds."""
+    clone = copy.copy(record)
+    for item in fields(record):
+        if item.name not in SHARED_FIELDS:
+            object.__setattr__(clone, item.name, _copied(getattr(record, item.name)))
+    return clone
+
+
+class _Detached:
+    """The parser slot of a snapshot: the copied record and nothing to parse
+    with."""
+
+    def __init__(self, state: JobState):
+        self.state = state
+
+
 class Job:
     def __init__(self, job_dir: Path, stem: str, root: Path, label: str | None = None,  # noqa: PLR0913
                  program: str = "orca", log: str | None = None,
@@ -79,10 +119,30 @@ class Job:
         # from the cheap rule. The row, the delete refusal and a focus
         # all need nothing more.
         self.status_known = False
-        # Held by the scan thread while it mutates `state`. The UI never waits
-        # on it -- it skips a render instead (see MonitorApp.update_detail),
-        # because iterating a deque another thread is appending to raises.
+        # Held by the scan thread while it mutates `state`. The UI never takes
+        # it: it renders `snapshot` (ADR 0055), because iterating a deque
+        # another thread is appending to raises.
         self.lock = threading.Lock()
+        # What the panes render: a copy of this Job as its last full read left
+        # it, published by `publish` under `lock` and replaced as a whole, so a
+        # reader holding it sees one read's state. None until a full read has
+        # been published, and again after the full state goes.
+        self.snapshot: Job | None = None
+
+    def publish(self) -> None:
+        """Publish a snapshot of this Job as it stands, under its lock. The
+        scan calls it after a full read; the reference swap is what a reader
+        on another thread sees."""
+        with self.lock:
+            snapshot = object.__new__(JobSnapshot)
+            snapshot.__dict__.update(self.__dict__)
+            del snapshot.__dict__["path_view"], snapshot.__dict__["live_view"]
+            snapshot.origin = self
+            snapshot.parser = _Detached(_frozen_record(self.state))
+            snapshot.flags = list(self.flags)
+            snapshot.lock = threading.Lock()
+            snapshot.snapshot = None
+            self.snapshot = snapshot
 
     @classmethod
     def from_ref(cls, ref: JobRef, root: Path) -> Job:
@@ -127,6 +187,7 @@ class Job:
         self.state.inode = None
         self.state.has_out = False
         self.parsed = False
+        self.snapshot = None
 
     @property
     def out_path(self) -> Path | None:
@@ -306,6 +367,7 @@ class Job:
         self.wall_time_s = None
         self.state.has_out = has_out
         self.parsed = False
+        self.snapshot = None
         self.status_known = True
 
     def release(self) -> None:
@@ -334,6 +396,7 @@ class Job:
         self.flags = []
         self.wall_time_s = None
         self.parsed = False
+        self.snapshot = None
 
     def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own
@@ -556,3 +619,33 @@ class Job:
         if mtime != self._input_mtime:
             self.input, self._input_mtime = read_input(path), mtime
             self.input_qm = input_qm_atoms(self.input)
+
+
+class JobSnapshot(Job):
+    """A Job as one full read left it, for a reader on another thread
+    (ADR 0055). Its parsed record's containers are copies, so nothing the scan
+    thread appends later reaches it; its elements, a geometry's atoms and the
+    scalars are shared with the Job. It is read, never refreshed.
+
+    The path views the pane caches (`paths.reaction_path`, `paths.live_path`)
+    stay on the Job it was taken from: a snapshot per read would otherwise
+    rebuild the same path from its files each time and hand the pane a new
+    view to redraw."""
+
+    origin: Job
+
+    @property
+    def path_view(self) -> tuple | None:
+        return self.origin.path_view
+
+    @path_view.setter
+    def path_view(self, value: tuple | None) -> None:
+        self.origin.path_view = value
+
+    @property
+    def live_view(self) -> tuple | None:
+        return self.origin.live_view
+
+    @live_view.setter
+    def live_view(self, value: tuple | None) -> None:
+        self.origin.live_view = value

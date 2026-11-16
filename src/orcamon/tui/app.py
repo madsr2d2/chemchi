@@ -37,9 +37,8 @@ from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
 from ..core import cache, cheap, paths, remote, selection, steer, vibrations
-from ..core.commandjob import job_file
 from ..core.crestlog import crest_progress
-from ..core.discovery import Listing, discover
+from ..core.discovery import Listing
 from ..core.draft import (
     DraftError, default_draft_dir, finish_draft, keyword_line, load_written, write_draft,
 )
@@ -50,16 +49,16 @@ from ..core.geometry import (
 )
 from ..core.job import InputText, Job
 from ..core.liveness import QUIET_AFTER_S, lookup, make_probe, resolved
-from ..core.parser import HISTORY_LEN, Program
+from ..core.parser import HISTORY_LEN
 from ..core import bondorders
 from ..core.report import (
     STATUS_STYLE, Line, build_report, describe_point,
     geometry_shown, render_summary_markup, status_style_for, summary_lines,
 )
-from ..core.status import TERMINAL, Status, may_still_run
+from ..core.status import Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from ..shared import geometry_text, skillcheck
-from . import jobtree, notify, pairview, settings
+from . import jobtree, notify, pairview, scan, settings
 from .editsession import PAIR_REFUSAL, EditSession, Outcome
 from .jobslist import JobsList
 
@@ -69,15 +68,6 @@ REFRESH_SECONDS = 3.0
 # (D7). `r` syncs at once; the periodic sync is started as a worker, so the
 # screen never blocks on ssh.
 REMOTE_SYNC_S = 15.0
-
-# How often a scan in progress pushes what it has so far to the table, so the
-# rows fill while the first scan reads every job.out end to end. An idle scan
-# finishes well inside this and still writes once (ADR-0048).
-PROGRESS_APPLY_S = 0.25
-
-# How often the scan thread writes changed jobs to the state cache. It also
-# writes on exit; this bounds what a killed TUI loses.
-CACHE_SAVE_S = 60.0
 
 READING = "reading…"
 READING_STYLE = "dim italic"
@@ -285,6 +275,9 @@ class ConvergencePlot(PlotextPlot):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._job: Job | None = None
+        # What the plot reads: the job's published snapshot when it is given
+        # one, else the job itself (ADR 0055).
+        self._data: Job | None = None
         self._points: list = []
         # The plotted x of each point, aligned with `_points`, for the arrow order.
         self._xs: list = []
@@ -355,15 +348,20 @@ class ConvergencePlot(PlotextPlot):
             id(paths.live_path(job)),
         )
 
-    def show_job(self, job: Job | None) -> None:  # noqa: C901, PLR0912, PLR0915
+    def show_job(self, job: Job | None, data: Job | None = None) -> None:  # noqa: C901, PLR0912, PLR0915
+        """Plot `job`. `data` is what is read from: the job's snapshot, which
+        no scan thread is writing (ADR 0055); the job itself when none is
+        given. The job alone decides whether the selection is new."""
+        data = job if data is None else data
         is_new_selection = job is not self._job
         # Rebuilding tears down and replots the whole plotext figure and then
         # refreshes the widget -- a repaint of the chart pane. On a tick where
         # no new point arrived and the ring has not moved there is nothing to
         # redraw, and this ran unconditionally every 3 seconds.
-        if not is_new_selection and self._signature_of(job) == self._signature:
+        if not is_new_selection and self._signature_of(data) == self._signature:
             return
         self._job = job
+        self._data = data
         self.plt.clear_data()
         self.plt.clear_figure()
         if is_new_selection:
@@ -373,12 +371,12 @@ class ConvergencePlot(PlotextPlot):
             self._points = []
             self._xs = []
             self.selected_index = None
-            self._signature = self._signature_of(job)
+            self._signature = self._signature_of(data)
             self.refresh()
             return
 
-        state = job.state
-        mode, points = self._series(job)
+        state = data.state
+        mode, points = self._series(data)
         self._mode = mode
         self._points = points
         self._xs = []
@@ -463,7 +461,7 @@ class ConvergencePlot(PlotextPlot):
                     [xs[i]], [ys[i]], marker=POINT_MARKER,
                     color=Color.parse(theme_palette(self.app)["red"]).rgb,
                 )
-        self._signature = self._signature_of(job)
+        self._signature = self._signature_of(data)
         self.refresh()
 
     def _place_selection(self) -> None:
@@ -536,7 +534,7 @@ class ConvergencePlot(PlotextPlot):
             # These points come from the job's bounded history: once it is
             # full, the oldest point plotted is the oldest one kept, not the
             # first the job computed -- `orcamon energies` says the same.
-            full = self._job is not None and len(self._job.state.points) >= HISTORY_LEN
+            full = self._data is not None and len(self._data.state.points) >= HISTORY_LEN
             words = "the oldest geometry kept" if full else "the first geometry"
             return (self._points[0].energy if self._points else None), words
         return None, None
@@ -601,7 +599,7 @@ class ConvergencePlot(PlotextPlot):
             self._select(len(self._points) - 1)
 
     def action_toggle_all_cycles(self) -> None:
-        if self._job is None or not self._job.state.scan.points:
+        if self._data is None or not self._data.state.scan.points:
             return
         self.all_cycles = not self.all_cycles
         self._following_latest = True
@@ -2227,8 +2225,10 @@ class TextGeometry(RotatableGeometryImage):
         driver.write("".join(pieces))
         return True
 
-    def show_job(self, job: Job | None, point=None) -> None:
-        if self.session.show(job, point).job_changed:
+    def show_job(self, job: Job | None, point=None, view: Job | None = None) -> None:
+        """Show `job` at `point`, reading its geometry from `view`, the job's
+        snapshot (ADR 0055), when one is given."""
+        if self.session.show(job, point, view).job_changed:
             # D4: a new job opens in its type's display defaults. The session
             # has already cleared the picks, the group, its undo and a
             # pending QM-region change (D5, D14, D6).
@@ -2236,7 +2236,7 @@ class TextGeometry(RotatableGeometryImage):
             self._stop_modes()
             self._apply_display_defaults(job)
         atoms = self.session.atoms_for(job, point)
-        qm = job.qm_region() if job is not None else None
+        qm = self.session.data_for(job).qm_region() if job is not None else None
         if atoms is not self._atoms or qm is not self._qm:
             self._atoms, self._qm = atoms, qm
             # A new geometry is not a moved one: the diff's rows describe
@@ -2394,28 +2394,6 @@ def summary_renderable(lines: list[Line], palette: dict[str, str]) -> Group:
     return Group(*items)
 
 
-def _job_on_disk(job: Job) -> bool:
-    """The cheap test that a job has been deleted (ADR-0002).
-
-    Checked every tick; a miss drops the row at once (ADR-0002), so it
-    leaves the pane within a tick. The directory catches a whole job removed,
-    for every program. ORCA's input is checked too, because discovery keys an
-    ORCA job on its `<stem>.inp` exactly, so an absent input means the job has
-    been removed -- caught even while its directory survives. An xtb or CREST
-    run is keyed on a set of possible files (job file, log, fixed files, a
-    launcher), so no single absent file implies removal; only the directory is
-    authoritative there, and a deleted run whose directory survives is caught
-    when its parent directory is re-listed."""
-    try:
-        if not job.state.path.is_dir():
-            return False
-        if job.state.program == Program.ORCA:
-            return job.inp_path.is_file()
-        return True
-    except OSError:
-        return False
-
-
 # D5, D9: the style each kind a folder row's rollup holds takes in its
 # row's status cell. The precedence and the plain wording stay in the pure
 # tree, so the application only maps a kind to the palette.
@@ -2424,30 +2402,6 @@ FOLDER_STYLE = {
     "running": STATUS_STYLE[Status.RUNNING],
     "queued": STATUS_STYLE[Status.QUEUED],
 }
-
-
-def _newest_file_time(job: Job) -> float | None:
-    """The latest modification time across a Job's input and its log, or None
-    when it has neither.
-
-    The input is the `.inp` for ORCA and the job file for an xtb or CREST run
-    when one exists; the log is the file the Job's state names. A missing file
-    is skipped, so a Job with no log still counts its fresh input (story 4)."""
-    paths = []
-    if job.state.program == Program.ORCA:
-        paths.append(job.inp_path)
-    else:
-        paths.append(job_file(job.state.path, job.state.file_stem, job.state.program))
-    out_path = job.out_path
-    if out_path is not None:
-        paths.append(out_path)
-    times = []
-    for path in paths:
-        try:
-            times.append(path.stat().st_mtime)
-        except OSError:
-            continue
-    return max(times) if times else None
 
 
 def _folder_cell(rollup: tuple[str, int] | None, palette: dict[str, str]) -> Text:
@@ -3563,7 +3517,7 @@ class MonitorApp(App):
         gone, or a folder row no longer points at a directory."""
         if row.job is not None:
             job = next((one for one in self.jobs if one.label == row.job), None)
-            if job is None or not os.path.lexists(path) or not _job_on_disk(job):
+            if job is None or not os.path.lexists(path) or not scan.job_on_disk(job):
                 self._nothing_to_delete()
                 return None
             if may_still_run(job):
@@ -3668,21 +3622,8 @@ class MonitorApp(App):
         self._ensure_read(self.selected_job())
 
     def _opening_facts(self) -> list[tuple[str, str | None, float | None, float | None]]:
-        """The facts `JobsList.opening` ranks, in the list's
-        order: each Job's status value (None until a scan knows it), its
-        liveness start time (None when the source cannot give one) and its
-        newest-file time (None with no input or log to stat). The list stays
-        terminal- and filesystem-free: the stat happens here."""
-        facts = []
-        for job in self.jobs:
-            liveness = job.liveness
-            facts.append((
-                job.label,
-                job.status.value if job.status_known else None,
-                None if liveness is None else liveness.since,
-                _newest_file_time(job),
-            ))
-        return facts
+        """The facts `JobsList.opening` ranks, from `scan.opening_facts`."""
+        return scan.opening_facts(self.jobs)
 
     def _open_at(self, label: str) -> None:
         """Open the list on `label`: select it, make its folders
@@ -3814,8 +3755,9 @@ class MonitorApp(App):
             self._pair_beside_label = None
         self._select_label(job.label)
         if geometry.session.job is not job:
-            # The scan holds the job's lock, so the render was skipped; the
-            # next check retries with the request still pending.
+            # The job has no snapshot yet -- its full read has not been
+            # published -- so the panes were not given it; the next check
+            # retries with the request still pending.
             return
         chart = self.query_one("#chart", ConvergencePlot)
         notes = []
@@ -4110,24 +4052,19 @@ class MonitorApp(App):
             jobs = list(self.jobs)
             # ADR-0002: the per-Job stat drops a Job removed from disk within
             # a tick, without asking the walk to decide it.
-            gone_now = {job.label for job in jobs if not _job_on_disk(job)}
+            gone_now = scan.gone_from_disk(jobs)
             if gone_now:
                 self.call_from_thread(self._apply_discovery, [], gone_now)
                 jobs = [job for job in jobs if job.label not in gone_now]
-            full = False
-            start_walk = self._listing is None
-            if start_walk:
-                # The one full walk at start, off the UI thread.
+            full = scan.discovery_kind(self._listing is not None,
+                                       self._force_discover) == "full"
+            if full:
                 self._force_discover = False
-                refs, discover_s = self._full_discovery()
-                full = True
-            elif self._force_discover:
-                self._force_discover = False
-                refs, discover_s = self._full_discovery()
-                full = True
+                self._listing, refs, discover_s = scan.full_discovery(
+                    self.root, self.exclude)
             else:
                 refs = self._listing.refresh()
-            new, gone = self._new_and_gone(refs)
+            new, gone = scan.new_and_gone(self.jobs, refs, self.root)
             if new:
                 self.call_from_thread(self._apply_discovery, new, gone)
             elif gone:
@@ -4136,7 +4073,7 @@ class MonitorApp(App):
                 # A full walk's Jobs are read in this pass, so the rows have
                 # their statuses at once rather than a tick later: the start
                 # walk's list was empty, and a forced walk (`r`, a sync) may
-                # have found Jobs the pass had not captured (`start_walk`).
+                # have found Jobs the pass had not captured.
                 jobs = list(self.jobs)
             snapshot = self.probe.snapshot([job.state.path for job in jobs])
             now = time.time()
@@ -4149,7 +4086,6 @@ class MonitorApp(App):
                     job.state.path, job.state.stem, job.state.program)
 
             live = {job.label: liveness_of(job) for job in jobs}
-            order = sorted(jobs, key=lambda j: (j is not selected, j.pending_bytes()))
             last_apply = time.monotonic()
             batch = []
             cheap_batch = []
@@ -4163,44 +4099,23 @@ class MonitorApp(App):
                 batch, cheap_batch = [], []
                 last_apply = time.monotonic()
 
-            for job in order:
+            for job in scan.read_order(jobs, selected):
                 liveness = live[job.label]
-                # A finished, failed or stopped Job only changes if it is
-                # re-run, so between full passes it is not read -- unless its
-                # process is back or its log moved, which is a re-run.
-                if (not full and job.parsed and job.status in TERMINAL
-                        and not (liveness.alive or liveness.queued)
-                        and not job.log_moved()):
+                choice = scan.choose(
+                    job, liveness, full=full, selected=selected,
+                    beside_label=self._pair_beside_label, cheap_status=self._cheap,
+                    now=now, quiet_after=self.quiet_after)
+                if choice.kind == scan.SKIP:
                     continue
-                # The last full read left it running or queued: read it once
-                # more after its process goes, so it reaches its final status
-                # and raises its job event through a full read.
-                was_live = job.parsed and job.status in (
-                    Status.RUNNING, Status.QUEUED)
-                needs_full = (job is selected
-                              or job.label == self._pair_beside_label
-                              or bool(liveness.alive)
-                              or liveness.queued or was_live)
-                answer = None
-                if not needs_full:
-                    answer = self._cheap.answer(
-                        job.state.path, job.state.stem, job.state.program,
-                        job.state.log_name, liveness, now=now,
-                        quiet_after=self.quiet_after,
-                        job_stem=job.state.job_stem)
-                    # Running under unknown liveness: the full read has the
-                    # Phase, convergence and summary a running Job shows.
-                    if answer is None or (answer.status is Status.RUNNING
-                                          and liveness.alive is None):
-                        needs_full = True
-                if not needs_full:
-                    if job.parsed:
+                if choice.kind == scan.CHEAP:
+                    if choice.release_first:
                         # Left while quiet or not run: the full state goes
                         # now, as for any Job the person moved away from.
                         self._release(job, offsets)
-                    job.set_cheap(answer.status, liveness, answer.has_out)
+                    job.set_cheap(choice.answer.status, liveness,
+                                  choice.answer.has_out)
                     cheap_batch.append(job.label)
-                    if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
+                    if scan.progress_due(last_apply, time.monotonic()):
                         flush()
                     continue
                 if self.use_cache and offsets.get(job.label) is None:
@@ -4212,30 +4127,22 @@ class MonitorApp(App):
                 job_started = time.monotonic()
                 job.refresh(liveness, now=now, quiet_after=self.quiet_after)
                 report = build_report(job)
+                job.publish()
                 read.append((job.label, time.monotonic() - job_started))
                 batch.append((job.label, report))
-                if time.monotonic() - last_apply >= PROGRESS_APPLY_S:
+                if scan.progress_due(last_apply, time.monotonic()):
                     flush()
             # A Job the person has moved away from, and whose process is gone,
             # keeps no full state: its cache entry keeps what was
             # read, and the row shows the cheap status from now on.
-            for job in jobs:
-                liveness = live[job.label]
-                # The selection can move while a pass runs: read the live
-                # label, so a Job the person has just opened is not released.
-                # The pair view's second job counts as opened.
-                if (not job.parsed or job.label == self.selected_label
-                        or job.label == self._pair_beside_label):
-                    continue
-                if (liveness.alive or liveness.queued
-                        or job.status in (Status.RUNNING, Status.QUEUED)):
-                    continue
+            for job in scan.to_release(jobs, live, self.selected_label,
+                                       self._pair_beside_label):
                 self._release(job, offsets)
                 cheap_batch.append(job.label)
-            if self.use_cache and time.monotonic() - self._last_cache_save >= CACHE_SAVE_S:
+            if scan.cache_save_due(self.use_cache, self._last_cache_save,
+                                   time.monotonic()):
                 self.save_cache(offsets)
-            if (self.use_cache and not self._first_save_done
-                    and jobs and all(job.status_known for job in jobs)):
+            if scan.first_save_due(self.use_cache, self._first_save_done, jobs):
                 # D10: the first scan that gave every Job its status is the
                 # expensive one; write what it read now rather than risk a
                 # pane closing in the 60 s before the timer's first save.
@@ -4264,27 +4171,12 @@ class MonitorApp(App):
         a dead pid."""
         if self._exiting:
             return
-        cost = {
-            "updated_unix_s": time.time(),
-            "pass_s": time.monotonic() - started,
-            "discover_s": discover_s,
-            "jobs": [{"job": label, "parse_s": seconds}
-                     for label, seconds in sorted(read, key=lambda item: item[1],
-                                                  reverse=True)],
-        }
+        cost = scan.pass_cost(time.monotonic() - started, discover_s, read,
+                              time.time())
+        doc = scan.scan_document(cost, full, self._last_full_scan, os.getpid(),
+                                 self.root)
         if full:
             self._last_full_scan = cost
-        doc = {
-            "schema": 1,
-            "pid": os.getpid(),
-            "root": str(self.root),
-            "updated_unix_s": cost["updated_unix_s"],
-            "pass_s": cost["pass_s"],
-            "full": full,
-            "discover_s": discover_s,
-            "jobs": cost["jobs"],
-            "last_full": self._last_full_scan,
-        }
         try:
             steer.write_json(steer.scan_path(), doc)
         except OSError:
@@ -4299,37 +4191,6 @@ class MonitorApp(App):
                 cache.save(job.parser)
             job.release()
         offsets[job.label] = None
-
-    def _full_discovery(self) -> tuple[list, float]:
-        """Walk the whole tree once, timing it, and keep the listing the
-        later ticks re-list from. Runs on the scan thread; the
-        walk's states are handed to `Listing` so the tree is not walked a
-        second time."""
-        states: dict = {}
-        started = time.monotonic()
-        refs = discover(self.root, self.exclude, states)
-        self._listing = Listing(self.root, self.exclude, states)
-        return refs, time.monotonic() - started
-
-    def _new_and_gone(self, refs: list) -> tuple[list, set]:
-        """Find jobs that appeared since the last listing and those whose
-        directory or input is no longer there (ADR-0002). `refs` is the
-        listing's current jobs -- the full walk at start or on `r`, else the
-        re-listing of the directories that changed. Runs in the scan thread
-        and returns the new Jobs and the removed Labels as plain data; the
-        main thread applies them to the list, which is mutated only there."""
-        known = {job.label for job in self.jobs}
-        current = {ref.label for ref in refs}
-        by_label = {job.label: job for job in self.jobs}
-        for ref in refs:
-            job = by_label.get(ref.label)
-            if job is not None and ref.log != job.state.log_name:
-                # A run's log may have appeared since the job was built; read
-                # the file discovered now, not the one it had (D2).
-                job.set_log(ref.log)
-        new = [Job.from_ref(ref, self.root) for ref in refs if ref.label not in known]
-        removed = known - current
-        return new, removed
 
     def _tree_entries(self) -> list[tuple[str, str]]:
         """Every job's `(label, tree_path)`, for `jobtree` (D8). Delegates to
@@ -4619,9 +4480,8 @@ class MonitorApp(App):
             # a Job the sync brings later would never win. `after_first_sync`
             # is decided on the scan worker when the pass starts, so a pass
             # already running when the sync ends does not count.
-            retired = (after_first_sync if self.mirror is not None
-                       else full and bool(self.jobs))
-            if retired:
+            if scan.opening_retired(after_first_sync, self.mirror is not None,
+                                    full, bool(self.jobs)):
                 self._opening_armed = False
 
     def _apply_offsets(self, offsets: dict) -> None:
@@ -4673,7 +4533,8 @@ class MonitorApp(App):
             # half-built state alone. The scan's next apply comes back here.
             self._render_detail(None, placeholder=f"[b]{job.label}[/b]\n[dim]{READING}[/dim]")
             return
-        if not job.parsed:
+        snapshot = job.snapshot
+        if snapshot is None:
             # The cheap status is known while the full read is still going
             #: show the Job's identity and status at once, and
             # fill the rest when the scan's read finishes. A pane that already
@@ -4691,17 +4552,13 @@ class MonitorApp(App):
                     None, placeholder=f"[b]{job.label}[/b]\n{job.status.value}")
             self._ensure_read(job)
             return
-        # A tick's re-read of this job is in progress: skip rather than wait
-        # (the UI thread must never block on the scan). The scan re-renders
-        # when it finishes.
-        if not job.lock.acquire(blocking=False):
-            return
-        try:
-            self._render_detail(job)
-        finally:
-            job.lock.release()
+        # The panes render the snapshot the scan thread published after its
+        # last read of this job, so the render never waits for the job's lock
+        # and never skips (ADR 0055).
+        self._render_detail(job, snapshot=snapshot)
 
-    def _render_detail(self, job: Job | None, placeholder: str = "No job selected") -> None:
+    def _render_detail(self, job: Job | None, placeholder: str = "No job selected",
+                       snapshot: Job | None = None) -> None:
         try:
             summary = self.query_one("#summary", Static)
             chart = self.query_one("#chart", ConvergencePlot)
@@ -4710,12 +4567,12 @@ class MonitorApp(App):
             # A coalesced update can fire after the screen is torn down.
             return
 
-        chart.show_job(job)
+        chart.show_job(job, snapshot)
         point = chart.selected_point()
-        dropped = geometry.session.drop_stale_preview(job, point).edits_dropped
+        dropped = geometry.session.drop_stale_preview(job, point, snapshot).edits_dropped
         if dropped:
             self.notify(edits_dropped_notice(dropped), severity="warning")
-        geometry.show_job(job, point)
+        geometry.show_job(job, point, snapshot)
         # The second job of a pair stays opened while the pair lasts, and an
         # open pair's request is still pending; otherwise the scan is free to
         # release it.
@@ -4730,7 +4587,7 @@ class MonitorApp(App):
             self._publish_view(None, None)
             return
 
-        report = build_report(job)
+        report = build_report(job if snapshot is None else snapshot)
         palette = theme_palette(self)
         # The key is the themed markup, not the renderable: it changes with
         # either the rows or the palette, which is exactly when the summary
@@ -4795,6 +4652,8 @@ class MonitorApp(App):
             actions = [edit.action for edit in geometry.session.edits]
             doc["draft"] = {"action": actions[-1], "actions": actions}
         if job is not None:
+            # Read from the snapshot the pane drew (ADR 0055).
+            job = geometry.session.data_for(job)
             atoms, shown = geometry_shown(job, point)
             following = chart.following
             args = steer.geometry_address(shown, following)
@@ -4969,7 +4828,8 @@ class MonitorApp(App):
                 return
             self._write_border(geometry, self._geometry_label)
             return
-        _, shown = geometry_shown(job, point)
+        data = geometry.session.data_for(job)
+        _, shown = geometry_shown(data, point)
         atoms = geometry.session.atoms_for(job, point)
         title = self._geometry_title()
         where = describe_point(shown)
@@ -4984,7 +4844,7 @@ class MonitorApp(App):
         _orders, orders_label = geometry._orders_for(job, point)
         if orders_label:
             title += f" · orders: {orders_label}"
-        segment = energy_segment(*geometry_energy(chart, job, point, shown))
+        segment = energy_segment(*geometry_energy(chart, data, point, shown))
         if segment:
             # Before the picks: a narrow pane clips a measurement, not the
             # number the person came for.
@@ -5011,7 +4871,7 @@ class MonitorApp(App):
         if change is not None:
             title += (f" · QM {len(change[0])} → {len(change[1])} · "
                       "w writes · esc drops")
-        if job is not None and paths.live_path(job) is not None:
+        if data is not None and paths.live_path(data) is not None:
             # ADR 0008: what the pane draws for a running CREST search is not
             # a result, and the border always says so -- at the end, so no
             # measurement or group can come after it.

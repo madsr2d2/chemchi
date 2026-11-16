@@ -179,6 +179,11 @@ class EditSession:
         # core's path point (a cycle, step or scan entry), or None for the
         # job's own latest geometry.
         self.job: Job | None = None
+        # What the pane reads the job's geometry and QM region from: the job's
+        # published snapshot, which no scan thread writes (ADR 0055), or None
+        # for the job itself. Identity -- which job, which edits -- stays
+        # `job`'s.
+        self.view: Job | None = None
         self.point = None
         # ORCA's 0-based numbers of the atoms the person picked (D5): kept
         # while the job stays the same -- a scrub re-measures them on the new
@@ -209,7 +214,7 @@ class EditSession:
         # rescan every bond of both.
         self._bonds_cache: tuple | None = None
 
-    def show(self, job: Job | None, point) -> Outcome:
+    def show(self, job: Job | None, point, view: Job | None = None) -> Outcome:
         """Record the job and point the pane is asked to show (D5).
 
         Reports whether the job changed and whether what is shown changed --
@@ -237,6 +242,7 @@ class EditSession:
         # The job is recorded after its predecessor's edit state is cleared:
         # a drawing worker reads this session from its own thread, and must
         # never pair the new job with the old job's group or QM split.
+        self.view = view
         self.job = job
         self.point = point
         return Outcome(job_changed=job_changed, shown_changed=shown_changed)
@@ -264,6 +270,7 @@ class EditSession:
             # dropped; the pending edits are the app's to drop with its own
             # notice, exactly as for a plain focus.
             self.qm_change = None
+        self.view = None
         self.job = first_job
         self.point = first_point
         drawn = list(first_atoms) + list(second_atoms)
@@ -308,11 +315,19 @@ class EditSession:
         pair = self.pair
         if pair is not None and job is self.job:
             return pair.atoms
+        data = self.data_for(job)
         edits = tuple(self.edits)
         if (edits and edits[0].job is job
-                and edits[0].base is geometry_shown(job, point)[0]):
+                and edits[0].base is geometry_shown(data, point)[0]):
             return edits[-1].result.atoms
-        return geometry_shown(job, point)[0]
+        return geometry_shown(data, point)[0]
+
+    def data_for(self, job: Job | None) -> Job | None:
+        """What a read of `job` goes to: its snapshot when `job` is the shown
+        job and has one, else `job` itself."""
+        if job is not None and job is self.job and self.view is not None:
+            return self.view
+        return job
 
     def qm_region(self, job: Job | None) -> set | None:
         """The QM region the pane draws (D6): the pending change's `after`
@@ -324,7 +339,7 @@ class EditSession:
         change = self.qm_change
         if change is not None and job is self.job:
             return set(change[1])
-        return job.qm_region() if job is not None else None
+        return self.data_for(job).qm_region() if job is not None else None
 
     def _pair_refusal(self) -> Outcome | None:
         """The one refusal every write in the pair view gives, or None when
@@ -371,7 +386,8 @@ class EditSession:
         self.edits = [] if edit is None else [edit]
         return Outcome(changed=True)
 
-    def drop_stale_preview(self, job: Job | None, point) -> Outcome:
+    def drop_stale_preview(self, job: Job | None, point,
+                           view: Job | None = None) -> Outcome:
         """Drop every pending edit when the pane no longer shows the geometry
         they were made on (D9); reports how many were dropped, so the caller
         can say so. A pair focus runs this too, so its pending edits go by
@@ -379,7 +395,7 @@ class EditSession:
         them, whatever remains."""
         edits = tuple(self.edits)
         if not edits or (edits[0].job is job
-                         and edits[0].base is geometry_shown(job, point)[0]):
+                         and edits[0].base is geometry_shown(job if view is None else view, point)[0]):
             return Outcome()
         self.edits.clear()
         return Outcome(edits_dropped=len(edits))
@@ -429,7 +445,7 @@ class EditSession:
 
     def _base(self) -> list:
         """The job's OWN atoms for the shown job and point."""
-        return geometry_shown(self.job, self.point)[0]
+        return geometry_shown(self.data_for(self.job), self.point)[0]
 
     def _edit_base(self, index: int) -> list:
         """The geometry edit `index` is computed from: the job's own atoms for
@@ -505,7 +521,7 @@ class EditSession:
             where = live.where
         else:
             base = self.atoms
-            where = describe_point(geometry_shown(self.job, self.point)[1]) or "latest"
+            where = describe_point(geometry_shown(self.data_for(self.job), self.point)[1]) or "latest"
         problem = self.pick_problem(base, self.picks)
         if problem is not None:
             return Outcome(refusal=problem)
@@ -537,7 +553,7 @@ class EditSession:
             where = live.where
         else:
             base = self.atoms
-            where = describe_point(geometry_shown(self.job, self.point)[1]) or "latest"
+            where = describe_point(geometry_shown(self.data_for(self.job), self.point)[1]) or "latest"
         try:
             result = geometry_edit.move_group(base, self.group, set(self.picks),
                                               distance=distance)
@@ -785,7 +801,7 @@ class EditSession:
             where = edits[0].where
         else:
             job = self.job
-            atoms, shown = geometry_shown(self.job, self.point)
+            atoms, shown = geometry_shown(self.data_for(self.job), self.point)
             where = describe_point(shown) or "latest"
         picked, group = tuple(self.picks), self.group or None
         actions = [edit.action for edit in edits]
