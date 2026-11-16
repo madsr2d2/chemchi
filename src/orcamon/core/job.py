@@ -54,26 +54,89 @@ class InputText:
 SHARED_FIELDS = frozenset({"atoms", "start_atoms"})
 
 
-def _copied(value):
+# A container this short is compared by what it holds when a record is asked
+# whether it changed; a longer one by its identity and length.
+_MARKED_WHOLE = 64
+
+
+def _is_record(value) -> bool:
+    return is_dataclass(value) and not isinstance(value, type)
+
+
+def _mark(value, shared: bool = False):
+    """What tells that a value a parser fills in place has changed since it
+    was last copied: a record's fields, a short container's elements, a long
+    one's identity and length, and a shared field's identity."""
+    if shared:
+        return id(value)
+    if _is_record(value):
+        return (id(value), *(_mark(getattr(value, item.name), item.name in SHARED_FIELDS)
+                             for item in fields(value)))
+    if isinstance(value, dict):
+        items = value.values()
+    elif isinstance(value, (deque, list, set)):
+        items = value
+    else:
+        return value
+    first = next(iter(items), None)
+    if _is_record(first) or len(value) <= _MARKED_WHOLE:
+        return (id(value), len(value), *(_mark(item) for item in items))
+    return (id(value), len(value))
+
+
+class _Clones:
+    """The copies of the records a Job's containers hold, kept from one
+    publish to the next (ADR 0055). A parser fills such a record in place
+    while its cycle prints, so a snapshot holds a copy of it; a record that
+    has not changed since the last publish keeps the copy it had, so a pane
+    that follows a point by identity sees a new one only when it changed. One
+    record is one copy within a publish, wherever the state names it."""
+
+    def __init__(self, previous: _Clones | None = None):
+        self._previous = previous._kept if previous is not None else {}
+        self._kept: dict[int, tuple] = {}
+
+    def of(self, record):
+        key = id(record)
+        kept = self._kept.get(key)
+        if kept is not None:
+            return kept[2]
+        mark = _mark(record)
+        earlier = self._previous.get(key)
+        if earlier is not None and earlier[0] is record and earlier[1] == mark:
+            clone = earlier[2]
+        else:
+            clone = _frozen_record(record, self)
+        self._kept[key] = (record, mark, clone)
+        return clone
+
+
+def _copied(value, clones: _Clones):
     """A copy of a container a parser changes in place, so a reader iterating
-    the copy cannot be broken by the parser's next append. Its elements are
-    shared."""
+    the copy cannot be broken by the parser's next append, holding a copy of
+    each record in it."""
     if isinstance(value, (deque, list, set)):
+        if _is_record(next(iter(value), None)):
+            members = [clones.of(item) if _is_record(item) else item for item in value]
+            if isinstance(value, deque):
+                return deque(members, maxlen=value.maxlen)
+            return type(value)(members)
         return copy.copy(value)
     if isinstance(value, dict):
-        return {key: _copied(item) for key, item in value.items()}
-    if is_dataclass(value) and not isinstance(value, type):
-        return _frozen_record(value)
+        return {key: clones.of(item) if _is_record(item) else _copied(item, clones)
+                for key, item in value.items()}
+    if _is_record(value):
+        return _frozen_record(value, clones)
     return value
 
 
-def _frozen_record(record):
+def _frozen_record(record, clones: _Clones):
     """A copy of a parsed record whose containers are copies, recursively
     through the records it holds."""
     clone = copy.copy(record)
     for item in fields(record):
         if item.name not in SHARED_FIELDS:
-            object.__setattr__(clone, item.name, _copied(getattr(record, item.name)))
+            object.__setattr__(clone, item.name, _copied(getattr(record, item.name), clones))
     return clone
 
 
@@ -128,6 +191,7 @@ class Job:
         # reader holding it sees one read's state. None until a full read has
         # been published, and again after the full state goes.
         self.snapshot: Job | None = None
+        self._clones: _Clones | None = None
 
     def publish(self) -> None:
         """Publish a snapshot of this Job as it stands, under its lock. The
@@ -138,7 +202,9 @@ class Job:
             snapshot.__dict__.update(self.__dict__)
             del snapshot.__dict__["path_view"], snapshot.__dict__["live_view"]
             snapshot.origin = self
-            snapshot.parser = _Detached(_frozen_record(self.state))
+            clones = _Clones(self._clones)
+            snapshot.parser = _Detached(_frozen_record(self.state, clones))
+            self._clones = snapshot._clones = clones
             snapshot.flags = list(self.flags)
             snapshot.lock = threading.Lock()
             snapshot.snapshot = None
@@ -188,6 +254,7 @@ class Job:
         self.state.has_out = False
         self.parsed = False
         self.snapshot = None
+        self._clones = None
 
     @property
     def out_path(self) -> Path | None:
@@ -368,6 +435,7 @@ class Job:
         self.state.has_out = has_out
         self.parsed = False
         self.snapshot = None
+        self._clones = None
         self.status_known = True
 
     def release(self) -> None:
@@ -397,6 +465,7 @@ class Job:
         self.wall_time_s = None
         self.parsed = False
         self.snapshot = None
+        self._clones = None
 
     def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own

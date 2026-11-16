@@ -362,6 +362,48 @@ def test_a_published_snapshot_is_not_changed_by_the_next_read():
         check("dropping the full state drops the snapshot", job.snapshot is None, "")
 
 
+def test_a_point_filled_after_a_publish_leaves_the_snapshot_as_it_was():
+    print("\nthe snapshot: a point the next read fills in place is a copy, "
+          "and an unchanged point keeps its copy")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The read ends after cycle 2's coordinates and before its energy.
+        job = _job(root, "run", "\n".join([
+            _CYCLE.format(n=1), _coords(0.0),
+            "FINAL SINGLE POINT ENERGY     -76.100000000",
+            _CYCLE.format(n=2), _coords(0.1)]) + "\n")
+        job.refresh(_liveness(alive=True))
+        job.publish()
+        first = job.snapshot
+        before = [(p.cycle, p.energy) for p in first.state.points]
+        check("the publish holds cycle 2 with no energy yet",
+              before == [(1, -76.1), (2, None)], f"{before}")
+
+        out = root / "run" / "job.out"
+        out.write_text(out.read_text() + "FINAL SINGLE POINT ENERGY     -76.200000000\n")
+        job.refresh(_liveness(alive=True))
+        after = [(p.cycle, p.energy) for p in first.state.points]
+        check("the next read gives the job's point its energy and not the snapshot's",
+              [p.energy for p in job.state.points] == [-76.1, -76.2]
+              and after == before and first.state.final_energy == -76.1,
+              f"{after}, final {first.state.final_energy}")
+
+        job.publish()
+        second = job.snapshot
+        one, two = list(first.state.points), list(second.state.points)
+        check("the next publish holds the filled point",
+              [(p.cycle, p.energy) for p in two] == [(1, -76.1), (2, -76.2)], "")
+        check("a point the read did not change is the same object in both, "
+              "so a pane following it by identity sees no change",
+              two[0] is one[0], "")
+        check("the point the read filled is a new object", two[1] is not one[1], "")
+        check("a point's atoms are shared with the job, for a pending edit's identity",
+              two[1].atoms is list(job.state.points)[1].atoms, "")
+        job.publish()
+        check("a publish with nothing read keeps every point's copy",
+              all(a is b for a, b in zip(job.snapshot.state.points, two)), "")
+
+
 BLACK_BOX_TESTS = []
 
 TESTS = [
@@ -375,6 +417,7 @@ TESTS = [
     "test_the_scan_rules_for_timing_the_cache_and_the_opening",
     "test_the_scan_cost_document_lists_the_slowest_job_first",
     "test_a_published_snapshot_is_not_changed_by_the_next_read",
+    "test_a_point_filled_after_a_publish_leaves_the_snapshot_as_it_was",
 ]
 
 SLOW_TESTS = []

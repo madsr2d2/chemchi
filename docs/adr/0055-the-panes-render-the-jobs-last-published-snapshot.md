@@ -23,9 +23,14 @@ its cheap status as before.
 
 What the snapshot shares, deliberately: a geometry's atoms (the parser replaces
 a list, never changes one, and a pending edit recognises the geometry it was
-made on by that list's identity), the parsed elements inside the copied
-containers, and the path views the panes cache, which stay on the live job so a
-snapshot per read does not rebuild a path the files have not changed. What stays
+made on by that list's identity), and the path views the panes cache, which
+stay on the live job so a snapshot per read does not rebuild a path the files
+have not changed. A record inside a copied container (a geometry point, a
+docking guest) is copied too, because the parser fills the newest one in place
+while its cycle prints: its energy lands a read after its coordinates. A record
+the read did not change keeps the copy the last snapshot held, so a pane that
+follows a point by identity sees a new object only when the point changed, and
+one record is one copy wherever the state names it. What stays
 on the live job: identity. The pane's session, the chart's selection and a
 pending edit name the live `Job`; only their reads of geometry, QM region and
 series go to the snapshot, so a selection is not lost when a new snapshot
