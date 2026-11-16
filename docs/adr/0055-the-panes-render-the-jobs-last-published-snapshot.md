@@ -37,5 +37,8 @@ vectors, a drawing worker's bond orders), which still read the live job.
 
 The scan's decisions moved into `tui/scan.py`, which imports no Textual: the
 read order, the cheap or full choice, the release choice, the discovery's
-new-and-gone diff and the cost document. The application keeps the worker
-thread, `call_from_thread` and the widgets.
+new-and-gone diff and the cost document. An agent's focus request is checked,
+matched to its job and waited for in `tui/focus.py`, and the view document is
+built from plain values in `tui/viewdoc.py`; neither imports Textual. The
+application keeps the worker thread, `call_from_thread`, the widgets, and the
+reading of values off the chart and the geometry session.

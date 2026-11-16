@@ -4,7 +4,6 @@ import asyncio
 import math
 import os
 import re
-import shlex
 import signal
 import struct
 import sys
@@ -36,7 +35,7 @@ from textual.widgets.data_table import CellDoesNotExist, ColumnKey, RowDoesNotEx
 from textual.widgets.option_list import Option
 from textual_plotext import PlotextPlot
 
-from ..core import cache, cheap, paths, remote, selection, steer, vibrations
+from ..core import cache, cheap, paths, remote, steer, vibrations
 from ..core.crestlog import crest_progress
 from ..core.discovery import Listing
 from ..core.draft import (
@@ -44,7 +43,7 @@ from ..core.draft import (
 )
 from ..core.geometry import (
     REPRESENTATIONS, REPRESENTATION_NAMES, View, bonds, camera_basis,
-    describe_measurement, measure, parse_atom_list, pick_atom, principal_axes,
+    describe_measurement, parse_atom_list, pick_atom, principal_axes,
     toggle_selection, view_along,
 )
 from ..core.job import InputText, Job
@@ -58,7 +57,7 @@ from ..core.report import (
 from ..core.status import Status, may_still_run
 from ..core.units import EH_TO_KJ_PER_MOL
 from ..shared import geometry_text, skillcheck
-from . import jobtree, notify, pairview, scan, settings
+from . import focus, jobtree, notify, pairview, scan, settings, viewdoc
 from .editsession import PAIR_REFUSAL, EditSession, Outcome
 from .jobslist import JobsList
 
@@ -118,12 +117,9 @@ ROTATE_STEP_DEG = 5.0
 # geometry pane takes its window from its frame pacer instead.
 COALESCE_S = 0.12
 
-# How often the TUI looks for an agent's `orcamon focus` request, and how long
-# a request naming a job that is not parsed yet is kept while one rescan runs
-# (D9): a focus is taken without confirmation, and `b` returns the person to
-# where they were before the agent's last one.
+# How often the TUI looks for an agent's `orcamon focus` request. How long a
+# request naming a job that is not parsed yet is kept is `focus.FOCUS_WAIT_S`.
 FOCUS_CHECK_S = 0.5
-FOCUS_WAIT_S = 10.0
 
 
 class Coalescer:
@@ -3661,12 +3657,12 @@ class MonitorApp(App):
         if job is not None and not job.parsed and not self._scan_lock.locked():
             self.refresh_all()
 
-    def _check_focus(self) -> None:  # noqa: C901, PLR0912, PLR0915
+    def _check_focus(self) -> None:
         """Take an agent's `orcamon focus` request, if one waits, and show it
         (D1, D9). On a timer: the request file is claimed by a rename, so the
         CLI's own wait ends the moment the TUI has taken it, not when the
         person acknowledges it. A request naming a job that is not parsed yet
-        is kept for FOCUS_WAIT_S and asks for one rescan, so a draft input the
+        is kept for `focus.FOCUS_WAIT_S` and asks for one rescan, so a draft input the
         agent has just written can still be shown.
 
         A request with `beside` waits for both jobs the same way: the
@@ -3686,53 +3682,38 @@ class MonitorApp(App):
             #: one waiting at startup or arriving during the
             # first pass.
             self._opening_armed = False
-        path = Path(str(doc.get("file", ""))).resolve()
-        beside = doc.get("beside")
-        beside_path = (Path(str(beside.get("file", ""))).resolve()
-                       if isinstance(beside, dict) else None)
-        if not path.is_relative_to(self.root):
-            self._finish_focus(doc, False, f"{path} is outside the TUI's root {self.root}")
+        request = focus.check(doc, self.root)
+        if isinstance(request, str):
+            self._finish_focus(doc, False, request)
             return
-        if beside_path is not None and not beside_path.is_relative_to(self.root):
-            self._finish_focus(doc, False,
-                               f"{beside_path} is outside the TUI's root {self.root}")
-            return
-        job = next((j for j in self.jobs if j.file.resolve() == path), None)
-        other = (next((j for j in self.jobs if j.file.resolve() == beside_path), None)
-                 if beside_path is not None else None)
-        # A Job the scan has given only the cheap status is found all the
-        # same: selecting it makes it the opened Job, which is read in full.
-        waiting = job is None or not job.status_known
-        if beside_path is not None:
-            waiting = waiting or other is None or not other.status_known
-        if waiting:
-            if time.monotonic() - doc["_since"] >= FOCUS_WAIT_S:
-                missing = path if job is None else (
-                    beside_path if other is None else None)
-                self._finish_focus(doc, False,
-                                   f"{missing} not found under {self.root} within 10 s")
-                return
-            if (job is None or (beside_path is not None and other is None)) \
-                    and not doc.get("_rescan"):
-                # A job may have appeared since the last discovery: ask for
-                # one, and only one, so a draft input can be found.
-                doc["_rescan"] = True
-                self._force_discover = True
-                self.refresh_all()
-            return
-        if other is not None:
+        decision = focus.decide(
+            request, self.jobs, waited=time.monotonic() - doc["_since"],
+            rescanned=bool(doc.get("_rescan")), scanning=self._scan_lock.locked())
+        if decision.hold is not None:
             # The second job counts as opened for as long as the pair view
             # lasts: the scan reads it in full and never releases it.
-            self._pair_beside_label = other.label
-            if not other.parsed:
-                if time.monotonic() - doc["_since"] >= FOCUS_WAIT_S:
-                    self._finish_focus(doc, False,
-                                       f"{beside_path} was not read within 10 s",
-                                       beside_label=other.label)
-                    return
-                if not self._scan_lock.locked():
-                    self.refresh_all()
-                return
+            self._pair_beside_label = decision.hold
+        if decision.kind == focus.REFUSE:
+            self._finish_focus(doc, False, decision.message,
+                               beside_label=decision.beside_label)
+            return
+        if decision.kind == focus.REDISCOVER:
+            # A job may have appeared since the last discovery: ask for one,
+            # and only one, so a draft input can be found.
+            doc["_rescan"] = True
+            self._force_discover = True
+            self.refresh_all()
+            return
+        if decision.kind == focus.WAIT:
+            if decision.scan:
+                self.refresh_all()
+            return
+        self._show_focus(doc, request, decision.job, decision.other)
+
+    def _show_focus(self, doc: dict, request: focus.Request, job: Job,
+                    other: Job | None) -> None:
+        """Show the job a focus request names, with its picks, or the pair of
+        jobs in one view, then answer the request."""
         try:
             geometry = self.query_one("#geometry")
         except NoMatches:
@@ -3748,7 +3729,7 @@ class MonitorApp(App):
                 picks = tuple(index for index in picks if index < pair.first_count)
             doc["_back"] = (self.selected_label, picks,
                             geometry.mode_index, geometry.session.group)
-        if beside_path is None and geometry.session.pair is not None:
+        if other is None and geometry.session.pair is not None:
             # A plain focus arriving during the pair view leaves it and shows
             # its job as usual.
             geometry.session.clear_pair()
@@ -3761,60 +3742,16 @@ class MonitorApp(App):
             return
         chart = self.query_one("#chart", ConvergencePlot)
         notes = []
-        for key, name in (("point", "point"), ("step", "scan step"), ("cycle", "cycle")):
-            value = doc.get(key)
-            if value is None:
-                continue
+        for key, value in request.select:
             if not chart.select_point(**{key: value}):
-                notes.append(f"{name} {value} is not on the chart, showing the newest")
-        atoms = doc.get("atoms")
-        picked = ()
-        if atoms:
-            try:
-                picked = parse_atom_list(" ".join(map(str, atoms)),
-                                         len(geometry_shown(job, chart.selected_point())[0]))
-            except ValueError as exc:
-                notes.append(f"atoms not picked: {exc}")
+                notes.append(focus.point_note(focus.POINT_NAMES[key], value))
         if other is None:
-            if picked:
-                geometry.set_selection(picked)
-            group = doc.get("group")
-            if isinstance(group, list) and group:
-                n = len(geometry_shown(job, chart.selected_point())[0])
-                if all(isinstance(i, int) and 0 <= i < n for i in group):
-                    geometry.set_group(frozenset(group))
-                else:
-                    notes.append(f"group not shown: an atom is out of range "
-                                 f"(the geometry has {n} atoms)")
-            if doc.get("mode") is not None and not geometry.show_mode(doc["mode"]):
-                notes.append(f"mode {doc['mode']} not shown: no such mode")
-            message = "; ".join([f"showing {job.label}", *notes])
+            self._focus_single(geometry, request, notes)
             beside_label = None
         else:
-            first_point = chart.selected_point()
-            first_atoms = geometry_shown(job, first_point)[0]
-            second_atoms = geometry_shown(other, None)[0]
-            second_picks = ()
-            asked = beside.get("atoms") if isinstance(beside, dict) else None
-            if asked:
-                try:
-                    second_picks = parse_atom_list(
-                        " ".join(map(str, asked)), len(second_atoms))
-                except ValueError as exc:
-                    notes.append(f"{other.label}'s atoms not picked: {exc}")
-            first, second = pairview.layout(
-                first_atoms, picked[0] if picked else None,
-                second_atoms, second_picks[0] if second_picks else None)
-            # The pair is a snapshot: an animation would draw displaced
-            # atoms the layout no longer describes.
-            geometry.clear_mode()
-            geometry.session.show_pair(
-                job, first_point, job.label, first, other, other.label, second,
-                first_picks=picked, second_picks=second_picks,
-                first_file=str(job.file), second_file=str(other.file))
-            geometry.show_job(job, first_point)
-            message = "; ".join([f"showing {job.label} | {other.label}", *notes])
+            self._focus_pair(geometry, request, (job, other), notes)
             beside_label = other.label
+        message = focus.message(job.label, beside_label, notes)
         self._back = doc["_back"]
         if doc.get("_own"):
             self.notify(f"showing the draft {job.label} (b goes back)", timeout=8)
@@ -3822,28 +3759,59 @@ class MonitorApp(App):
             self.notify(f"agent: {message} (b goes back)", timeout=8)
         self._finish_focus(doc, True, message, beside_label=beside_label)
 
+    def _focus_single(self, geometry, request: focus.Request, notes: list) -> None:
+        """Pick the atoms, show the group and the mode a plain focus asks for,
+        adding a note for each the pane could not show."""
+        job = geometry.session.job
+        atoms = geometry_shown(geometry.session.data_for(job),
+                               self.query_one("#chart", ConvergencePlot).selected_point())[0]
+        wanted = focus.picks(request, len(atoms))
+        notes.extend(wanted.notes)
+        if wanted.atoms:
+            geometry.set_selection(wanted.atoms)
+        if wanted.group is not None:
+            geometry.set_group(wanted.group)
+        if request.mode is not None and not geometry.show_mode(request.mode):
+            notes.append(f"mode {request.mode} not shown: no such mode")
+
+    def _focus_pair(self, geometry, request: focus.Request, jobs: tuple,
+                    notes: list) -> None:
+        """Draw two jobs in one view, laid out by `pairview`, with the picks
+        of each, adding a note for a pick list that does not parse."""
+        job, other = jobs
+        first_point = self.query_one("#chart", ConvergencePlot).selected_point()
+        first_atoms = geometry_shown(job.snapshot or job, first_point)[0]
+        second_atoms = geometry_shown(other.snapshot or other, None)[0]
+        wanted = focus.picks(request, len(first_atoms), with_group=False)
+        second_picks, second_notes = focus.beside_picks(
+            request, len(second_atoms), other.label)
+        notes.extend(wanted.notes)
+        notes.extend(second_notes)
+        first, second = pairview.layout(
+            first_atoms, wanted.atoms[0] if wanted.atoms else None,
+            second_atoms, second_picks[0] if second_picks else None)
+        # The pair is a snapshot: an animation would draw displaced atoms the
+        # layout no longer describes.
+        geometry.clear_mode()
+        geometry.session.show_pair(
+            job, first_point, job.label, first, other, other.label, second,
+            first_picks=wanted.atoms, second_picks=second_picks,
+            first_file=str(job.file), second_file=str(other.file))
+        geometry.show_job(job, first_point, job.snapshot)
+
     def _finish_focus(self, doc: dict, ok: bool, message: str,
                       beside_label: str | None = None) -> None:
         """Finish one `orcamon focus` request: publish the answer the CLI
         waits for in the view file (D9), warn the person when it could not be
-        shown, and let the next request be taken. A draft shown through the
-        TUI's own focus never answers an agent (D10): `_last_focus` is left
-        alone, so a person's `w` cannot consume the agent's answer.
-
-        An answer to a pair request echoes `beside`: the second job's
-        label, or its file when no job by that name was found. `focus
-        --beside` refuses a TUI that does not echo it."""
+        shown, and let the next request be taken. `focus.answer` says what is
+        published and for which requests."""
         self._pending_focus = None
-        own = doc.get("_own")
-        if not own:
-            answer = {"id": doc.get("id"), "ok": ok, "message": message}
-            beside = doc.get("beside")
-            if isinstance(beside, dict):
-                answer["beside"] = beside_label or beside.get("file")
-            self._last_focus = answer
+        reply = focus.answer(doc, ok, message, beside_label)
+        if reply is not None:
+            self._last_focus = reply
         if not ok:
-            prefix = "draft not shown" if own else "agent's focus not shown"
-            self.notify(f"{prefix}: {message}", severity="warning", timeout=8)
+            self.notify(focus.refusal_notice(doc, message), severity="warning",
+                        timeout=8)
             try:
                 geometry = self.query_one("#geometry")
             except NoMatches:
@@ -4598,15 +4566,16 @@ class MonitorApp(App):
             summary.update(summary_renderable(summary_lines(report), palette))
         self._publish_view(job, point)
 
-    def _publish_view(self, job: Job | None, point) -> None:  # noqa: C901, PLR0912, PLR0915
+    def _publish_view(self, job: Job | None, point) -> None:
         """Write what the TUI is showing to the shared state file (D3), so an
         agent's `orcamon view` can read which job, which geometry and which
         atoms the person means. Called from `_render_detail`, the one path
         every change on screen goes through.
 
-        The document is compared with the last one written: a tick that
-        changed nothing must not rewrite the file, or the newest live TUI
-        would be the one whose timestamp merely moved."""
+        The values are read off the chart and the geometry session here and
+        the document is built from them in `viewdoc`, which also compares it
+        with the last one written: a tick that changed nothing must not
+        rewrite the file."""
         try:
             chart = self.query_one("#chart", ConvergencePlot)
             geometry = self.query_one("#geometry")
@@ -4614,173 +4583,38 @@ class MonitorApp(App):
             # A last render can fire after the screen is torn down: nothing
             # is on screen to publish.
             return
-        doc = {
-            "schema": steer.STEER_SCHEMA,
-            "pid": os.getpid(),
-            "host": steer.host_name(),
-            "root": str(self.root),
-            "job": None,
-            "geometry": None,
-            "mode": None,
-            "selection": [],
-            "measurement": None,
-            "group": [],
-            "as_xyz": None,
-            "as_select": None,
-            "atoms_shown": None,
-            "selection_atoms": [],
-            "as_measure": None,
-            "as_edit": None,
-            "as_build": None,
-            "selection_note": None,
-            "draft": None,
-            "qm_change": None,
-            "as_derive": None,
-            # The pair view's second job and every pick with its own job;
-            # both are empty or None for a single job.
-            "beside": None,
-            "picks": [],
-            "focus": self._last_focus,
+        session = geometry.session
+        common = {
+            "pid": os.getpid(), "host": steer.host_name(), "root": str(self.root),
+            "focus": self._last_focus, "pair": session.pair,
+            "actions": tuple(edit.action for edit in session.edits),
         }
-        pair = geometry.session.pair
-        # The pair view draws neither job's pending edits nor a QM split, so
-        # it does not publish them either: they stay the session's, for the
-        # single view it leaves to.
-        if geometry.session.edits and pair is None:
-            #: every pending edit, oldest first; `action` stays the
-            # newest so a reader of an older document still works.
-            actions = [edit.action for edit in geometry.session.edits]
-            doc["draft"] = {"action": actions[-1], "actions": actions}
-        if job is not None:
+        if job is None:
+            values = viewdoc.ViewValues(**common)
+        else:
             # Read from the snapshot the pane drew (ADR 0055).
-            job = geometry.session.data_for(job)
-            atoms, shown = geometry_shown(job, point)
-            following = chart.following
-            args = steer.geometry_address(shown, following)
-            file = str(job.file)
-            doc["job"] = {"label": job.label, "file": file}
-            where = describe_point(shown) or "latest"
-            provisional = getattr(shown, "provisional", False)
-            energy, de, words, _label = geometry_energy(chart, job, point, shown)
-            if provisional:
-                # ADR 0008: what is drawn is not a result, and the agent
-                # reading this is told so in the same words the pane uses.
-                where += " · provisional (not a result)"
-            doc["geometry"] = {
-                "shown": where,
-                "following": following,
-                "args": args,
-                "energy_eh": energy,
-                "dE_kj_mol": None if de is None else round(de, 4),
-                "dE_from": words if de is not None else None,
-            }
-            doc["as_xyz"] = shlex.join(["orcamon", "geom", file, *args])
-            if pair is not None:
-                # The pair view: `selection`, `selection_atoms` and
-                # `measurement` are the first job's picks in its own
-                # numbering, `picks` gives every pick with the job it belongs
-                # to, and every command stays None because the view is
-                # read-only.
-                first_count = pair.first_count
-                doc["atoms_shown"] = first_count
-                a_picks = [i for i in geometry.session.picks if i < first_count]
-                doc["selection"] = a_picks
-                doc["selection_atoms"] = [
-                    {"atom": i, "element": pair.atoms[i][0]} for i in a_picks]
-                if 2 <= len(a_picks) <= 4:
-                    kind, value = measure(pair.atoms[:first_count], a_picks)
-                    doc["measurement"] = {
-                        "kind": kind, "value": round(value, 4),
-                        "unit": "angstrom" if kind == "distance" else "degree",
-                    }
-                doc["picks"] = [
-                    {"job": pair.owners[index][0], "atom": pair.owners[index][1],
-                     "element": pair.atoms[index][0]}
-                    for index in geometry.session.picks]
-                doc["beside"] = {
-                    "label": pair.labels[1], "file": pair.files[1],
-                    "atoms_shown": len(pair.atoms) - first_count,
-                }
-                # Every as_* value is null: the pair view is read-only.
-                doc["as_xyz"] = None
-            else:
-                doc["atoms_shown"] = len(atoms)
-                doc["selection_atoms"] = [
-                    {"atom": i, "element": atoms[i][0] if 0 <= i < len(atoms) else None}
-                    for i in geometry.session.picks
-                ]
-                if 2 <= len(geometry.session.picks) <= 4 and all(
-                        0 <= i < len(atoms) for i in geometry.session.picks):
-                    doc["as_measure"] = shlex.join(
-                        ["orcamon", "measure", file, *(str(i) for i in geometry.session.picks), *args])
-                    flag = {2: "--set-distance", 3: "--set-angle",
-                            4: "--set-dihedral"}[len(geometry.session.picks)]
-                    doc["as_edit"] = shlex.join(
-                        ["orcamon", "edit", file, flag,
-                         *(str(i) for i in geometry.session.picks), "VALUE", *args,
-                         "--draft", "DIR"])
-                    picked = tuple(geometry.session.picks)
-                    doc["selection_note"] = geometry.session.pick_problem(atoms, picked)
-                if 1 <= len(geometry.session.picks) <= 2 and all(
-                        0 <= i < len(atoms) for i in geometry.session.picks):
-                    # D2: the person's picks are the build's --at; the agent
-                    # copies this line and fills in FRAGMENT and DIR.
-                    doc["as_build"] = shlex.join(
-                        ["orcamon", "build", file, "--at",
-                         *(str(i) for i in geometry.session.picks), "--fragment", "FRAGMENT",
-                         *args, "--draft", "DIR"])
-                if geometry.mode_index is not None:
-                    mode = vibrations.find_mode(job.state, geometry.mode_index)
-                    if mode is not None:
-                        doc["mode"] = {"index": mode.index, "cm1": mode.cm1}
-                doc["selection"] = list(geometry.session.picks)
-                doc["group"] = sorted(geometry.session.group)
-                chosen = geometry.session.group or frozenset(geometry.session.picks)
-                if chosen:
-                    doc["as_select"] = shlex.join(
-                        ["orcamon", "select", file, "--atoms",
-                         selection.cli_ranges(chosen), *args])
-                if 2 <= len(geometry.session.picks) <= 4:
-                    try:
-                        kind, value = measure(atoms, geometry.session.picks)
-                    except ValueError:
-                        kind = None
-                    if kind is not None:
-                        doc["measurement"] = {
-                            "kind": kind,
-                            "value": round(value, 4),
-                            "unit": "angstrom" if kind == "distance" else "degree",
-                        }
-                if geometry.session.qm_change is not None:
-                    before, after = geometry.session.qm_change
-                    doc["qm_change"] = {"before": sorted(before), "after": sorted(after)}
-                    doc["as_derive"] = shlex.join(
-                        ["orcamon", "derive", file, "--qm-atoms",
-                         selection.cli_ranges(after), *args, "--draft", "DIR"])
-                # Every pick with its own job, as the pair view gives it: for
-                # one job the job is this one and the number is ORCA's.
-                doc["picks"] = [
-                    {"job": job.label, "atom": i,
-                     "element": atoms[i][0] if 0 <= i < len(atoms) else None}
-                    for i in geometry.session.picks]
-                if provisional:
-                    # No command may stand for a provisional geometry:
-                    # `--point` is refused for it, and a command without an
-                    # address would answer for the job's input geometry --
-                    # another structure than the one drawn. The agent is told
-                    # what is shown, and nothing addresses it until the run
-                    # ends (ADR 0008).
-                    for key in doc:
-                        if key.startswith("as_"):
-                            doc[key] = None
-        if doc != self._published:
-            doc["updated_unix_s"] = time.time()
-            try:
-                steer.write_json(steer.view_path(), doc)
-            except OSError:
-                # A read-only state directory must not stop the TUI.
-                pass
-            self._published = {k: v for k, v in doc.items() if k != "updated_unix_s"}
+            data = session.data_for(job)
+            atoms, shown = geometry_shown(data, point)
+            energy, de, words, _label = geometry_energy(chart, data, point, shown)
+            found = (vibrations.find_mode(data.state, geometry.mode_index)
+                     if geometry.mode_index is not None else None)
+            values = viewdoc.ViewValues(
+                job_label=data.label, job_file=str(data.file), atoms=atoms,
+                shown=shown, following=chart.following, energy=energy, de=de,
+                de_from=words, picks=tuple(session.picks), group=session.group,
+                qm_change=session.qm_change, pick_problem=session.pick_problem,
+                mode=None if found is None else {"index": found.index, "cm1": found.cm1},
+                **common)
+        doc = viewdoc.build(values)
+        if viewdoc.unchanged(doc, self._published):
+            return
+        self._published = viewdoc.without_stamp(doc)
+        doc[viewdoc.STAMP] = time.time()
+        try:
+            steer.write_json(steer.view_path(), doc)
+        except OSError:
+            # A read-only state directory must not stop the TUI.
+            pass
 
     def _title_geometry(self, geometry, job: Job | None, point, chart) -> None:  # noqa: C901, PLR0912, PLR0915
         """Say WHICH geometry the pane is drawing -- and, when the requested

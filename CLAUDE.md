@@ -13,8 +13,8 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 127 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 127 files under src/orcamon"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 129 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 129 files under src/orcamon"
 ```
 
 The last three run both in CI and in the pre-commit hook. `ruff`'s
@@ -116,14 +116,24 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   `validate` (ADR 0054); `tests/test_layers.py` fails on an import, lazy or
   not, that goes the other way or closes a cycle.
 - **A TUI task starts in the module that owns the behaviour**: the
-  application is `tui/app.py` (chronology, painting, the workers), the jobs
-  list is `tui/jobslist.py` (its state and its rows), the row layout is
-  `tui/jobtree.py` (the pure, terminal-free row builder), the geometry
-  pane's edit session is `tui/editsession.py` (the shown geometry, the picks,
-  the group, the pending QM-region change, the pending edits, the back-out
-  order, the pair state and what `w` writes: terminal-free, so it is tested
-  with no terminal), and the pair view's layout is `tui/pairview.py` (the two
-  molecules' turn and their 4 Å shift: terminal-free too).
+  application is `tui/app.py` (the widgets, painting, and the `@work` scan
+  thread with its `call_from_thread`), the jobs list is `tui/jobslist.py` (its
+  state and its rows), the row layout is `tui/jobtree.py` (the pure,
+  terminal-free row builder), the scan's decisions -- which job is read in full
+  and in what order, which gets the cheap status, which is released, when the
+  cache is saved, a discovery's new-and-gone diff, the opening facts and the
+  scan-cost document -- are `tui/scan.py`, an agent's `orcamon focus` request
+  (its check, the wait and rediscovery, the picks and the answer) is
+  `tui/focus.py`, the view document the TUI publishes is `tui/viewdoc.py`, the
+  geometry pane's edit session is `tui/editsession.py` (the shown geometry,
+  the picks, the group, the pending QM-region change, the pending edits, the
+  back-out order, the pair state and what `w` writes), and the pair view's
+  layout is `tui/pairview.py` (the two molecules' turn and their 4 Å shift).
+  Every one of these but the application imports no Textual, so each is tested
+  with no terminal. The terminal-free geometry renderer is in
+  `orcamon.shared` (`geometry_text`), where the command tier and the TUI both
+  reach it. The panes render the snapshot a scan thread publishes for a job
+  (`Job.publish`, ADR 0055), never the job while a scan holds it.
 - **orcamon is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.
