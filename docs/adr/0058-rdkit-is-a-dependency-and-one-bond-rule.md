@@ -153,3 +153,47 @@ over the 2-atom one), where the edit's smaller-side, tie and `move=` policy is
 the contract. The route deletes no code and costs more:
 0.025 ms against 0.007 ms for 10 atoms and 0.14 ms against 0.05 ms for 100, near
 parity (1.0 against 0.9 ms) at 1000 atoms. Nothing is gained, so the turn stays.
+
+## Amended 2026-11-16: the graph capabilities, each retained
+
+`test_graph_migration_preserves_mappings_and_orbits` pins `core/graph.py`'s
+contract against a brute-force oracle over every permutation (cube, K3,3, a
+six-ring, a triangle with a disjoint four-ring, kept/formed/broken four-rings,
+two waters), and each RDKit candidate was run against the same contract. None
+replaces a capability, so `core/graph.py` keeps all of them.
+
+- **`_refine`, `colours`, `joint_colours`: retained.** The candidate is
+  `CanonicalRankAtoms(breakTies=False)` on the graph as a molecule (elements as
+  atoms, edge labels as bond types, a disjoint union for the joint colouring).
+  Its partition matched the refinement's on 3,000 random labelled graphs of up
+  to 9 nodes and on 1,500 joint refinements, but not on regular graphs: on 22 of
+  1,500 random regular graphs (8 to 16 nodes, degree 2 to 4) RDKit's classes are
+  finer. The 10-node 3-regular graph with edges 0-1, 0-2, 0-6, 1-3, 1-6, 2-6,
+  2-9, 3-4, 3-8, 4-5, 4-8, 5-7, 5-9, 7-8, 7-9 has one refinement class and
+  four RDKit classes ({0,6}, {1,2}, {3,9}, {4,5,7,8}). `propose`'s exhaustive
+  search orders and prunes its candidates by colour equality, so finer classes
+  change its order. The labels are also wider than a molecule's: any string for
+  a node and for an edge, where an atom is an element and a bond one of a few
+  types. It costs more as well: 0.074, 0.111 and 0.314 ms against 0.096, 0.187
+  and 0.371 ms for 15, 30 and 60 nodes.
+- **`mappings`, `mapping`: retained.** `GetSubstructMatches(uniquify=False)` with
+  edge labels as bond types found the same mapping set as the oracle on 2,000
+  random pairs, but not in the same order: on 4 of them the first three differ,
+  for example four carbons with one broken bond 1-3 against the same bond on
+  2-3, where the callers' order is `[0,2,1,3]`, `[1,2,0,3]`, `[0,3,1,2]` and
+  RDKit's second is `[0,3,1,2]`, then `[1,2,0,3]`. `explore_plan` takes the first
+  mapping and `explore_species` returns it, and `pool.resolve` keeps the first
+  `limit` (50,000) of them; RDKit's cap keeps its own first matches, so the same
+  order and the same cut would take every match (559,872 for a benzene with six
+  CF3 groups, 0.83 s) and a sort.
+- **`automorphism`, `orbits`: retained.** RDKit has no orbit query and none with
+  fixed nodes; the route is every automorphism from
+  `GetSubstructMatches(mol, mol, uniquify=False)`. For C(CF3)4 (17 atoms) it
+  lists 31,104 of them in 20.5 ms where `orbits` takes 1.3 ms. For a benzene
+  with six CF3 groups (30 atoms) `orbits` takes 22 ms and finds the 3 classes,
+  while a 50,000-match cap gives 12 classes, a wrong partition, and the full
+  list is 559,872 matches in 0.83 s.
+- **`identity_isomorphism`: retained.** A same-order comparison of labels and
+  edges; no RDKit call is shaped like it.
+- **`graph`, `cgr`, `product`, `Graph`: retained.** They build the domain's CGR
+  and have nothing to replace.

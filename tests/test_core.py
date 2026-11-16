@@ -1877,6 +1877,170 @@ def test_edits_move_one_side_and_report_contacts():
           and broken == [] and bonds_after == 5)
 
 
+def _oracle_maps(one_labels, one_edges, other_labels, other_edges):
+    """Every bijection of the nodes of one literal graph onto another that keeps
+    labels and edge labels, by trying all permutations. An edge dict maps a
+    sorted node pair to its label; a missing pair is no bond."""
+    import itertools
+
+    n = len(one_labels)
+    found = []
+    for image in itertools.permutations(range(n)):
+        if any(one_labels[i] != other_labels[image[i]] for i in range(n)):
+            continue
+        if all(one_edges.get((i, j)) == other_edges.get((min(image[i], image[j]),
+                                                         max(image[i], image[j])))
+               for i in range(n) for j in range(i + 1, n)):
+            found.append(list(image))
+    return found
+
+
+def _literal_graphs():
+    """Small graphs by hand, as (labels, edge dict): the key is a sorted node
+    pair and the value the edge label."""
+    cube = {(i, j): "" for i in range(8) for j in range(i + 1, 8) if bin(i ^ j).count("1") == 1}
+    k33 = {(i, j): "" for i in range(3) for j in range(3, 6)}
+    ring6 = {(i, i + 1): "" for i in range(5)} | {(0, 5): ""}
+    triangle_and_square = {(0, 1): "", (1, 2): "", (0, 2): "", (3, 4): "", (4, 5): "",
+                           (5, 6): "", (3, 6): ""}
+    square = {(0, 1): "broken", (1, 2): "kept", (2, 3): "kept", (0, 3): "kept"}
+    chords = {(0, 1): "formed", (1, 2): "kept", (2, 3): "broken", (0, 3): "kept", (0, 2): "kept"}
+    waters = {(0, 1): "", (0, 2): "", (3, 4): "", (3, 5): ""}
+    return {
+        "cube": (["C"] * 8, cube), "K3,3": (["C"] * 6, k33), "C6": (["C"] * 6, ring6),
+        "a triangle and a four-ring": (["C"] * 7, triangle_and_square),
+        "a four-ring with one broken bond": (["C"] * 4, square),
+        "a four-ring with a formed, a broken and a kept chord": (["C"] * 4, chords),
+        "an N in a four-ring with one broken bond": (["C", "C", "N", "C"], square),
+        "two waters": (["O", "H", "H", "O", "H", "H"], waters),
+    }
+
+
+def _built(graph, labels, edges):
+    return graph.graph(labels, [(i, j, label) for (i, j), label in edges.items()])
+
+
+def _orbits_of_oracle(labels, edges):
+    group = _oracle_maps(labels, edges, labels, edges)
+    return [min(image[i] for image in group) for i in range(len(labels))], group
+
+
+def _graph_orbits_match_the_oracle(graph, graphs):
+    wrong = []
+    for name, (labels, edges) in graphs.items():
+        want, _group = _orbits_of_oracle(labels, edges)
+        got = graph.orbits(_built(graph, labels, edges))
+        if got != want:
+            wrong.append(f"{name}: {got} not {want}")
+    return wrong
+
+
+def _graph_automorphisms_match_the_oracle(graph, graphs):
+    wrong = []
+    for name, (labels, edges) in graphs.items():
+        _orbits, group = _orbits_of_oracle(labels, edges)
+        built = _built(graph, labels, edges)
+        n = len(labels)
+        fixed_sets = [(), (0,), (n - 1,), (0, 1), (1, n - 1)]
+        for fixed in fixed_sets:
+            for first in range(n):
+                for second in range(n):
+                    want = any(image[first] == second and all(image[f] == f for f in fixed)
+                               for image in group)
+                    if graph.automorphism(built, first, second, fixed) != want:
+                        wrong.append(f"{name} {first}->{second} fixing {fixed}: not {want}")
+    return wrong
+
+
+def _graph_mappings_match_the_oracle(graph, graphs):
+    wrong = []
+    for name, (labels, edges) in graphs.items():
+        n = len(labels)
+        shift = [(i + 2) % n for i in range(n)]
+        other_labels = [labels[shift.index(i)] for i in range(n)]
+        other_edges = {(min(shift[i], shift[j]), max(shift[i], shift[j])): label
+                       for (i, j), label in edges.items()}
+        one = _built(graph, labels, edges)
+        other = _built(graph, other_labels, other_edges)
+        got = list(graph.mappings(one, other))
+        want = _oracle_maps(labels, edges, other_labels, other_edges)
+        if sorted(got) != sorted(want) or len(got) != len(want):
+            wrong.append(f"{name}: {len(got)} mappings, {len(want)} by brute force")
+        if graph.mapping(one, other) not in want:
+            wrong.append(f"{name}: mapping() is not a valid isomorphism")
+    return wrong
+
+
+def test_graph_migration_preserves_mappings_and_orbits():
+    print("\nthe graph module keeps its orbits, its mappings and their order: "
+          "RDKit replaces none of them")
+    from orcamon.core import graph
+
+    graphs = _literal_graphs()
+    check("orbits equal the brute-force automorphism orbits, named by the smallest node, on "
+          "cube, K3,3, a six-ring, a triangle with a four-ring, labelled and coloured rings, "
+          "two waters", not (wrong := _graph_orbits_match_the_oracle(graph, graphs)), str(wrong))
+    labels, edges = graphs["a triangle and a four-ring"]
+    classes = graph.colours(labels, [(i, j, label) for (i, j), label in edges.items()])
+    check("a triangle and a disjoint four-ring: every node has degree 2, so one refinement "
+          "class, and two orbits",
+          len(set(classes)) == 1 and graph.orbits(_built(graph, labels, edges)) == [0, 0, 0, 3, 3, 3, 3],
+          f"{classes}")
+    check("one broken bond among kept ones splits a four-ring's orbits to [0, 0, 2, 2]; "
+          "the plain ring is [0, 0, 0, 0]",
+          graph.orbits(_built(graph, *graphs["a four-ring with one broken bond"])) == [0, 0, 2, 2]
+          and graph.orbits(graph.graph(["C"] * 4, [(0, 1, ""), (1, 2, ""), (2, 3, ""), (0, 3, "")]))
+          == [0, 0, 0, 0])
+    benzene = graph.graph(["C"] * 6 + ["H"] * 6,
+                          [(i, (i + 1) % 6, "") for i in range(6)] + [(i, i + 6, "") for i in range(6)])
+    check("C6H6: carbons are one orbit and hydrogens another",
+          graph.orbits(benzene) == [0] * 6 + [6] * 6, str(graph.orbits(benzene)))
+    check("an automorphism between two nodes, with and without fixed nodes, matches brute force",
+          not (wrong := _graph_automorphisms_match_the_oracle(graph, graphs)), "; ".join(wrong[:3]))
+    check("every mapping is a valid isomorphism, the mapping set equals the brute-force set, "
+          "and mapping() is one of them",
+          not (wrong := _graph_mappings_match_the_oracle(graph, graphs)), "; ".join(wrong[:3]))
+
+    prism = graph.graph(["C"] * 6, [(0, 1, ""), (1, 2, ""), (0, 2, ""), (3, 4, ""), (4, 5, ""),
+                                    (3, 5, ""), (0, 3, ""), (1, 4, ""), (2, 5, "")])
+    k33 = graph.graph(["C"] * 6, [(i, j, "") for i in range(3) for j in range(3, 6)])
+    check("a prism and K3,3 are both 3-regular, one refinement class each, and no isomorphism",
+          graph.mapping(prism, k33) is None and list(graph.mappings(prism, k33)) == [])
+    one = graph.graph(["C"] * 4, [(0, 1, "formed"), (2, 3, "")])
+    check("an edge label is part of the match: formed against broken has none",
+          graph.mapping(one, graph.graph(["C"] * 4, [(0, 1, "broken"), (2, 3, "")])) is None)
+
+    ring = graph.graph(["C"] * 6, [(i, (i + 1) % 6, "") for i in range(6)])
+    ring_first_five = [[0, 1, 2, 3, 4, 5], [0, 5, 4, 3, 2, 1], [1, 0, 5, 4, 3, 2],
+                       [1, 2, 3, 4, 5, 0], [2, 1, 0, 5, 4, 3]]
+    check("the first five mappings of a six-ring onto itself come by node order, then the "
+          "other's index: the order the callers' tie-breaks see",
+          list(graph.mappings(ring, ring, limit=5)) == ring_first_five)
+    single = graph.graph(["C"] * 4, [(1, 3, "broken")])
+    bonded = graph.graph(["C"] * 4, [(2, 3, "broken")])
+    in_order = [[0, 2, 1, 3], [1, 2, 0, 3], [0, 3, 1, 2], [1, 3, 0, 2]]
+    check("a bond's two ends come first (class size, then degree, then index), so the order is "
+          "(m1, m3, m0, m2), not index order",
+          list(graph.mappings(single, bonded)) == in_order, str(list(graph.mappings(single, bonded))))
+    check("the limit cuts that order at the first mappings, and a limit of 0 yields none",
+          list(graph.mappings(single, bonded, limit=2)) == in_order[:2]
+          and list(graph.mappings(single, bonded, limit=0)) == [])
+    cube_labels, cube_edges = graphs["cube"]
+    cube = _built(graph, cube_labels, cube_edges)
+    group = sorted(_oracle_maps(cube_labels, cube_edges, cube_labels, cube_edges))
+    check("48 cube automorphisms, and under a limit of 10 the first ten in node order",
+          len(group) == 48 and list(graph.mappings(cube, cube)) == group
+          and list(graph.mappings(cube, cube, limit=10)) == group[:10])
+    check("a graph with one node order is the identity; another order of the same graph is not",
+          graph.identity_isomorphism(ring, ring)
+          and graph.mapping(ring, ring) == list(range(6))
+          and not graph.identity_isomorphism(
+              single, graph.graph(["C"] * 4, [(2, 3, "broken")]))
+          and not graph.identity_isomorphism(graph.graph(["C", "H"], []), graph.graph(["H", "C"], []))
+          and not graph.identity_isomorphism(
+              graph.graph(["C"] * 2, [(0, 1, "kept")]), graph.graph(["C"] * 2, [(0, 1, "formed")])))
+
+
 def _the_edits_turn_in_closed_form(close, atoms):
     import math
 
@@ -4353,6 +4517,7 @@ TESTS = [
     "test_supplied_bond_mol_adapter_preserves_its_contract",
     "test_edits_move_one_side_and_report_contacts",
     "test_rotation_migration_preserves_subset_and_sign",
+    "test_graph_migration_preserves_mappings_and_orbits",
     "test_set_angle_turns_one_arm",
     "test_an_angle_edit_reports_near_misses",
     "test_an_edit_reuses_the_bonds_it_starts_from",
