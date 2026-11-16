@@ -884,7 +884,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
             hy = int(round(frame.projected[0][1]))
             cell = (hx // 2, hy // 4)
             check("the hydrogen is a small atom drawn as its own braille dot",
-                  frame.dot(hx, hy)[1] != 0
+                  frame.dot_at(hx, hy)[1] != 0
                   and frame.owner[hy * frame.dots_w + hx] == 0,
                   f"R {0.28 * 1.1 * frame.scale:.2f}")
             dx = pane.content_region.x - pane.region.x
@@ -1152,8 +1152,8 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                 my = int((frame.projected[0][1] + frame.projected[1][1]) / 2)
                 check("(a) the text pane draws the double's second line",
                       frame.to_text() != plain.to_text()
-                      and frame.dot(mx, my + 2)[1] != 0 and plain.dot(mx, my + 2)[1] == 0,
-                      f"{frame.dot(mx, my + 2)} {plain.dot(mx, my + 2)}")
+                      and frame.dot_at(mx, my + 2)[1] != 0 and plain.dot_at(mx, my + 2)[1] == 0,
+                      f"{frame.dot_at(mx, my + 2)} {plain.dot_at(mx, my + 2)}")
 
                 before = len(counted)
                 pane.focus()

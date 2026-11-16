@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .geometry import check_in_range, bonds, measure
+from .geometry import bonds, check_in_range, cross, dot, measure
 from .selection import cli_ranges
 
 # D3: the renderer's covalent rule can miss two hydrogens between the H-H
@@ -219,12 +219,11 @@ def _turn(atoms: list, moved: list, origin: tuple, axis: tuple, degrees: float) 
             turned.append(atom)
             continue
         v = tuple(atom[k] - origin[k - 1] for k in (1, 2, 3))
-        cross = (u[1] * v[2] - u[2] * v[1],
-                 u[2] * v[0] - u[0] * v[2],
-                 u[0] * v[1] - u[1] * v[0])
-        dot = u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+        turned_by = cross(u, v)
+        along = dot(u, v)
         turned.append((atom[0],) + tuple(
-            origin[k] + v[k] * cos_t + cross[k] * sin_t + u[k] * dot * (1.0 - cos_t)
+            origin[k] + v[k] * cos_t + turned_by[k] * sin_t
+            + u[k] * along * (1.0 - cos_t)
             for k in range(3)))
     return turned
 
@@ -373,7 +372,7 @@ def move_group(atoms: list, group, reference, distance: float | None = None,  # 
                     continue
                 p = (atoms[a][1] - atoms[b][1], atoms[a][2] - atoms[b][2],
                      atoms[a][3] - atoms[b][3])
-                s = u[0] * p[0] + u[1] * p[1] + u[2] * p[2]
+                s = dot(u, p)
                 disc = s * s - (p[0] ** 2 + p[1] ** 2 + p[2] ** 2) + until_clear * until_clear
                 if disc > 0:
                     root = math.sqrt(disc)
@@ -540,9 +539,7 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: C901,
         raise EditError("an angle must lie strictly between 0 and 180 degrees")
     u = tuple(atoms[fixed][k] - atoms[b][k] for k in (1, 2, 3))
     v = tuple(atoms[mover][k] - atoms[b][k] for k in (1, 2, 3))
-    axis = (u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0])
+    axis = cross(u, v)
     after = _turn(atoms, moved, atoms[b][1:], axis, target - current)
     new_bonds, closest = _contacts(pairs, after, moved, (min(b, mover), max(b, mover)),
                                    near=_near_pairs(pairs, len(atoms)))

@@ -26,7 +26,7 @@ from .explore_session import (
 from .explore_shared import ExploreError
 from .explore_summary import render_summary
 from .geometry import read_xyz
-from .orca_input import read_input
+from .orca_input import read_input, whole_system_charge
 from .units import EH_TO_KJ_PER_MOL
 
 
@@ -210,10 +210,7 @@ def _molecule_form(options: ExploreRequest, item: dict, chemistry, folder: Path)
         raise ExploreError(f"explore --screen: {item['job']}: its input states "
                          "no charge: the screen needs the molecule's own "
                          "charge")
-    if document.multilayer and "total" in document.layers:
-        charge, mult = document.layers["total"]
-    else:
-        charge, mult = document.charge, document.mult
+    charge, mult = whole_system_charge(document)
     if charge is None:
         raise ExploreError(f"explore --screen: {item['job']}: its input states "
                          "no charge: the screen needs the molecule's own "

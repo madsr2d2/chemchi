@@ -15,6 +15,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from . import logtext
 from .parser import Program
 
 # The real ORCA ships ~90 `orca_*` modules beside the driver. Ten is the bar
@@ -125,14 +126,9 @@ def find_program(program: str, explicit: str | None = None,
 def command_threads(program: str, tokens: list[str]) -> int | None:
     """D5: the thread count an xtb or CREST command line names, or None when
     it names none. Only the flag-then-value form counts; a value that is not
-    an integer is not a thread count this runner can use."""
-    for at, token in enumerate(tokens):
-        if token in THREAD_FLAGS[program] and at + 1 < len(tokens):
-            try:
-                return int(tokens[at + 1])
-            except ValueError:
-                return None
-    return None
+    an integer is not a thread count this runner can use. The flags are the
+    program's own spelling: `-P`/`--parallel` for xtb, `-T` for CREST."""
+    return logtext.int_value_after(tokens, *THREAD_FLAGS[program])
 
 
 def slurm_login_node() -> str | None:

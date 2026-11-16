@@ -150,20 +150,16 @@ def charge_separation(smiles: str) -> int:
     return sum(remaining)
 
 
-def _job_charge(tree, partner: dict) -> int | None:
+def _partner_charge(tree, partner: dict) -> int | None:
     """The whole system's charge in a partner job's ORCA input, or None when
     the job states none. A multilayer input states the whole system in its
     total layer."""
     if tree is None:
         return None
-    from .orca_input import read_input
+    from .orca_input import read_input, whole_system_charge
 
-    document = read_input(Path(tree) / partner.get("job", "") / "job.inp")
-    if document is None:
-        return None
-    if document.multilayer and "total" in document.layers:
-        return document.layers["total"][0]
-    return document.charge
+    return whole_system_charge(
+        read_input(Path(tree) / partner.get("job", "") / "job.inp"))[0]
 
 
 @dataclass
@@ -216,7 +212,7 @@ def charge_free(document, candidate: dict, tree=None) -> bool:
     partners = 0
     for partner in document.partners or []:
         smiles = partner.get("smiles") or ""
-        charge = charge_separation(smiles) if smiles else _job_charge(tree, partner)
+        charge = charge_separation(smiles) if smiles else _partner_charge(tree, partner)
         partners += abs(charge or 0)
     return products <= partners
 

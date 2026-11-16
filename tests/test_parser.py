@@ -1587,7 +1587,7 @@ def test_text_depth_hides_what_lies_behind():
     check("a bond running behind a near atom sets no bond-stick dot inside its ring",
           inside_dots and all(frame.ink[k] for k in inside_dots)
           and all(frame.dots.kind[k] != geometry_text._STICK for k in inside_dots),
-          f"{frame.dot(dx, dy)}, "
+          f"{frame.dot_at(dx, dy)}, "
           f"{sum(1 for k in inside_dots if frame.dots.kind[k] == geometry_text._STICK)} "
           f"stick dots")
 
@@ -1595,9 +1595,9 @@ def test_text_depth_hides_what_lies_behind():
              ("C", 2.0, 0.0, 0.7), ("C", 2.0, 0.0, -0.7)]
     frame = geometry_text.render_dots(front, 24, 12, view)
     dx, dy = centre_cell(frame)
-    depth, ink, _colour, owner = frame.dot(dx, dy)
+    depth, ink, _colour, owner = frame.dot_at(dx, dy)
     check("the same bond in front of the atom is drawn there",
-          ink != 0 and owner in (1, 2), f"{frame.dot(dx, dy)}")
+          ink != 0 and owner in (1, 2), f"{frame.dot_at(dx, dy)}")
 
 
 def test_text_cells_keep_one_atom():  # noqa: C901

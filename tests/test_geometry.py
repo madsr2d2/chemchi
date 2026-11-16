@@ -32,6 +32,7 @@ from support.fixtures import (
     irc_tree,
     neb_tree,
     report_job,
+    run_orcamon,
     tone_ramp,
     feed_text,
     in_block,
@@ -122,9 +123,9 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
           and max(abs(g - w) for g, w in zip(next(iter(env_bond)), expected)) <= 1,
           f"{env_bond} vs {expected}")
 
-    depth, ink, _colour, owner = frame.dot(*zero_screen)
+    depth, ink, _colour, owner = frame.dot_at(*zero_screen)
     check("an environment atom's inside occludes nothing: the QM bond behind shows",
-          ink != 0 and owner in (1, 2), f"{frame.dot(*zero_screen)}")
+          ink != 0 and owner in (1, 2), f"{frame.dot_at(*zero_screen)}")
 
     text = geometry_text.render(atoms, 30, 15, view, qm)
     check("bold and dim no longer mark the layers",
@@ -144,9 +145,9 @@ def test_vdw_draws_no_bond_sticks_in_text():
                                          representation="vdw"))
     mid = (int((cpk.projected[0][0] + cpk.projected[1][0]) / 2),
            int((cpk.projected[0][1] + cpk.projected[1][1]) / 2))
-    check("CPK draws the bond at the midpoint between two discs", cpk.dot(*mid)[1] != 0)
+    check("CPK draws the bond at the midpoint between two discs", cpk.dot_at(*mid)[1] != 0)
     check("vdW draws no bond there, only the atoms' discs",
-          vdw.dot(*mid)[2] != BALL_BOND_RGB and vdw.dot(*mid)[3] in (0, 1))
+          vdw.dot_at(*mid)[2] != BALL_BOND_RGB and vdw.dot_at(*mid)[3] in (0, 1))
 
     frame = geometry_text.render_dots(
         geometry_fixture(), 50, 25,
@@ -185,7 +186,7 @@ def test_vdw_keeps_the_environment_in_text():
 
     x0, y0 = int(round(vdw.projected[0][0])), int(round(vdw.projected[0][1]))
     x1, y1 = int(round(vdw.projected[1][0])), int(round(vdw.projected[1][1]))
-    middle = vdw.dot((x0 + x1) // 2, (y0 + y1) // 2)
+    middle = vdw.dot_at((x0 + x1) // 2, (y0 + y1) // 2)
     check("the QM C-O pair draws no stick of its own",
           middle[2] != BALL_BOND_RGB and middle[3] in (0, 1), f"{middle}")
 
@@ -261,14 +262,14 @@ def test_text_see_through_ghosts_the_environment():
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     solid = geometry_text.render_dots(atoms, 50, 25, view, qm)
     cx, cy = int(round(solid.projected[0][0])), int(round(solid.projected[0][1]))
-    depth, ink, colour, owner = solid.dot(cx, cy)
+    depth, ink, colour, owner = solid.dot_at(cx, cy)
     check("with x off the host bond in front owns the centre dot",
-          ink != 0 and owner in (1, 2), f"{solid.dot(cx, cy)}")
+          ink != 0 and owner in (1, 2), f"{solid.dot_at(cx, cy)}")
 
     ghosted = geometry_text.render_dots(atoms, 50, 25,
                                         View(elev=0, azim=0, show_labels=False,
                                              fog=False, see_through=True), qm)
-    _depth, ink, colour, owner = ghosted.dot(cx, cy)
+    _depth, ink, colour, owner = ghosted.dot_at(cx, cy)
     host = geometry_text._desaturate(element_color("O", view.background))
     # What lies behind is a dot of the QM atom, one of its four shaded tones
     # (#187), so the ghost mix carries whichever tone is drawn under it.
@@ -699,21 +700,21 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     my = int((single.projected[0][1] + single.projected[1][1]) / 2)
     check("text: a 2.0 order sets a dot 2.5 dots perpendicular to the midpoint, "
           "and 1.0 leaves it empty",
-          double.dot(mx, my + 2)[1] != 0
-          and single.dot(mx, my + 2)[1] == 0
+          double.dot_at(mx, my + 2)[1] != 0
+          and single.dot_at(mx, my + 2)[1] == 0
           and geometry_text.render_dots(atoms, 40, 20, view,
-                                        bond_orders=orders(1.0)).dot(mx, my + 2)[1] == 0,
-          f"{double.dot(mx, my + 2)} {single.dot(mx, my + 2)}")
+                                        bond_orders=orders(1.0)).dot_at(mx, my + 2)[1] == 0,
+          f"{double.dot_at(mx, my + 2)} {single.dot_at(mx, my + 2)}")
 
     triple = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(3.0))
     check("text: 3.0 sets both perpendicular offsets",
-          triple.dot(mx, my + 2)[1] != 0 and triple.dot(mx, my - 2)[1] != 0,
-          f"{triple.dot(mx, my + 2)} {triple.dot(mx, my - 2)}")
+          triple.dot_at(mx, my + 2)[1] != 0 and triple.dot_at(mx, my - 2)[1] != 0,
+          f"{triple.dot_at(mx, my + 2)} {triple.dot_at(mx, my - 2)}")
 
     def axis_dots(frame):
         return sum(1 for x, y in _bresenham(int(frame.projected[0][0]), int(frame.projected[0][1]),
                                             int(frame.projected[1][0]), int(frame.projected[1][1]))
-                   if frame.dot(x, y)[1])
+                   if frame.dot_at(x, y)[1])
 
     solid, dashed = axis_dots(single), axis_dots(
         geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(0.3)))
@@ -726,10 +727,10 @@ def test_bond_orders_draw_the_lines_the_reading_names():
     aromatic = geometry_text.render_dots(atoms, 40, 20, view, bond_orders=orders(1.5))
     line = list(_bresenham(int(aromatic.projected[0][0]), my + 2,
                            int(aromatic.projected[1][0]), my + 2))
-    aromatic_dots = sum(1 for x, y in line if aromatic.dot(x, y)[1])
+    aromatic_dots = sum(1 for x, y in line if aromatic.dot_at(x, y)[1])
     solid_line = sum(1 for x, y in _bresenham(int(double.projected[0][0]), my + 2,
                                               int(double.projected[1][0]), my + 2)
-                     if double.dot(x, y)[1])
+                     if double.dot_at(x, y)[1])
     check("text: 1.5 draws one solid line and one dashed, the dashed line sparser",
           aromatic_dots > 0 and aromatic_dots < solid_line,
           f"{aromatic_dots} vs {solid_line}")
@@ -850,7 +851,7 @@ def test_picking_follows_the_dot_aspect():
     drawn = geometry_text.render_dots(atoms, cells[0], cells[1], view, dot_aspect=1.2)
     check("at dot_aspect 1.2 this small atom's own dots are in the clicked cell",
           geometry_text.atom_at(drawn, click, cells) == 0,
-          f"{[drawn.dot(dx, dy) for dx, dy in ((32, 15), (32, 14))]}")
+          f"{[drawn.dot_at(dx, dy) for dx, dy in ((32, 15), (32, 14))]}")
     check("at dot_aspect 1.2 the fallback picks the atom drawn under the click",
           pick_atom(atoms, view, frame, cells, click, dot_aspect=1.2) == 0)
     check("at the default aspect the same click picks nothing: only the corrected "
@@ -3195,6 +3196,155 @@ def test_a_job_that_ends_during_its_refresh_is_not_stopped():
         check("the job reads FINISHED", job.status is Status.FINISHED, job.status.value)
 
 
+def _edited_angle_atoms(root):
+    """One `orcamon edit --set-angle 0 1 3 90` on a literal five-atom job:
+    the exit code, the atoms it wrote, whether the input is unchanged and the
+    run's output."""
+    job = root / "j"
+    job.mkdir()
+    original = ("! B97-3c Opt\n* xyz 0 1\n"
+                "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nH -0.5 1.0 0.0\n"
+                "O 2.0 1.0 0.0\nH 2.0 1.0 1.0\n*\n")
+    (job / "job.inp").write_text(original)
+    code, out, err = run_orcamon([
+        "--root", str(root), "--liveness", "mtime", "--no-cache",
+        "edit", "j", "--set-angle", "0", "1", "3", "90",
+        "-o", str(root / "out.xyz"), "--no-focus"])
+    rows = ((root / "out.xyz").read_text().splitlines()[2:]
+            if (root / "out.xyz").is_file() else [])
+    edited = [(row.split()[0], *(round(float(v), 6) for v in row.split()[1:4]))
+              for row in rows]
+    return code, edited, (job / "job.inp").read_text() == original, out + err
+
+
+def test_vector_consolidation_preserves_caller_policies():
+    """#501: the one dot and cross in `core.geometry`, and each caller's own
+    degeneracy, handedness and normalisation policy kept. The expected numbers
+    are hand-computed here, or come from the formula written in this test."""
+    print("\n#501: one dot and cross, and the callers' own policies")
+    import math
+    import tempfile
+
+    from orcamon.core import geometry
+    from orcamon.tui import pairview
+
+    check("dot of asymmetric vectors is the hand-computed 32",
+          geometry.dot((1, 2, 3), (4, 5, 6)) == 32,
+          f"{geometry.dot((1, 2, 3), (4, 5, 6))}")
+    check("dot keeps a negative and a fractional term",
+          geometry.dot((-2.0, 1.0, 0.5), (3.0, -4.0, 2.0)) == -9.0,
+          f"{geometry.dot((-2.0, 1.0, 0.5), (3.0, -4.0, 2.0))}")
+    check("cross of asymmetric vectors is the hand-computed (-3, 6, -3)",
+          geometry.cross((1, 2, 3), (4, 5, 6)) == (-3, 6, -3),
+          f"{geometry.cross((1, 2, 3), (4, 5, 6))}")
+    check("cross is right-handed: x cross y is z",
+          geometry.cross((1, 0, 0), (0, 1, 0)) == (0, 0, 1),
+          f"{geometry.cross((1, 0, 0), (0, 1, 0))}")
+    check("cross is antisymmetric",
+          geometry.cross((4, 5, 6), (1, 2, 3)) == (3, -6, 3),
+          f"{geometry.cross((4, 5, 6), (1, 2, 3))}")
+
+    # The pair view's own unit rule: a direction of length 7e-13 (non-zero,
+    # below 1e-12) is not turned, and one of length 1.4e-6 is.
+    tiny = [("C", 0.0, 0.0, 0.0), ("H", 5e-13, 5e-13, 0.0)]
+    laid_tiny, _ = pairview.layout(tiny, 1, [], None)
+    check("a pick below the pair view's 1e-12 is not turned",
+          laid_tiny == tiny, f"{laid_tiny}")
+    small = [("C", 0.0, 0.0, 0.0), ("H", 1e-6, 1e-6, 0.0)]
+    laid_small, _ = pairview.layout(small, 1, [], None)
+    centre = (5e-7, 5e-7, 0.0)
+    direction = (laid_small[1][1] - centre[0], laid_small[1][2] - centre[1],
+                 laid_small[1][3] - centre[2])
+    check("a pick above the threshold is turned onto +x from its centroid",
+          direction[0] > 0
+          and abs(direction[1]) < 1e-12 and abs(direction[2]) < 1e-12,
+          f"{laid_small} {direction}")
+
+    first = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.2, 0.1),
+             ("H", -0.3, 0.9, 0.2)]
+    second = [("C", 0.5, -0.4, 1.1), ("H", 1.4, 0.2, 1.5),
+              ("O", -1.2, 0.3, 2.0)]
+
+    def centroid(atoms):
+        return tuple(sum(atom[axis] for atom in atoms) / len(atoms)
+                     for axis in (1, 2, 3))
+
+    def away_from(atoms, index):
+        centre = centroid(atoms)
+        return tuple(atoms[index][axis] - centre[axis - 1] for axis in (1, 2, 3))
+
+    laid_first, laid_second = pairview.layout(first, 2, second, 1)
+    a_dir, b_dir = away_from(laid_first, 2), away_from(laid_second, 1)
+    nearest = min(math.dist(a[1:], b[1:]) for a in laid_first for b in laid_second)
+    check("the pair view turns each first pick face to face and leaves 4 A between",
+          a_dir[0] > 0 and abs(a_dir[1]) < 1e-9 and abs(a_dir[2]) < 1e-9
+          and b_dir[0] < 0 and abs(b_dir[1]) < 1e-9 and abs(b_dir[2]) < 1e-9
+          and abs(nearest - 4.0) < 1e-6,
+          f"{a_dir} {b_dir} {nearest}")
+
+    # An independent dot, cross, norm and torsion formula, so `measure`'s
+    # signed answer is checked against arithmetic and not itself.
+    def sub(a, b):
+        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+    def dot3(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def angle(p0, p1, p2):
+        u, v = sub(p0, p1), sub(p2, p1)
+        cosine = dot3(u, v) / (math.sqrt(dot3(u, u)) * math.sqrt(dot3(v, v)))
+        return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
+
+    asymmetric = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0),
+                  ("O", 2.0, 1.0, 0.0), ("H", 2.6, 1.2, 0.9)]
+    points = [atom[1:] for atom in asymmetric]
+    check("measure's angle is the test's own arccos formula",
+          abs(geometry.measure(asymmetric, [0, 1, 2])[1]
+              - angle(*points[:3])) < 1e-9,
+          f"{geometry.measure(asymmetric, [0, 1, 2])[1]} {angle(*points[:3])}")
+
+    plus = [("C", 0.0, 1.0, 0.0), ("C", 0.0, 0.0, 0.0),
+            ("C", 1.0, 0.0, 0.0), ("C", 1.0, 0.0, 1.0)]
+    minus = [("C", 0.0, 1.0, 0.0), ("C", 0.0, 0.0, 0.0),
+             ("C", 1.0, 0.0, 0.0), ("C", 1.0, 0.0, -1.0)]
+    right = [("C", 1.0, 0.0, 0.0), ("C", 0.0, 0.0, 0.0), ("C", 0.0, 1.0, 0.0)]
+    check("the IUPAC dihedral is +90 and -90 on the two mirrored ends",
+          round(geometry.measure(plus, [0, 1, 2, 3])[1], 6) == 90.0
+          and round(geometry.measure(minus, [0, 1, 2, 3])[1], 6) == -90.0,
+          f"{geometry.measure(plus, [0, 1, 2, 3])[1]} "
+          f"{geometry.measure(minus, [0, 1, 2, 3])[1]}")
+    # Hand-worked on x, y and z: b1 = (0,-1,0), b2 = (1,0,0), b3 = (0,1,1)
+    # gives n1 = (0,0,1), n2 = (0,-1,1), x = 1 and y = |b2| * b1.(b2 x b3) = 1,
+    # so the torsion is atan2(1, 1) = +45 degrees; its z mirror is -45.
+    up = [("C", 0.0, 1.0, 0.0), ("C", 0.0, 0.0, 0.0),
+          ("C", 1.0, 0.0, 0.0), ("C", 1.0, 1.0, 1.0)]
+    down = up[:3] + [("C", 1.0, 1.0, -1.0)]
+    check("an asymmetric dihedral reads +45 and its mirror -45",
+          round(geometry.measure(up, [0, 1, 2, 3])[1], 6) == 45.0
+          and round(geometry.measure(down, [0, 1, 2, 3])[1], 6) == -45.0,
+          f"{geometry.measure(up, [0, 1, 2, 3])[1]} "
+          f"{geometry.measure(down, [0, 1, 2, 3])[1]}")
+    check("a right angle reads 90 degrees",
+          round(geometry.measure(right, [0, 1, 2])[1], 6) == 90.0,
+          f"{geometry.measure(right, [0, 1, 2])[1]}")
+
+    # The edit command's own angle turn: the fixed atoms keep their places and
+    # the input file is not touched. The moved arm's positions are the ones
+    # `test_set_angle_turns_one_arm` works out by hand.
+    with tempfile.TemporaryDirectory() as tmp:
+        code, edited, unchanged, output = _edited_angle_atoms(Path(tmp))
+        check("edit: the fixed atoms stay put and the moved O takes the hand value",
+              code == 0 and edited == [
+                  ("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0),
+                  ("H", -0.5, 1.0, 0.0), ("O", 1.5, 1.118034, 0.0),
+                  ("H", 1.5, 1.118034, 1.0)],
+              f"exit {code} {edited} {output[-200:]}")
+        check("edit: the angle after is 90 and the input file is unchanged",
+              code == 0 and round(geometry.measure(edited, [0, 1, 3])[1], 6) == 90.0
+              and unchanged,
+              f"{code} {geometry.measure(edited, [0, 1, 3])[1]} {unchanged}")
+
+
 def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
     print("\nthe text pane's frame pacer answers the interval a frame cost calls for (#167)")
     from orcamon.tui.pacer import FramePacer
@@ -3304,6 +3454,7 @@ BLACK_BOX_TESTS = []
 SLOW_TESTS = []
 
 TESTS = [
+    "test_vector_consolidation_preserves_caller_policies",
     "test_the_frame_pacer_answers_the_interval_plain_numbers_show",
     "test_the_frame_pacer_paces_by_the_wire_backlog",
     "test_text_draws_the_environment_as_thin_desaturated_bonds",

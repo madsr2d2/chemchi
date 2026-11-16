@@ -61,7 +61,7 @@ from ..core.geometry import (
     FOG, GROUP_RGB, GROUP_TINT, HALF_VECTOR, HOST_FOG, HOST_FOG_POWER, LABEL_RGB,
     LIGHT, REPRESENTATIONS, SEE_THROUGH_ALPHA, SELECTION_RGB, SELECTION_RING_SCALE,
     SHININESS, SPECULAR, VDW_RADII, View, atom_radius, bonds, camera_basis,
-    camera_forward, element_color,
+    camera_forward, dot, element_color,
 )
 
 PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this (D11)
@@ -646,7 +646,7 @@ class Frame:
     def owner(self):
         return self.dots.owner
 
-    def dot(self, dx: int, dy: int):
+    def dot_at(self, dx: int, dy: int):
         """`(depth, ink bit, colour, owner)` at a dot, or the background."""
         if not (0 <= dx < self.dots_w and 0 <= dy < self.dots_h):
             return (-math.inf, 0, None, None)
@@ -843,10 +843,10 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     projected = []
     for _el, x, y, z in atoms:
-        px, py, pz = x - cx, y - cy, z - cz
-        sx = px * right[0] + py * right[1] + pz * right[2]
-        sy = px * up[0] + py * up[1] + pz * up[2]
-        depth = px * forward[0] + py * forward[1] + pz * forward[2]
+        rel = (x - cx, y - cy, z - cz)
+        sx = dot(rel, right)
+        sy = dot(rel, up)
+        depth = dot(rel, forward)
         projected.append((ox + sx * scale, oy - sy * scale * dot_aspect, depth))
 
     frame = Frame(width, height, dots_w, dots_h, scale, projected)

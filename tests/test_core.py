@@ -2533,6 +2533,171 @@ def test_a_crest_log_is_read():
           f"{[k for k, v in state_fields(copied).items() if v != state_fields(done)[k]]}")
 
 
+def test_parser_primitives_preserve_program_grammars():
+    """#501: one option lookup and one complete-line feed for both programs,
+    with each program's own grammar kept. Every expected value is a literal
+    written here, from the synthetic command lines and `.CHRG`/`.UHF` files."""
+    print("\n#501: the shared option lookup and line feed keep each program's grammar")
+    import tempfile
+
+    from orcamon.core.crestlog import CrestState, crest_input
+    from orcamon.core.runner import start_program
+    from orcamon.core.xtblog import XtbState, xtb_input
+
+    def read_xtb_text(text, files=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name, value in files:
+                (path / name).write_text(f"{value}\n")
+            state = XtbState(path=path, stem="xtb")
+            feed_text(state, text)
+            fields = xtb_input(state)
+            return None if fields is None else (fields.charge, fields.mult, fields.nprocs)
+
+    def read_crest_text(text, files=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for name, value in files:
+                (path / name).write_text(f"{value}\n")
+            state = CrestState(path=path, stem="crest")
+            feed_text(state, text)
+            fields = crest_input(state)
+            return None if fields is None else (fields.charge, fields.mult, fields.nprocs)
+
+    def read_xtb(command, extra="", files=()):
+        return read_xtb_text(
+            f"          program call               : {command}\n" + extra, files)
+
+    def read_crest(command, extra="", files=()):
+        return read_crest_text(
+            " Command line input:\n"
+            f" $ {command}\n" + extra, files)
+
+    # (name, command, log lines after the command, (file name, value) pairs,
+    # expected (charge, mult, nprocs)). xtb matches its flags exactly.
+    xtb_rows = [
+        ("the flags omitted", "xtb mol.xyz --opt", "", (), (0, 1, None)),
+        ("the long forms", "xtb mol.xyz --ohess --chrg 1 --uhf 2 --parallel 4",
+         "", (), (1, 3, 4)),
+        ("the short forms", "xtb mol.xyz --ohess -c 1 -u 2 -P 4",
+         "", (), (1, 3, 4)),
+        ("a capital --CHRG is not xtb's flag", "xtb mol.xyz --ohess --CHRG 1",
+         "", (), (0, 1, None)),
+        ("a flag with a missing value", "xtb mol.xyz --ohess --chrg",
+         "", (), (0, 1, None)),
+        ("a malformed value stops the search",
+         "xtb mol.xyz --ohess --chrg x --chrg 2", "", (), (0, 1, None)),
+        ("the first occurrence wins", "xtb mol.xyz --ohess --chrg 2 --chrg x",
+         "", (), (2, 1, None)),
+        ("a zero value beats .CHRG", "xtb mol.xyz --ohess --chrg 0",
+         "", ((".CHRG", 5),), (0, 1, None)),
+        ("the log's charge beats the command line and .CHRG",
+         "xtb mol.xyz --ohess --chrg 2",
+         "          :  net charge                         -1          :\n",
+         ((".CHRG", 5),), (-1, 1, None)),
+        ("the command line beats .CHRG", "xtb mol.xyz --ohess --chrg 2",
+         "", ((".CHRG", 5),), (2, 1, None)),
+        ("the log's threads beat -P", "xtb mol.xyz --ohess -P 4",
+         "          omp threads                :                     8\n",
+         (), (0, 1, 8)),
+        ("the files are the last resort", "xtb mol.xyz --ohess",
+         "", ((".CHRG", 5), (".UHF", 3)), (5, 4, None)),
+    ]
+    for name, command, extra, files, expected in xtb_rows:
+        got = read_xtb(command, extra, files)
+        check(f"xtb: {name}", got == expected, f"{got} != {expected}")
+
+    # (name, command, extra log lines, files, expected). CREST normalises a
+    # flag's dashes and case before it looks it up.
+    crest_rows = [
+        ("the flags omitted", "crest mol.xyz --gfn2", "", (), (0, 1, None)),
+        ("a one-dash thread flag", "crest mol.xyz --gfn2 -t 4", "", (), (0, 1, 4)),
+        ("a capital --T", "crest mol.xyz --gfn2 --T 4", "", (), (0, 1, 4)),
+        ("a capital --CHRG", "crest mol.xyz --gfn2 --CHRG 1", "", (), (1, 1, None)),
+        ("-c is not chrg", "crest mol.xyz --gfn2 -c 1", "", (), (0, 1, None)),
+        ("a flag with a missing value", "crest mol.xyz --gfn2 --chrg",
+         "", (), (0, 1, None)),
+        ("a malformed value stops the search",
+         "crest mol.xyz --gfn2 --chrg x --chrg 2", "", (), (0, 1, None)),
+        ("the first occurrence wins", "crest mol.xyz --gfn2 --chrg 2 --chrg x",
+         "", (), (2, 1, None)),
+        ("a zero value beats .CHRG", "crest mol.xyz --gfn2 --chrg 0",
+         "", ((".CHRG", 5),), (0, 1, None)),
+        ("the log's charge beats the command line and .CHRG",
+         "crest mol.xyz --gfn2 --chrg 2",
+         " :   Molecular charge    : -1\n", ((".CHRG", 5),), (-1, 1, None)),
+        ("the command line beats .CHRG", "crest mol.xyz --gfn2 --chrg 2",
+         "", ((".CHRG", 5),), (2, 1, None)),
+        ("--protonate takes --chrg, else 0, ignoring the log and .CHRG",
+         "crest mol.xyz --gfn2 --protonate",
+         " :   Molecular charge    : 1\n", ((".CHRG", 5),), (0, 1, None)),
+        ("the files are the last resort", "crest mol.xyz --gfn2",
+         "", ((".CHRG", 5), (".UHF", 3)), (5, 4, None)),
+    ]
+    for name, command, extra, files, expected in crest_rows:
+        got = read_crest(command, extra, files)
+        check(f"CREST: {name}", got == expected, f"{got} != {expected}")
+
+    xtb_complete = read_xtb_text(
+        "          program call               : xtb mol.xyz --chrg 2\n"
+        "          :  net charge                         -2          :\n")
+    xtb_partial = read_xtb_text(
+        "          program call               : xtb mol.xyz --chrg 2\n"
+        "          :  net charge                         -2          :")
+    check("xtb: a complete line's charge is read and a partial one is dropped",
+          xtb_complete == (-2, 1, None) and xtb_partial == (2, 1, None),
+          f"{xtb_complete} {xtb_partial}")
+    xtb_half_line = read_xtb_text("          program call               : xtb mol.xyz")
+    check("xtb: a command line with no newline yet is no identity",
+          xtb_half_line is None, f"{xtb_half_line}")
+
+    crest_complete = read_crest_text(
+        " Command line input:\n"
+        " $ crest mol.xyz --chrg 2\n"
+        " :   Molecular charge    : -2\n")
+    crest_partial = read_crest_text(
+        " Command line input:\n"
+        " $ crest mol.xyz --chrg 2\n"
+        " :   Molecular charge    : -2")
+    check("CREST: a complete line's charge is read and a partial one is dropped",
+          crest_complete == (-2, 1, None) and crest_partial == (2, 1, None),
+          f"{crest_complete} {crest_partial}")
+    crest_half_line = read_crest_text(
+        " Command line input:\n $ crest mol.xyz --chrg 2")
+    check("CREST: a command line with no newline yet is no identity",
+          crest_half_line is None, f"{crest_half_line}")
+
+    # The start seam: a stand-in echoes the OMP_NUM_THREADS the runner gives
+    # it, so the flag the command line names is observed where it is used.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        binary = root / "standin"
+        runner_rows = [
+            ("xtb -P 4", "xtb", ["-P", "4"], "4"),
+            ("xtb --parallel 4", "xtb", ["--parallel", "4"], "4"),
+            ("CREST -T 2", "crest", ["-T", "2"], "2"),
+            ("CREST -t 2 is not the runner's spelling", "crest", ["-t", "2"], "7"),
+            ("CREST --T 2 is not the runner's spelling", "crest", ["--T", "2"], "7"),
+            ("a repeated -P keeps the first", "xtb", ["-P", "4", "-P", "8"], "4"),
+            ("a malformed -P is no thread count", "xtb", ["-P", "x"], "7"),
+        ]
+        for index, (name, program, args, expected) in enumerate(runner_rows):
+            job = root / f"job{index}"
+            job.mkdir()
+            seen = root / f"seen{index}"
+            binary.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib\n"
+                f"pathlib.Path({str(seen)!r}).write_text("
+                "os.environ.get('OMP_NUM_THREADS', 'unset'))\n")
+            binary.chmod(0o755)
+            _pid, code, tail = start_program(
+                binary, job, "job", [program, *args], 10.0,
+                env={"OMP_NUM_THREADS": "7"})
+            got = seen.read_text() if seen.is_file() else f"no start: {code} {tail}"
+            check(f"runner: {name}", got == expected, f"{got} != {expected}")
+
+
 def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
     print("\nthe provisional view is offered only for a running CREST search (ADR 0008)")
     import tempfile
@@ -3702,6 +3867,7 @@ TESTS = [
     "test_a_renamed_run_reads_its_job_file",
     "test_an_xtb_log_is_read",
     "test_a_crest_log_is_read",
+    "test_parser_primitives_preserve_program_grammars",
     "test_only_a_live_crest_search_is_provisional",
     "test_a_running_crest_search_grows_its_ensemble_so_far",
     "test_a_crest_toml_is_read",

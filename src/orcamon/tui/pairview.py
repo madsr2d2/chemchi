@@ -7,13 +7,16 @@ nearest inter-molecule contact is `PAIR_GAP` angstrom. The rotation and the
 shift are for display only: the input atom lists are not changed, and no
 job's geometry is touched.
 
-It imports no terminal or graphics library and no core module: the layout is
-plain arithmetic on `(element, x, y, z)` tuples, so it is exercised with no
-terminal and never reads a file.
+It imports no terminal or graphics library: the layout is plain arithmetic
+on `(element, x, y, z)` tuples, so it is exercised with no terminal and never
+reads a file. The dot and cross products it and the core share are in
+`core.geometry`, so the two cannot disagree about a product.
 """
 from __future__ import annotations
 
 import math
+
+from ..core.geometry import cross, dot
 
 # How far apart the two molecules' nearest atoms are drawn (angstrom): far
 # enough that neither is drawn over the other, close enough to read as one
@@ -28,18 +31,8 @@ def _centroid(atoms) -> tuple[float, float, float]:
     return tuple(sum(atom[axis] for atom in atoms) / count for axis in (1, 2, 3))
 
 
-def _dot(a, b) -> float:
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _cross(a, b) -> tuple[float, float, float]:
-    return (a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0])
-
-
 def _unit(vector) -> tuple[float, float, float] | None:
-    length = math.sqrt(_dot(vector, vector))
+    length = math.sqrt(dot(vector, vector))
     if length <= 1e-12:
         return None
     return (vector[0] / length, vector[1] / length, vector[2] / length)
@@ -57,14 +50,14 @@ def _rotation(direction, target):
     v = _unit(target)
     if u is None or v is None:
         return ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
-    cosine = max(-1.0, min(1.0, _dot(u, v)))
+    cosine = max(-1.0, min(1.0, dot(u, v)))
     if cosine >= 1.0 - 1e-12:
         return ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
     if cosine <= -1.0 + 1e-12:
-        axis = _unit(_cross(u, (0.0, 0.0, 1.0))) or _unit(_cross(u, (0.0, 1.0, 0.0)))
+        axis = _unit(cross(u, (0.0, 0.0, 1.0))) or _unit(cross(u, (0.0, 1.0, 0.0)))
         angle = math.pi
     else:
-        axis = _unit(_cross(u, v))
+        axis = _unit(cross(u, v))
         angle = math.acos(cosine)
     x, y, z = axis
     c, s = math.cos(angle), math.sin(angle)
@@ -94,9 +87,9 @@ def _turn(atoms, pick, target):
         rel = (x - centre[0], y - centre[1], z - centre[2])
         turned.append((
             element,
-            centre[0] + _dot(matrix[0], rel),
-            centre[1] + _dot(matrix[1], rel),
-            centre[2] + _dot(matrix[2], rel),
+            centre[0] + dot(matrix[0], rel),
+            centre[1] + dot(matrix[1], rel),
+            centre[2] + dot(matrix[2], rel),
         ))
     return turned
 

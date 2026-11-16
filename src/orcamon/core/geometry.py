@@ -275,11 +275,13 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
     forward = camera_forward(elev_deg, azim_deg)
     azim = math.radians(azim_deg)
     right = (-math.sin(azim), math.cos(azim), 0.0)
-    up = _cross(forward, right)
+    up = cross(forward, right)
     return right, up
 
 
-def _cross(a, b) -> tuple[float, float, float]:
+def cross(a, b) -> tuple[float, float, float]:
+    """The cross product `a x b` of two 3-vectors: right-handed, so
+    `cross((1, 0, 0), (0, 1, 0))` is `(0, 0, 1)`."""
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
@@ -392,7 +394,8 @@ def check_in_range(indices, n: int) -> None:
             raise ValueError(f"atom {i} is out of range: the geometry has {n} atoms (0-{n - 1})")
 
 
-def _dot(a, b) -> float:
+def dot(a, b) -> float:
+    """The dot product `a . b` of two 3-vectors."""
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
@@ -401,7 +404,7 @@ def _angle_degrees(p0, p1, p2) -> float:
     the cosine outside `acos`'s domain."""
     u = (p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2])
     v = (p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2])
-    cos = _dot(u, v) / (math.sqrt(_dot(u, u)) * math.sqrt(_dot(v, v)))
+    cos = dot(u, v) / (math.sqrt(dot(u, u)) * math.sqrt(dot(v, v)))
     return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
 
 
@@ -413,8 +416,8 @@ def _dihedral_degrees(p0, p1, p2, p3) -> float:
     b1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
     b2 = (p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2])
     b3 = (p3[0] - p2[0], p3[1] - p2[1], p3[2] - p2[2])
-    x = _dot(_cross(b1, b2), _cross(b2, b3))
-    y = math.sqrt(_dot(b2, b2)) * _dot(b1, _cross(b2, b3))
+    x = dot(cross(b1, b2), cross(b2, b3))
+    y = math.sqrt(dot(b2, b2)) * dot(b1, cross(b2, b3))
     return math.degrees(math.atan2(y, x))
 
 
@@ -547,9 +550,9 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int],
     positions = []
     for _el, x, y, z in atoms:
         p = (x - center[0], y - center[1], z - center[2])
-        positions.append((width / 2 + _dot(p, right) * scale,
-                          height / 2 - _dot(p, up) * scale * dot_aspect,
-                          _dot(p, forward)))
+        positions.append((width / 2 + dot(p, right) * scale,
+                          height / 2 - dot(p, up) * scale * dot_aspect,
+                          dot(p, forward)))
     return positions
 
 

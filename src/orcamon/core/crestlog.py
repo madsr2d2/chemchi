@@ -112,8 +112,7 @@ class CrestParser(Parser):
         A CREST log is small, so there is no fast path: `Parser.feed_text`'s
         marker prefilters know ORCA's literals, not CREST's, and would skip
         nearly every line this parser needs."""
-        for line in text.split("\n")[:-1]:
-            self.feed_line(line)
+        logtext.feed_complete_lines(self.feed_line, text)
 
     def _in_block(self) -> bool:
         return False
@@ -331,37 +330,8 @@ def asks_for_another_runtype(state: CrestState) -> bool:
     input, so this answers for the command line's flags alone."""
     if state.command_line is None:
         return False
-    return any(_flag(token) in _OTHER_RUNTYPE_FLAGS
+    return any(logtext.flag_name(token) in _OTHER_RUNTYPE_FLAGS
                for token in logtext.tokens(state.command_line)[1:])
-
-
-def _flag(token: str) -> str | None:
-    """A flag's normalized name, or None for a token that is not a flag.
-
-    CREST accepts one dash or two for the same option, so the dashes are
-    stripped and the rest lower-cased before any lookup (D7)."""
-    return token.lstrip("-").lower() if token.startswith("-") else None
-
-
-def _value_after(tokens: list[str], *names: str) -> str | None:
-    """The token right after the first flag of the given normalized names, or
-    None. CREST writes each option's value as the next argument."""
-    for at, token in enumerate(tokens):
-        if _flag(token) in names and at + 1 < len(tokens):
-            return tokens[at + 1]
-    return None
-
-
-def _int_value_after(tokens: list[str], *names: str) -> int | None:
-    """The integer value of the first flag of `names`, or None when the flag
-    or a parseable number after it is absent."""
-    value = _value_after(tokens, *names)
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
 
 
 def _method(tokens: list[str]) -> str:
@@ -370,7 +340,7 @@ def _method(tokens: list[str]) -> str:
     The first method flag wins; no method flag at all is CREST's default
     GFN2-xTB (D7)."""
     for token in tokens:
-        name = _flag(token)
+        name = logtext.flag_name(token)
         if name in _METHOD_FLAGS:
             return _METHOD_FLAGS[name]
     return "GFN2-xTB"
@@ -381,7 +351,7 @@ def _solvent(tokens: list[str]) -> str | None:
 
     A flag with no value (the next token is another flag) names no solvent."""
     for at, token in enumerate(tokens):
-        name = _flag(token)
+        name = logtext.flag_name(token)
         if name in _SOLVENT_NAMES and at + 1 < len(tokens) and not tokens[at + 1].startswith("-"):
             return f"{_SOLVENT_NAMES[name]}({tokens[at + 1]})"
     return None
@@ -392,7 +362,7 @@ def _run_types(tokens: list[str]) -> list[str]:
     starting from Conformers: every CREST run samples conformers (D7)."""
     types = ["Conformers"]
     for token in tokens:
-        mapped = _RUN_TYPE_FLAGS.get(_flag(token))
+        mapped = _RUN_TYPE_FLAGS.get(logtext.flag_name(token))
         if mapped is not None:
             types.append(mapped)
     return types
@@ -430,25 +400,25 @@ def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
     if "Protonate" in run_types or "Deprotonate" in run_types:
         # A screen prints only its products' charge, so its log's charge lines
         # are not the run's (D2).
-        charge = _int_value_after(tokens, "chrg")
+        charge = logtext.int_value_after(tokens, "chrg", normalised=True)
         if charge is None:
             charge = 0
     else:
         charge = state.log_charge
         if charge is None:
-            charge = _int_value_after(tokens, "chrg")
+            charge = logtext.int_value_after(tokens, "chrg", normalised=True)
         if charge is None:
             charge = logtext.file_int(state.path / ".CHRG")
         if charge is None:
             charge = 0
 
-    unpaired = _int_value_after(tokens, "uhf")
+    unpaired = logtext.int_value_after(tokens, "uhf", normalised=True)
     if unpaired is None:
         unpaired = logtext.file_int(state.path / ".UHF")
     if unpaired is None:
         unpaired = 0
 
-    nprocs = _int_value_after(tokens, "t")
+    nprocs = logtext.int_value_after(tokens, "t", normalised=True)
 
     # The first non-flag token is the structure CREST was pointed at.
     coords_file = tokens[1] if len(tokens) > 1 and not tokens[1].startswith("-") else None

@@ -90,8 +90,7 @@ class XtbParser(Parser):
         An xtb log is small, so there is no fast path: `Parser.feed_text`'s
         marker prefilters know ORCA's literals, not xtb's, and would skip
         nearly every line this parser needs."""
-        for line in text.split("\n")[:-1]:
-            self.feed_line(line)
+        logtext.feed_complete_lines(self.feed_line, text)
 
     def _in_block(self) -> bool:
         return self._in_freqs
@@ -247,29 +246,6 @@ _OPT_LEVELS = {
 }
 
 
-def _value_after(tokens: list[str], *flags: str) -> str | None:
-    """The token right after the first occurrence of one of `flags`, or None.
-
-    xtb writes each option's value as the next argument, so the value of a
-    flag is simply the token that follows it."""
-    for at, token in enumerate(tokens):
-        if token in flags and at + 1 < len(tokens):
-            return tokens[at + 1]
-    return None
-
-
-def _int_value_after(tokens: list[str], *flags: str) -> int | None:
-    """The integer value of the first of `flags`, or None when the flag or a
-    parseable number after it is absent."""
-    value = _value_after(tokens, *flags)
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
-
-
 def _method(tokens: list[str]) -> str:
     """The Hamiltonian xtb was called with, in command order.
 
@@ -329,7 +305,7 @@ def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
 
     charge = state.log_charge
     if charge is None:
-        charge = _int_value_after(tokens, "--chrg", "-c")
+        charge = logtext.int_value_after(tokens, "--chrg", "-c")
     if charge is None:
         charge = logtext.file_int(state.path / ".CHRG")
     if charge is None:
@@ -337,7 +313,7 @@ def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
 
     unpaired = state.xtb.log_uhf
     if unpaired is None:
-        unpaired = _int_value_after(tokens, "--uhf", "-u")
+        unpaired = logtext.int_value_after(tokens, "--uhf", "-u")
     if unpaired is None:
         unpaired = logtext.file_int(state.path / ".UHF")
     if unpaired is None:
@@ -345,7 +321,7 @@ def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
 
     nprocs = state.xtb.omp_threads
     if nprocs is None:
-        nprocs = _int_value_after(tokens, "-P", "--parallel")
+        nprocs = logtext.int_value_after(tokens, "-P", "--parallel")
 
     # The first non-flag token is the coordinate file xtb was pointed at.
     coords_file = state.xtb.coordinate_file

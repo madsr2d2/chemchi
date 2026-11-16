@@ -957,6 +957,187 @@ def test_propose_enumerate_takes_a_search_region():
               region["region"] == [["A", 0], ["B", 0]], f"{region.get('region')}")
 
 
+def _charge_input(text, charge, mult, block=""):
+    """A one-molecule draft's `* xyzfile` line at another charge, plus the
+    multilayer block a row states."""
+    lines = [f"* xyzfile {charge} {mult} job.xyz"
+             if line.startswith("* xyzfile") else line
+             for line in text.splitlines()]
+    return "\n".join(lines) + "\n" + block
+
+
+def _propose_at_charge(root, charge, mult, block=""):
+    """`propose --enumerate` over a one-molecule draft at a stated charge:
+    (exit code, stdout and stderr)."""
+    root.mkdir()
+    made = _one_partner_draft(root, "[O-]CCOOC(=O)C")
+    if made[0] != 0:
+        raise AssertionError(f"the fixture's new exited {made[0]}: "
+                             f"{(made[1] + made[2])[:300]}")
+    inside = root / "partners" / "A" / "job.inp"
+    inside.write_text(_charge_input(inside.read_text(), charge, mult, block))
+    code, out, err = _propose_enumerate_one(
+        root, "--atoms", "a0", "a3", "a4",
+        "--max-form", "1", "--max-break", "0", "--max-changes", "1")
+    return code, out + err
+
+
+def _screen_input(charge, mult, block=""):
+    """A screen row's mutation of the molecule's input."""
+    def mutate(job):
+        inside = job / "job.inp"
+        inside.write_text(_charge_input(inside.read_text(), charge, mult, block))
+    return mutate
+
+
+def _screen_without_input(job):
+    """A job the screen can load but whose input is gone."""
+    (job / "job.inp").unlink()
+    (job / "job.out").write_text(
+        "FINAL SINGLE POINT ENERGY -100.0\n"
+        "                             ****ORCA TERMINATED NORMALLY****\n")
+
+
+def _screen_charge_less(job):
+    """A job whose input parses but states no charge."""
+    lines = [line for line in (job / "job.inp").read_text().splitlines()
+             if not line.startswith("* ")]
+    (job / "job.inp").write_text(
+        "\n".join(lines) + "\n%coords\n  CTyp xyz\nend\n")
+
+
+def _screen_molecule_call(root, mutate):
+    """One `explore --screen` of a one-molecule Reaction folder: the exit code,
+    the stand-in's call lines for the molecule alone and the run's output.
+
+    The folder holds one product screened at charge 5, so a call line naming
+    `--chrg 5` is the product's and every other one is the molecule's own base
+    optimisation -- where the input's charge reaches the optimiser."""
+    import json
+
+    folder = root / "reaction"
+    (folder / "partners").mkdir(parents=True)
+    made = run_orcamon(["--root", str(folder), "--liveness", "mtime",
+                        "--no-cache", "new", "--smiles", "O",
+                        "--draft", str(folder / "partners" / "A"), "--no-focus"])
+    if made[0] != 0:
+        raise AssertionError(f"the fixture's new exited {made[0]}: "
+                             f"{(made[1] + made[2])[:300]}")
+    mutate(folder / "partners" / "A")
+    document = {
+        "schema": 2,
+        "partners": [{"label": "A", "job": "partners/A", "smiles": "O",
+                      "elements": ["O", "H", "H"], "bonds": [[0, 1], [0, 2]]}],
+        "bounds": {"max_form": 2, "max_break": 2, "max_changes": 5},
+        "region": None, "source": {"kind": "enumerated"},
+        "solvent": None, "open_shell": None, "ceiling": None, "starts": 1,
+        "candidates": [{"rank": 1, "changes": [],
+                        "products": [{"smiles": "CO", "charge": 5,
+                                      "unpaired": 0}],
+                        "screen": None}],
+    }
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1))
+    screen = screen_standin(root, {})
+    with screen_env(root) as calls:
+        code, out, err = explore_route(root, folder, "--screen", "--solvent",
+                                       "none", "--xtb", str(screen),
+                                       "--cores", "1")
+    started = calls.read_text().splitlines() if calls.is_file() else []
+    return code, [line for line in started if "--chrg 5" not in line], out + err
+
+
+def _partner_charge_free(root, name, text):
+    """`candidates.charge_free` for a partner with no SMILES, read from its
+    own job input under `root/name`."""
+    from orcamon.core import candidates
+
+    job = root / name
+    job.mkdir()
+    if text is not None:
+        (job / "job.inp").write_text(text)
+    document = {"partners": [{"label": "A", "job": name}]}
+    candidate = {"products": [{"smiles": "[O-]CC[O-]"}]}
+    return candidates.charge_free(document, candidate, root)
+
+
+def test_shared_charge_selection_preserves_multilayer_fallbacks():
+    print("\n#501: one whole-system charge selection for propose, `explore --screen` "
+          "and a partner's path read")
+    import tempfile
+    from pathlib import Path
+
+    # The draft is [O-]CCOOC(=O)C one molecule wide. Hand-worked by the #404
+    # rule (see test_propose_enumerate_refuses_a_charge_separated_product): at
+    # charge 0 the region's adds make no Candidate, at charge -1 the local one
+    # is kept and the remote one is refused.
+    propose_rows = [
+        ("a plain input at charge 0", 0, 1, "",
+         ("candidates: 0 \u00b7 symmetry images: 0",)),
+        ("a QM/MM input whose total layer is -1", 0, 1,
+         "%qmmm\n  Charge_Total -1\n  Mult_Total 1\nend\n",
+         ("candidates: 1 \u00b7 symmetry images: 0", "pruned: 1 charge-separated")),
+        ("a multilayer input with no total keeps the document's -1", -1, 1,
+         "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n",
+         ("candidates: 1 \u00b7 symmetry images: 0", "pruned: 1 charge-separated")),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (name, charge, mult, block, expected) in enumerate(propose_rows):
+            code, text = _propose_at_charge(
+                Path(tmp) / f"propose{index}", charge, mult, block)
+            lines = tuple(text.splitlines()[:len(expected)])
+            check(f"propose: {name}",
+                  code == 0 and lines == expected,
+                  f"exit {code} {text.splitlines()}")
+
+    # The stand-in records the argv the screen starts. The molecule's own call
+    # carries the charge the input chose; the product's is --chrg 5.
+    screen_rows = [
+        ("a plain input", _screen_input(0, 1), "--chrg 0 --uhf 0"),
+        ("a QM/MM input whose total layer is -1", _screen_input(
+            0, 1, "%qmmm\n  Charge_Total -1\n  Mult_Total 2\nend\n"),
+         "--chrg -1 --uhf 1"),
+        ("a multilayer input with no total keeps the document's -2",
+         _screen_input(-2, 3, "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n"),
+         "--chrg -2 --uhf 2"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (name, mutate, expected) in enumerate(screen_rows):
+            code, molecule, text = _screen_molecule_call(
+                Path(tmp) / f"screen{index}", mutate)
+            check(f"screen: {name}",
+                  code == 0 and len(molecule) == 1 and expected in molecule[0],
+                  f"exit {code} {molecule} {text[-200:]}")
+        for index, (name, mutate) in enumerate([("malformed", _screen_charge_less),
+                                                ("absent", _screen_without_input)]):
+            code, molecule, text = _screen_molecule_call(
+                Path(tmp) / f"none{index}", mutate)
+            check(f"screen: a {name} document has no charge to screen at",
+                  code != 0 and "its input states no charge" in text,
+                  f"exit {code} {text[-200:]}")
+
+    # The candidates path: a partner with no SMILES reads its own input. The
+    # product [O-]CC[O-] has Charge separation 2 (two formal charges with no
+    # bond between them), so it is charge-free exactly at a partner charge of
+    # 2 -- the literal value each synthetic input states.
+    def plain(charge, block=""):
+        return f"! XTB Opt\n* xyz {charge} 1\nC 0 0 0\n*\n" + block
+
+    candidates_rows = [
+        ("a plain input at charge 2", plain(2), True),
+        ("a QM/MM input whose total layer is 2",
+         plain(0, "%qmmm\n  Charge_Total 2\n  Mult_Total 1\nend\n"), True),
+        ("a multilayer input with no total keeps the document's 2",
+         plain(2, "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n"), True),
+        ("a malformed document has no charge",
+         "! XTB Opt\n%coords\n  CTyp xyz\nend\n", False),
+        ("an absent document has no charge", None, False),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, (name, text, expected) in enumerate(candidates_rows):
+            got = _partner_charge_free(Path(tmp), f"partner{index}", text)
+            check(f"candidates: {name}", got is expected, f"{got} != {expected}")
+
+
 def test_propose_enumerate_refuses_a_charge_separated_product():
     print("\n#404: a product whose charge separation exceeds the partner's is "
           "not a Candidate, and the refusal is printed and counted")
@@ -5980,6 +6161,7 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_shared_charge_selection_preserves_multilayer_fallbacks",
     "test_propose_enumerate_refuses_a_charge_separated_product",
     "test_propose_enumerates_three_breaking_bonds_by_default",
     "test_propose_region_prints_no_total",

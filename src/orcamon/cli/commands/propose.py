@@ -137,18 +137,13 @@ def _partner_document(argument: str, job, label: str, opts, warnings: list) -> d
     }
 
 
-def _input_charge(job) -> int | None:
+def _charge_from_input(job) -> int | None:
     """The whole system's charge in the job's ORCA input, or None. A
     multilayer input states its high-level region on the `*` line and the
     whole system in `%qmmm`, so the total layer wins."""
-    from ...core.orca_input import read_input
+    from ...core.orca_input import read_input, whole_system_charge
 
-    document = read_input(job.inp_path)
-    if document is None:
-        return None
-    if document.multilayer and "total" in document.layers:
-        return document.layers["total"][0]
-    return document.charge
+    return whole_system_charge(read_input(job.inp_path))[0]
 
 
 def _partner_graph(partner: dict):
@@ -1021,7 +1016,7 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
             else:
                 charge = None
                 if single:
-                    charge = _input_charge(jobs[0])
+                    charge = _charge_from_input(jobs[0])
                     if charge is None:
                         raise UsageError(
                             f"{flags.partners[0]}: its input states no charge: a "
