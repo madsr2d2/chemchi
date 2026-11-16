@@ -1,4 +1,5 @@
 # The parser cache trusts a parser-source hash, never a version number
+Superseded by ADR 0056: the entry is versioned JSON under `CACHE_VERSION`, and an old entry is read as no entry.
 
 Parsed job state is cached on disk at an offset into the output, and an entry
 is used only when the log is the same inode and at least as long, and

@@ -2,8 +2,8 @@
 
 An entry is the parsed record, serialised as JSON under the job's own cache
 key, and `update_job` then reads only what was appended since -- the same
-incremental read the TUI does between ticks. ADR-0037 records the measured
-cost this saves.
+incremental read the TUI does between ticks. ADR 0056 records the versioned
+JSON entry; ADR 0037 records the measured cost the cache saves.
 
 An entry is trusted only when all of these hold, and is otherwise discarded
 and the output parsed from zero:

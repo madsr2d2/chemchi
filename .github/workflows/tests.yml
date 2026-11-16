@@ -5,23 +5,39 @@ on: [push, pull_request]
 jobs:
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      # Both endpoints report their own result: a failure on the newest Python
+      # must not hide the floor's.
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.15"]
+    env:
+      # One value, validated against the project's metadata before pip runs and
+      # installed afterwards, so the check and the install cannot disagree.
+      EXTRAS: tui,procs,dev
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: The scenarios name only live commands and flags
         # Static: it reads the checkout's parser and starts no agent, ORCA, xtb
         # or CREST, so it runs before anything is installed.
         run: python3 docs/skill-evals/run.py --check
-      - name: Install orcamon with the extras the suites and the lint gate need
+      - name: The extras are names this project declares
+        # Before pip: a misspelling fails here, naming the component, rather
+        # than in pip's warning text after a partial install.
+        run: python3 tools/check_extras.py "$EXTRAS"
+      - name: Install orcamon with the extras the suites and the gates need
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -e '.[tui,images,procs,build,dev]'
+          .venv/bin/pip install -e ".[$EXTRAS]"
       - name: The lint gate
         run: .venv/bin/ruff check .
       - name: The type checker over core and cli
+        # The same command the pre-commit hook runs; its config names the 3.11
+        # floor, so the newest Python checks the same target.
         run: .venv/bin/mypy
       - name: Every public parameter is annotated
         run: .venv/bin/python tools/annotations.py

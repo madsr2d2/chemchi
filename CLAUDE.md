@@ -13,11 +13,15 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 129 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 129 files under src/orcamon"
+.venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 103 source files"
+.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 0 modules under src/orcamon/core and src/orcamon/cli"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
 ```
 
-The last three run both in CI and in the pre-commit hook. `ruff`'s
+`mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
+in CI (on Python 3.11 and 3.15) and in the pre-commit hook; the suites run in
+CI only. `ruff`'s
 `C901`, `PLR0912`, `PLR0913` and `PLR0915` hold a function to the complexity,
 branch, argument and statement limits. A function already over one carries a
 `# noqa` for that rule on its `def` line; that baseline only shrinks, so a new

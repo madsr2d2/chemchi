@@ -629,8 +629,10 @@ with `orcamon skill --file crest.md`. The flags are in `## Command reference`.
 
 Parsed state is kept in `$XDG_CACHE_HOME/orcamon/` (default
 `~/.cache/orcamon/`), so a finished job's output is read once. An entry is
-dropped automatically when the parser's source changes or the output is
-replaced or truncated. `--no-cache` bypasses it. The TUI writes the cache
+the parsed record as JSON under a `CACHE_VERSION`; it is read only at that
+version and only when the output is the same file (inode) and at least as long,
+and an entry of another version or an old-format one is read as no entry
+(ADR 0056). `--no-cache` bypasses it. The TUI writes the cache
 after its first full scan, every 60 s, at exit, and on SIGHUP/SIGTERM (a
 terminal or multiplexer pane can go away without a clean exit).
 
@@ -638,9 +640,21 @@ terminal or multiplexer pane can go away without a clean exit).
 
 ```
 python3 -m venv .venv
-.venv/bin/pip install -e '.[tui,procs]'
+.venv/bin/pip install -e '.[tui,procs,dev]'
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # last line "0 failure(s)"
+.venv/bin/ruff check .                                    # "All checks passed!"
+.venv/bin/mypy                                            # "Success: no issues found in 103 source files"
+.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 0 modules ..."
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
 ```
+
+CI runs the suites with the `tui,procs,dev` extras on Python 3.11 and 3.15 --
+the `requires-python` floor and the newest supported release -- and the five
+static gates on both. The type checker is pinned to the 3.11 floor through its
+own config, so the newest Python checks the same target. The extras value is
+validated against `pyproject.toml` by `tools/check_extras.py` before pip
+installs it, so a misspelling fails there rather than in pip's warning text.
 
 `tests/run_all.py` discovers `tests/test_*.py` and runs each as its own
 process, one after another, ending with one total `N failure(s)` line and a

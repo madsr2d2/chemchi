@@ -2080,6 +2080,233 @@ def test_the_docs_carry_the_reaction_vocabulary():
           f"{adr.name}: {adr_text[:200]!r}")
 
 
+def _workflow_steps(text: str) -> list[dict[str, str]]:
+    """The workflow's steps as `{"name": ..., "run": ...}`, comment lines
+    dropped: a commented-out `# run:` is not a step's command."""
+    steps: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    block: list[str] | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if stripped.startswith(("- name:", "- uses:")):
+            if current is not None and block is not None:
+                current["run"] = "\n".join(block)
+            block = None
+            key, _, value = stripped[2:].partition(":")
+            current = {key.strip(): value.strip()}
+            steps.append(current)
+        elif current is None:
+            continue
+        elif stripped.startswith("run: |"):
+            block = []
+        elif stripped.startswith("run:"):
+            current["run"] = stripped[len("run:"):].strip()
+            block = None
+        elif block is not None and stripped:
+            block.append(stripped)
+    if current is not None and block is not None:
+        current["run"] = "\n".join(block)
+    return steps
+
+
+def test_ci_extras_are_declared():
+    print("\nthe CI extras value is declared, validated before pip, and rejected when wrong")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    tool = root / "tools" / "check_extras.py"
+
+    def run(value, *arguments):
+        return subprocess.run([sys.executable, str(tool), value, *arguments],
+                              cwd=root, capture_output=True, text=True)
+
+    accepted = ["tui,procs,dev", "TUI,Procs,dev", "tui, procs, dev"]
+    rejected = {
+        "devv": "devv", "images": "images", "build": "build",
+        "tui;rm -rf x": "tui;rm -rf x", "tui,procs,dev]": "dev]",
+        "dev>=1": "dev>=1", "$EXTRAS": "$EXTRAS",
+    }
+    for value in accepted:
+        done = run(value)
+        check(f"{value!r} is accepted", done.returncode == 0,
+              f"exit={done.returncode} {done.stderr}")
+    for value, named in rejected.items():
+        done = run(value)
+        check(f"{value!r} is rejected, naming {named}",
+              done.returncode != 0 and named in done.stderr,
+              f"exit={done.returncode} {done.stderr!r}")
+    done = run("tui,,dev")
+    check("an empty component is rejected", done.returncode != 0
+          and "empty" in done.stderr, f"exit={done.returncode} {done.stderr!r}")
+
+    with tempfile.TemporaryDirectory(prefix="orcamon-extras-") as tmp:
+        synthetic = Path(tmp) / "pyproject.toml"
+        synthetic.write_text(
+            '[project]\nname = "synthetic"\nversion = "0"\n'
+            '[project.optional-dependencies]\nmy_extra = []\nfoo-bar = []\n')
+        for value in ("My.Extra", "foo__bar"):
+            done = run(value, "--pyproject", str(synthetic))
+            check(f"{value!r} normalises to a declared name",
+                  done.returncode == 0, f"exit={done.returncode} {done.stderr!r}")
+        for value, named in (("my extra", "my extra"), ("foo-baz", "foo-baz")):
+            done = run(value, "--pyproject", str(synthetic))
+            check(f"{value!r} is rejected against the synthetic project",
+                  done.returncode != 0 and named in done.stderr,
+                  f"exit={done.returncode} {done.stderr!r}")
+
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text()
+    steps = _workflow_steps(workflow)
+    declared = [line.strip() for line in workflow.splitlines()
+                if line.strip().startswith("EXTRAS:")]
+    check("the workflow sets one job-level EXTRAS",
+          len(declared) == 1 and declared[0] == "EXTRAS: tui,procs,dev",
+          f"{declared}")
+    validation = next((index for index, step in enumerate(steps)
+                       if "tools/check_extras.py" in step.get("run", "")), None)
+    install = next((index for index, step in enumerate(steps)
+                    if "pip install -e" in step.get("run", "")), None)
+    check("the validation step runs before the install", validation is not None
+          and install is not None and validation < install,
+          f"validation={validation} install={install}")
+    check("the validated value and the installed value are the same $EXTRAS",
+          validation is not None and '"$EXTRAS"' in steps[validation]["run"]
+          and install is not None and ".[$EXTRAS]" in steps[install]["run"],
+          f"{steps[validation]['run'] if validation is not None else None} "
+          f"{steps[install]['run'] if install is not None else None}")
+
+    command = steps[validation]["run"]
+    environment = {**os.environ, "EXTRAS": "tui,procs,devv"}
+    done = subprocess.run(["bash", "-c", command], cwd=root, capture_output=True,
+                          text=True, env=environment)
+    check("the workflow's own validation step fails on a misspelling",
+          done.returncode != 0 and "devv" in done.stderr,
+          f"exit={done.returncode} {done.stderr!r}")
+    environment["EXTRAS"] = "tui,procs,dev"
+    done = subprocess.run(["bash", "-c", command], cwd=root, capture_output=True,
+                          text=True, env=environment)
+    check("the workflow's own validation step accepts the declared value",
+          done.returncode == 0, f"exit={done.returncode} {done.stderr!r}")
+    check("the validation step is not softened",
+          "|| true" not in command and "continue-on-error" not in command, command)
+    gate_steps = [step for step in steps
+                  if any(part in step.get("run", "") for part in
+                         (".venv/bin/ruff", ".venv/bin/mypy", "tools/annotations.py",
+                          "tools/reachability.py", "tools/issue_references.py",
+                          "tests/run_all.py"))]
+    check("no gate step is allowed to fail",
+          bool(gate_steps)
+          and all("continue-on-error" not in step.get("run", "")
+                  for step in gate_steps), f"{[step['name'] for step in gate_steps]}")
+
+
+def test_ci_covers_supported_python_endpoints():
+    print("\nthe CI matrix runs the floor and the newest Python, and every gate on both")
+    import re
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text()
+    matrix = re.search(r"python-version:\s*\[([^\]]*)\]", workflow)
+    versions = ([piece.strip().strip('\"\'') for piece in matrix.group(1).split(",")]
+                if matrix else [])
+    check("the matrix is 3.11 and 3.15", versions == ["3.11", "3.15"], f"{versions}")
+    with open(root / "pyproject.toml", "rb") as handle:
+        requires = tomllib.load(handle)["project"]["requires-python"]
+    floor = re.search(r"(\d+\.\d+)", requires)
+    check("the first version is requires-python's floor",
+          bool(floor) and versions[:1] == [floor.group(1)],
+          f"{versions} {requires}")
+    check("fail-fast is false", re.search(r"fail-fast:\s*false", workflow) is not None,
+          "no `fail-fast: false`")
+    check("nothing is allowed to fail", "continue-on-error" not in workflow,
+          "`continue-on-error` appears")
+    steps = _workflow_steps(workflow)
+    commands = [step.get("run", "") for step in steps]
+    required = (".venv/bin/ruff check .", ".venv/bin/mypy",
+                "tools/annotations.py", "tools/reachability.py",
+                "tools/issue_references.py", "tests/run_all.py --harness")
+    missing = [command for command in required
+               if not any(command in run for run in commands)]
+    check("ruff, mypy, annotations, reachability, issue references and the suite run",
+          not missing, f"{missing}")
+
+
+def test_scratch_is_ignored_at_the_root():
+    print("\nscratch is ignored at the repository root, and only there")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    ignored = subprocess.run(["git", "check-ignore", "-q", "scratch/x"], cwd=root)
+    not_ignored = subprocess.run(["git", "check-ignore", "-q", "src/scratch/x"], cwd=root)
+    check("scratch/x is ignored", ignored.returncode == 0,
+          f"exit={ignored.returncode}")
+    check("src/scratch/x is not ignored, so the pattern is anchored",
+          not_ignored.returncode != 0, f"exit={not_ignored.returncode}")
+    lines = (root / ".gitignore").read_text().splitlines()
+    check(".gitignore holds the anchored line", "/scratch/" in lines, f"{lines}")
+
+
+def test_the_cache_decision_is_recorded():
+    print("\nthe cache ADR exists, supersedes 0037, and the docs follow it")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    adrs = list((root / "docs" / "adr").glob("0056-*.md"))
+    check("ADR 0056 exists", len(adrs) == 1, f"{adrs}")
+    if adrs:
+        text = adrs[0].read_text()
+        check("it records the version, the JSON entry and the old entry",
+              "CACHE_VERSION" in text and "JSON" in text
+              and "pickle" in text, "missing a fact")
+    old = list((root / "docs" / "adr").glob("0037-*.md"))
+    check("ADR 0037 is superseded by 0056",
+          bool(old) and any(line.startswith("Superseded by ADR 0056")
+                            for line in old[0].read_text().splitlines()),
+          f"{[path.name for path in old]}")
+    cache = (root / "src" / "orcamon" / "core" / "cache.py").read_text()
+    check("the cache module cites ADR 0056", "ADR 0056" in cache,
+          "no citation")
+    readme = (root / "README.md").read_text()
+    state = readme.split("## State cache", 1)
+    section = state[1].split("\n## ", 1)[0] if len(state) == 2 else ""
+    check("the README's State cache no longer says `source changes`",
+          section and "source changes" not in section, f"{section[:200]}")
+
+
+def test_the_gate_commands_agree():
+    print("\nthe hook and CI run the same gates, and CLAUDE.md names each")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    hooks = [line.strip()[len("entry:"):].strip()
+             for line in (root / ".pre-commit-config.yaml").read_text().splitlines()
+             if line.strip().startswith("entry:")]
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text()
+    static = []
+    for step in _workflow_steps(workflow):
+        command = step.get("run", "")
+        if not command:
+            continue
+        # The extras validation reads the CI job's own value before the
+        # install, not the tree: it has no hook because a commit carries no
+        # such value. The rest are the gates a commit runs.
+        if any(skip in command for skip in ("skill-evals", "pip install",
+                                             "run_all.py", "check_extras")):
+            continue
+        static.append(command.strip())
+    check("the hooks run the workflow's static gates",
+          set(hooks) == set(static), f"hooks={hooks} static={static}")
+    claude = (root / "CLAUDE.md").read_text()
+    block = claude.split("```bash", 1)
+    code = block[1].split("```", 1)[0] if len(block) == 2 else ""
+    missing = [command for command in static if command not in code]
+    check("CLAUDE.md's Tests block names every gate", not missing, f"{missing}")
+
+
 def test_the_type_checker_config_is_one_route():
     print("\nthe type checker: one config over core and cli, one command everywhere")
     import tomllib
@@ -3187,6 +3414,11 @@ TESTS = [
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
     "test_the_type_checker_config_is_one_route",
+    "test_ci_extras_are_declared",
+    "test_ci_covers_supported_python_endpoints",
+    "test_scratch_is_ignored_at_the_root",
+    "test_the_cache_decision_is_recorded",
+    "test_the_gate_commands_agree",
     "test_the_type_checker_rejects_planted_errors",
     "test_the_docs_name_xtb_and_crest",
     "test_the_readme_states_both_schemas",
