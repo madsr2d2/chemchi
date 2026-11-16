@@ -277,7 +277,8 @@ def _docker_findings(job, blocks: list, atoms) -> list:
                 guest_atom, host_atom = int(tokens[0]), int(tokens[1])
             except ValueError:
                 continue
-            if guest_atoms is not None and not 0 <= guest_atom < len(guest_atoms):
+            if (guest is not None and guest_atoms is not None
+                    and not 0 <= guest_atom < len(guest_atoms)):
                 findings.append(Finding(
                     "docker_bias",
                     f"{m.group(0)}: guest atom {guest_atom} is out of range: "
@@ -499,7 +500,7 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     seed_hessian_displacements = final_hessian_displacements = None
 
     charge = mult = electrons = None
-    numbers = None
+    numbers: list[int] | None = None
     if atoms:
         numbers = []
         for i, atom in enumerate(atoms):
@@ -553,7 +554,7 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
                                    f"the geometry has {n} atoms (0-{n - 1})"))
 
     qm = qm_atoms(text) if inp.multilayer and atoms else None
-    if qm:
+    if qm and atoms is not None:
         boundary_h: list[tuple[int, int, float]] = []
         for a, b in bonded_pairs(atoms):
             if (a in qm) == (b in qm):

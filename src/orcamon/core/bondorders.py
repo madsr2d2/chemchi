@@ -140,11 +140,11 @@ def for_point(job, point) -> BondOrders | None:
     if (job.state.program == Program.XTB and point is job.file_geometry
             and job.state.result_geometry_file == point.source):
         namespace = getattr(job.state.xtb, "namespace", None)
-        orders = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),
-                          len(point.atoms))
-        if orders is None:
+        wbo = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),
+                       len(point.atoms))
+        if wbo is None:
             return None
-        return BondOrders("Wiberg", orders, frozenset(range(len(point.atoms))))
+        return BondOrders("Wiberg", wbo, frozenset(range(len(point.atoms))))
     return None
 
 

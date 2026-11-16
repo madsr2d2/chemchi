@@ -289,7 +289,7 @@ def small_ring(adj: list[list[int]], i: int, j: int,
     """The atoms of the smallest ring through the bond i–j when it has at
     most `limit` atoms, else None: a breadth-first search from j to i that
     does not use the bond itself."""
-    prev = {j: None}
+    prev: dict[int, int | None] = {j: None}
     queue = deque([(j, 0)])
     while queue:
         v, depth = queue.popleft()
@@ -302,7 +302,8 @@ def small_ring(adj: list[list[int]], i: int, j: int,
                 continue
             prev[w] = v
             if w == i:
-                path, x = [], i
+                path = []
+                x: int | None = i
                 while x is not None:
                     path.append(x)
                     x = prev[x]
@@ -368,7 +369,9 @@ def clean_cuts(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
         for c in unclean:
             grow_by.add(c.outside)
             if "ring" in c.reasons:
-                grow_by |= small_ring(adj, c.inside, c.outside)
+                ring = small_ring(adj, c.inside, c.outside)
+                if ring is not None:
+                    grow_by |= ring
         result |= grow_by
 
 

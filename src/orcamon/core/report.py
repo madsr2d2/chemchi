@@ -203,6 +203,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
     # An IRC path's one-line description and progress, from the parsed rows
     # alone: `ls` builds a report for every job and may not read a trajectory.
     summary = path_summary(state)
+    qm_region = job.qm_region()
 
     return JobReport(
         schema=REPORT_SCHEMA,
@@ -218,7 +219,7 @@ def build_report(job: Job, now: float | None = None) -> JobReport:  # noqa: C901
         layers=layers,
         multilayer=bool(inp and inp.multilayer),
         n_atoms=job.system_atoms(),
-        n_qm_atoms=len(job.qm_region()) if job.qm_region() else None,
+        n_qm_atoms=len(qm_region) if qm_region else None,
         nprocs=inp.nprocs if inp else None,
         maxcore_mb=inp.maxcore_mb if inp else None,
         status=job.status.value,
@@ -315,7 +316,8 @@ def report_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR09
             lines.append(("run", [(f"no {report.stem}.inp read", "dim")]))
     else:
         run = " ".join(report.run_types) or "SP"
-        segs = [(f"{program} · ", None)] if report.program != Program.ORCA else []
+        segs: list[Segment] = ([(f"{program} · ", None)]
+                               if report.program != Program.ORCA else [])
         segs.append((run, "b"))
         if report.method:
             segs.append((f"  {report.method}", None))
@@ -328,7 +330,7 @@ def report_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR09
 
     if report._input_read:
         spin = describe_spin(report.charge, report.mult)
-        segs: list[Segment] = []
+        segs = []
         if report.multilayer:
             total = report.layers.get("total")
             if total:

@@ -151,7 +151,7 @@ def _job_inputs(job) -> set[Path]:
     flag counts."""
     directory = job.state.path
     path = job_file(directory, job.state.file_stem, job.state.program)
-    values: list[str] = []
+    values: list = []
     if path.suffix == ".toml":
         doc = cresttoml.read(path)
         if doc is not None:
@@ -225,7 +225,7 @@ def _check_job_file(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
                 f"{coordinate}: only .xyz is read here; atoms and electrons are not "
                 "checked"))
 
-    numbers = None
+    numbers: list[int] | None = None
     if atoms:
         numbers = []
         for i, atom in enumerate(atoms):
@@ -234,7 +234,7 @@ def _check_job_file(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
                 errors.append(Finding("unknown_element", f"atom {i}: unknown element {atom[0]!r}"))
             else:
                 numbers.append(z)
-        if len(numbers) != len(atoms):
+        if numbers is not None and len(numbers) != len(atoms):
             numbers = None  # a partial sum would be a wrong electron count
 
     charge = mult = electrons = None

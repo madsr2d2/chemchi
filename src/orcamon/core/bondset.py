@@ -17,6 +17,8 @@ The document's keys are the contract:
 """
 from __future__ import annotations
 
+from typing import overload
+
 from dataclasses import dataclass
 
 from .explore_document import Document
@@ -57,14 +59,22 @@ class SetFileError(ValueError):
 
 @dataclass
 class BondSet(Document):
-    schema: int
+    schema: int | None
     partners: list
     changes: list
     source: dict | None
     resolved: dict | None
 
 
-def as_set(document):
+@overload
+def as_set(document: BondSet) -> BondSet: ...
+
+
+@overload
+def as_set(document: dict) -> BondSet: ...
+
+
+def as_set(document: BondSet | dict) -> BondSet:
     """The set record, whether the caller holds the record or the mapping it
     built."""
     if isinstance(document, BondSet) or not isinstance(document, dict):
@@ -171,7 +181,8 @@ def planned_graph(document):
     index, labels = numbering(document)
     before = {tuple(sorted((index[(item["label"], first)], index[(item["label"], second)])))
               for item in document.partners for first, second in item["bonds"]}
-    formed, broken = set(), set()
+    formed: set[tuple[int, int]] = set()
+    broken: set[tuple[int, int]] = set()
     for change in document.changes:
         pair = tuple(sorted(index[tuple(atom)] for atom in change["atoms"]))
         (formed if change["kind"] == graphs.FORMED else broken).add(pair)

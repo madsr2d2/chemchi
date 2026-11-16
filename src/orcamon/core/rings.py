@@ -40,7 +40,7 @@ def six_rings(atoms: list) -> list[tuple[int, ...]]:
         neighbours[j].append(i)
     found = set()
     for start in range(len(atoms)):
-        paths = [(start,)]
+        paths: list[tuple[int, ...]] = [(start,)]
         while paths:
             path = paths.pop()
             if len(path) == RING_SIZE:

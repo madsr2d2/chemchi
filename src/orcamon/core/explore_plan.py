@@ -27,8 +27,9 @@ from . import explore_kept as exkept, explore_pools as expools
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
 from .explore_screen import SCREEN_TIMEOUT_S, optimise, partner_forms
-from .candidates import as_candidates
-from .explore_records import (as_plan, read_set,
+from .candidates import Candidates, as_candidates
+from .explore_document import Missing
+from .explore_records import (Plan, Reference, as_plan, read_set,
                               write_candidates)
 from .explore_session import ExploreRequest, cores, environment
 from .explore_shared import DEFAULT_CEILING, ExploreError
@@ -41,6 +42,7 @@ def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
     a rigid molecule resolves xtb only, so a host without CREST can
     plan it."""
     env_path, env = environment(options)
+    found: dict[str, Path | None]
     try:
         found = {"xtb": runner.find_program("xtb", explicit=options.xtb, env=env,
                                             env_file=env_path)}
@@ -70,6 +72,7 @@ def route_binaries(options: ExploreRequest, crest: bool = True) -> dict:
     runs, by flag or by the person's own variables, as `run` resolves them. A
     one-molecule route starts no search, so it needs no CREST."""
     env_path, env = environment(options)
+    found: dict[str, Path | None]
     try:
         found = {
             "ORCA": runner.find_orca(options.orca, env=env, env_file=env_path),
@@ -100,7 +103,7 @@ def route_arm(options: ExploreRequest, binaries: dict):
     return exroute.Arm(None, env)
 
 
-def _plan_crew(document: dict, view, cores: int,
+def _plan_crew(document: Candidates | dict, view, cores: int,
                conformers: int = chain.DEFAULT_CONFORMERS,
                supplied=()) -> chain.Plan:
     """A chain plan for the folder's partner steps, dock and CREST: the CREST
@@ -120,7 +123,7 @@ def _plan_crew(document: dict, view, cores: int,
         conformers=conformers, supplied=supplied)
 
 
-def _crest_names(plan: chain.Plan) -> list[str]:
+def _crest_names(plan: chain.Plan | _OneCrestPlan) -> list[str]:
     """The partners whose search the plan decides: a rigid partner has no
     CREST search at all, a supplied partner's conformers were copied from a
     finished search, and a one-molecule plan has only A."""
@@ -148,7 +151,7 @@ class _OneCrestPlan:
         return exshared.plan_timeout(name)
 
 
-def _crest_identity(plan: chain.Plan, name: str) -> dict:
+def _crest_identity(plan: chain.Plan | _OneCrestPlan, name: str) -> dict:
     """The conformer search a plan would derive now for partner `name`: the
     partner's latest geometry, its charge and multiplicity, and what
     `chain.DeriveCrest` would write for the plan's solvent."""
@@ -191,7 +194,7 @@ def _crest_mismatch(job: str, name: str, decision) -> str:
             f"(--refresh-crest {name} runs it again)")
 
 
-def _crest_unverified(job: str, name: str, reason: str) -> str:
+def _crest_unverified(job: str, name: str, reason: str | None) -> str:
     """The one-line refusal a search that cannot be verified makes: the
     missing or unreadable file and the flag that re-runs it."""
     return (f"explore --plan: {job} is unverified: {reason} "
@@ -232,13 +235,19 @@ def _crest_flag_names(values, flag: str,
     return names
 
 
-def _crest_floor(old_plan: dict, name: str, flag: int | None) -> int | None:
+def _requested(value: int | Missing | None) -> int | None:
+    """A request's recorded count, None when the file left the key out (its
+    `MISSING` sentinel) or the folder has no request."""
+    return value if isinstance(value, int) else None
+
+
+def _crest_floor(old_plan: Plan | dict | None, name: str, flag: int | None) -> int | None:
     """The floor a search is held to now: the flag when given, else the floor
     its `plan.json` entry recorded, so a resume applies the same standard."""
-    old_plan = as_plan(old_plan)
+    stored = as_plan(old_plan)
     if flag is not None:
         return flag
-    entry = ((old_plan.crest if old_plan else {}) or {}).get(name)
+    entry = ((stored.crest if stored else {}) or {}).get(name)
     floor = entry.get("floor") if isinstance(entry, dict) else None
     return floor if isinstance(floor, int) else None
 
@@ -252,8 +261,9 @@ def _crest_floor_refusal(job: str, name: str, conformers, floor: int) -> str:
             f"{floor} (--refresh-crest {name} runs it again)")
 
 
-def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  # noqa: PLR0913
-                preexisting: set, old_plan: dict) -> tuple:
+def _plan_crest(options: ExploreRequest, plan: chain.Plan | _OneCrestPlan,  # noqa: PLR0913
+                folder: Path, view, preexisting: set,
+                old_plan: Plan | None) -> tuple:
     """The conformer searches the plan decides, from each search's own files.
 
     A search absent from the tree is derived, run and waited for. One whose
@@ -268,7 +278,11 @@ def _plan_crest(options: ExploreRequest, plan: chain.Plan, folder: Path, view,  
     record come back to the caller, which writes them once every search is
     decided. Returns `(steps, report lines, plan.json records, searches
     to read after the wait, consents to write)`."""
-    lines, reports, records, pending, consents = [], [], {}, [], []
+    lines: list = []
+    reports: list = []
+    records: dict = {}
+    pending: list = []
+    consents: list = []
     allowed = ("A",) if len(plan.drafts) == 1 else ("A", "B")
     refresh = _crest_flag_names(options.refresh_crest, "--refresh-crest", allowed)
     accepted = _crest_flag_names(options.crest_ok, "--crest-ok", allowed)
@@ -363,8 +377,10 @@ def _plan_dock_steps(plan: chain.Plan, poses: int | None = None) -> list:
     that has not finished. A finished job docks nothing again, and a raised
     `--conformers` adds only the new ones."""
     folder = plan.tree
+    if folder is None:  # a tier's plan always has a view's tree
+        raise ExploreError("explore: the plan has no tree")
     base = folder / plan.dock
-    lines = []
+    lines: list = []
     guest_points, host_points = plan.guest_points(), plan.host_points()
     # The lowest pair always docks, even for a rigid guest; the other chosen
     # conformers join it.
@@ -416,7 +432,8 @@ def _docked_nfinal(base: Path) -> int | None:
     return None
 
 
-def _above_ranks(document: dict, ceiling, reference) -> set:
+def _above_ranks(document: Candidates | dict, ceiling,
+                  reference: Reference | dict | None) -> set:
     document = as_candidates(document)
     if ceiling is None:
         return set()
@@ -429,7 +446,7 @@ def _above_ranks(document: dict, ceiling, reference) -> set:
     return found
 
 
-def _plan_pose_count(held: dict, poses) -> int:
+def _plan_pose_count(held: Plan | None, poses) -> int:
     return len(held.poses if held else poses)
 
 
@@ -441,7 +458,7 @@ def _nested_line(bound: int) -> str:
             "shortlisted pose) if the first pass has no hit")
 
 
-def _dock_jobs(folder: Path, dock: str) -> list:
+def _dock_jobs(folder: Path, dock: str) -> list[Path]:
     """Every written docking job under `folder/dock`."""
     base = folder / dock
     return [job for pattern in ("g*", "h*")
@@ -600,20 +617,30 @@ class _PlanState:
     started: set = field(default_factory=set)
     notes: list = field(default_factory=list)
     kept: list = field(default_factory=list)
-    reference: dict | None = None
+    reference: Reference | None = None
     stopped: str | None = None
-    arm: object | None = None
+    arm: exroute.Arm | None = None
     env: dict | None = None
     job_env: dict | None = None
-    view: object | None = None
-    binaries: dict | None = None
-    draft: object | None = None
+    view: chain.View | None = None
+    binaries: dict = field(default_factory=dict)
+    draft: chain.Draft | None = None
     pools: dict = field(default_factory=dict)
     changed_pool: bool = False
 
 
+def _opened(state: _PlanState) -> tuple:
+    """The arm, its two environments and the view `_plan_session` fills in
+    before its body runs."""
+    if (state.arm is None or state.env is None or state.job_env is None
+            or state.view is None):
+        raise ExploreError("explore: the plan session did not open")
+    return state.arm, state.env, state.job_env, state.view
+
+
 @contextlib.contextmanager
-def _plan_session(options: ExploreRequest, folder: Path, cores: int, document: dict,
+def _plan_session(options: ExploreRequest, folder: Path, cores: int,
+                  document: Candidates | dict,
                   prepare):
     """The wrapper every `--plan` runs in: one arm, one
     view, the SIGTERM/Ctrl-C handler, and one place where a refused run, a
@@ -660,7 +687,7 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int, document: d
             raise
 
 
-def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """A one-molecule plan: its Start pool is its conformers. A rigid
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
@@ -705,7 +732,9 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
     pool_source = "conf"
     ceiling = None
     reference = None
-    merged, fresh, poses = [], 0, []
+    merged: list = []
+    fresh = 0
+    poses: list = []
     bound = 0
 
     def prepare(state):
@@ -725,8 +754,9 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
     with _plan_session(options, folder, core_count, document, prepare) as state:
         notes = state.notes
         draft = state.draft
-        arm, env, job_env = state.arm, state.env, state.job_env
-        view = state.view
+        if draft is None:  # `prepare` stored partner A's draft
+            raise ExploreError("explore --plan: the document names no partner A")
+        arm, env, job_env, view = _opened(state)
         changed_pool = False
         if supplied:
             if named:
@@ -783,10 +813,10 @@ def _plan_one(options: ExploreRequest, document: dict, path: Path) -> tuple:  # 
         state.kept = kept
         sets = {}
         for candidate in kept:
-            failure = exroute.write_set(arm, folder, env, view,
+            refused = exroute.write_set(arm, folder, env, view,
                                         document, candidate)
-            if failure:
-                notes.append(f"c{candidate['rank']}: {failure}")
+            if refused:
+                notes.append(f"c{candidate['rank']}: {refused}")
                 continue
             try:
                 sets[candidate["rank"]] = read_set(
@@ -871,7 +901,8 @@ def _xyz_frames(text: str) -> list:
     """A concatenated xyz file's frames, each its comment and its atom rows in
     the file's own order, so a supplied pool keeps every row it was given."""
     lines = text.splitlines()
-    frames, index = [], 0
+    frames: list = []
+    index = 0
     while index < len(lines):
         if not lines[index].strip():
             index += 1
@@ -1025,7 +1056,7 @@ def _copy_supplied_pool(folder: Path, name: str | None,
         charge=draft.charge, mult=draft.mult))
 
 
-def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view, arm,  # noqa: PLR0913
+def _one_crest_pool(options: ExploreRequest, document: Candidates | dict, folder: Path, view, arm,  # noqa: PLR0913
                     job_env: dict, draft, cores: int, notes: list,
                     reports: list, records: dict, started: set) -> list:
     """A flexible one-molecule pool: run or reuse its one `crest/A` search
@@ -1061,7 +1092,7 @@ def _one_crest_pool(options: ExploreRequest, document: dict, folder: Path, view,
     return poses
 
 
-def run_plan(options: ExploreRequest, document: dict, path: Path) -> tuple:
+def run_plan(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
     """The plan tier, holding the folder's route record while it runs, so a
     second writing tier refuses during CREST and the docking too."""
     exroute.write_route_pid(path.parent, kind="plan")
@@ -1071,7 +1102,7 @@ def run_plan(options: ExploreRequest, document: dict, path: Path) -> tuple:
         exroute.clear_route_pid(path.parent)
 
 
-def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
+def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:  # noqa: C901, PLR0912, PLR0915
     """The planning tier: CREST on the partners, the reference, the ceiling
     re-marked with it, and the xtb docking, then each kept Candidate's scans.
     It starts no ORCA job and writes `plan.json`.
@@ -1109,7 +1140,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
     dock = (explanning.docking_name(document, document.candidates[0])
             if document.candidates else "dock")
     request = exrecords.read_request(folder / dock)
-    stored_conformers = ((request.conformers if request else None)
+    stored_conformers = (_requested(request.conformers if request else None)
                          or (old_plan.conformers if old_plan else None))
     conformers = (options.conformers if options.conformers is not None
                   else stored_conformers or chain.DEFAULT_CONFORMERS)
@@ -1124,7 +1155,7 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                          f"the finished docking's --nfinal {docked}; the "
                          "docking is not redone")
     dock_poses = (options.poses if options.poses is not None
-                  else (request.poses if request else None) or docked or 15)
+                  else _requested(request.poses if request else None) or docked or 15)
     lower_cap = (options.conformers is not None and stored_conformers is not None
                  and options.conformers < stored_conformers)
     if lower_cap and any_dock_finished:
@@ -1138,9 +1169,13 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
     # unfinished docking: its jobs are made again at N.
     rewrite_dock = ((options.poses is not None and docked is None)
                     or (lower_cap and not any_dock_finished))
-    merged, fresh, poses = [], 0, []
+    merged: list = []
+    fresh = 0
+    poses: list = []
     bound = 0
-    kept, skipped, crossed = [], [], []
+    kept: list = []
+    skipped: list = []
+    crossed: list = []
     ceiling, reference = None, None
     crest_reports: list = []
     crest_records: dict = {}
@@ -1285,11 +1320,11 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
                 notes.append(f"dock: {failure.reason}")
                 break
         jobs = _dock_jobs(folder, plan.dock)
-        unfinished = [job for job in jobs
-                      if not _xtb_dock_finished(job)]
-        if not jobs or unfinished:
+        unfinished_jobs = [job for job in jobs
+                           if not _xtb_dock_finished(job)]
+        if not jobs or unfinished_jobs:
             names = (", ".join(str(job.relative_to(folder))
-                               for job in unfinished)
+                               for job in unfinished_jobs)
                      or plan.dock)
             if any(failure.kind == "killed"
                    for failure in dock_failures):
@@ -1304,11 +1339,11 @@ def _plan_steps(options: ExploreRequest, document: dict, path: Path) -> tuple:  
             reference)
         sets = {}
         for candidate in kept:
-            failure = exroute.write_set(arm, folder, env, view,
+            refused = exroute.write_set(arm, folder, env, view,
                                         document, candidate)
-            if failure:
+            if refused:
                 notes.append(f"c{candidate['rank']}: "
-                             f"{failure}")
+                             f"{refused}")
                 continue
             try:
                 sets[candidate["rank"]] = read_set(
@@ -1389,8 +1424,8 @@ class _ReferenceNotReady(Exception):
     call tries again."""
 
 
-def _make_reference(arm, folder: Path, document: dict, binaries: dict,  # noqa: PLR0913
-                    env: dict, supplied=()) -> dict:
+def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: dict,  # noqa: PLR0913
+                    env: dict, supplied=()) -> Reference:
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
     internal xtb optimisation in a temporary folder, as the screen does. A

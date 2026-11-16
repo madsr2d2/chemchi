@@ -10,10 +10,13 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from ...core import draft, edit, selection
 from ...core.geometry import check_in_range
+from ...core.geometry import FileGeometry
 from ...core.job import Job
+from ...core.parser import GeometryPoint
 from ...core.report import describe_point
 from ..constants import EXIT_USAGE
 from ._shared import (Answer, Kind, Command, Result, UsageError, draft_exit, draft_loader, orca_only, refuse_if_running, rerun_hint, confirm, draft_target, geometry_address, job_argument, no_focus, output, read_address, read_common, replace_target)
@@ -71,8 +74,8 @@ class EditRequest:
     """`edit`: the job, the geometry and the edit asked for, and where the
     result goes."""
     job: Job
-    loader: object
-    point: object
+    loader: Callable[[str], Job]
+    point: GeometryPoint | FileGeometry
     n: int
     kind: str
     edit_atoms: list
@@ -101,7 +104,7 @@ class EditAnswer(Answer):
 
 @dataclass
 class _Edited:
-    result: object
+    result: edit.EditResult | edit.GroupMove
     lines: list
     doc: dict
     action: str
@@ -177,29 +180,48 @@ def _read(args, job) -> EditRequest:  # noqa: C901, PLR0912, PLR0915
                         yes=args.yes, output=args.output, own_note=args.note)
 
 
-def _apply(req: EditRequest) -> _Edited:  # noqa: C901, PLR0912
-    """Step two: make the edit and build its document and its text lines."""
-    job, point, n, kind = req.job, req.point, req.n, req.kind
+def _edit_result(req: EditRequest, kind: str) -> edit.EditResult | edit.GroupMove:
+    """The edit itself: one setter with its value, or the group move. A value
+    the flags did not give is a setter's usage error."""
+    if kind == "move-group":
+        value = 0.0  # no setter value: the move's distance is `req.by`
+    elif req.value is None:  # `_read` gives every setter a value
+        raise UsageError("no value to set")
+    else:
+        value = req.value
+    atoms = req.point.atoms
     try:
         if kind == "rotate-bond":
-            result = edit.rotate_bond(point.atoms, *req.edit_atoms, req.value, move=req.move)
-        elif kind == "set-dihedral":
-            result = edit.set_dihedral(point.atoms, *req.edit_atoms, req.value, move=req.move)
-        elif kind == "set-angle":
-            result = edit.set_angle(point.atoms, *req.edit_atoms, req.value, move=req.move)
-        elif kind == "move-group":
-            result = edit.move_group(point.atoms, req.group, req.reference,
-                                     distance=req.by, until_clear=req.until_clear)
-        else:
-            result = edit.set_distance(point.atoms, *req.edit_atoms, req.value, move=req.move)
+            return edit.rotate_bond(atoms, req.edit_atoms[0], req.edit_atoms[1],
+                                    value, move=req.move)
+        if kind == "set-dihedral":
+            return edit.set_dihedral(atoms, req.edit_atoms[0], req.edit_atoms[1],
+                                     req.edit_atoms[2], req.edit_atoms[3], value,
+                                     move=req.move)
+        if kind == "set-angle":
+            return edit.set_angle(atoms, req.edit_atoms[0], req.edit_atoms[1],
+                                  req.edit_atoms[2], value, move=req.move)
+        if kind == "move-group":
+            return edit.move_group(atoms, req.group, req.reference,
+                                   distance=req.by, until_clear=req.until_clear)
+        return edit.set_distance(atoms, req.edit_atoms[0], req.edit_atoms[1],
+                                 value, move=req.move)
     except ValueError as exc:  # edit.EditError is one: the edit cannot be made
         raise UsageError(str(exc)) from None
+
+
+def _apply(req: EditRequest) -> _Edited:  # noqa: PLR0912
+    """Step two: make the edit and build its document and its text lines."""
+    job, point, n, kind = req.job, req.point, req.n, req.kind
+    result = _edit_result(req, kind)
 
     # The QM/environment split is only meaningful when the printed geometry
     # holds both layers; a QM-only block or no layering at all has no split.
     qm = job.state.orca.qm_atom_indices
     if not (qm and 0 < len(qm) < n):
         qm = None
+    moved_qm: int | None
+    moved_environment: int | None
     if qm is not None:
         moved_qm = sum(1 for atom in result.moved if atom in qm)
         moved_environment = len(result.moved) - moved_qm
@@ -210,7 +232,7 @@ def _apply(req: EditRequest) -> _Edited:  # noqa: C901, PLR0912
 
     if kind == "rotate-bond":
         action = f"rotate bond {req.edit_atoms[0]}-{req.edit_atoms[1]} by {req.value:+.1f}°"
-    elif kind == "move-group":
+    elif isinstance(result, edit.GroupMove):
         action = edit.move_text(req.group, req.reference, result)
     else:
         action = edit.set_text(req.edit_atoms, result)
@@ -221,7 +243,7 @@ def _apply(req: EditRequest) -> _Edited:  # noqa: C901, PLR0912
     closest_line = ("closest new contact: "
                     + (contact(result.closest[1], result.closest[2], result.closest[0])
                        if result.closest else "none"))
-    if kind == "move-group":
+    if isinstance(result, edit.GroupMove):
         ux, uy, uz = result.direction
         lines = [
             action,
@@ -240,11 +262,12 @@ def _apply(req: EditRequest) -> _Edited:  # noqa: C901, PLR0912
             closest_line,
         ]
     lines += [f"new bond: {contact(a, b, distance)}" for a, b, distance in result.new_bonds]
-    if kind == "move-group" and result.passed:
+    if isinstance(result, edit.GroupMove) and result.passed:
         lines.append(f"on the way it passes closer than {req.until_clear:.2f} Å to: "
                      + ", ".join(f"{b} {point.atoms[b][0]}" for b in result.passed))
 
-    if kind == "move-group":
+    edit_doc: dict
+    if isinstance(result, edit.GroupMove):
         edit_doc = {
             "kind": kind,
             "atoms": sorted(req.group),
@@ -304,53 +327,57 @@ def _finish(req: EditRequest, outcome: _Edited) -> EditAnswer:  # noqa: C901
         # A replaced seed queues nothing today, and that stays (D5).
         finish = draft.finish_draft(written, loader, None)
         found = finish.findings
+        out_path = job.out_path
+        has_out = out_path is not None and out_path.exists()
         doc["replace"] = {
             "input": str(written.input),
             "geometry": None if written.geometry is None else str(written.geometry),
             "backups": [str(b) for b in written.backups],
             "warnings": written.warnings,
             "check": found.document(),
-            "next": rerun_hint(job) if job.out_path.exists() else None,
+            "next": rerun_hint(job) if has_out else None,
         }
         text = [f"replaced {job.inp_path.name} "
                 f"(backup {written.backups[0].name}); {n} atoms"]
         text += [f"warning: {w}" for w in written.warnings]
         text += found.lines()
-        if job.out_path.exists():
+        if has_out and out_path is not None:
             text.append(
-                f"the old {job.out_path.name} still describes the previous run: "
+                f"the old {out_path.name} still describes the previous run: "
                 f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
         return EditAnswer(document=doc, lines=text, code=draft_exit(found))
     if req.draft is not None:
         try:
-            written = draft.write_draft(job, result.atoms, Path(req.draft), comment,
-                                        own_note=req.own_note)
+            made = draft.write_draft(job, result.atoms, Path(req.draft), comment,
+                                     own_note=req.own_note)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
         focus = None
         if not req.no_focus:
             focus = (draft.FocusIntent(group=tuple(sorted(req.group))) if kind == "move-group"
                      else draft.FocusIntent(atoms=tuple(req.edit_atoms)))
-        finish = draft.finish_draft(written, loader, focus)
+        finish = draft.finish_draft(made, loader, focus)
         found = finish.findings
-        doc["written"] = str(written.geometry)
+        doc["written"] = str(made.geometry)
         doc["draft"] = {
-            "directory": str(written.directory),
-            "input": str(written.input),
-            "warnings": written.warnings,
+            "directory": str(made.directory),
+            "input": str(made.input),
+            "warnings": made.warnings,
             "check": found.document(),
             "focus_queued": finish.queued,
         }
         text = [*lines,
-                f"wrote draft {req.draft}: {written.input.name}, "
-                f"{written.geometry.name} ({n} atoms)"]
-        text += [f"warning: {w}" for w in written.warnings]
+                f"wrote draft {req.draft}: {made.input.name}, "
+                f"{made.geometry.name} ({n} atoms)"]
+        text += [f"warning: {w}" for w in made.warnings]
         text += found.lines()
         if finish.queued:
             text.append(f"queued for the TUI (pid {finish.tui_pid})")
         return EditAnswer(document=doc, lines=text, code=draft_exit(found))
 
+    if req.output is None:  # the flag group requires one destination
+        raise UsageError("no destination to write")
     try:
         with open(req.output, "w") as f:
             f.write(draft.xyz_text(result.atoms, comment))

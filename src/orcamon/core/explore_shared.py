@@ -108,7 +108,7 @@ PLAN_SCHEMA = 5
 class SetIdentity:
     """A per-Candidate record's identity: the Candidate's own Bond-change
     set, as the canonical signature the plan's Candidates answer to."""
-    signature: tuple
+    signature: str
 
 
 @dataclass(frozen=True)
@@ -212,7 +212,7 @@ def scan_folder_name(scan: dict) -> str:
     if scan["kind"] in ("proton-transfer", "nested"):
         scanned = scan.get("proton") if scan["kind"] == "proton-transfer" \
             else scan.get("scanned")
-        spec = (scan["pose"], tuple(sorted(scan["held"])),
+        spec: tuple = (scan["pose"], tuple(sorted(scan["held"])),
                 tuple(sorted(scanned or ())),
                 round(float(scan.get("held_separation") or 0.0), 6))
         if scan["kind"] == "nested":

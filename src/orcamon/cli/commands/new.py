@@ -134,6 +134,8 @@ def _from_smiles(request: NewRequest) -> NewAnswer:
     the multiplicity and the geometry come from the SMILES; what it cannot
     state is refused before a directory exists."""
     from ...build import smiles as source
+    if request.smiles is None:  # `_from_smiles` answers a `--smiles` request
+        return NewAnswer(code=EXIT_USAGE, error="--smiles needs a SMILES")
     try:
         made = source.prepare(request.smiles, request.charge, request.mult)
     except BuildError as exc:
@@ -180,7 +182,8 @@ def make_job(request: NewRequest) -> NewAnswer:
     atoms = read_structure(source)
     if not atoms:
         return NewAnswer(code=EXIT_USAGE, error=f"no atoms in {request.file}")
-    result, _written = _write(request, atoms, str(request.file), request.charge, request.mult)
+    result, _written = _write(request, atoms, str(request.file),
+                             request.charge or 0, request.mult or 1)
     return result
 
 

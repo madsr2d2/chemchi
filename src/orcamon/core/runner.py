@@ -457,15 +457,15 @@ def stop_tree(roots: list[int], grace: float) -> tuple[list[int], list[int]]:
         if alive(root):
             pids.add(root)
         pids.update(descendants(root))
-    pids = sorted(pids)
-    for pid in pids:
+    ordered = sorted(pids)
+    for pid in ordered:
         _signal(pid, signal.SIGTERM)
-    _wait_gone(pids, grace)
-    killed = [pid for pid in pids if alive(pid)]
+    _wait_gone(ordered, grace)
+    killed = [pid for pid in ordered if alive(pid)]
     for pid in killed:
         _signal(pid, signal.SIGKILL)
-    _wait_gone(pids, 2.0)
-    return pids, killed
+    _wait_gone(ordered, 2.0)
+    return ordered, killed
 
 
 def _signal(pid: int, sig: int) -> None:

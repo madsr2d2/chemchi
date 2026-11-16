@@ -931,7 +931,8 @@ class Parser:
         if m:
             self.state.docker.lowest_ie_kcal = float(m.group(1))
             self.state.docker.lowest_structure = int(m.group(2))
-            guest = self.state.docker.guests.get(self._docker_guest)
+            guest = (self.state.docker.guests.get(self._docker_guest)
+                     if self._docker_guest is not None else None)
             if guest is not None and guest.lowest_pose is None:
                 guest.lowest_ie_kcal = float(m.group(1))
                 guest.lowest_pose = int(m.group(2))
@@ -1104,7 +1105,7 @@ class Parser:
         m = _NEB_ROW_RE.match(line)
         if m:
             self.state.neb.rows.append(NebRow(
-                int(m.group(2)), self._neb_phase, int(m.group(3)),
+                int(m.group(2)), self._neb_phase or "", int(m.group(3)),
                 float(m.group(4)), float(m.group(5)), float(m.group(6)),
             ))
             self._neb_seen_row = True
@@ -1135,7 +1136,9 @@ class Parser:
             self._in_qm1_composition = True
         elif self._in_qm1_composition:
             if _INDEX_LINE_RE.match(stripped):
-                self.state.orca.qm_atom_indices.update(int(tok) for tok in stripped.split())
+                indices = self.state.orca.qm_atom_indices
+                if indices is not None:  # the header above made it
+                    indices.update(int(tok) for tok in stripped.split())
             else:
                 self._in_qm1_composition = False
 
@@ -1289,16 +1292,17 @@ class Parser:
         a mode whose every coordinate has not been printed is dropped rather
         than kept half-read -- from both fields."""
         self._in_modes_block = False
-        coords = len(self.state.frequencies) // 3 if self.state.frequencies else 0
+        frequencies = self.state.frequencies or []
+        coords = len(frequencies) // 3 if frequencies else 0
         modes = []
         for index in sorted(self._modes_values):
             row = self._modes_values[index]
             if coords and all(c in row for c in range(3 * coords)):
-                modes.append(NormalMode(index=index, cm1=self.state.frequencies[index],
+                modes.append(NormalMode(index=index, cm1=frequencies[index],
                                         vector=[row[c] for c in range(3 * coords)]))
         self.state.modes = modes or None
         normal = [
-            NormalMode(index=i, cm1=self.state.frequencies[i], vector=self._modes_all[i])
+            NormalMode(index=i, cm1=frequencies[i], vector=self._modes_all[i])
             for i in sorted(self._modes_all)
             if coords and self._modes_filled[i] == 3 * coords
         ]

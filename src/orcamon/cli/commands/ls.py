@@ -108,10 +108,11 @@ def _levels(reports) -> list[dict]:
     groups: dict[str, list[JobReport]] = {}
     for r in reports:
         groups.setdefault(" ".join(r.method.casefold().split()), []).append(r)
-    levels = []
+    levels: list[dict] = []
     for group in groups.values():
         dated = [r for r in group if r.last_output_age_s is not None]
-        newest = min(dated, key=lambda r: r.last_output_age_s) if dated else group[0]
+        newest = (min(dated, key=lambda r: r.last_output_age_s or 0.0)
+                  if dated else group[0])
         levels.append({"method": newest.method, "jobs": len(group),
                        "newest_age_s": newest.last_output_age_s, "newest_job": newest.label})
     # Most recent method first; a method with no output at all comes last.
@@ -185,7 +186,7 @@ def list_jobs(request: LsRequest) -> LsAnswer:  # noqa: C901, PLR0912
         return LsAnswer(document=doc, lines=lines, code=code)
     # IMAG counts a job's FINAL frequencies only; an intermediate Hessian's
     # modes are explained by `show`, not tallied as the result.
-    rows = [(r.status, progress_text(r), _energy_cell(r),
+    rows: list[tuple] = [(r.status, progress_text(r), _energy_cell(r),
              "-" if r.imaginary_freqs is None or r.freq_cycle is not None else str(len(r.imaginary_freqs)),
              "-" if r.last_output_age_s is None else format_age(r.last_output_age_s),
              r) for r in reports]

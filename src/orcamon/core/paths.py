@@ -401,7 +401,8 @@ def live_path(job) -> PathView | None:
     if not _crest_search_is_live(job):
         return None
     label = _ensemble_label(job)
-    name = cresttoml.ENSEMBLE_FILES.get(label, "crest_conformers.xyz")
+    name = (cresttoml.ENSEMBLE_FILES.get(label) if label is not None else None)
+    name = name or "crest_conformers.xyz"
     file = job.state.path / name
     stamp = _stamp(file)
     cached = getattr(job, "live_view", None)
@@ -555,7 +556,8 @@ def _ensemble_path(job) -> PathView | None:
     if not state.normal_completion:
         return None
     label = _ensemble_label(job)
-    name = cresttoml.ENSEMBLE_FILES.get(label, "crest_conformers.xyz")
+    name = (cresttoml.ENSEMBLE_FILES.get(label) if label is not None else None)
+    name = name or "crest_conformers.xyz"
     file = state.path / name
     if not _frames(file):
         return None
@@ -755,7 +757,8 @@ def _docker_pose_path(job) -> PathView | None:  # noqa: C901
         if m is not None:
             energy = float(m.group(0))
             for k, point in enumerate(points):
-                if (abs(point.energy - energy) < 1e-8
+                if (point.energy is not None
+                        and abs(point.energy - energy) < 1e-8
                         and len(point.atoms) == len(docked_frames[0][1])):
                     focus, docked, docked_label = k, point.index, point.label
                     break

@@ -16,9 +16,11 @@ import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
+from . import candidates
 from . import explore_pools as expools
-from .explore_records import read_reference, write_candidates
+from .explore_records import Reference, read_reference, write_candidates
 from .explore_route import Arm, step_environment
 from .explore_session import (
     ExploreRequest, cores, environment, latest_atoms, load_job, solvent, xtb_binary,
@@ -75,6 +77,14 @@ class _Embedded:
                       "products", file=sys.stderr, flush=True)
 
 
+class _Forms(Protocol):
+    """The build tier's form search, as this module calls it (RDKit stays in
+    `build/`)."""
+
+    def species_forms(self, smiles: str, charge: int, unpaired: int,
+                      budget: float | None = None) -> list: ...
+
+
 @dataclass
 class _Task:
     """What one product key's task needs besides its own product: the
@@ -83,7 +93,7 @@ class _Task:
     binary: Path
     solvent: str | None
     env: dict
-    chemistry: object
+    chemistry: _Forms
     progress: _Embedded
     running: _Running
 
@@ -189,7 +199,9 @@ def optimise(binary, species, solvent: str | None, env: dict,
         observed = None
         if optimised.is_file():
             try:
-                observed = chemistry.geometry_bonds(read_xyz(optimised))
+                atoms = read_xyz(optimised)
+                observed = (None if atoms is None
+                            else chemistry.geometry_bonds(atoms))
             except (OSError, ValueError):
                 observed = None
         converged = (len(species.atoms) == 1
@@ -304,10 +316,11 @@ def _partner_energy(partners: list, screens: list) -> None:
     if any(energy is None for energy in energies):
         raise ExploreError("explore --screen: a partner could not be optimised, so "
                          "no reaction energy can be computed")
+    found = [energy for energy in energies if energy is not None]
     # The screen saves the partner energies and every Candidate's product
     # energy sum, in kJ/mol; a reaction energy and the ceiling are taken from
     # them at read time.
-    for partner, energy in zip(partners, energies):
+    for partner, energy in zip(partners, found):
         partner["energy_kj"] = energy * EH_TO_KJ_PER_MOL
 
 
@@ -350,14 +363,16 @@ def _candidate_screen(candidate: dict, built: dict) -> dict:
     return {
         "stable": bool(stable),
         "product_energy_kj": (None if any(value is None for value in energies)
-                              else sum(energies) * EH_TO_KJ_PER_MOL),
+                              else sum(value for value in energies
+                                       if value is not None) * EH_TO_KJ_PER_MOL),
         "above_ceiling": None,
         "open_shell": any(product["unpaired"] > 0
                           for product in candidate["products"]),
     }
 
 
-def _record_screened(futures: dict, pending: list, document: dict,
+def _record_screened(futures: dict, pending: list,
+                     document: candidates.Candidates | dict,
                      path: Path, handler=None) -> None:
     """Record each pending Candidate the moment every one of its product keys
     has an answer, and checkpoint `candidates.json` every
@@ -394,11 +409,13 @@ def _record_screened(futures: dict, pending: list, document: dict,
     write_candidates(path, document)
 
 
-def _partner_species(options: ExploreRequest, document: dict, path: Path,
+def _partner_species(options: ExploreRequest,
+                     document: candidates.Candidates | dict, path: Path,
                      chemistry, handler) -> list:
     """Each partner's forms, embedded in this thread. The person's SIGINT
     handler is put back however the embedding ends, since RDKit's would
     otherwise outlive the screen (ADR 0052)."""
+    document = candidates.as_candidates(document)
     try:
         if len(document.partners) == 1:
             # One molecule's base is its own geometry: there is no partner
@@ -411,13 +428,15 @@ def _partner_species(options: ExploreRequest, document: dict, path: Path,
         _keep_interrupt(handler)
 
 
-def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
+def _screen(options: ExploreRequest, document: candidates.Candidates | dict,
+            path: Path) -> None:
     """The product screen (ADR 0052): as one pool, optimise every distinct
     product species of the Candidates not yet screened -- a task per species
     key, the partners first -- and record each Candidate as soon as its own
     species are done, checkpointing the file as it goes."""
     from ..build import screen as chemistry
 
+    document = candidates.as_candidates(document)
     solvent_name = solvent(options, document)
     if document.open_shell is None:
         document.open_shell = bool(options.open_shell)
@@ -476,7 +495,8 @@ def _screen(options: ExploreRequest, document: dict, path: Path) -> None:
         _keep_interrupt(handler)
 
 
-def run_screen(options: ExploreRequest, document: dict, path: Path) -> dict | None:
+def run_screen(options: ExploreRequest, document: candidates.Candidates | dict,
+               path: Path) -> Reference | None:
     """The screen tier: optimise what is not screened yet, then write
     `explore.md` from what the folder holds and return `reference.json`."""
     _screen(options, document, path)

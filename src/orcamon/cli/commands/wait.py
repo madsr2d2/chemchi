@@ -298,10 +298,11 @@ def wait_for(request: WaitRequest) -> WaitAnswer:  # noqa: C901
         while True:
             reports, hits = poll()
             if (request.all_jobs and len(hits) == len(jobs)) or (not request.all_jobs and hits):
-                return _wait_done(request.until, jobs, reports, hits, use_cache)
+                return _wait_done(request.until or "", jobs, reports, hits, use_cache)
             left = deadline - time.monotonic()
             if left <= 0:
-                return _wait_timeout(request.until, request.timeout, jobs, reports, use_cache,
+                return _wait_timeout(request.until or "", request.timeout, jobs,
+                                     reports, use_cache,
                                      [first[i] for i in range(len(jobs))])
             # The last sleep is cut short so the final poll lands on the
             # deadline rather than an interval past it.

@@ -33,6 +33,8 @@ from ...core import explore_session as exsession
 from ...core import explore_shared as exshared
 from ...core import explore_status as exstatus
 from ...core import explore_kept as exkept
+from ...core.candidates import Candidates, as_candidates
+from ...core.explore_records import Reference
 from ...core.explore_session import ExploreRequest
 from ._shared import Answer, Command, Result, UsageError, output, read_common, Kind
 
@@ -154,7 +156,9 @@ def _read(args) -> ExploreRequest:
                              cores=args.cores)
 
 
-def _screen_lines(document: dict, reference: dict | None = None) -> list:
+def _screen_lines(document: Candidates | dict,
+                  reference: Reference | dict | None = None) -> list:
+    document = as_candidates(document)
     results = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
     stable = sum(1 for result in results if result["stable"])
@@ -198,8 +202,10 @@ def _status_is_finding(row: dict) -> bool:
     return row["saddles"] > 0 or row["stage"] not in QUIET_STAGES
 
 
-def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa: C901, PLR0912, PLR0915
+def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0912, PLR0915
+                  show_all: bool = False,
                   folder=None) -> list:
+    document = as_candidates(document)
     lines = [f"candidates: {len(counts['candidates'])}"]
     images: dict = {}
     if len(document.partners or []) == 1:
@@ -290,7 +296,8 @@ def _status_lines(document: dict, counts: dict, show_all: bool = False,  # noqa:
     return lines
 
 
-def _ceiling_kj(document: dict):
+def _ceiling_kj(document: Candidates | dict):
+    document = as_candidates(document)
     """The folder's stored ceiling in kJ/mol, rounded to 0.1, or None."""
     value = document.ceiling
     return None if value is None else round(value, 1)

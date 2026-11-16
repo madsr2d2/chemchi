@@ -30,6 +30,8 @@ The document is versioned like the report and the set: a changed key set bumps
 """
 from __future__ import annotations
 
+from typing import overload
+
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -172,7 +174,7 @@ class Candidates(Document):
     solvent: str | None
     open_shell: bool | None
     ceiling: float | None
-    starts: int
+    starts: int | None
     candidates: list
 
 
@@ -191,7 +193,15 @@ def read_candidates_value(document: dict) -> Candidates:
                       candidates=document.get("candidates") or [])
 
 
-def as_candidates(document):
+@overload
+def as_candidates(document: Candidates) -> Candidates: ...
+
+
+@overload
+def as_candidates(document: dict) -> Candidates: ...
+
+
+def as_candidates(document: Candidates | dict) -> Candidates:
     """The Candidates record, whether the caller holds the record or the
     mapping it built."""
     if isinstance(document, Candidates) or not isinstance(document, dict):

@@ -5,7 +5,7 @@ beside the rules that read it (`bondset`, `candidates`) or in `explore_records`
 (ADR 0054)."""
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import dataclass, fields
 
 
 class Missing:
@@ -23,6 +23,7 @@ class Missing:
 MISSING = Missing()
 
 
+@dataclass
 class Document:
     """A typed record of one of the exploration's files. Its fields are the
     document's keys, in the writer's order; a caller reads them by name,

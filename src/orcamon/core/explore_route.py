@@ -24,12 +24,13 @@ from .geometry import read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import BOHR_PER_ANGSTROM, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, scan_target, scan_folder_name
+from .explore_shared import BOHR_PER_ANGSTROM, ExploreError, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, scan_target, scan_folder_name
 from .explore_kept import scan_shared_with, chosen, every_kept
 from .explore_planning import heavy_changes, set_heavy_changes, partner_jobs
 from .explore_pools import source_poses
-from .candidates import as_candidates
-from .explore_records import (Answer, Pass, same_saddle, as_plan, as_saddle,
+from .candidates import Candidates, as_candidates
+from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
+                              as_saddle,
                               read_answers,
                               read_passes, read_reference, read_saddles, read_set,
                               route_scan_entries, saddle_members, saddle_path,
@@ -399,6 +400,8 @@ def _pose_file_is(pose, job: Path) -> bool:
         atoms = read_xyz(job / "pose.xyz")
     except (OSError, ValueError):
         return False
+    if atoms is None:
+        return False
     if len(atoms) != len(pose.atoms):
         return False
     return all(first[0] == second[0]
@@ -419,7 +422,7 @@ def _held_geometry(tree, entries: list, scan: dict, pose):
         return near[0], near[1], True, False
     return pose.atoms, float(scan["held_separation"]), False, near is not None
 
-def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
+def _reaction_hits(document: candidates.Candidates | dict, candidate: dict, reaction) -> bool:
     """Whether a reaction is the Candidate's own set or its reverse."""
     document = as_candidates(document)
     if reaction is None:
@@ -431,7 +434,7 @@ def _reaction_hits(document: dict, candidate: dict, reaction) -> bool:
     return (reverse is not None
             and graph_mapping(graph, reverse) is not None)
 
-def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # noqa: PLR0913
+def _candidate_has_hit(tree, document: candidates.Candidates | dict, candidate: dict, saddles: list,  # noqa: PLR0913
                        members: dict, entries: list, sets: dict,
                        poses: dict) -> bool:
     """The existing hit for one Candidate: a verified saddle of its own set
@@ -441,7 +444,7 @@ def _candidate_has_hit(tree, document: dict, candidate: dict, saddles: list,  # 
     rank = candidate["rank"]
     for record in saddles:
         record = as_saddle(record)
-        if not record.verified:
+        if record is None or not record.verified:
             continue
         name = record.scan
         reaction = record_reaction(tree, record)[0]
@@ -469,7 +472,8 @@ def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
     return (1.0 if scan_guess(profile) is None else 0.0, rise,
             abs(begin - target))
 
-def nested_attempts(tree, document: dict, plan: dict, entries: list,  # noqa: PLR0913
+def nested_attempts(tree, document: candidates.Candidates | dict,  # noqa: PLR0913
+                    plan: Plan | dict, entries: list,
                     saddles: list, members: dict, sets: dict,
                     poses: dict) -> list:
     """The Nested scans this run may start: one held bond, one scanned bond
@@ -532,10 +536,10 @@ class RouteInputs:
     the environment, the standing document and plan, the binaries and the
     core count, and whether the run stops at the merge."""
     arm: object
-    tree: object
+    tree: Path | str
     env: dict
-    document: dict
-    plan: dict
+    document: Candidates | dict
+    plan: Plan
     binaries: dict
     cores: int
     progress: object = None
@@ -583,7 +587,10 @@ class RouteRun:
         self.tree = Path(inputs.tree)
         self.env = inputs.env
         self.document = as_candidates(inputs.document)
-        self.plan = as_plan(inputs.plan)
+        plan = as_plan(inputs.plan)
+        if plan is None:  # a route reads a plan its caller replanned first
+            raise ExploreError("explore --ts: the plan could not be written")
+        self.plan = plan
         self.binaries = inputs.binaries
         self.cores = inputs.cores
         self.progress = inputs.progress
@@ -611,7 +618,7 @@ class RouteRun:
         self.guesses: dict = {}
         self.passes: list = []
         self.kept: list = []
-        self.reference: dict | None = None
+        self.reference: Reference | None = None
         self.notes: list = []
 
     def kept_set(self):
@@ -725,7 +732,7 @@ class RouteRun:
 
     def _accept_nested(self, nested_passes: list) -> list:
         existing = read_saddles(self.tree, self.kept_set())
-        accepted = []
+        accepted: list = []
         for pass_record in sorted(
                 nested_passes,
                 key=lambda item: (item.energy_eh, item.scan)):
@@ -1011,10 +1018,12 @@ class RouteRun:
                 solvent, self.charge, self.mult, "../full/job.hess",
                 "../full/ts.xyz", self.threads))
 
-    def run_irc(self, pass_record: dict) -> None:
+    def run_irc(self, pass_record: Pass) -> None:
         if self.stop.is_set():
             return
         name = pass_record.scan
+        if name is None:  # a pass record names the scan whose gate it is
+            return
         scan = self._entry(name)
         if self._already_verified(scan):
             return
@@ -1077,18 +1086,21 @@ class RouteRun:
                 return None
         return ends
 
-    def _irc_record(self, scan: dict, pass_record: dict, ends: dict,
+    def _irc_record(self, scan: dict, pass_record: Pass, ends: dict,
                     reaction) -> dict:
         name = pass_record.scan
         reference = self.reference
+        height = None
+        if (reference is not None and pass_record.energy_eh is not None
+                and reference.energy_eh is not None):
+            height = ((pass_record.energy_eh - reference.energy_eh)
+                      * EH_TO_KJ_PER_MOL)
         return {
             "scan": name, "kind": scan["kind"], "answer": scan["answer"],
             "job": f"scans/{name}/full", "energy_eh": pass_record.energy_eh,
             "imaginary": pass_record.imaginary,
             "imaginary_modes": pass_record.imaginary_modes,
-            "height_kj": (None if reference is None else
-                          (pass_record.energy_eh - reference.energy_eh)
-                          * EH_TO_KJ_PER_MOL),
+            "height_kj": height,
             "verified": reaction is not None,
             "no_irc": False,
             "reaction": None if reaction is None else {
@@ -1174,7 +1186,7 @@ def run_route(inputs: RouteInputs) -> dict:
     return RouteRun(inputs).run()
 
 
-def pair_charge_mult(arm, tree, document: dict) -> tuple:
+def pair_charge_mult(arm, tree, document: candidates.Candidates | dict) -> tuple:
     """The system's charge and multiplicity, from each partner job's own
     input: two partners' combined as the docking combines them, one
     molecule's own."""
@@ -1268,7 +1280,7 @@ def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0913
         return f"failed: {text or 'failed'}", True
     wait = chain.execute(
         arm, tree, env,
-        chain.Wait(job, shared.STEP_TIMEOUT_S, interval=1))
+        chain.Wait(job, str(shared.STEP_TIMEOUT_S), interval=1))
     if wait is None:
         return "stopped", True
     if wait.returncode < 0 or wait.returncode == INTERRUPTED:
@@ -1486,7 +1498,9 @@ def drive(arm, tree, env, view, steps: list, preexisting: set,  # noqa: C901, PL
 # --------------------------------------------------------------------------
 # One tier's steps
 # --------------------------------------------------------------------------
-def write_set(arm, tree, env, view, document: dict, candidate: dict) -> str | None:  # noqa: PLR0913
+def write_set(arm, tree, env, view,  # noqa: PLR0913
+              document: candidates.Candidates | dict,
+              candidate: dict) -> Failure | None:
     """Write Candidate N's partner set into its own folder, once.
 
     A wider region renumbers the Candidates, so a rank's set may now be a

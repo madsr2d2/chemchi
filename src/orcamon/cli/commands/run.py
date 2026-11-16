@@ -13,9 +13,11 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from ...core import cache, commandjob, envfile, inputcheck, runner, steer
 from ...core.chain import XTB_DOCK_BUILD
+from ...core.job import Job
 from ...core.resolve import ResolveError
 from ...core.status import Status
 from ..constants import EXIT_JOB_BAD, EXIT_USAGE
@@ -80,22 +82,22 @@ def add_arguments(p) -> None:
 class RunRequest:
     program: str
     stem: str
-    tokens: list | None
+    tokens: list[str] | None
     label: str
-    path: object
-    file: object
-    binary: object
-    env_source: object
+    path: Path
+    file: Path
+    binary: Path
+    env_source: Path
     env_keys: list | None
     env: dict
-    out: object
+    out: Path | None
     free: int | None
     previous: str | None
     warnings: list
     dry_run: bool
     settle: float
     no_focus: bool
-    loader: object
+    loader: Callable[[str], Job]
     refusal: str | None = None
     error_lines: list | None = None
 
@@ -163,6 +165,8 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
                                                   or job.liveness.queued))
                    or runner.driver_pids(job.state.path, stem))
     else:
+        if tokens is None:  # the check above refused a run with no job file
+            raise UsageError(f"{job.label} has no job file to run")
         # An xtb or CREST run has no driver: its own process on the job's
         # coordinate file is the run (D6).
         running = ((job.liveness is not None and (job.liveness.alive is True
@@ -213,26 +217,35 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
                   settle=args.settle, no_focus=args.no_focus, loader=loader)
 
 
+def _output_to_use(req: RunRequest) -> Path:
+    """The output a run that starts writes; a refused request carries none."""
+    if req.out is None:
+        raise UsageError("no output to write")
+    return req.out
+
+
 def _work(req: RunRequest) -> _Started:  # noqa: C901
     """Step two: plan the run (`--dry-run`) or start the process."""
     if req.dry_run:
         return _Started(dry_run=True, tail=[])
+    out = _output_to_use(req)
     runner.clear_stopped_marker(req.path, req.stem)
     # A new run may get the old output's inode back after a folder is made
     # again: an entry from the previous run would then count its offset into
     # this one and skip the new output.
     try:
-        cache.entry_path(req.out).unlink()
+        cache.entry_path(out).unlink()
     except (OSError, TypeError):
         pass
     if req.previous is not None:
-        os.replace(req.out, req.previous)
+        os.replace(out, req.previous)
     if req.program == Program.ORCA:
         pid, code, tail = runner.start_orca(req.binary, req.path, req.stem,
                                             req.settle, env=req.env)
     else:
         pid, code, tail = runner.start_program(req.binary, req.path, req.stem,
-                                               req.tokens, req.settle, env=req.env)
+                                               req.tokens or [], req.settle,
+                                               env=req.env)
     if code is not None:
         if code == 0:
             # A program that finished well inside the watch window left a job
@@ -241,7 +254,7 @@ def _work(req: RunRequest) -> _Started:  # noqa: C901
             # refusal; a different job (a directory holding two) is not this
             # run's result either.
             try:
-                done = req.loader(str(req.out))
+                done = req.loader(str(out))
             except (UsageError, ResolveError):
                 done = None
             if (done is not None and done.label == req.label
@@ -275,6 +288,7 @@ def _answer(req: RunRequest, outcome: _Started) -> RunAnswer:
         "warnings": [{"code": f.code, "message": f.message} for f in req.warnings],
         "focus_queued": outcome.focus_pid is not None,
     }
+    tokens = req.tokens or []
     lines = [f"warning: {f.message}" for f in req.warnings]
     if outcome.dry_run:
         if req.env_keys is not None:
@@ -287,7 +301,7 @@ def _answer(req: RunRequest, outcome: _Started) -> RunAnswer:
         if req.program == Program.ORCA:
             lines.append(f"would start: {req.binary} {req.stem}.inp in {req.path}")
         else:
-            lines.append(f"would start: {req.binary} {shlex.join(req.tokens[1:])} "
+            lines.append(f"would start: {req.binary} {shlex.join(tokens[1:])} "
                          f"in {req.path}")
         return RunAnswer(document=doc, lines=lines)
     lines += outcome.tail or []
@@ -299,7 +313,7 @@ def _answer(req: RunRequest, outcome: _Started) -> RunAnswer:
         message = (f"{name} exited with status {outcome.exited} within "
                    f"{req.settle:g} s; the output's last lines are above")
         if (req.program == Program.XTB and outcome.exited < 0
-                and req.tokens[1:2] == ["dock"]):
+                and tokens[1:2] == ["dock"]):
             # No version is parsed: a docking killed by a signal is the build
             # without the fix, and the message names the requirement.
             message = (f"{name}'s docking was killed by signal "
@@ -310,7 +324,7 @@ def _answer(req: RunRequest, outcome: _Started) -> RunAnswer:
                      f"{req.stem}.inp, output {req.out}")
     else:
         lines.append(f"started {req.label}: pid {outcome.pid}, "
-                     f"{req.binary} {shlex.join(req.tokens[1:])}, output {req.out}")
+                     f"{req.binary} {shlex.join(tokens[1:])}, output {req.out}")
     if outcome.focus_pid is not None:
         lines.append(f"queued for the TUI (pid {outcome.focus_pid})")
     return RunAnswer(document=doc, lines=lines)

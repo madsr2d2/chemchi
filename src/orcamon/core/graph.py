@@ -39,7 +39,7 @@ class Graph:
 def graph(labels, bonds) -> Graph:
     """`bonds` as `(i, j, label)` triples over `labels`'s node order. A
     repeated pair keeps its last label; a self-pair is ignored."""
-    edges = {i: {} for i in range(len(labels))}
+    edges: dict[int, dict] = {i: {} for i in range(len(labels))}
     for i, j, label in bonds:
         if i == j:
             continue
@@ -73,8 +73,8 @@ def _refine(one: Graph, other: Graph) -> tuple[list, list]:
     label, neighbour colour) around it, until the partition stops splitting.
     Both graphs are refined together, so equal colours mean equal structure
     so far."""
-    left = [str(label) for label in one.labels]
-    right = [str(label) for label in other.labels]
+    left: list = [str(label) for label in one.labels]
+    right: list = [str(label) for label in other.labels]
     while True:
         signatures = []
         for item in (one, other):
@@ -220,7 +220,7 @@ def colours(labels, bonds) -> list:
     the refinement sees; the colours of two isomorphic graphs are the same,
     so a caller may compare them."""
     one = graph(labels, bonds)
-    refined = [str(label) for label in one.labels]
+    refined: list = [str(label) for label in one.labels]
     while True:
         signatures = [
             (refined[i], tuple(sorted((label, refined[j])

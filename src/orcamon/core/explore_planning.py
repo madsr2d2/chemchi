@@ -8,11 +8,11 @@ import math
 from pathlib import Path
 
 from . import bondset, candidates, chain, pool
-from .bondset import as_set
-from .candidates import as_candidates
+from .bondset import BondSet, as_set
+from .candidates import Candidates, as_candidates
 from .explore_kept import candidate_reaction_energy
 from .explore_pools import dock_pool
-from .explore_records import as_reference, read_set
+from .explore_records import Reference, as_reference, read_set
 from . import graph as cgr
 
 from . import explore_shared as shared
@@ -28,7 +28,8 @@ from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, scan_targe
 
 
 
-def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
+def mark(document: Candidates | dict, ceiling: float,
+         reference: Reference | dict | None = None) -> None:
     """Record a ceiling given in kJ/mol, and each screened Candidate's place
     against it. A Candidate above it stays in the document, marked, never
     deleted; with `reference.json` present the verdict is taken against it."""
@@ -47,7 +48,7 @@ def mark(document: dict, ceiling: float, reference: dict | None = None) -> None:
 # --------------------------------------------------------------------------
 # The Candidates document as the chain reads it
 # --------------------------------------------------------------------------
-def partner_offsets(document: dict) -> dict:
+def partner_offsets(document: Candidates | dict) -> dict:
     document = as_candidates(document)
     offsets, offset = {}, 0
     for partner in document.partners:
@@ -55,7 +56,7 @@ def partner_offsets(document: dict) -> dict:
         offset += len(partner["elements"])
     return offsets
 
-def entry_for(document: dict, candidate: dict) -> dict:
+def entry_for(document: Candidates | dict, candidate: dict) -> dict:
     """One Candidate's set as the chain's `entry`: the partners' atoms in one
     numbering, and their kept bonds."""
     document = as_candidates(document)
@@ -74,12 +75,12 @@ def entry_for(document: dict, candidate: dict) -> dict:
             "multiplicity": 1, "charge": 0, "forming_bonds": [], "pair_key": "",
             "scope": "in", "mapped": None}
 
-def docking_name(document: dict, candidate: dict) -> str:
+def docking_name(document: Candidates | dict, candidate: dict) -> str:
     """The one docking job of a Reaction folder: every Candidate's starts come
     from its Start pool, so no pair names it."""
     return "dock"
 
-def run_for(document: dict, candidate: dict) -> dict:
+def run_for(document: Candidates | dict, candidate: dict) -> dict:
     """One Candidate's run as the chain reads it: the partners' SMILES, the
     run's solvent, the Start pool's one docking and the Candidate's rank."""
     document = as_candidates(document)
@@ -95,14 +96,14 @@ def run_for(document: dict, candidate: dict) -> dict:
         "rank": candidate["rank"],
     }
 
-def partner_jobs(document: dict) -> dict:
+def partner_jobs(document: Candidates | dict) -> dict:
     """Each partner's job as the document names it, defaulting to the names
     the chain's own plan uses for the benchmark arm's trees."""
     document = as_candidates(document)
     return {name: partner.get("job") or f"partners/{name}"
             for name, partner in zip(("A", "B"), document.partners)}
 
-def drafts_for(arm, tree, document: dict) -> dict:
+def drafts_for(arm, tree, document: Candidates | dict) -> dict:
     """The partner drafts the chain's docking and mapping read, taken from
     the jobs the Reaction folder already holds: A and B for two partners, A
     alone for one molecule."""
@@ -125,7 +126,7 @@ def drafts_for(arm, tree, document: dict) -> dict:
                                   chain.bond_pairs(atoms), rigid)
     return found
 
-def plan_for(arm, tree, document: dict, candidate: dict, cores: int,  # noqa: PLR0913
+def plan_for(arm, tree, document: Candidates | dict, candidate: dict, cores: int,  # noqa: PLR0913
              dock: str | None = None) -> chain.Plan:
     """One Candidate's plan: its set, its run and the docking it shares. A
     Start pool's plan follows the Candidate's shortlisted pose numbers."""
@@ -302,14 +303,14 @@ def _proton_scans(changes: list, atoms, pose, rank: int, candidate: dict):
             scans.append(scan)
     return scans
 
-def set_heavy_changes(setdoc: dict) -> list:
+def set_heavy_changes(setdoc: BondSet | dict) -> list:
     """A set's changed bonds with a heavy atom at each end."""
     setdoc = as_set(setdoc)
     return [change for change in setdoc.changes
             if all(not _is_hydrogen(bondset.element(setdoc, atom))
                    for atom in change["atoms"])]
 
-def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
+def nested_bound(document: Candidates | dict, sets: dict, poses: list, starts: int) -> int:
     """The Nested fallback's worst case: three holds for every shortlisted
     pose of a Candidate with at least two changed heavy-atom bonds."""
     document = as_candidates(document)
@@ -323,7 +324,7 @@ def nested_bound(document: dict, sets: dict, poses: list, starts: int) -> int:
         count += len(pool.shortlist(setdoc, poses, starts))
     return NESTED_HOLDS * count
 
-def plan_scans(document: dict, sets: dict, poses: list, starts: int,  # noqa: C901, PLR0912, PLR0913
+def plan_scans(document: Candidates | dict, sets: dict, poses: list, starts: int,  # noqa: C901, PLR0912, PLR0913
                charged_concerted: bool = False, tree=None) -> tuple[list, list]:
     """The scans a run plans, and the Candidates skipped by the charge rule.
 

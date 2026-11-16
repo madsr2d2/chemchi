@@ -11,9 +11,9 @@ from .geometry import read_xyz
 
 from .explore_kept import kept_sets
 from .explore_planning import partner_offsets, plan_for, pool_poses
-from .bondset import as_set
-from .candidates import as_candidates
-from .explore_records import (as_saddle, read_answers,
+from .bondset import BondSet, as_set
+from .candidates import Candidates, as_candidates
+from .explore_records import (Saddle, as_saddle, read_answers,
                               read_passes, read_set, saddle_members)
 
 def _saddle_end(tree, record, side: str):
@@ -46,7 +46,8 @@ def record_reaction(tree, record):
         return None, rc, pc
     return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
 
-def matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PLR0913
+def matches_answering_candidate(tree, document: Candidates | dict,  # noqa: PLR0913
+                                record: Saddle | dict | None,
                                  reaction, answers: dict | None = None,
                                  members: set | None = None) -> bool:
     """Whether a reaction is the set of any Candidate whose guess is this
@@ -56,6 +57,8 @@ def matches_answering_candidate(tree, document: dict, record: dict,  # noqa: PLR
     if reaction is None:
         return False
     record = as_saddle(record)
+    if record is None:
+        return False
     if members is None:
         kept = kept_sets(document, None, True)
         members = saddle_members(document, [record],
@@ -83,18 +86,18 @@ def reverse_reaction(reaction: dict) -> dict:
                         "broken": reaction["changes"]["formed"]},
             "elements": reaction["elements"]}
 
-def _partner_bonds(document: dict) -> list:
+def _partner_bonds(document: BondSet | dict) -> list:
     """Every partner's kept bond in the partners' one numbering."""
-    document = as_candidates(document)
+    document = as_set(document)
     index, _labels = bondset.numbering(document)
     return [tuple(sorted((index[(item["label"], first)],
                           index[(item["label"], second)])))
             for item in document.partners for first, second in item["bonds"]]
 
-def candidate_product(document: dict):
+def candidate_product(document: BondSet | dict):
     """A Candidate set's planned product as a graph: every partner bond kept
     unless the set breaks it, plus every formed bond."""
-    document = as_candidates(document)
+    document = as_set(document)
     clusters = cgr
     index, labels = bondset.numbering(document)
     before = set(_partner_bonds(document))
@@ -104,7 +107,7 @@ def candidate_product(document: dict):
         (after.add if change["kind"] == cgr.FORMED else after.discard)(pair)
     return clusters.product(labels, sorted(after))
 
-def pose_reaction(document: dict, atoms, bonds=None):
+def pose_reaction(document: BondSet | dict, atoms, bonds=None):
     """The reaction a docking pose shows against the set's partners, or None
     when its bond graph is the partners' own. The pose's atoms may be in
     either partner's order; the order that differs least is taken, as
@@ -137,7 +140,7 @@ def pose_reaction(document: dict, atoms, bonds=None):
             "product": cgr.product(elements, sorted(observed)),
             "elements": elements, "order": [item["label"] for item in order]}
 
-def _reaction_changes(document: dict, found: dict) -> dict:
+def _reaction_changes(document: BondSet | dict, found: dict) -> dict:
     """A pose reaction's changed bonds as element pairs."""
     elements = found["elements"]
     return {"formed": sorted((elements[one], elements[other])
@@ -145,7 +148,7 @@ def _reaction_changes(document: dict, found: dict) -> dict:
             "broken": sorted((elements[one], elements[other])
                              for one, other in found["broken"])}
 
-def docking_answer(plan: chain.Plan, document: dict | None = None,
+def docking_answer(plan: chain.Plan, document: BondSet | dict | None = None,
                    poses=None) -> dict | None:
     """The reaction a Start pool pose already shows that this Candidate's set
     plans, or None: a Candidate whose product matches a reacted pose reads
@@ -168,7 +171,7 @@ def docking_answer(plan: chain.Plan, document: dict | None = None,
                     _reaction_changes(document, found)}
     return None
 
-def docking_reactions(arm, tree, document: dict, plan=None) -> list:  # noqa: C901
+def docking_reactions(arm, tree, document: Candidates | dict, plan=None) -> list:  # noqa: C901
     """Every reaction the Start pool shows that no Candidate's product
     matches, one entry per distinct reaction however many poses show it.
     Each entry holds the pose numbers and the element pairs formed
@@ -255,7 +258,7 @@ def _molecule_signature(labels, bonds) -> tuple:
 def _hill_formula(labels) -> str:
     """A molecule's formula in the Hill order: C, H, then the rest by
     element name."""
-    counts = {}
+    counts: dict = {}
     for element in labels:
         counts[element] = counts.get(element, 0) + 1
     order = ([element for element in ("C", "H") if element in counts]
@@ -320,7 +323,7 @@ def same_species(one, other, notes=None) -> bool:
 
 def _components(elements, bonds) -> list:
     """The molecule each connected component of a bond graph is."""
-    neighbours = {index: set() for index in range(len(elements))}
+    neighbours: dict = {index: set() for index in range(len(elements))}
     for one, other in bonds:
         neighbours[one].add(other)
         neighbours[other].add(one)
@@ -351,7 +354,7 @@ def species_of(elements, bonds) -> Species | None:
         return None
     return Species(_components(elements, bonds))
 
-def reactant_species(document: dict) -> Species:
+def reactant_species(document: Candidates | dict) -> Species:
     """The reactants' species from the partners' own `elements` and `bonds`,
     as `candidate_graph` reads them."""
     document = as_candidates(document)
@@ -367,7 +370,7 @@ def graph_mapping(one, other):
 
     return cgr.mapping(one, other)
 
-def candidate_graph(document: dict, candidate: dict):
+def candidate_graph(document: Candidates | dict, candidate: dict):
     """A Candidate's own condensed graph of reaction, in the partners' one
     numbering, to compare with an observed reaction's."""
     document = as_candidates(document)

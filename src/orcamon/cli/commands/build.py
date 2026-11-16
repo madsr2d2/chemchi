@@ -126,7 +126,7 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
         lines.append("warning: a new atom is closer than 1.5 Å to another")
     lines.append(f"kept atoms 0-{kept - 1} keep their order; new atoms {kept}-{n - 1}")
 
-    doc = {
+    doc: dict = {
         "job": job.label,
         "point": point_doc(point),
         "build": {
@@ -159,6 +159,8 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
         head = f"wrote {request.output} ({n} atoms: {kept} kept, {n - kept} new)"
         return BuildAnswer(document=doc, lines=[head, *lines])
 
+    if request.draft is None:  # the flag group requires one destination
+        raise UsageError("no destination to write")
     try:
         written = draft.write_draft(job, built.atoms, Path(request.draft), note,
                                     whole_system=False, charge=built.charge[1],

@@ -272,12 +272,12 @@ class SlurmProbe(LivenessProbe):
         self.quiet_after = QUIET_AFTER_S if quiet_after is None else quiet_after
         self._ambiguous: dict[Path, str] = {}
 
-    @classmethod
-    def entries(cls) -> list[tuple[str, str, Path, float | None]]:
+    def entries(self) -> list[tuple[str, str, Path, float | None]]:
         """(job id, state, working directory, start) per job, cached."""
         now = time.monotonic()
-        if cls._cache is not None and now - cls._cache[0] < SLURM_CACHE_S:
-            return cls._cache[1]
+        cache = type(self)._cache
+        if cache is not None and now - cache[0] < SLURM_CACHE_S:
+            return cache[1]
         try:
             done = subprocess.run(SQUEUE_COMMAND, capture_output=True, text=True,
                                   timeout=SQUEUE_TIMEOUT_S)
@@ -285,12 +285,12 @@ class SlurmProbe(LivenessProbe):
                 raise OSError(done.stderr.strip() or f"exit {done.returncode}")
             found = parse_squeue(done.stdout)
         except (OSError, subprocess.SubprocessError) as exc:
-            if not cls._warned:
+            if not type(self)._warned:
                 print(f"orcamon: squeue failed ({exc}); liveness falls back to output age",
                       file=sys.stderr)
-                cls._warned = True
+                type(self)._warned = True
             found = []
-        cls._cache = (now, found)
+        type(self)._cache = (now, found)
         return found
 
     def _processes(self) -> tuple[dict, dict, dict]:
@@ -337,16 +337,18 @@ class SlurmProbe(LivenessProbe):
                 self._ambiguous.pop(cwd, None)
         return live
 
-    @classmethod
-    def _job_dirs_under(cls, workdir: Path) -> list[Path]:
+    def _job_dirs_under(self, workdir: Path) -> list[Path]:
         """Job directories at or below a SLURM working directory, cached with
         the `squeue` answer they were asked for."""
-        stamp = cls._cache[0] if cls._cache else None
+        cache = type(self)._cache
+        stamp = cache[0] if cache else None
         key = (workdir, stamp)
-        if key not in cls._dirs_cache:
-            cls._dirs_cache = {k: v for k, v in cls._dirs_cache.items() if k[1] == stamp}
-            cls._dirs_cache[key] = sorted({ref.path for ref in discover(workdir)}) if workdir.is_dir() else []
-        return cls._dirs_cache[key]
+        if key not in type(self)._dirs_cache:
+            type(self)._dirs_cache = {
+                k: v for k, v in type(self)._dirs_cache.items() if k[1] == stamp}
+            type(self)._dirs_cache[key] = (
+                sorted({ref.path for ref in discover(workdir)}) if workdir.is_dir() else [])
+        return type(self)._dirs_cache[key]
 
     def default(self, job_dir):
         note = self._ambiguous.get(_resolve(job_dir))
@@ -421,6 +423,8 @@ class TestFileProbe(LivenessProbe):
 
     def snapshot(self, job_dirs=None):
         path = os.environ.get(TEST_LIVENESS_VARIABLE)
+        if path is None:
+            return {}
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, TypeError, ValueError):

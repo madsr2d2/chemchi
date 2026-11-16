@@ -11,10 +11,13 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from ...core import bondset, cresttoml, draft, explore_records, paths, runner, selection
 from ...core import commandjob
-from ...core.geometry import measure, read_xyz, read_xyz_frames
+from ...core.geometry import FileGeometry, measure, read_xyz, read_xyz_frames
+from ...core.job import Job
+from ...core.parser import GeometryPoint
 from ...core.report import describe_point
 from ...core.resolve import ResolveError
 from ...core.status import PROGRAM_NAMES
@@ -156,12 +159,12 @@ def add_arguments(p) -> None:
 class DeriveOrcaRequest:
     """`derive`'s ORCA draft: the point, the template and everything the
     written input and its checks need."""
-    job: object
-    loader: object
-    point: object
-    template: object
-    inhess: tuple | None
-    inhess_doc: dict | None
+    job: Job
+    loader: Callable[[str], Job]
+    point: GeometryPoint | FileGeometry
+    template: Job
+    inhess: Path | None
+    inhess_doc: str | None
     keywords: str | None
     single_point: bool
     irc: tuple | None
@@ -176,7 +179,7 @@ class DeriveOrcaRequest:
     neb_warnings: list
     constraints: list | None
     constraint_lines: list
-    after: frozenset | None
+    after: frozenset[int] | set | None
     qm_doc: dict | None
     qm_lines: list
     docker: tuple | None
@@ -191,9 +194,9 @@ class DeriveOrcaRequest:
 @dataclass
 class DeriveCrestRequest:
     """`derive --crest`: the point and the CREST run's own settings."""
-    job: object
-    loader: object
-    point: object
+    job: Job
+    loader: Callable[[str], Job]
+    point: GeometryPoint | FileGeometry
     rt: str
     method: str
     solvent: str | None
@@ -478,7 +481,7 @@ def _push_fraction(text: str) -> tuple:
     return step, count
 
 
-def _check_push_flags(args) -> tuple:
+def _check_push_flags(args) -> tuple | None:
     """The `(K, N)` `--push` asks for, or None when it asks for no step. Every
     refusal comes before any job is read or written."""
     if args.push is None:
@@ -528,7 +531,7 @@ def _push_start(opts: Common, elements: list, argument: str):
     return point
 
 
-def _push_constraints(args, opts: Common, atoms: list, document: dict,  # noqa: PLR0913
+def _push_constraints(args, opts: Common, atoms: list, document: bondset.BondSet,  # noqa: PLR0913
                       target: list, step: int, count: int) -> list:
     """The push step's rows: each bond the stage holds at
     `start + (target - start) x K/N`, its start measured in `--push-start`.
@@ -537,8 +540,11 @@ def _push_constraints(args, opts: Common, atoms: list, document: dict,  # noqa: 
     formed bonds between the partners, so a row is told broken by its pair."""
     elements = [atom[0] for atom in atoms]
     start = _push_start(opts, elements, args.push_start)
+    resolved = document.resolved
+    if resolved is None:  # `_constraints_from_flags` refused an unresolved set
+        raise UsageError("the set is not resolved")
     broken = {tuple(pair) for change, pair in zip(document.changes,
-                                                  document.resolved["changes"])
+                                                  resolved["changes"])
               if change["kind"] == "broken"}
     rows = []
     for i, j, length in target:
@@ -573,7 +579,7 @@ def _held_pairs(args, elements: list, planned: set) -> list:
     return pairs
 
 
-def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C901, PLR0912
+def _constraints_from_flags(args, opts: Common, atoms: list) -> list | None:  # noqa: C901, PLR0912
     """The `%geom` Constraints group the flags ask for, as `(i, j, value)`
     triples, or None. Every refusal comes before a directory is made."""
     push = _check_push_flags(args)
@@ -605,13 +611,13 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C
                 raise UsageError(f"--constrain: I and J are both atom {i}: "
                                  "a distance needs two atoms")
             try:
-                target = float(value)
+                goal = float(value)
             except ValueError:
-                target = None
-            if target is None or not math.isfinite(target) or target <= 0:
+                goal = None
+            if goal is None or not math.isfinite(goal) or goal <= 0:
                 raise UsageError(f"--constrain: the value must be a positive number of "
                                  f"angstrom, got {value!r}")
-            rows.append((i, j, target))
+            rows.append((i, j, goal))
         return rows
     if args.stage is None:
         raise UsageError("--from-set needs --stage: aligned or target")
@@ -630,10 +636,13 @@ def _constraints_from_flags(args, opts: Common, atoms: list) -> list:  # noqa: C
     return _push_constraints(args, opts, atoms, document, target, *push)
 
 
-def _resolved_is_the_source(opts: Common, document: dict, atoms: list) -> None:
+def _resolved_is_the_source(opts: Common, document: bondset.BondSet, atoms: list) -> None:
     """Refuse a resolved set whose encounter complex is not the geometry
     `derive` is writing: the two must be the same atoms in the same order."""
-    argument = document.resolved["job"]
+    resolved = document.resolved
+    if resolved is None:  # `_constraints_from_flags` refused an unresolved set
+        raise UsageError("the set is not resolved")
+    argument = resolved["job"]
     try:
         job = load_job(opts, argument)
     except ResolveError as exc:
@@ -810,7 +819,7 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
         irc_doc = {"steps": steps, "step_size": step_size, "hessian": hess.name}
         irc_lines = [f"IRC        {steps} step(s) each direction, reads {hess.name}, "
                      f"initial displacement {step_size:g}"]
-    after = None
+    after: frozenset[int] | set | None = None
     qm_doc = None
     qm_lines: list[str] = []
     if args.qm_atoms is not None or args.add_qm is not None or args.remove_qm is not None:
@@ -873,7 +882,8 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
         # A replaced seed queues nothing today, and that stays (D5).
         outcome = draft.finish_draft(written, loader, None)
         found = outcome.findings
-        has_out = job.out_path.exists()
+        out_path = job.out_path
+        has_out = out_path is not None and out_path.exists()
         doc = {
             "job": job.label,
             "point": point_doc(point),
@@ -896,19 +906,21 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
         text += req.constraint_lines
         text += [f"warning: {w}" for w in written.warnings]
         text += found.lines()
-        if has_out:
+        if has_out and out_path is not None:
             text.append(
-                f"the old {job.out_path.name} still describes the previous run: "
+                f"the old {out_path.name} still describes the previous run: "
                 f"{rerun_hint(job)} keeps it as {job.state.stem}.out.N "
                 f"and starts this one")
         return DeriveAnswer(doc, text, found)
+    if req.draft is None:
+        raise UsageError("--draft names the folder to write")  # the flag group requires one
     if os.path.exists(req.draft):
         raise UsageError(f"{req.draft} exists: a draft never goes into an existing directory")
     note = f"{job.label} · {describe_point(point) or 'latest'}"
     if template is not job:
         note += f" · input of {template.label}"
     try:
-        written = draft.write_draft(
+        made = draft.write_draft(
             template, point.atoms, Path(req.draft), note,
             keywords=req.keywords, inhess=req.inhess, qm_atoms=req.after,
             keep_header=template is job, scan=req.scan_tuple, irc=req.irc,
@@ -919,17 +931,17 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
     except draft.DraftError as exc:
         raise UsageError(str(exc)) from None
     focus = None if req.no_focus else draft.FocusIntent()
-    outcome = draft.finish_draft(written, loader, focus)
+    outcome = draft.finish_draft(made, loader, focus)
     found = outcome.findings
     # The ends' warnings join the draft's own: both describe the job written.
-    warnings = list(written.warnings) + list(req.neb_warnings)
+    warnings = list(made.warnings) + list(req.neb_warnings)
     doc = {
         "job": job.label,
         "point": point_doc(point),
         "scan": req.scan,
         "draft": {
-            "directory": str(written.directory),
-            "input": str(written.input),
+            "directory": str(made.directory),
+            "input": str(made.input),
             "warnings": warnings,
             "inhess": req.inhess_doc,
             "qm_atoms": req.qm_doc,
@@ -940,8 +952,8 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
             "focus_queued": outcome.queued,
         },
     }
-    text = [f"wrote draft {req.draft}: {written.input.name}, "
-            f"{written.geometry.name} ({len(point.atoms)} atoms)"]
+    text = [f"wrote draft {req.draft}: {made.input.name}, "
+            f"{made.geometry.name} ({len(point.atoms)} atoms)"]
     if template is not job:
         text.append(f"input of {template.label}, geometry of {job.label} · "
                     f"{describe_point(point) or 'latest'}")

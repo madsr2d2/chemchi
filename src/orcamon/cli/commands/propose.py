@@ -21,8 +21,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import bondset, candidates, explore_records, graph
+from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
-from ._shared import (Kind, Command, Result, UsageError, load_job, output, read_common)
+from ._shared import (Kind, Command, Common, Result, UsageError, load_job, output,
+                      read_common)
 from ...core.points import Address, requested_point
 
 NAME = "propose"
@@ -80,7 +82,7 @@ def add_arguments(p) -> None:
 class ProposeRequest:
     """What `propose` was asked for: the partners or the file to read, the
     bounds, the output, and the root jobs are looked for under."""
-    opts: object
+    opts: Common
     partners: tuple
     mapped: str | None
     product: str | None
@@ -189,7 +191,7 @@ def _parse(piece: str, where: str = "--mapped"):
     from rdkit import Chem
 
     params = Chem.SmilesParserParams()
-    params.removeHs = False
+    params.removeHs = False  # type: ignore[assignment]  # rdkit's stub types its setters as returning the parameter object
     raw = Chem.MolFromSmiles(piece, params)
     if raw is None or raw.GetNumAtoms() == 0:
         raise UsageError(f"{where}: {piece} is not a molecule")
@@ -465,8 +467,9 @@ class _Inference:
         return self.solutions
 
     def _walk(self, position: int, count: int, formed: int, collect: bool) -> None:  # noqa: C901
+        target = self.target
         if collect:
-            if count > self.target:
+            if target is not None and count > target:
                 return
         elif count >= self.best:
             return
@@ -570,7 +573,7 @@ def _product_sets(partners: list, smiles: str, bound: int) -> list:  # noqa: C90
                 "classes": [orbits[label][position] for label, position in atoms],
                 "kind": kind}
 
-    documents = []
+    documents: list = []
     for mapping in mappings:
         inverse = {product_atom: atom for atom, product_atom in enumerate(mapping)}
         formed, broken = [], []
@@ -630,6 +633,8 @@ def _product_candidates(partners: list, flags: ProposeRequest,
     (always 0: a given product bypasses the charge rule)."""
     from ...build import enumeration
 
+    if flags.product is None:  # the flags require one of the three sources
+        raise UsageError("--product needs a reaction")
     sets = _product_sets(partners, flags.product, flags.max_changes)
     bounds = _product_bounds(sets, flags)
     region = _search_region(partners, flags.atoms)
@@ -658,6 +663,8 @@ def _mapped_candidates(partners: list, flags: ProposeRequest) -> tuple[dict, Non
     """A given mapped reaction as the one Candidate."""
     from ...build import enumeration
 
+    if flags.mapped is None:  # the flags require one of the three sources
+        raise UsageError("--mapped needs a reaction")
     set_document = _from_mapped(partners, flags.mapped)
     changes = set_document["changes"]
     formed = sum(1 for change in changes if change["kind"] == graph.FORMED)
@@ -692,7 +699,7 @@ def _product_set(document: dict, flags: ProposeRequest) -> dict:
     }
 
 
-def _product_graph(document: dict):
+def _product_graph(document: BondSet | dict):
     """The partners' graph with the set applied: every bond the set forms and
     none it breaks, so an encounter complex that already holds it has reached
     the product."""
@@ -819,6 +826,8 @@ def _enumerate_lines(document: dict, without_region: int | None,
 
 def _picked(flags: ProposeRequest) -> dict:
     """Candidate N of the Candidates file as an ordinary set."""
+    if flags.pick is None:  # `_picked` answers a `--pick` request
+        raise UsageError("--pick needs a Candidate number")
     try:
         document = explore_records.read_candidates(flags.candidates)
     except candidates.CandidatesFileError as exc:
@@ -878,7 +887,8 @@ def _why_not_the_partners(document, plan, observed, atoms: list) -> str:
         return (f"the encounter complex has {len(observed)} atoms and the two partners "
                 f"{len(plan)}: it is not the partners' complex")
     if sorted(plan.labels) != sorted(observed.labels):
-        wanted, found = {}, {}
+        wanted: dict = {}
+        found: dict = {}
         for label in plan.labels:
             wanted[label] = wanted.get(label, 0) + 1
         for label in observed.labels:

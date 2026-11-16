@@ -902,6 +902,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # n
             lines.append(f"alpb = {json.dumps(solvent)}")
         lines += ["", "[dynamics]", "active = [2]"]
     if runtype == "dynamics":
+        if md_length_ps is None or md_temp_k is None:  # the caller read the flags
+            raise DraftError("a dynamics run needs its length and temperature")
         lines += ["", "[dynamics]",
                   f"length_ps = {repr(float(md_length_ps))}",
                   "tstep = 2.0", "dump = 100.0",

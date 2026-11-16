@@ -15,7 +15,9 @@ from pathlib import Path
 from . import cache, candidates, envfile, liveness, resolve, runner
 from .explore_shared import ExploreError
 from .explore_records import read_candidates, write_candidates
+from .geometry import FileGeometry
 from .job import Job
+from .parser import GeometryPoint
 from .report import describe_point
 
 
@@ -65,7 +67,7 @@ def environment(options: ExploreRequest) -> tuple[Path, dict[str, str]]:
     return path, {**(values or {}), **os.environ}
 
 
-def read_document(options: ExploreRequest) -> dict:
+def read_document(options: ExploreRequest) -> candidates.Candidates:
     """The folder's Candidates document, or an error naming the file."""
     path = Path(options.folder) / "candidates.json"
     try:
@@ -86,7 +88,7 @@ def cores(options: ExploreRequest) -> int:
     return physical_cores()
 
 
-def solvent(options: ExploreRequest, document: dict) -> str | None:
+def solvent(options: ExploreRequest, document: candidates.Candidates) -> str | None:
     """The run's ALPB solvent, None for gas phase. The first screen must name
     it; a later screen reads it from the document and refuses a different
     one."""
@@ -145,7 +147,8 @@ def latest_atoms(job: Job) -> list:
     wrote when the log printed none (a partial multilayer output is the whole
     system the file holds). This is the point `requested_point` names with no
     `--point`, `--step` or `--cycle`."""
-    point = next((p for p in reversed(job.state.points) if p.atoms), None)
+    point: GeometryPoint | FileGeometry | None = next(
+        (p for p in reversed(job.state.points) if p.atoms), None)
     if job.file_geometry is not None and job.geometry_is_partial():
         point = job.file_geometry
     if point is None and job.file_geometry is not None:
@@ -161,7 +164,8 @@ def latest_atoms(job: Job) -> list:
     return list(point.atoms)
 
 
-def record_starts(options: ExploreRequest, document: dict, path: Path) -> None:
+def record_starts(options: ExploreRequest, document: candidates.Candidates,
+                  path: Path) -> None:
     """Store `--starts N` in candidates.json before a tier reads it."""
     if options.starts is None:
         return

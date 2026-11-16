@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import bondset, crestsearch, liveness, runner
+from . import bondset, chain, crestsearch, liveness, runner
 from . import graph as cgr
 from .geometry import read_xyz_frames
 from .dispatch import new_parser
@@ -17,17 +17,18 @@ from . import explore_kept as exkept
 from .explore_kept import scan_shared_with, chosen, every_kept, one_consent, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
-from .candidates import as_candidates
-from .explore_records import (as_plan, record_name, same_saddle,
+from .candidates import Candidates, as_candidates
+from .explore_document import Document
+from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle,
                               answer_ranks, plan_path, read_answers,
                               read_nested, read_passes, read_plan, read_reference,
                               read_saddles, saddle_members)
 from .explore_route import comment_energy, normal_termination, route_owner
 from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, docking_answer, reactant_species, same_species
 
-def _plain(record):
+def _plain(record: dict | Document) -> dict:
     """A record as the plain mapping a table reads, or the mapping itself."""
-    return record.as_dict() if hasattr(record, "as_dict") else record
+    return record.as_dict() if isinstance(record, Document) else record
 
 
 def _kept(tree, document, plan, *, sets=None, poses=None):
@@ -46,7 +47,7 @@ def _chosen_kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
                               sets=sets, poses=poses)
 
 
-def route_marks(tree, document: dict, record: dict,
+def route_marks(tree, document: Candidates | dict, record: dict | Document,
                 answers: dict | None = None,
                 members: set | None = None) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a first
@@ -115,7 +116,7 @@ def _reached_nodes(edges: list, count: int) -> list:
                 queue.append(other)
     return reached
 
-def route_states(tree, document: dict, saddles: list) -> dict:
+def route_states(tree, document: Candidates | dict, saddles: list) -> dict:
     """Each verified saddle's connection state, by scan name: `first`,
     `later` or `not connected`. The species graph is the run's own verified
     saddles' IRC ends, with the reactants as node zero; a later step's end is
@@ -168,7 +169,7 @@ def _group_state(saddles: list) -> str | None:
 def _state_mark(state: str) -> str:
     return "Later step" if state == "later" else "Not connected"
 
-def _linear_limit(document: dict, saddles: list, ranks: dict,  # noqa: PLR0913
+def _linear_limit(document: Candidates | dict, saddles: list, ranks: dict,  # noqa: PLR0913
                   members: dict, marks: dict, tree) -> str | None:
     """The linear-interpolation Known limit when a planned Candidate still
     has no saddle of its own after the fallback, or None when every planned
@@ -191,12 +192,15 @@ def _linear_limit(document: dict, saddles: list, ranks: dict,  # noqa: PLR0913
             "an asynchronous proton transfer can be missed; a Candidate "
             "still without its own saddle after the fallback may be one.")
 
-def route_groups(tree, document: dict, saddles: list,
+def route_groups(tree, document: Candidates | dict, saddles: list,
                  precomputed: dict | None = None) -> dict:
     """The saddles split as the table shows them: reactions grouped by their
     condensed graph, unverified saddles, H atom lost, and no change.
     `precomputed` is a render's one marks read per saddle."""
-    reactions, unverified, h_lost, no_change = [], [], [], []
+    reactions: list = []
+    unverified: list = []
+    h_lost: list = []
+    no_change: list = []
     saddles = [_plain(record) for record in saddles]
     states = route_states(tree, document, saddles)
     for record in saddles:
@@ -241,12 +245,15 @@ def route_groups(tree, document: dict, saddles: list,
     return {"reactions": reactions, "unverified": unverified,
             "h_lost": h_lost, "no_change": no_change}
 
-def route_funnel(tree, document: dict, plan: dict,
+def route_funnel(tree, document: Candidates | dict, plan: Plan | dict | None,
                  saddles: list | None = None) -> dict:
     """The route's funnel: Candidates, stable, under the ceiling, poses,
     scans, TS guesses, gate passes, distinct saddles and verified saddles."""
     document = as_candidates(document)
-    plan = as_plan(plan)
+    stored = as_plan(plan)
+    if stored is None:  # a route's funnel is read from its written plan
+        raise StatusRecordError("plan.json could not be read")
+    plan = stored
     reference = read_reference(tree)
     screens = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
@@ -307,7 +314,7 @@ def _folded_passes(saddles: list, passes: list) -> dict:
     saddles = [_plain(saddle) for saddle in saddles]
     passes = [(name, _plain(record)) for name, record in passes]
     kept = {saddle.get("scan") for saddle in saddles}
-    found = {}
+    found: dict = {}
     for name, record in passes:
         if name in kept:
             continue
@@ -359,7 +366,7 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
             reaction += " (" + ", ".join(marks) + ")"
         candidate = record.get("candidate", record.get("answer"))
         shown_candidate = f"c{candidate}" if candidate is not None else "\u2014"
-        if candidate in (images or {}):
+        if images is not None and candidate in images:
             shown_candidate += (f" (symmetry image of "
                                 f"c{images[candidate]})")
         lines.append(
@@ -372,7 +379,8 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
             f"{'yes' if record.get('verified') else 'no'} | {reaction} |")
     return lines
 
-def render_screen_table(document: dict, reference: dict | None = None) -> str:
+def render_screen_table(document: Candidates | dict,
+                        reference: Reference | dict | None = None) -> str:
     """`explore.md` after the screen and before a plan: the screen's funnel
     and the route's limits."""
     document = as_candidates(document)
@@ -396,22 +404,22 @@ def render_screen_table(document: dict, reference: dict | None = None) -> str:
     lines.append("")
     return "\n".join(lines)
 
-def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901, PLR0912, PLR0913, PLR0915
+def render_route_table(document: Candidates | dict, plan: Plan | dict, saddles: list,  # noqa: C901, PLR0912, PLR0913, PLR0915
                        notes=None, tree=None, docking=None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits."""
     document = as_candidates(document)
-    plan = as_plan(plan)
+    stored = as_plan(plan)
     tree = Path(tree or ".")
     images: dict = {}
     if len(document.partners or []) == 1:
         from ..build import enumeration
         images = enumeration.symmetry_images(document)
-    scans = (plan.scans if plan else []) or []
+    scans = (stored.scans if stored else []) or []
     names = {scan_folder_name(scan) for scan in scans}
-    names |= {_plain(record).get("scan") for record in saddles
-              if _plain(record).get("scan")}
+    recorded = (_plain(record).get("scan") for record in saddles)
+    names |= {name for name in recorded if isinstance(name, str)}
     kept = _kept(tree, document, plan)
     answers = read_answers(tree, kept)
     saddle_scans = [{"scan": _plain(record).get("scan"),
@@ -428,7 +436,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
              for record in saddles}
     groups = route_groups(tree, document, saddles, precomputed=marks)
     linear_limit = _linear_limit(document, saddles, ranks, members, marks, tree)
-    funnel = route_funnel(tree, document, plan, saddles=saddles)
+    funnel = route_funnel(tree, document, stored, saddles=saddles)
     lines = ["# The exploration route", ""]
     lines += [f"Candidates {funnel['candidates']} \u2192 stable "
               f"{funnel['stable']} \u2192 under the ceiling "
@@ -437,7 +445,7 @@ def render_route_table(document: dict, plan: dict, saddles: list,  # noqa: C901,
               f"{funnel['guesses']} \u2192 gate passed "
               f"{funnel['gate_passed']} \u2192 distinct saddles "
               f"{funnel['saddles']} \u2192 verified {funnel['verified']}", ""]
-    skipped = (plan.charged_skipped if plan else []) or []
+    skipped = (stored.charged_skipped if stored else []) or []
     if skipped:
         lines += ["Charged, no concerted/nested scan: "
                   + ", ".join(f"c{rank}" for rank in skipped)
@@ -635,12 +643,13 @@ def crest_line(name: str, record: dict) -> str:
                    if isinstance(spread, (int, float)) else "spread — kJ/mol")
     return f"crest/{name}: {state} · {count} · {energy} · {spread_text} · CREST {version}"
 
-def _status_crest(tree, plan: dict, strict: bool = False) -> dict:
+def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
     """The plan's crest records, read again from each search's own `job.out`:
     `--status` audits what is there now, not a stored summary, and starts no
     process. `strict` makes an output that exists but cannot be read a
     named record error."""
-    records = plan.crest or {}
+    stored = as_plan(plan)
+    records = (stored.crest if stored else {}) or {}
     fresh = {}
     for name, record in records.items():
         identity = {
@@ -674,10 +683,10 @@ def _number(value, sign: str = "") -> str:
         return "\u2014"
     return f"{value:{sign}.1f}"
 
-def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
+def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0913
                   saddles: list | None = None,
                   marks: dict | None = None,
-                  plan: dict | None = None) -> None:
+                  plan: Plan | dict | None = None) -> None:
     """The route's plan, scans, saddles, funnel and reactions on a status
     document. A folder with no `plan.json` has had no scan tier planned and
     gains nothing. `plan` is the reader's one read."""
@@ -707,14 +716,16 @@ def _route_counts(tree, document: dict, counts: dict,  # noqa: PLR0913
         scan["answer"] for scan in plan.scans or []
         if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
 
-def route_reacted_candidate(tree, document: dict, candidate: dict,
-                            setdoc: dict | None = None, poses=None):
+def route_reacted_candidate(tree, document: Candidates | dict, candidate: dict,
+                            setdoc: bondset.BondSet | dict | None = None,
+                            poses=None):
     """The reaction a pool pose already shows for this Candidate's set: the
     route's only source of `barrierless`. A render passes the set and poses it
     already read, and only a set whose `changes` match the
     Candidate's is used, the guard `_candidate_bonds` applies, so a stale
     rank-numbered set gives no answer."""
     from types import SimpleNamespace
+    from typing import cast
 
     if setdoc is None:
         try:
@@ -722,13 +733,15 @@ def route_reacted_candidate(tree, document: dict, candidate: dict,
                 Path(tree) / f"c{candidate['rank']}/set.json")
         except (OSError, bondset.SetFileError):
             return None
+    setdoc = bondset.as_set(setdoc)
     if setdoc.changes != candidate.get("changes"):
         return None
     plan = SimpleNamespace(
         tree=Path(tree), set_path=f"c{candidate['rank']}/set.json",
         dock="dock", view=SimpleNamespace(tree=str(tree)))
     try:
-        return docking_answer(plan, document=setdoc, poses=poses)
+        # The stand-in carries only the plan fields a pool read touches.
+        return docking_answer(cast(chain.Plan, plan), document=setdoc, poses=poses)
     except Exception:  # a pool that cannot be read is no answer
         return None
 
@@ -813,7 +826,8 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
         return "stopped"
     return "failed"
 
-def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
+def route_status_row(tree, document: Candidates | dict, plan: Plan | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
+                     candidate: dict,
                      *, saddles: list, answers: dict, nested: list,
                      members: dict,
                      ranks: dict | None = None,
@@ -830,7 +844,10 @@ def route_status_row(tree, document: dict, plan: dict, candidate: dict,  # noqa:
     the run stopped reads `stopped` (40, 41, 42 and 52). `sets`, `poses` and `bonds` are one
     render's read of each `set.json` and the pool."""
     document = as_candidates(document)
-    plan = as_plan(plan)
+    stored = as_plan(plan)
+    if stored is None:  # a route's row is read from its written plan
+        raise StatusRecordError("plan.json could not be read")
+    plan = stored
     rank = candidate["rank"]
     all_scans = plan.scans or []
     if ranks is None:
@@ -957,7 +974,8 @@ def held_fallback_notes(tree, plan, nested=None) -> list:
     guard."""
     from .explore_shared import HELD_FALLBACK_MARKER
 
-    scans = (list(as_plan(plan).scans or []) if plan is not None else [])
+    stored = as_plan(plan)
+    scans = list(stored.scans or []) if stored is not None else []
     found, seen = [], set()
     for scan in [*scans, *(nested or [])]:
         scan = _plain(scan)
@@ -974,7 +992,7 @@ def held_fallback_notes(tree, plan, nested=None) -> list:
             found.append(text)
     return found
 
-def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913, PLR0915
+def read_status(tree, document: Candidates | dict, arm=None, cores: int = 1,  # noqa: PLR0913, PLR0915
                 records: list | None = None, reader=None,
                 *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
@@ -994,7 +1012,7 @@ def read_status(tree, document: dict, arm=None, cores: int = 1,  # noqa: PLR0913
     tree = Path(tree)
     results = [candidate["screen"] for candidate in document.candidates
                if candidate["screen"] is not None]
-    counts = {
+    counts: dict = {
         "candidate_count": len(document.candidates),
         "stable": sum(1 for result in results if result["stable"]),
         "unstable": sum(1 for result in results if not result["stable"]),

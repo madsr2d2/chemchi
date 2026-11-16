@@ -92,7 +92,7 @@ def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> fro
     `input` the input's QMAtoms, and each other step the walk or operation of
     its name. Every `ValueError` a core call raises is a usage error."""
     n = len(atoms)
-    sel = frozenset()
+    sel: frozenset[int] = frozenset()
     for step, value in steps:
         try:
             if step == "atoms":
@@ -269,6 +269,8 @@ def select_atoms(request: SelectRequest) -> SelectAnswer:  # noqa: C901, PLR0912
             raise UsageError("--list and --delete take no selection steps")
         if flags.list:
             return _select_list(job, key, flags.where)
+        if flags.delete is None:  # the branch above caught `--list`
+            raise UsageError("--delete needs a saved selection's name")
         return _select_delete(job, key, flags.delete)
     if not flags.steps:
         raise UsageError("say what to select: --atoms, --name or --input, then the steps that change it")

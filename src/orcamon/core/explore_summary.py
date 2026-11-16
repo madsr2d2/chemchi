@@ -6,17 +6,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import explore_records as exrecords
+from . import candidates, explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_species as exspecies
 from . import explore_status as exstatus
 from . import explore_kept as exkept
 
 
-def render_summary(arm, folder: Path, document: dict, cores: int = 1,  # noqa: PLR0913
+def render_summary(arm, folder: Path,  # noqa: PLR0913
+                   document: candidates.Candidates | dict,
+                   cores: int = 1,
                     chosen=None, states=None, selected=None, reports=None,
                     stopped: bool = False, notes=None,
-                    reference: dict | None = None,
+                    reference: exrecords.Reference | dict | None = None,
                     reference_note: str | None = None) -> dict:
     """Write `explore.md` from what the folder holds. A route folder's table
     is the route's; before a plan the screen's counts are all there is."""
@@ -29,11 +31,13 @@ def render_summary(arm, folder: Path, document: dict, cores: int = 1,  # noqa: P
     return exstatus.read_status(folder, document, None, cores=cores)
 
 
-def write_route_table(folder: Path, document: dict, plan: dict,
+def write_route_table(folder: Path, document: candidates.Candidates | dict,
+                      plan: exrecords.Plan,
                        notes: list, arm=None) -> list:
     """Write `explore.md` from what the folder holds, and return its saddles.
     A table is always written from finished saddle records, never from a
     job that had not finished."""
+    document = candidates.as_candidates(document)
     kept = exkept.all_kept_for(folder)
     saddles = exrecords.read_saddles(folder, kept)
     if len(document.partners) == 1:

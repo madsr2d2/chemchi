@@ -18,7 +18,8 @@ dependencies = ["rdkit>=2024.3"]
 [project.optional-dependencies]
 tui = ["textual>=8", "textual-plotext>=1", "plotext>=5"]
 procs = ["psutil>=5"]
-dev = ["ruff>=0.6", "pre-commit>=3", "build>=1", "setuptools>=64"]
+dev = ["ruff>=0.6", "pre-commit>=3", "build>=1", "setuptools>=64",
+       "mypy==2.4.1"]
 
 [project.scripts]
 orcamon = "orcamon.cli:main"
@@ -44,3 +45,27 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["F", "E9", "C901", "PLR0912", "PLR0913", "PLR0915", "RUF100"]
+
+# The type checker over the parsing and command tiers, at the 3.11 floor the
+# package requires. It is deliberately not strict: a missing annotation is the
+# annotation gate's business, and `check_untyped_defs` makes it check the body
+# of an unannotated function anyway, so a stale assumption cannot hide. An
+# imported module outside these roots is followed silently for its types
+# without adding its errors to the report; an installed package with no stubs
+# gets a named override below rather than a global `ignore_errors`.
+# `mypy_path` is `src` so the command resolves the checkout it runs in, not
+# whichever editable install site-packages happens to hold.
+[tool.mypy]
+files = ["src/orcamon/core", "src/orcamon/cli"]
+mypy_path = "src"
+python_version = "3.11"
+check_untyped_defs = true
+show_error_codes = true
+warn_unused_ignores = true
+follow_imports = "silent"
+
+# psutil is the optional `procs` tier's dependency and ships no type
+# information; `core/liveness.py` imports it inside a guarded read.
+[[tool.mypy.overrides]]
+module = ["psutil", "psutil.*"]
+ignore_missing_imports = true

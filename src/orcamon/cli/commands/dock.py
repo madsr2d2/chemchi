@@ -338,7 +338,8 @@ def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR09
     if request.solvent is not None:
         keywords += f" ALPB({request.solvent.strip()})"
     biased = request.host_atom is not None
-    ec_atoms = [request.host_atom, n_host + request.guest_atom] if biased else []
+    ec_atoms = ([request.host_atom or 0, n_host + (request.guest_atom or 0)]
+                if biased else [])
     guest_where = (f"structure {guest_points[0]}" if len(guest_points) == 1
                    else "structures " + ", ".join(str(n) for n in guest_points)
                    if guest_points else "latest")

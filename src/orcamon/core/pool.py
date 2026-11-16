@@ -214,7 +214,7 @@ def duplicates(one: Resolved, other: Resolved, energy_one: float,
     return True
 
 
-def shortlist(document: dict, poses, count: int | None = None) -> list:
+def shortlist(document: bondset.BondSet | dict, poses, count: int | None = None) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a
     pose the duplicate rule makes one of an earlier pose taking no place.
@@ -231,7 +231,7 @@ def shortlist(document: dict, poses, count: int | None = None) -> list:
         scored.append((found.score, pose.energy_eh, order, pose, found))
     wanted = starts(document, count)
     scored.sort(key=lambda item: (item[0], item[1], item[2]))
-    distinct = []
+    distinct: list = []
     for score_value, energy, _order, pose, found in scored:
         if any(duplicates(found, kept[4], energy, kept[1]) for kept in distinct):
             continue

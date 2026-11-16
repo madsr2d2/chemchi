@@ -26,6 +26,10 @@ this module, and it does so behind the `build` extra.
 from __future__ import annotations
 
 import itertools
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..core.candidates import Candidates
 
 from rdkit import Chem, RDLogger
 from rdkit.Chem import rdDetermineBonds
@@ -213,7 +217,7 @@ def _change_signature(candidate: dict) -> tuple:
         for change in candidate.get("changes") or []))
 
 
-def symmetry_images(document: dict) -> dict:
+def symmetry_images(document: Candidates | dict) -> dict:
     """Each Candidate rank mapped to the rank of the earlier Candidate it is a
     symmetry image of. Only a one-molecule document keeps its images; the
     two-partner path already collapsed them, so it has none.

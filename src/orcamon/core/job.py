@@ -8,8 +8,10 @@ import shlex
 import threading
 import time
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
+from typing import cast
 
 from .cheap import newest_program_age
 from .commandjob import job_file, read_job_file
@@ -24,7 +26,8 @@ from .paths import frames, supplied_pool_charge
 from .status import (
     PROGRAM_NAMES, Flag, Status, attention, compute_status, no_log_status,
 )
-from .xtblog import attach_scan, xtb_input
+from .crestlog import CrestState
+from .xtblog import XtbState, attach_scan, xtb_input
 
 # The most of an input file the pop-up reads, and the line a cut file ends
 # with. A file of exactly this size is whole.
@@ -72,6 +75,7 @@ def _mark(value, shared: bool = False):
     if _is_record(value):
         return (id(value), *(_mark(getattr(value, item.name), item.name in SHARED_FIELDS)
                              for item in fields(value)))
+    items: Iterable
     if isinstance(value, dict):
         items = value.values()
     elif isinstance(value, (deque, list, set)):
@@ -203,7 +207,9 @@ class Job:
             del snapshot.__dict__["path_view"], snapshot.__dict__["live_view"]
             snapshot.origin = self
             clones = _Clones(self._clones)
-            snapshot.parser = _Detached(_frozen_record(self.state, clones))
+            # A snapshot's parser only carries the copied record: nothing
+            # parses with it, so it is not a `Parser`.
+            snapshot.parser = cast(Parser, _Detached(_frozen_record(self.state, clones)))
             self._clones = snapshot._clones = clones
             snapshot.flags = list(self.flags)
             snapshot.lock = threading.Lock()
@@ -368,7 +374,8 @@ class Job:
                 name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
                 self._attach_xtb_frames(name)
                 if self.state.xtb.scan:
-                    attach_scan(self.state)
+                    # The xtb parser built an `XtbState` for this job.
+                    attach_scan(cast(XtbState, self.state))
             elif self.state.program == Program.CREST and self.state.points:
                 self._attach_xtb_frames("crestopt.log")
             # An xtb or CREST run with no command line in its log has never
@@ -386,9 +393,9 @@ class Job:
                                                    job_stem=self.state.job_stem).state
                         command_state.command_line = shlex.join(tokens)
                 if self.state.program == Program.XTB:
-                    self.input = xtb_input(command_state)
+                    self.input = xtb_input(cast(XtbState, command_state))
                 else:
-                    self.input = crest_input(command_state)
+                    self.input = crest_input(cast(CrestState, command_state))
             self.liveness = liveness
             no_log = self.state.program != Program.ORCA and self.state.log_name is None
             if no_log:
@@ -550,10 +557,10 @@ class Job:
         if self.input is not None and self.input.coords_atoms:
             # Kept as the same object until the input changes: the pane
             # decides whether to redraw by identity.
-            stamp = ("inline", self._input_mtime)
-            if stamp != self._file_stamp or self.file_geometry is None:
+            inline_stamp: tuple = ("inline", self._input_mtime)
+            if inline_stamp != self._file_stamp or self.file_geometry is None:
                 self.file_geometry = FileGeometry(list(self.input.coords_atoms), "input geometry")
-                self._file_stamp = stamp
+                self._file_stamp = inline_stamp
             return
         self.file_geometry, self._file_stamp = None, None
 

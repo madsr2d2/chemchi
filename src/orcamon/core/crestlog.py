@@ -129,9 +129,11 @@ class CrestParser(Parser):
             if _ECHO_RULE_RE.match(line):
                 self._echo = 0
             elif line.startswith("* "):
-                self.state.crest.toml_text += line[2:] + "\n"
+                text = self.state.crest.toml_text or ""
+                self.state.crest.toml_text = text + line[2:] + "\n"
             elif line == "*":
-                self.state.crest.toml_text += "\n"
+                text = self.state.crest.toml_text or ""
+                self.state.crest.toml_text = text + "\n"
             return
         if _ECHO_HEADER_RE.match(line):
             self._echo = 1
@@ -362,7 +364,8 @@ def _run_types(tokens: list[str]) -> list[str]:
     starting from Conformers: every CREST run samples conformers (D7)."""
     types = ["Conformers"]
     for token in tokens:
-        mapped = _RUN_TYPE_FLAGS.get(logtext.flag_name(token))
+        name = logtext.flag_name(token)
+        mapped = _RUN_TYPE_FLAGS.get(name) if name is not None else None
         if mapped is not None:
             types.append(mapped)
     return types

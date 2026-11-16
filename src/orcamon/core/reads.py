@@ -126,7 +126,8 @@ def _crest_answer(job: Job, doc: dict, source: str, name: str | None = None) -> 
 
     document = {"job": job.label, "crest": {
         "runtype": rt, "label": label, "methods": methods,
-        "charge": inp.charge, "uhf": inp.mult - 1, "solvent": solvent,
+        "charge": inp.charge, "uhf": (inp.mult if inp.mult is not None else 1) - 1,
+        "solvent": solvent,
         "threads": threads, "input": doc["input"],
         "input_ensemble": ensemble, "constraints": constraints,
         "freeze": freeze, "source": source,
@@ -190,7 +191,7 @@ def read_input(request: InputRequest) -> InputAnswer:  # noqa: C901, PLR0912
         "nprocs": inp.nprocs, "maxcore_mb": inp.maxcore_mb,
         "coords": inp.coords_kind, "coords_file": inp.coords_file,
         "solvation": inp.solvation,
-        "regions": {name: atoms for name, atoms in inp.region_groups},
+        "regions": {name: atoms for name, atoms in inp.region_groups or []},
         "constraints": inp.constraints,
         "hessian": inp.initial_hessian,
         "basis_reported": job.state.orca.basis,
@@ -394,35 +395,35 @@ def read_energies(request: EnergiesRequest) -> EnergiesAnswer:  # noqa: C901, PL
     truncated = False
     if state.scan.points:
         mode = "scan"
-        profile = scan_profile(state)
+        profile = [(p, p.energy) for p in scan_profile(state) if p.energy is not None]
         if profile:
-            first = profile[0].energy
-            lowest = min(p.energy for p in profile)
-            top = max(profile, key=lambda p: p.energy)
-            for p in profile:
+            first = profile[0][1]
+            lowest = min(found for _p, found in profile)
+            top = max(profile, key=lambda pair: pair[1])[0]
+            for p, energy in profile:
                 rows.append({
                     "step": p.scan_step,
                     "coordinate": state.scan.values.get(p.scan_step) if state.scan.params == 1 else None,
-                    "energy_eh": p.energy,
+                    "energy_eh": energy,
                     "label": p.energy_label,
-                    "dE_first_kj_mol": (p.energy - first) * EH_TO_KJ_PER_MOL,
-                    "dE_lowest_kj_mol": (p.energy - lowest) * EH_TO_KJ_PER_MOL,
+                    "dE_first_kj_mol": (energy - first) * EH_TO_KJ_PER_MOL,
+                    "dE_lowest_kj_mol": (energy - lowest) * EH_TO_KJ_PER_MOL,
                     "max": p is top and len(profile) > 1,
                 })
         if last:
             rows = rows[-last:]
     else:
         mode = "opt"
-        points = [p for p in state.points if p.energy is not None]
+        points = [(p, p.energy) for p in state.points if p.energy is not None]
         truncated = len(state.points) >= HISTORY_LEN
         if points:
-            first = points[0].energy
-            for p in points:
+            first = points[0][1]
+            for p, energy in points:
                 rows.append({
                     "cycle": p.cycle,
-                    "energy_eh": p.energy,
+                    "energy_eh": energy,
                     "label": p.energy_label,
-                    "dE_kj_mol": (p.energy - first) * EH_TO_KJ_PER_MOL,
+                    "dE_kj_mol": (energy - first) * EH_TO_KJ_PER_MOL,
                 })
         rows = rows[-(last or ENERGIES_DEFAULT_LAST):]
 
@@ -544,7 +545,7 @@ def read_freqs(request: FreqsRequest) -> FreqsAnswer:  # noqa: C901, PLR0912
             raise UsageError(f"no geometry in this job holds mode {mode_index} "
                              f"({len(mode.vector) // 3} atoms)")
         share, why = vibrations.share(job, mode, len(resolution.atoms))
-        document = {"job": job.label, "mode": {
+        document: dict = {"job": job.label, "mode": {
             "index": mode.index, "cm1": mode.cm1,
             "atoms": [{"atom": atom, "element": element, "relative": round(relative, 4)}
                       for atom, element, relative in rows],
@@ -771,11 +772,11 @@ def read_changes(request: ChangesRequest) -> ChangesAnswer:
     against = None
     if request.against is not None:
         try:
-            document = explore_records.read_set(request.against)
+            setdoc = explore_records.read_set(request.against)
         except bondset.SetFileError as exc:
             raise UsageError(str(exc)) from None
         observed = graph.cgr([atom[0] for atom in a_atoms], before, after)
-        match = graph.mapping(bondset.planned_graph(document), observed) is not None
+        match = graph.mapping(bondset.planned_graph(setdoc), observed) is not None
         against = {"set": request.against, "match": match}
 
     document = {"a": request.a, "b": request.b,
@@ -835,6 +836,15 @@ class BarrierRequest:
 @dataclass(frozen=True)
 class BarrierAnswer(Answer):
     """`barrier`'s answer: the barrier document and its lines."""
+
+
+def _final_energy(job: Job) -> float:
+    """A job's final energy, which `_barrier_refusal` has already refused when
+    it is missing."""
+    energy = job.state.final_energy
+    if energy is None:  # unreachable: the caller refused the job
+        raise UsageError(f"{job.label} has no final energy")
+    return energy
 
 
 def _barrier_refusal(job: Job, *, thermochemistry: bool = False) -> str | None:
@@ -989,14 +999,14 @@ def read_barrier(request: BarrierRequest) -> BarrierAnswer:
         reason = _barrier_refusal(jobs[role])
         if reason is not None:
             raise UsageError(f"{role}: {reason}")
-    e_sp = {role: job.state.final_energy for role, job in jobs.items()}
+    e_sp = {role: _final_energy(job) for role, job in jobs.items()}
     forward_eh = e_sp["ts"] - e_sp["rc"]
     reverse_eh = e_sp["ts"] - e_sp["pc"]
 
     geometry, free_block, temperature = _free_energy(request.freq_jobs, e_sp,
                                                      requested_temperature)
 
-    document = {
+    document: dict = {
         "single_points": {role: {"label": job.label, "energy_eh": e_sp[role]}
                           for role, job in jobs.items()},
         "barrier": {
@@ -1140,19 +1150,18 @@ def provenance_smiles(job, load: LoadJob, warnings) -> str | None:
             return None
         seen.add(parent)
         try:
-            found = load(parent, (job.label,))
-        except ResolveError as exc:
-            found, why = None, str(exc)
-        else:
+            loaded = load(parent, (job.label,))
             # The label a writer recorded is exact; `resolve`'s substring match
             # would take a sibling whose label merely contains it.
-            why = f"the job found is {found.label}, not {parent}"
-        if found is None or found.label != parent:
+            why = f"the job found is {loaded.label}, not {parent}"
+        except ResolveError as exc:
+            loaded, why = None, str(exc)
+        if loaded is None or loaded.label != parent:
             warnings.append(f"the job was derived from {parent}, whose Provenance "
                             f"line cannot be read ({why}): the bonds come from the "
                             "geometry")
             return None
-        job = found
+        job = loaded
 
 
 def _fukui(request: SitesRequest, atoms: list, charge: int | None, mult: int | None,
@@ -1201,7 +1210,7 @@ def _fukui(request: SitesRequest, atoms: list, charge: int | None, mult: int | N
     return {"method": "GFN2", "f_plus": f_plus, "f_minus": f_minus, "f_zero": f_zero}
 
 
-def parse_fukui(text: str) -> tuple[list, list, list] | None:
+def parse_fukui(text: str) -> tuple[tuple, tuple, tuple] | None:
     """xtb's Fukui block as three lists in atom order, or None when there is
     no block. The block starts at `Fukui functions:` and ends at its dashed
     line; the rows are 1-based, so index N is list position N-1."""
@@ -1323,7 +1332,7 @@ def _ring_size(adjacency: dict, first: int, second: int) -> int | None:
     """The number of atoms on the shortest path between `first` and `second`
     in the bond graph -- the ring a formed bond would close -- or None when
     the two are in different fragments."""
-    previous = {first: None}
+    previous: dict[int, int | None] = {first: None}
     queue = [first]
     while queue:
         node = queue.pop(0)
@@ -1335,10 +1344,11 @@ def _ring_size(adjacency: dict, first: int, second: int) -> int | None:
                 queue.append(neighbour)
     if second not in previous:
         return None
-    size, node = 0, second
-    while node is not None:
+    size = 0
+    at: int | None = second
+    while at is not None:
         size += 1
-        node = previous[node]
+        at = previous[at]
     return size
 
 

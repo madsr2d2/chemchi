@@ -405,15 +405,19 @@ class Mirror:
         sent = time.time()
         proc = subprocess.Popen(command, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # `PIPE` on all three makes the pipes present.
+        stdin_pipe, stdout_pipe, stderr_pipe = proc.stdin, proc.stdout, proc.stderr
+        if stdin_pipe is None or stdout_pipe is None or stderr_pipe is None:
+            raise RemoteError(f"{host}: ssh was started without its pipes")
         try:
-            proc.stdin.write(stdin)
+            stdin_pipe.write(stdin)
         except OSError:
             pass  # the remote command may already be gone; its status tells
         try:
-            proc.stdin.close()
+            stdin_pipe.close()
         except OSError:
             pass
-        first = proc.stdout.readline()
+        first = stdout_pipe.readline()
         received = time.time()
 
         if not first:
@@ -424,7 +428,7 @@ class Mirror:
                 raise RemoteError(
                     f"{host}: the remote command did not answer within "
                     f"{SYNC_TIMEOUT_S:.0f} s")
-            stderr_text = _text(proc.stderr.read())
+            stderr_text = _text(stderr_pipe.read())
             _close(proc)
             lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
             tail = lines[-1] if lines else ""
@@ -458,7 +462,7 @@ class Mirror:
 
         raw = wire = 0
         for _ in range(int(header.get("chunks", 0))):
-            line = _text(proc.stdout.readline())
+            line = _text(stdout_pipe.readline())
             if not line:
                 _discard(proc)
                 raise RemoteError(f"{host}: the answer ended before its chunks did")
@@ -469,7 +473,7 @@ class Mirror:
                 raise RemoteError(
                     f"{host} answered something orcamon cannot read: {line[:120]!r} "
                     f"(does a shell startup file print to stdout?)")
-            blob = _read_exact(proc.stdout, int(meta["zlen"]))
+            blob = _read_exact(stdout_pipe, int(meta["zlen"]))
             if len(blob) != int(meta["zlen"]):
                 _discard(proc)
                 raise RemoteError(f"{host}: the answer ended before its chunks did")

@@ -6,15 +6,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import bondset, candidates, pool
-from .candidates import as_candidates
+from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool, source_poses, supplied_pool
-from .explore_records import (as_reference, read_candidates, read_plan, read_reference,
-                              read_provenance, read_set)
+from .explore_records import (Reference, as_reference, read_candidates, read_plan,
+                              read_reference, read_provenance, read_set)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 from .units import EH_TO_KJ_PER_MOL
 
 
-def partner_energy_kj(document: dict) -> float | None:
+def partner_energy_kj(document: Candidates | dict) -> float | None:
     """The screen's summed partner energy in kJ/mol, or None until it saved
     every partner's."""
     document = as_candidates(document)
@@ -24,8 +24,8 @@ def partner_energy_kj(document: dict) -> float | None:
     return sum(values)
 
 
-def candidate_reaction_energy(document: dict, candidate: dict,
-                              reference: dict | None = None) -> float | None:
+def candidate_reaction_energy(document: Candidates | dict, candidate: dict,
+                              reference: Reference | dict | None = None) -> float | None:
     """A Candidate's reaction energy in kJ/mol: its products' summed energy
     less the partners' -- the screen's own sum until `reference.json` exists,
     the reference's from then on. None when the screen
@@ -35,13 +35,17 @@ def candidate_reaction_energy(document: dict, candidate: dict,
     product = (candidate.get("screen") or {}).get("product_energy_kj")
     if product is None:
         return None
-    base = (reference.energy_eh * EH_TO_KJ_PER_MOL if reference is not None
-            else partner_energy_kj(document))
+    if reference is None:
+        base = partner_energy_kj(document)
+    elif reference.energy_eh is None:
+        base = None
+    else:
+        base = reference.energy_eh * EH_TO_KJ_PER_MOL
     return None if base is None else product - base
 
 
-def kept(document: dict, ceiling: float | None, allow_open_shell: bool,
-         reference: dict | None = None) -> list:
+def kept(document: Candidates | dict, ceiling: float | None, allow_open_shell: bool,
+         reference: Reference | dict | None = None) -> list:
     """The Candidates a ceiling in kJ/mol keeps: stable, with a reaction
     energy under it, and with no unpaired electrons unless they may run. A
     null ceiling keeps every stable Candidate, which is a mapped reaction's
@@ -65,22 +69,22 @@ def kept(document: dict, ceiling: float | None, allow_open_shell: bool,
     return found
 
 
-def one_consent(document: dict) -> bool:
+def one_consent(document: Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document. Its one Candidate
     has no Energy ceiling and no top-K: the screen alone decides whether it
     runs."""
     return candidates.is_mapped(as_candidates(document))
 
 
-def chosen(document: dict, ceiling: float | None, allow_open_shell: bool,
-           reference: dict | None = None) -> list:
+def chosen(document: Candidates | dict, ceiling: float | None, allow_open_shell: bool,
+           reference: Reference | dict | None = None) -> list:
     """The Candidates a tier runs: a mapped document's one Candidate, kept by
     the screen alone, or the Candidates a ceiling keeps."""
     return kept(document, None if one_consent(document) else ceiling,
                 allow_open_shell, reference)
 
 
-def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0912, PLR0913
+def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C901, PLR0912, PLR0913
                      sets: dict | None = None, poses: dict | None = None,
                      cache: dict | None = None) -> set:
     """A Candidate's own changed bonds on a scan's pose, as pose atom pairs.
@@ -94,12 +98,12 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
     rank = candidate["rank"]
     changes = candidate.get("changes") or []
     if changes and "bond" in changes[0]:
-        cache_key = (id(changes), pose_index)
-        if cache is not None and cache_key in cache:
-            return cache[cache_key]
+        direct_key: tuple = (id(changes), pose_index)
+        if cache is not None and direct_key in cache:
+            return cache[direct_key]
         found = {tuple(sorted(change["bond"])) for change in changes}
         if cache is not None:
-            cache[cache_key] = found
+            cache[direct_key] = found
         return found
     if sets is not None:
         setdoc = sets.get(rank)
@@ -109,6 +113,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int,  # noqa: C901, PLR0
         except (OSError, bondset.SetFileError):
             setdoc = None
     valid = setdoc is not None and setdoc.changes == changes
+    cache_key: tuple
     if valid:
         cache_key = ((id(setdoc) if sets is not None else rank), pose_index)
     else:

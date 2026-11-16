@@ -2080,6 +2080,86 @@ def test_the_docs_carry_the_reaction_vocabulary():
           f"{adr.name}: {adr_text[:200]!r}")
 
 
+def test_the_type_checker_config_is_one_route():
+    print("\nthe type checker: one config over core and cli, one command everywhere")
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    with open(root / "pyproject.toml", "rb") as handle:
+        project = tomllib.load(handle)
+    tool = project.get("tool", {})
+    mypy = tool.get("mypy", {})
+    check("files names the two roots",
+          [str(item) for item in mypy.get("files") or []]
+          == ["src/orcamon/core", "src/orcamon/cli"], f"{mypy.get('files')}")
+    check("the floor and the body check are set",
+          mypy.get("python_version") == "3.11"
+          and mypy.get("check_untyped_defs") is True
+          and mypy.get("show_error_codes") is True
+          and mypy.get("warn_unused_ignores") is True
+          and mypy.get("follow_imports") == "silent", f"{mypy}")
+    dev = project.get("project", {}).get("optional-dependencies", {}).get("dev", [])
+    check("mypy is pinned in the dev extra", "mypy==2.4.1" in dev, f"{dev}")
+    text = (root / "pyproject.toml").read_text()
+    tables = [text[text.index(header):] for header in ("[tool.mypy]", "[[tool.mypy.overrides]]")
+              if header in text]
+    check("no exclude, ignore_errors or disable_error_code anywhere in mypy's tables",
+          not any(word in "".join(tables)
+                  for word in ("exclude", "ignore_errors", "disable_error_code")),
+          f"{tables}")
+    overrides = mypy.get("overrides") or []
+    check("every override holds only module and ignore_missing_imports",
+          bool(overrides)
+          and all(set(item) == {"module", "ignore_missing_imports"} for item in overrides),
+          f"{overrides}")
+    hook = (root / ".pre-commit-config.yaml").read_text()
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text()
+    check("the hook runs the command",
+          any(line.strip() == "entry: .venv/bin/mypy" for line in hook.splitlines()),
+          "no `.venv/bin/mypy` hook entry")
+    check("CI runs the same command",
+          any(line.strip() == "run: .venv/bin/mypy" for line in workflow.splitlines()),
+          "no `.venv/bin/mypy` workflow step")
+
+
+def test_the_type_checker_rejects_planted_errors():
+    print("\nthe type checker rejects a planted error in core, in cli and in an untyped body")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+
+    def shadowed(source: Path, planted: str) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory(prefix="orcamon-mypy-") as tmp:
+            shadow = Path(tmp) / source.name
+            shadow.write_text(source.read_text() + planted)
+            done = subprocess.run(
+                [sys.executable, "-m", "mypy", "--shadow-file", str(source), str(shadow)],
+                cwd=root, capture_output=True, text=True, env=child_environment(root))
+            return done.returncode, done.stdout + done.stderr
+
+    planted = (
+        ("a core module", root / "src" / "orcamon" / "core" / "rings.py",
+         '\n\ndef _planted_check() -> None:\n    x: int = "s"\n'),
+        ("a cli command module", root / "src" / "orcamon" / "cli" / "commands" / "ls.py",
+         '\n\ndef _planted_check() -> None:\n    x: int = "s"\n'),
+        ("an untyped private body", root / "src" / "orcamon" / "core" / "rings.py",
+         '\n\ndef _planted_check(a):\n    n: int = 0\n    n = "s"\n'),
+    )
+    for label, source, body in planted:
+        code, output = shadowed(source, body)
+        named = str(source.relative_to(root))
+        check(f"{label}: the planted error fails the check",
+              code != 0 and named in output and "[assignment]" in output,
+              f"exit={code} {output[-400:]}")
+    done = subprocess.run([sys.executable, "-m", "mypy"], cwd=root,
+                          capture_output=True, text=True, env=child_environment(root))
+    check("the tree with no shadow passes",
+          done.returncode == 0 and "Success: no issues found" in done.stdout,
+          f"exit={done.returncode} {done.stdout[-400:]} {done.stderr[-400:]}")
+
+
 def test_adr_citations_and_numbers_are_sound():
     print("\nADR numbers are unique and every ADR citation resolves")
     import tempfile
@@ -3074,6 +3154,7 @@ BLACK_BOX_TESTS = [
 
 SLOW_TESTS = [
     "test_the_skill_consents_on_the_starts",
+    "test_the_type_checker_rejects_planted_errors",
     "test_the_built_distribution_carries_the_licence_and_no_job_output",
 ]
 
@@ -3105,6 +3186,8 @@ TESTS = [
     "test_the_docs_name_the_connection_states",
     "test_the_docs_carry_the_reaction_vocabulary",
     "test_adr_citations_and_numbers_are_sound",
+    "test_the_type_checker_config_is_one_route",
+    "test_the_type_checker_rejects_planted_errors",
     "test_the_docs_name_xtb_and_crest",
     "test_the_readme_states_both_schemas",
     "test_the_readme_help_matches_the_parser",

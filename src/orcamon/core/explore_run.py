@@ -10,20 +10,25 @@ from pathlib import Path
 from . import explore_records as exrecords
 from . import explore_shared as exshared
 from .explore_plan import route_arm, route_binaries, run_plan
+from .explore_records import Plan
 from .explore_session import ExploreRequest, cores
+from .candidates import Candidates, as_candidates
 from .explore_shared import ExploreError
 from .explore_summary import write_route_table
 from . import explore_route as exroute
 
 
-def _route_needs_crest(document: dict, plan) -> bool:
+def _route_needs_crest(document: Candidates | dict, plan: Plan | None) -> bool:
     """Whether a conformer search could still run under `plan`: a derived
     partner (neither rigid nor supplied) whose finished search the plan does
     not record. The plan's own pool sources decide, as `--plan` decided
     which searches exist; a pair plan that names no partner's source keeps
     asking for CREST."""
+    document = as_candidates(document)
     if len(document.partners) < 2:
         return False
+    if plan is None:  # a folder with no plan runs the planning tier first
+        return True
     pool = plan.pool or {}
     sources = {name: pool[name].get("source") for name in ("A", "B")
                if isinstance(pool.get(name), dict)}
@@ -33,7 +38,8 @@ def _route_needs_crest(document: dict, plan) -> bool:
                for name, source in sources.items())
 
 
-def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) -> tuple:
+def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
+               plan: Plan | None) -> tuple:
     """The route's TS tier: every planned scan, each guess's two OptTS
     stages, the gate, the merge and one IRC per distinct saddle.
     A SIGTERM during the tier still writes `explore.md` from what finished,
@@ -47,6 +53,8 @@ def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) 
         who = "a --plan" if owner == "plan" else "another --ts"
         raise ExploreError(f"explore --ts: {who} is running on {folder}; "
                          "wait for it, or stop it, before starting one")
+    if plan is None:  # `run_ts` replans before it gets here
+        raise ExploreError("explore --ts: the plan could not be written")
     binaries = route_binaries(options, crest=_route_needs_crest(document, plan))
     core_count = cores(options)
     notes: list = []
@@ -81,7 +89,7 @@ def route_tier(options: ExploreRequest, document: dict, path: Path, plan: dict) 
                    "saddles": saddles, "verified": verified, "notes": notes}
 
 
-def run_ts(options: ExploreRequest, document: dict, path: Path) -> tuple:
+def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> tuple:
     """The route's TS tier. A folder with no `plan.json` runs the planning
     tier's steps first, so `--ts` on a screened folder needs no separate
     `--plan` call. A flag that changes the plan replans first, and the

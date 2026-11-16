@@ -38,7 +38,7 @@ def bonded_pairs(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
             grid.setdefault((math.floor(x), math.floor(y), math.floor(z)), []).append(i)
     cutoff2 = H_H_BOND_CUTOFF * H_H_BOND_CUTOFF
     for (cx, cy, cz), members in grid.items():
-        near = []
+        near: list[int] = []
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
@@ -363,6 +363,8 @@ def move_group(atoms: list, group, reference, distance: float | None = None,  # 
         t = distance
         passed: list[int] = []
     else:
+        if until_clear is None:  # the check above gives one of the two
+            raise ValueError("give exactly one of distance and until_clear")
         if until_clear <= 0:
             raise EditError("--until-clear needs a distance above 0 Å")
         intervals = []
@@ -472,7 +474,42 @@ def set_distance(atoms: list, i: int, j: int, target: float, move: int | None = 
                       before=current, after=math.dist(pulled[i][1:], pulled[j][1:]))
 
 
-def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: C901, PLR0912, PLR0913
+def _moving_arm(sides: dict[int, list | None],  # noqa: PLR0913
+                errors: dict[int, EditError], a: int, b: int, c: int,
+                move: int | None) -> tuple[int, list, int | None, int]:
+    """Which arm of the angle A-B-C moves: `(the moving outer atom, its atoms,
+    the fixed side's count, the fixed outer atom)`. The smaller arm moves, a tie moving C's; an arm
+    whose bond to B is in a ring cannot move, and `move=A` or `move=C` picks
+    the arm."""
+    side_a, side_c = sides[a], sides[c]
+    if move is None:
+        if side_c is not None and (side_a is None or len(side_c) <= len(side_a)):
+            mover = c
+        elif side_a is not None:
+            mover = a
+        else:
+            raise EditError(f"the bonds {b}-{a} and {b}-{c} are both in a ring: "
+                            "neither arm can move alone")
+    elif move == c:
+        if side_c is None:
+            raise errors[c]
+        mover = c
+    elif move == a:
+        if side_a is None:
+            raise errors[a]
+        mover = a
+    else:
+        raise EditError(f"--move takes {a} or {c}, the outer atoms of the angle")
+    fixed = a if mover == c else c
+    moved = sides[mover]
+    if moved is None:  # the choice above names only a side that can move
+        raise EditError("neither arm of the angle can move alone")
+    fixed_atoms = sides[fixed]
+    return (mover, moved, len(fixed_atoms) if fixed_atoms is not None else None,
+            fixed)
+
+
+def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: PLR0913
               move: int | None = None) -> EditResult:
     """Turn ONE arm of the angle A-B-C about the vertex B until the angle is
     `target` degrees, reporting the value it started from (`before`) and
@@ -510,36 +547,16 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: C901,
             sides[x] = _sides(atoms, pairs, b, x, True)[1]
         except EditError as error:
             sides[x], errors[x] = None, error
-    if move is None:
-        if sides[c] is not None and (sides[a] is None or len(sides[c]) <= len(sides[a])):
-            mover = c
-        elif sides[a] is not None:
-            mover = a
-        else:
-            raise EditError(f"the bonds {b}-{a} and {b}-{c} are both in a ring: "
-                            "neither arm can move alone")
-    elif move == c:
-        if sides[c] is None:
-            raise errors[c]
-        mover = c
-    elif move == a:
-        if sides[a] is None:
-            raise errors[a]
-        mover = a
-    else:
-        raise EditError(f"--move takes {a} or {c}, the outer atoms of the angle")
-    fixed = a if mover == c else c
-    moved = sides[mover]
-    fixed_side = len(sides[fixed]) if sides[fixed] is not None else None
+    mover, moved, fixed_side, fixed = _moving_arm(sides, errors, a, b, c, move)
     current = measure(atoms, [a, b, c])[1]
     if abs(math.sin(math.radians(current))) < 1e-6:
         raise EditError(f"the angle {a}-{b}-{c} is {current:.1f}°: its atoms are in a line, "
                         "so the plane to turn in is undefined")
     if not 0 < target < 180:
         raise EditError("an angle must lie strictly between 0 and 180 degrees")
-    u = tuple(atoms[fixed][k] - atoms[b][k] for k in (1, 2, 3))
-    v = tuple(atoms[mover][k] - atoms[b][k] for k in (1, 2, 3))
-    axis = cross(u, v)
+    arm_u = tuple(atoms[fixed][k] - atoms[b][k] for k in (1, 2, 3))
+    arm_v = tuple(atoms[mover][k] - atoms[b][k] for k in (1, 2, 3))
+    axis = cross(arm_u, arm_v)
     after = _turn(atoms, moved, atoms[b][1:], axis, target - current)
     new_bonds, closest = _contacts(pairs, after, moved, (min(b, mover), max(b, mover)),
                                    near=_near_pairs(pairs, len(atoms)))

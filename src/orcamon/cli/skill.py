@@ -29,7 +29,7 @@ def skill_md() -> str:
 
 def _usage(action: argparse.Action) -> str:
     if not action.option_strings:
-        return action.metavar or action.dest.upper()
+        return action.metavar if isinstance(action.metavar, str) else action.dest.upper()
     flag = ", ".join(action.option_strings)
     if action.nargs == 0:
         return flag

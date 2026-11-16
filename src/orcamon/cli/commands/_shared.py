@@ -18,7 +18,7 @@ import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Protocol, cast
 
 from ...core import envfile, jobload, remote
 from ...core.discovery import JobRef
@@ -157,6 +157,17 @@ def emit(args, result: Result) -> int:
     return result.code
 
 
+class _CommandRunner(Protocol):
+    """The runner the parser stores as `args.func`, with the two facts a
+    remote root reads off it."""
+    remote_refused: bool
+    takes_job: bool
+    __name__: str
+    __doc__: str | None
+
+    def __call__(self, args) -> int: ...
+
+
 def runner_for(cmd: Command) -> Callable:
     """The function the parser stores as `args.func`: load the JOB a command
     declares (exit 2 when it resolves to none or several), call the handler,
@@ -172,10 +183,11 @@ def runner_for(cmd: Command) -> Callable:
             return error(str(exc))
         return emit(args, result)
 
-    run.remote_refused = cmd.remote_refused
-    run.takes_job = cmd.takes_job
-    run.__name__ = f"run_{cmd.name}"
-    run.__doc__ = cmd.handler.__doc__
+    runner = cast(_CommandRunner, run)
+    runner.remote_refused = cmd.remote_refused
+    runner.takes_job = cmd.takes_job
+    runner.__name__ = f"run_{cmd.name}"
+    runner.__doc__ = cmd.handler.__doc__
     return run
 
 
@@ -394,6 +406,7 @@ def attach_remote(args) -> int | None:
     if command is None or command in ("view", "skill", "connect"):
         return None
     spec = remote.parse_spec(getattr(args, "tui_root", None) or args.root)
+    mirror: remote.Mirror | None
     if spec is not None:
         mirror = remote.Mirror(spec)
     else:

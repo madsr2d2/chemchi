@@ -4,6 +4,7 @@ this command lives here. The skill's reference text, rendered from argparse, is
 `orcamon.shared.skillcheck`."""
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,7 +38,7 @@ class SkillRequest:
     """`skill`: where the skill is installed, the parser its reference is
     generated from, and the one action the flags ask for."""
     path: Path
-    parser: object
+    parser: argparse.ArgumentParser
     file: str | None
     check: bool
     action: str | None

@@ -15,27 +15,54 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field, fields
+from typing import overload
 from pathlib import Path
 
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
-from .explore_document import MISSING, Document, to_json
+from .explore_document import MISSING, Document, Missing, to_json
 from .explore_shared import SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
-def as_plan(plan):
+@overload
+def as_plan(plan: Plan) -> Plan: ...
+
+
+@overload
+def as_plan(plan: dict) -> Plan: ...
+
+
+@overload
+def as_plan(plan: None) -> None: ...
+
+
+def as_plan(plan: Plan | dict | None) -> Plan | None:
     """The plan record, whether the caller holds the record or a mapping."""
     if isinstance(plan, Plan) or not isinstance(plan, dict):
         return plan
     return _plan_from({**{"schema": PLAN_SCHEMA}, **plan})
 
 
-def as_reference(reference):
+@overload
+def as_reference(reference: Reference) -> Reference: ...
+
+
+@overload
+def as_reference(reference: dict) -> Reference: ...
+
+
+@overload
+def as_reference(reference: None) -> None: ...
+
+
+def as_reference(reference: Reference | dict | None) -> Reference | None:
     """The reference record, whether the caller holds the record or a mapping."""
     if isinstance(reference, Reference) or not isinstance(reference, dict):
         return reference
-    return Reference(schema=reference.get("schema"), level=reference.get("level"),
+    schema = reference.get("schema")
+    return Reference(schema=schema if isinstance(schema, int) else REFERENCE_SCHEMA,
+                     level=reference.get("level"),
                      solvent=reference.get("solvent"),
                      partners=reference.get("partners") or [],
                      energy_eh=reference.get("energy_eh"))
@@ -157,7 +184,7 @@ class Plan(Document):
     schema: int
     solvent: str | None
     ceiling: float | None
-    starts: int
+    starts: int | None
     pool: dict
     poses: list
     scans: list
@@ -219,8 +246,8 @@ def write_plan(tree, plan) -> None:
 @dataclass
 class Request(Document):
     schema: int
-    conformers: object = MISSING
-    poses: object = MISSING
+    conformers: int | Missing = MISSING
+    poses: int | Missing = MISSING
     charged_concerted: bool = False
 
 
@@ -275,10 +302,10 @@ def write_one_request(folder, charged_concerted: bool) -> None:
 @dataclass
 class Reference(Document):
     schema: int
-    level: str
+    level: str | None
     solvent: str | None
     partners: list
-    energy_eh: float
+    energy_eh: float | None
 
 
 def reference_path(tree):
@@ -446,9 +473,9 @@ class Answer(Document):
 
 @dataclass
 class Pass(Document):
-    scan: str
-    kind: str
-    answer: int
+    scan: str | None
+    kind: str | None
+    answer: int | None
     energy_eh: float | None
     imaginary: float | None
     imaginary_modes: list
@@ -459,10 +486,10 @@ class Pass(Document):
 
 @dataclass
 class Saddle(Document):
-    scan: str
-    kind: str
-    answer: int
-    job: str
+    scan: str | None
+    kind: str | None
+    answer: int | None
+    job: str | None
     energy_eh: float | None
     imaginary: float | None
     imaginary_modes: list
@@ -479,13 +506,13 @@ class Saddle(Document):
 
 @dataclass
 class NestedAttempt(Document):
-    kind: str
-    pose: int
+    kind: str | None
+    pose: int | None
     bonds: list
     held: list
     scanned: list
     held_separation: float
-    answer: int
+    answer: int | None
     atoms: list
     changes: list
     set: list
@@ -627,7 +654,7 @@ def read_saddles(tree, kept, *, strict: bool = False, answers=None) -> list:
     return found
 
 
-def as_saddle(record):
+def as_saddle(record: Saddle | dict | None) -> Saddle | None:
     """A saddle record, whether the caller holds the record or a mapping."""
     if isinstance(record, Saddle) or not isinstance(record, dict):
         return record
@@ -738,8 +765,9 @@ def saddle_members(document, saddles: list, answers: dict,
     document = candidates.as_candidates(document)
     found = {}
     for saddle in saddles:
-        name = saddle.scan if isinstance(saddle, Document) else saddle.get("scan")
-        answer = (saddle.answer if isinstance(saddle, Document)
+        name = (saddle.scan if isinstance(saddle, (Pass, Saddle))
+                else saddle.get("scan"))
+        answer = (saddle.answer if isinstance(saddle, (Pass, Saddle))
                   else saddle.get("answer"))
         ranks = set()
         own = scan_answer_rank(document, {"scan": name, "answer": answer},
@@ -776,7 +804,7 @@ def same_saddle(one, other) -> bool:
 
 
 def _saddle_facts(record):
-    if isinstance(record, Document):
+    if isinstance(record, (Pass, Saddle)):
         return record.energy_eh, record.imaginary
     return record.get("energy_eh"), record.get("imaginary")
 

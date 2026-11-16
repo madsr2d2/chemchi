@@ -29,6 +29,7 @@ from pathlib import Path
 from . import crestsearch, jobload, reads
 from .errors import UsageError
 from .geometry import read_xyz_frames
+from .job import Job
 from .liveness import QUIET_AFTER_S, make_probe
 from .points import Address
 from .resolve import ResolveError
@@ -126,7 +127,7 @@ class Reader:
 
     def sites(self, job: str):
         """`sites --no-fukui`: the flexibility, which needs no xtb."""
-        def load(ref: str, exclude: tuple) -> object:
+        def load(ref: str, exclude: tuple) -> Job:
             return self._job(ref, tuple(glob.escape(name) for name in exclude))
 
         return self._read(job, lambda found: reads.SitesRequest(
@@ -521,7 +522,7 @@ class Plan:
         self.host, self.guest = self._host_guest()
         # The Start pool poses a Candidate's scans start from, set by the
         # tier that reads the pool (`set_numbers`).
-        self.numbers = []
+        self.numbers: list = []
         self.pal = pal_keyword(cores, 1)
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")

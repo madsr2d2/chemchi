@@ -220,7 +220,8 @@ def element_color(element: str, background=(30, 30, 30)) -> tuple[int, int, int]
     if abs(background_luma - luma(rgb)) >= MIN_CONTRAST_LUMA:
         return rgb
     factor = max(0.0, (background_luma - MIN_CONTRAST_LUMA - 1.0) / max(luma(rgb), 1e-9))
-    return tuple(int(round(channel * factor)) for channel in rgb)
+    red, green, blue = (int(round(channel * factor)) for channel in rgb)
+    return red, green, blue
 
 
 def atom_radius(element: str, representation: str, bonded: bool = False):
@@ -309,7 +310,7 @@ def bonds(atoms: list) -> list[tuple[int, int]]:  # noqa: C901
         grid.setdefault((math.floor(x / cell), math.floor(y / cell), math.floor(z / cell)), []).append(i)
     found = []
     for (cx, cy, cz), members in grid.items():
-        near = []
+        near: list[int] = []
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
@@ -370,7 +371,7 @@ def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float
                 vkp, vkq = v[k][p], v[k][q]
                 v[k][p] = c * vkp - s * vkq
                 v[k][q] = s * vkp + c * vkq
-    axes = [(tuple(v[k][i] for k in range(3)), a[i][i]) for i in range(3)]
+    axes = [((v[0][i], v[1][i], v[2][i]), a[i][i]) for i in range(3)]
     axes.sort(key=lambda axis: axis[1], reverse=True)
     return axes
 
