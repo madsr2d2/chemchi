@@ -11,6 +11,8 @@ through ORCA's own structured output instead.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -18,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from .geometry import FileGeometry
 from .job import Job
 from .orca_input import describe_spin
-from .parser import JobState, Program
+from .parser import GeometryPoint, GeometryStep, JobState, Program
 from .paths import PathPoint, path_summary
 from .status import PROGRAM_NAMES, TS_RUN_TYPES, Status
 from .units import EH_TO_KJ_PER_MOL, format_age, format_wall_time
@@ -660,7 +662,7 @@ def render_summary_markup(report: JobReport) -> str:
 # --- the convergence table --------------------------------------------------
 
 
-def step_label(step) -> str:
+def step_label(step: GeometryStep) -> str:
     return f"{step.scan_step}·{step.cycle}" if step.scan_step is not None else str(step.cycle)
 
 
@@ -729,7 +731,9 @@ def render_steps_plain(rows: list[dict]) -> str:
 # --- the geometry a point stands for ---------------------------------------
 
 
-def geometry_shown(job: Job | None, point) -> tuple[list, object]:  # noqa: C901
+def geometry_shown(job: Job | None,  # noqa: C901
+                   point: GeometryPoint | PathPoint | None
+                   ) -> tuple[list, object]:
     """The atoms to draw for `point` (a scrub selection from the chart) and
     the point they actually belong to.
 
@@ -773,7 +777,7 @@ def geometry_shown(job: Job | None, point) -> tuple[list, object]:  # noqa: C901
     return [], None
 
 
-def describe_point(point) -> str:
+def describe_point(point: GeometryPoint | FileGeometry | PathPoint | None) -> str:
     if point is None:
         return ""
     if isinstance(point, PathPoint):
@@ -785,7 +789,7 @@ def describe_point(point) -> str:
     return f"cycle {point.cycle}" if point.cycle else ""
 
 
-def external_xtb(root, environment: dict[str, str], job: Job) -> dict | None:
+def external_xtb(root: Path | str, environment: dict[str, str], job: Job) -> dict | None:
     """The environment ORCA would give a job's external xtb (D11): `{"value",
     "source"}` -- the request's `XTBEXE`, or the root's `.orcamon.env` one
     (`source` its path), or `{"value": None, "source": None}` when neither
@@ -800,6 +804,7 @@ def external_xtb(root, environment: dict[str, str], job: Job) -> dict | None:
     process = environment.get("XTBEXE")
     if process:
         return {"value": process, "source": "process"}
+    root = Path(root)
     path = envfile.find(root) or root / envfile.ENV_FILE_NAME
     try:
         values = envfile.read(path)

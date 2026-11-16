@@ -4,6 +4,8 @@ handler and its two declared facts. It is refused on a remote root, because
 the mirror holds only inputs, outputs and `.xyz` files."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 
 from ...core import inventory
@@ -15,7 +17,7 @@ HELP = "a job directory's files grouped by kind: counts and bytes"
 EXAMPLE = "orcamon files opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     output(p)
 
@@ -63,7 +65,7 @@ def list_files(request: FilesRequest) -> FilesAnswer:
     return FilesAnswer(document=doc, lines=lines, code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The job's directory by family: counts and bytes."""
     return _render(list_files(_read(args, job)))
 

@@ -187,21 +187,21 @@ class View:
     atom_labels: dict | None = None
 
 
-def luma(rgb) -> float:
+def luma(rgb: tuple) -> float:
     """The ITU-R BT.601 luma `0.299 r + 0.587 g + 0.114 b` of an `(r, g, b)`
     colour, the measure the contrast rule and the light-surface test use."""
     r, g, b = rgb
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
-def is_light(background) -> bool:
+def is_light(background: tuple) -> bool:
     """Whether a pane background is a light surface: its BT.601 luma is
     above 128 (the midpoint of the range). The renderer asks this, so a
     theme never changes which palette is in use by accident."""
     return luma(background) > 128.0
 
 
-def element_color(element: str, background=(30, 30, 30)) -> tuple[int, int, int]:
+def element_color(element: str, background: tuple=(30, 30, 30)) -> tuple[int, int, int]:
     """The colour the pane draws `element` in on `background` (D12), as an
     `(r, g, b)` triple.
 
@@ -280,7 +280,7 @@ def camera_basis(elev_deg: float, azim_deg: float) -> tuple[tuple[float, float, 
     return right, up
 
 
-def cross(a, b) -> tuple[float, float, float]:
+def cross(a: tuple, b: tuple) -> tuple[float, float, float]:
     """The cross product `a x b` of two 3-vectors: right-handed, so
     `cross((1, 0, 0), (0, 1, 0))` is `(0, 0, 1)`."""
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
@@ -376,7 +376,7 @@ def principal_axes(coords: list) -> list[tuple[tuple[float, float, float], float
     return axes
 
 
-def view_along(axis) -> tuple[float, float]:
+def view_along(axis: tuple) -> tuple[float, float]:
     """(elev, azim) in degrees for an eye on +axis:
     `elev = degrees(asin(z))`, `azim = degrees(atan2(y, x))` -- the inverse
     of `camera_forward`."""
@@ -384,7 +384,8 @@ def view_along(axis) -> tuple[float, float]:
     return (math.degrees(math.asin(max(-1.0, min(1.0, z)))), math.degrees(math.atan2(y, x)))
 
 
-def check_in_range(indices, n: int) -> None:
+def check_in_range(indices: list | tuple | set | frozenset[int],
+                   n: int) -> None:
     """Refuse an atom number the geometry does not have, naming the first
     one outside `0 <= i < n`. An empty geometry gets its own message rather
     than the nonsense range `0--1`."""
@@ -395,7 +396,7 @@ def check_in_range(indices, n: int) -> None:
             raise ValueError(f"atom {i} is out of range: the geometry has {n} atoms (0-{n - 1})")
 
 
-def dot(a, b) -> float:
+def dot(a: tuple, b: tuple) -> float:
     """The dot product `a . b` of two 3-vectors."""
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -409,7 +410,7 @@ def _angle_degrees(p0, p1, p2) -> float:
     return math.degrees(math.acos(max(-1.0, min(1.0, cos))))
 
 
-def dihedral_degrees(p0, p1, p2, p3) -> float:
+def dihedral_degrees(p0: tuple, p1: tuple, p2: tuple, p3: tuple) -> float:
     """The IUPAC torsion (D6), in degrees and in (-180, 180]: positive when,
     looking from `p1` to `p2`, the `p0` end must turn clockwise to eclipse
     the `p3` end. `x` and `y` are the standard signed pair, `y` scaled by the
@@ -422,7 +423,8 @@ def dihedral_degrees(p0, p1, p2, p3) -> float:
     return math.degrees(math.atan2(y, x))
 
 
-def measure(atoms, indices) -> tuple[str, float]:
+def measure(atoms: list | tuple,
+            indices: list | tuple | set | frozenset[int]) -> tuple[str, float]:
     """The distance (2 atoms, angstrom), angle (3 atoms) or dihedral (4 atoms,
     degrees) between ORCA's 0-based atom numbers -- the numbers the
     pane labels.
@@ -446,14 +448,16 @@ def measure(atoms, indices) -> tuple[str, float]:
     return "dihedral", dihedral_degrees(*points)
 
 
-def measurement_text(kind, indices, value) -> str:
+def measurement_text(kind: str,
+                     indices: list | tuple | set | frozenset[int],
+                     value: float) -> str:
     """`distance 0-1: 0.960 Å` or `angle 1-0-2: 104.5°`, the one form the
     pane title and `orcamon measure` share (D6)."""
     text = f"{kind} {'-'.join(str(i) for i in indices)}: "
     return text + (f"{value:.3f} Å" if kind == "distance" else f"{value:.1f}°")
 
 
-def describe_measurement(atoms, indices) -> str:
+def describe_measurement(atoms: list, indices: list) -> str:
     """The one line a title can carry for a selection: one atom is its
     element, 2-4 are measured, and anything the geometry cannot hold is empty
     so the caller shows nothing rather than something wrong."""
@@ -465,7 +469,7 @@ def describe_measurement(atoms, indices) -> str:
     return measurement_text(kind, indices, value)
 
 
-def displacements(a_atoms, b_atoms) -> list:
+def displacements(a_atoms: list, b_atoms: list) -> list:
     """Per-atom Cartesian displacement between two equal-length geometries,
     largest first and ties by atom number: `(atom, element, angstrom)` for
     each atom, atom the ORCA 0-based number the pane labels.
@@ -481,7 +485,7 @@ def displacements(a_atoms, b_atoms) -> list:
     return rows
 
 
-def rmsd(a_atoms, b_atoms) -> float:
+def rmsd(a_atoms: list, b_atoms: list) -> float:
     """Root-mean-square Cartesian displacement (angstrom) between two
     equal-length geometries, with no alignment: the root-mean-square of the
     per-atom displacements `displacements` returns. `ValueError` on a count
@@ -492,7 +496,7 @@ def rmsd(a_atoms, b_atoms) -> float:
     return math.sqrt(sum(d * d for _, _, d in per_atom) / len(per_atom))
 
 
-def parse_atom_list(text, n) -> tuple[int, ...]:
+def parse_atom_list(text: str, n: int) -> tuple[int, ...]:
     """The atom numbers in `text`, split on spaces and commas; `()` for an
     empty entry, which is how a selection is cleared.
 
@@ -628,7 +632,7 @@ def structure_suffix(path: Path) -> str | None:
     return suffix if suffix in STRUCTURE_SUFFIXES else None
 
 
-def read_xyz(path: Path) -> list | None:
+def read_xyz(path: Path | str) -> list | None:
     """The first frame of an XYZ file as (element, x, y, z) tuples, or None
     when the file is missing or is not XYZ. Tolerant of what ORCA writes:
     an element may carry a suffix (`C1`, `H:`), and a trajectory's later
@@ -695,7 +699,7 @@ def xyz_atom_count(path: Path) -> int | None:
     return n if n >= 1 else None
 
 
-def read_xyz_frames(path: Path) -> list[tuple[str, list]]:
+def read_xyz_frames(path: Path | str) -> list[tuple[str, list]]:
     """Every COMPLETE frame of an XYZ trajectory as (comment, atoms), atoms
     as `read_xyz` makes them.
 

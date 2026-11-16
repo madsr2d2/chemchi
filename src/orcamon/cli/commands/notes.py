@@ -2,6 +2,8 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +18,7 @@ HELP = ("the input's own Note and Provenance lines: what its author wrote about 
 EXAMPLE = "orcamon notes opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     output(p)
 
@@ -62,7 +64,7 @@ def read_notes(request: NotesRequest) -> NotesAnswer:
     return NotesAnswer(document=doc, lines=lines, code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The input's own Note and Provenance lines."""
     return _render(read_notes(_read(args, job)))
 

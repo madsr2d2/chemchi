@@ -22,7 +22,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates
 from .explore_document import MISSING, Document, Missing, to_json
-from .explore_shared import SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -90,7 +90,7 @@ def _write(path, record) -> bool:
 # --------------------------------------------------------------------------
 # The set: c<rank>/set.json, and the EC's resolved copy
 # --------------------------------------------------------------------------
-def read_set(path) -> bondset.BondSet:
+def read_set(path: Path | str) -> bondset.BondSet:
     """The set document `path` holds. A schema this orcamon does not know is
     refused, naming it, before any of the document is used."""
     try:
@@ -114,7 +114,7 @@ def read_set(path) -> bondset.BondSet:
                    resolved=document.get("resolved"))
 
 
-def write_set(path, document) -> bool:
+def write_set(path: Path | str, document: bondset.BondSet | dict) -> bool:
     """Write `document` as `path`, returning whether it replaced a file that
     was there. A set is written whole and never merged."""
     if isinstance(document, dict):
@@ -133,7 +133,7 @@ def write_set(path, document) -> bool:
 # --------------------------------------------------------------------------
 # The Candidates document: candidates.json
 # --------------------------------------------------------------------------
-def read_candidates(path) -> candidates.Candidates:
+def read_candidates(path: Path | str) -> candidates.Candidates:
     """The Candidates document `path` holds. A schema this orcamon does not
     know is refused, naming it, before any of the document is used."""
     try:
@@ -164,7 +164,7 @@ def read_candidates(path) -> candidates.Candidates:
                       candidates=document["candidates"])
 
 
-def write_candidates(path, document) -> bool:
+def write_candidates(path: Path | str, document: candidates.Candidates | dict) -> bool:
     """Write `document` as `path`, returning whether it replaced a file that
     was there. The document is written whole and never merged."""
     if isinstance(document, dict):
@@ -195,7 +195,7 @@ class Plan(Document):
     nested_bound: int
 
 
-def plan_path(tree):
+def plan_path(tree: Path | str):
     return Path(tree) / "plan.json"
 
 
@@ -211,7 +211,7 @@ def _plan_from(document: dict) -> Plan:
                 nested_bound=document.get("nested_bound") or 0)
 
 
-def read_plan(tree, *, strict: bool = False) -> Plan | None:
+def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     """The folder's `plan.json`, or None when it holds none or it does not
     read as this schema. `--status` reads it strictly."""
     document = _read_record(tree, plan_path(tree), strict)
@@ -220,7 +220,7 @@ def read_plan(tree, *, strict: bool = False) -> Plan | None:
     return _plan_from(document)
 
 
-def plan_schema(tree) -> int | None:
+def plan_schema(tree: Path | str) -> int | None:
     """The schema an existing `plan.json` names, or None when the file is
     absent or unreadable. A schema this orcamon does not read is why a route
     asks for a new plan rather than silently planning over it."""
@@ -234,7 +234,7 @@ def plan_schema(tree) -> int | None:
     return schema if isinstance(schema, int) else None
 
 
-def write_plan(tree, plan) -> None:
+def write_plan(tree: Path | str, plan: Plan | dict) -> None:
     if isinstance(plan, dict):
         plan = _plan_from(plan)
     plan_path(tree).write_text(json.dumps(to_json(plan), indent=1) + "\n")
@@ -251,11 +251,11 @@ class Request(Document):
     charged_concerted: bool = False
 
 
-def request_path(dock) -> Path:
+def request_path(dock: str | Path) -> Path:
     return Path(dock) / "request.json"
 
 
-def read_request(dock) -> Request | None:
+def read_request(dock: str | Path) -> Request | None:
     """A docking folder's `request.json` (the conformer cap, poses and
     `--charged-concerted` it was asked for), or a one-molecule Reaction
     folder's (its `--charged-concerted` only), written before the first job.
@@ -273,7 +273,7 @@ def read_request(dock) -> Request | None:
                    charged_concerted=bool(document.get("charged_concerted")))
 
 
-def write_request(dock, conformers: int, poses: int,
+def write_request(dock: str | Path, conformers: int, poses: int,
                   charged_concerted: bool) -> None:
     """Record what a plan asked the docking for before starting any job, so a
     plan that dies or is stopped resumes as it was asked."""
@@ -284,7 +284,7 @@ def write_request(dock, conformers: int, poses: int,
         charged_concerted=bool(charged_concerted))), indent=1) + "\n")
 
 
-def write_one_request(folder, charged_concerted: bool) -> None:
+def write_one_request(folder: Path, charged_concerted: bool) -> None:
     """Record a one-molecule plan's `--charged-concerted` in the Reaction
     folder's `request.json` before its first job, as a pair's docking request
     does, so a plan stopped before `plan.json` resumes as it was asked.
@@ -308,11 +308,11 @@ class Reference(Document):
     energy_eh: float | None
 
 
-def reference_path(tree):
+def reference_path(tree: Path | str):
     return Path(tree) / "reference.json"
 
 
-def read_reference(tree, *, strict: bool = False) -> Reference | None:
+def read_reference(tree: Path | str, *, strict: bool = False) -> Reference | None:
     """The folder's `reference.json`, or None when it holds none or cannot
     be read. `--status` and a re-render only read it; `--status`
     reads it strictly."""
@@ -326,7 +326,8 @@ def read_reference(tree, *, strict: bool = False) -> Reference | None:
                     partners=data["partners"], energy_eh=data["energy_eh"])
 
 
-def reference_record(document, partners: list) -> Reference:
+def reference_record(document: candidates.Candidates | dict,
+                     partners: list) -> Reference:
     """`reference.json`'s record: each partner's source and energy, the level
     and solvent, and the sum the TS heights are measured from."""
     document = candidates.as_candidates(document)
@@ -337,7 +338,7 @@ def reference_record(document, partners: list) -> Reference:
         energy_eh=sum(float(partner["energy_eh"]) for partner in partners))
 
 
-def write_reference(tree, reference: Reference) -> Reference:
+def write_reference(tree: Path | str, reference: Reference) -> Reference:
     """Write `reference.json`. It is written once, and a later call reads
     it."""
     reference_path(tree).write_text(json.dumps(to_json(reference), indent=1) + "\n")
@@ -371,7 +372,7 @@ class Provenance(Document):
     mult: object = MISSING
 
 
-def read_provenance(directory) -> Provenance | None:
+def read_provenance(directory: Path) -> Provenance | None:
     """A supplied pool's record: the finished search it was copied from, the
     identity that search carried and the note it is not the plan's own search.
     None when the folder holds no readable record. A field the file does not
@@ -389,7 +390,7 @@ def read_provenance(directory) -> Provenance | None:
         return None
 
 
-def write_provenance(directory, record: Provenance) -> None:
+def write_provenance(directory: Path, record: Provenance) -> None:
     (Path(directory) / "provenance.json").write_text(
         json.dumps(to_json(record), indent=1) + "\n")
 
@@ -397,7 +398,7 @@ def write_provenance(directory, record: Provenance) -> None:
 # --------------------------------------------------------------------------
 # The queries over the records
 # --------------------------------------------------------------------------
-def record_name(tree, path) -> str:
+def record_name(tree: Path | str, path: Path | str) -> str:
     """A record's path as `--status` reports it: relative to the route."""
     try:
         return str(Path(path).relative_to(Path(tree)))
@@ -429,7 +430,7 @@ def _read_record(tree, path, strict: bool):
         return None
 
 
-def pose_entries(poses) -> list:
+def pose_entries(poses: list) -> list:
     """The pool's poses as `plan.json` names them: the point, the guest and
     structure that label it, and its energy."""
     return [{"point": pose.index, "label": pose.label, "side": pose.side,
@@ -438,7 +439,7 @@ def pose_entries(poses) -> list:
             for pose in poses]
 
 
-def scan_folder(tree, name: str) -> Path:
+def scan_folder(tree: Path | str, name: str) -> Path:
     return Path(tree) / "scans" / name
 
 
@@ -452,7 +453,7 @@ def _sibling_set(tree, name: str, strict: bool):
     return document.get("set"), document.get("answer")
 
 
-def saddle_path(tree, scan: dict) -> Path:
+def saddle_path(tree: Path | str, scan: dict) -> Path:
     return scan_folder(tree, scan_folder_name(scan)) / "saddle.json"
 
 
@@ -468,7 +469,7 @@ class Answer(Document):
 
     @property
     def identity(self):
-        return SetIdentity(set_signature(self.set))
+        return SetIdentity(set_signature(self.set or []))
 
 
 @dataclass
@@ -520,7 +521,7 @@ class NestedAttempt(Document):
 
     @property
     def identity(self):
-        return SetIdentity(set_signature(self.set))
+        return SetIdentity(set_signature(self.set or []))
 
 
 @dataclass
@@ -576,7 +577,7 @@ def _nested_from(document: dict) -> NestedAttempt:
                          folder=document.get("folder", MISSING))
 
 
-def read_answers(tree, kept, *, strict: bool = False) -> dict:
+def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
     """Every scan folder's `answer.json` whose Candidate is in the kept set,
     keyed by folder name, read once each. `--status` reads them strictly."""
     found = {}
@@ -612,7 +613,8 @@ def _is_nested(name: str, document: dict) -> bool:
     return document.get("kind") == "nested" or "-nested-" in name
 
 
-def read_passes(tree, kept, *, strict: bool = False, answers=None) -> list:
+def read_passes(tree: Path | str, kept: Kept, *,
+                strict: bool = False, answers: dict | None = None) -> list:
     """Every gate pass the route recorded that belongs to the kept set, as
     `(scan name, pass record)`. A guess that merged into another Candidate's
     saddle still holds its own pass, which is how a saddle knows every
@@ -633,7 +635,8 @@ def read_passes(tree, kept, *, strict: bool = False, answers=None) -> list:
     return found
 
 
-def read_saddles(tree, kept, *, strict: bool = False, answers=None) -> list:
+def read_saddles(tree: Path | str, kept: Kept, *, strict: bool = False,
+                 answers: dict | None = None) -> list:
     """Every saddle the route finished that belongs to the kept set, from
     each scan folder's `saddle.json`, ordered by energy. `--status` reads
     them strictly."""
@@ -661,7 +664,7 @@ def as_saddle(record: Saddle | dict | None) -> Saddle | None:
     return _saddle_from(record)
 
 
-def write_answer(folder, answer) -> None:
+def write_answer(folder: Path, answer: Answer | dict) -> None:
     """Write one scan folder's `answer.json`."""
     if isinstance(answer, dict):
         answer = _answer_from(answer)
@@ -670,7 +673,7 @@ def write_answer(folder, answer) -> None:
         json.dumps(to_json(answer), indent=1) + "\n")
 
 
-def write_pass(folder, record) -> None:
+def write_pass(folder: Path, record: Pass | dict) -> None:
     """Write one scan folder's `pass.json`, the merge's rewrite included."""
     if isinstance(record, dict):
         record = _pass_from(record)
@@ -678,7 +681,7 @@ def write_pass(folder, record) -> None:
         json.dumps(to_json(record), indent=1) + "\n")
 
 
-def write_saddle(tree, scan: dict, record) -> None:
+def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict) -> None:
     if isinstance(record, dict):
         record = _saddle_from(record)
     path = saddle_path(tree, scan)
@@ -686,7 +689,7 @@ def write_saddle(tree, scan: dict, record) -> None:
     path.write_text(json.dumps(to_json(record), indent=1) + "\n")
 
 
-def write_nested(tree, attempts: list) -> None:
+def write_nested(tree: Path | str, attempts: list) -> None:
     """Write `nested.json`: the Nested attempts, in the order they were
     planned."""
     record = Nested(schema=NESTED_SCHEMA,
@@ -697,7 +700,8 @@ def write_nested(tree, attempts: list) -> None:
         json.dumps(to_json(record), indent=1) + "\n")
 
 
-def read_nested(tree, kept, *, strict: bool = False) -> list | None:
+def read_nested(tree: Path | str, kept: Kept, *,
+                strict: bool = False) -> list | None:
     """The Nested attempts this folder's route recorded whose Candidate is in
     the kept set, or None when it recorded none. `--status` reads it strictly
     and once per status."""
@@ -710,7 +714,8 @@ def read_nested(tree, kept, *, strict: bool = False) -> list | None:
     # A Nested attempt belongs to one Candidate: its set signature decides,
     # and its rank decides when the set no longer answers to any Candidate.
     return [attempt for attempt in attempts
-            if kept.holds(attempt.identity) and kept.holds_rank(attempt.answer)]
+            if kept.holds(attempt.identity)
+            and (attempt.answer is None or kept.holds_rank(attempt.answer))]
 
 
 def _rank_of_set(document, wanted) -> int | None:
@@ -723,7 +728,8 @@ def _rank_of_set(document, wanted) -> int | None:
     return None
 
 
-def scan_answer_rank(document, scan: dict, answers: dict) -> int | None:
+def scan_answer_rank(document: candidates.Candidates | dict, scan: dict,
+                     answers: dict) -> int | None:
     """The rank a scan answers to in `document` now, or None when its set has
     left the document.
 
@@ -749,7 +755,8 @@ def scan_answer_rank(document, scan: dict, answers: dict) -> int | None:
     return scan.get("answer")
 
 
-def answer_ranks(document, scans: list, answers: dict) -> dict:
+def answer_ranks(document: candidates.Candidates | dict, scans: list,
+                 answers: dict) -> dict:
     """Each scan folder's folder name mapped to the rank it answers to now."""
     document = candidates.as_candidates(document)
     return {(scan.get("scan") or scan_folder_name(scan)):
@@ -757,8 +764,8 @@ def answer_ranks(document, scans: list, answers: dict) -> dict:
             for scan in scans}
 
 
-def saddle_members(document, saddles: list, answers: dict,
-                   passes: list) -> dict:
+def saddle_members(document: candidates.Candidates | dict, saddles: list,
+                   answers: dict, passes: list) -> dict:
     """Each saddle's scan folder mapped to every rank whose guess is that
     saddle: the scan's own answer and every pass within the merge's energy
     and frequency."""
@@ -790,7 +797,7 @@ def saddle_members(document, saddles: list, answers: dict,
     return found
 
 
-def same_saddle(one, other) -> bool:
+def same_saddle(one: tuple, other: tuple) -> bool:
     """Whether two passes read as one saddle: energy within 0.4 kJ/mol and
     the lowest imaginary mode within 5 cm-1."""
     energy, imaginary = _saddle_facts(one)
@@ -809,7 +816,7 @@ def _saddle_facts(record):
     return record.get("energy_eh"), record.get("imaginary")
 
 
-def route_scan_entries(tree) -> list:
+def route_scan_entries(tree: Path | str) -> list:
     """`plan.json`'s scans with the folder each one runs in."""
     plan = read_plan(tree) or Plan(schema=PLAN_SCHEMA, solvent=None,
                                    ceiling=None, starts=0, pool={}, poses=[],

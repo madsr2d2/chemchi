@@ -54,7 +54,7 @@ CEILINGS = exshared.CEILINGS
 STATUS_SCHEMA = 5
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("folder", metavar="REACTION_FOLDER",
                    help="the folder holding candidates.json")
     tier = p.add_mutually_exclusive_group(required=True)
@@ -402,7 +402,7 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         raise UsageError(str(exc)) from None
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Run the tier the command line asks for: the product screen, the plan,
     the TS search, or a report of where the folder stands."""
     return _render(explore_tier(_read(args)))

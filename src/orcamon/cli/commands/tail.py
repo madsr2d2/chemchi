@@ -2,6 +2,8 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ HELP = "the last lines of the output, optionally filtered"
 EXAMPLE = "orcamon tail opt/ts --grep 'FINAL SINGLE'"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("-n", type=int, default=40, metavar="N", dest="n",
                    help=f"lines (default: %(default)s, at most {TAIL_CAP})")
@@ -114,7 +116,7 @@ def tail_lines(request: TailRequest) -> TailAnswer:
                       code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     return _render(tail_lines(_read(args, job)))
 
 

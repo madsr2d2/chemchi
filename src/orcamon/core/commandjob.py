@@ -10,13 +10,19 @@ reads an ORCA input. `derive --crest` writes a CREST TOML through
 `draft.write_crest_job` (D2, D7)."""
 from __future__ import annotations
 
+
 import shlex
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import cresttoml
 from .geometry import ATOMIC_NUMBERS, read_xyz
 from .inputcheck import Finding, InputCheck
 from .parser import Program
+
+if TYPE_CHECKING:
+    from .jobface import JobLike
 
 # Each program's job-file suffix, and the program the file commands (D1, D6):
 # a CREST run is its TOML input when it has one, and its one-line `.crest`
@@ -87,7 +93,7 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     return tokens
 
 
-def xtb_ranges(atoms) -> str:
+def xtb_ranges(atoms: Iterable[int]) -> str:
     """`atoms` as the 1-based comma-joined ranges xtb's `$constrain` takes
     (D3, § Conventions): a run of two or more as `a-b`, a lone atom as
     itself, ascending (`1-16,20`)."""
@@ -103,7 +109,7 @@ def xtb_ranges(atoms) -> str:
     return ",".join(parts)
 
 
-def previous_run_state(job) -> Finding | None:
+def previous_run_state(job: JobLike) -> Finding | None:
     """An earlier CREST run's state left in the job's directory, as one
     warning naming what was found, or None when there is none.
 
@@ -162,7 +168,7 @@ def _job_inputs(job) -> set[Path]:
     return {(directory / value).resolve() for value in values if isinstance(value, str)}
 
 
-def check_command_job(job) -> InputCheck:
+def check_command_job(job: JobLike) -> InputCheck:
     """What in an xtb or CREST job file would fail or mislead before the
     program runs (D1).
 

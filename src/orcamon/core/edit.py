@@ -300,7 +300,7 @@ def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
     return near
 
 
-def move_group(atoms: list, group, reference, distance: float | None = None,  # noqa: C901, PLR0912, PLR0915
+def move_group(atoms: list, group: list, reference: list, distance: float | None = None,  # noqa: C901, PLR0912, PLR0915
                until_clear: float | None = None) -> GroupMove:
     """Move `group` rigidly away from `reference` (D1-D3): a translation
     along the unit vector from the reference's unweighted centre to the
@@ -345,7 +345,7 @@ def move_group(atoms: list, group, reference, distance: float | None = None,  # 
                         "; a rigid move would stretch it (select the whole molecule, "
                         "or move a group that is not bonded)")
 
-    def centre(indices: list) -> tuple:
+    def centre(indices: list | tuple) -> tuple:
         return tuple(sum(atoms[i][k] for i in indices) / len(indices) for k in (1, 2, 3))
 
     group_centre = centre(group)
@@ -565,24 +565,26 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: PLR09
                       before=current, after=measure(after, [a, b, c])[1])
 
 
-def set_value(atoms: list, selection, value: float, move: int | None = None) -> EditResult:
+def set_value(atoms: list, selection: list | tuple | frozenset[int],
+              value: float, move: int | None = None) -> EditResult:
     """Set the distance (2 atoms), angle (3) or dihedral (4) between the
     picked atoms to `value` (D3).
 
     One dispatcher for the CLI and the TUI, so the two cannot disagree about
     what a selection means."""
-    count = len(selection)
+    picked = list(selection)
+    count = len(picked)
     if count == 2:
-        return set_distance(atoms, selection[0], selection[1], value, move)
+        return set_distance(atoms, picked[0], picked[1], value, move)
     if count == 3:
-        return set_angle(atoms, selection[0], selection[1], selection[2], value, move)
+        return set_angle(atoms, picked[0], picked[1], picked[2], value, move)
     if count == 4:
-        return set_dihedral(atoms, selection[0], selection[1], selection[2], selection[3],
+        return set_dihedral(atoms, picked[0], picked[1], picked[2], picked[3],
                             value, move)
     raise EditError("pick 2, 3 or 4 atoms: a distance, an angle or a dihedral")
 
 
-def selection_problem(atoms: list, selection) -> str | None:
+def selection_problem(atoms: list, selection: frozenset[int]) -> str | None:
     """The refusal `set_value` would give for `selection` at its CURRENT
     measured value, or None when the selection is not editable at all or is
     fine (D3).
@@ -603,7 +605,7 @@ def selection_problem(atoms: list, selection) -> str | None:
     return None
 
 
-def set_text(selection, result: EditResult) -> str:
+def set_text(selection: list | tuple, result: EditResult) -> str:
     """The one line naming a set edit: `set angle 0-1-3 to 90.0° (was
     116.6°)`, with three decimals for a distance (D3)."""
     if len(selection) == 2:
@@ -616,7 +618,7 @@ def set_text(selection, result: EditResult) -> str:
     return f"set dihedral {a}-{b}-{c}-{d} to {result.after:.1f}° (was {result.before:.1f}°)"
 
 
-def move_text(group, reference, move: GroupMove) -> str:
+def move_text(group: list, reference: list, move: GroupMove) -> str:
     """The one line naming a group move: `move 3 atoms (2:4) +1.00 Å away
     from 0:1` (D1)."""
     return (f"move {len(group)} atoms ({cli_ranges(group)}) "

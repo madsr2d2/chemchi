@@ -4,6 +4,8 @@ declared facts. It takes no JOB and is never refused on a remote root -- it
 opens the connection itself."""
 from __future__ import annotations
 
+import argparse
+
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +22,7 @@ EXAMPLE = "orcamon tui runs/"
 
 # The TUI's own options. Declared here so the parser (and so the generated
 # reference) lists them without importing Textual.
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("tui_root", nargs="?", metavar="ROOT",
                    help="directory to watch, or HOST:PATH on another machine (default: --root)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
@@ -42,7 +44,7 @@ class TuiRequest:
     opts: Common
     tui_root: str | None
     terminal: bool
-    args: object
+    args: argparse.Namespace
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,7 @@ def start_tui(request: TuiRequest) -> TuiAnswer:
     return TuiAnswer()
 
 
-def skill_files(args) -> dict[str, str] | None:
+def skill_files(args: argparse.Namespace) -> dict[str, str] | None:
     """The files this orcamon ships as its skill, which the TUI compares an
     installed copy to: the hand-written ones and `reference.md`, rendered from
     the parser the command line was parsed by. None when the person turned the
@@ -104,7 +106,7 @@ def skill_files(args) -> dict[str, str] | None:
         return None
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Bare `orcamon` is the TUI, and an agent or a script that types it has
     no terminal: Textual would hang or fail there. Say what to use instead."""
     return _render(start_tui(_read(args)))

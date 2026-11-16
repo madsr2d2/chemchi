@@ -2,6 +2,8 @@
 Everything about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,7 +88,7 @@ def _title(side: _Side) -> str:
     return f"{side.label} ({describe_point(side.point) or 'latest'})"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("a", metavar="A", help="the first job or a structure file")
     p.add_argument("b", metavar="B", help="the second job or a structure file")
     geometry_address(p, prefix="a-", help_map=_A_HELP)
@@ -169,7 +171,7 @@ def compare_geometries(request: CompareRequest) -> CompareAnswer:
     return CompareAnswer(document=doc, lines=lines, code=code)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """The RMSD and the atoms that moved most between two geometries."""
     return _render(compare_geometries(_read(args)))
 

@@ -209,7 +209,8 @@ def as_candidates(document: Candidates | dict) -> Candidates:
     return read_candidates_value(document)
 
 
-def charge_free(document, candidate: dict, tree=None) -> bool:
+def charge_free(document: Candidates | dict, candidate: dict,
+                tree: Path | str | None = None) -> bool:
     """Whether a Candidate's product's Charge separation does not exceed the
     partners' own: a bonded pair of opposite charges counts as none, a
     separated ion pair or a remote zwitterion counts in full. The charge is
@@ -227,7 +228,7 @@ def charge_free(document, candidate: dict, tree=None) -> bool:
     return products <= partners
 
 
-def candidate(document, rank: int) -> dict:
+def candidate(document: Candidates | dict, rank: int) -> dict:
     """The Candidate of `rank`, or a `CandidatesFileError` naming the range
     the document has."""
     document = as_candidates(document)
@@ -241,7 +242,7 @@ def candidate(document, rank: int) -> dict:
         f"rank {rank}: the document has no Candidates")
 
 
-def source(document) -> dict:
+def source(document: Candidates | dict) -> dict:
     """The set source of a Candidate the enumeration wrote: the presentation
     asked for, or the enumeration and the bounds and region it was run with."""
     document = as_candidates(document)
@@ -257,7 +258,7 @@ def source(document) -> dict:
     return {"kind": "enumeration", "value": value}
 
 
-def is_mapped(document) -> bool:
+def is_mapped(document: Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document: one Candidate, the
     one consent point `explore` gives it."""
     document = as_candidates(document)

@@ -2,6 +2,8 @@
 about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 import math
 import os
 from dataclasses import dataclass
@@ -18,7 +20,7 @@ HELP = "displace a geometry along one of a job's normal modes and write it as XY
 EXAMPLE = "orcamon displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--mode", type=int, required=True, metavar="N",
                    help="the normal mode to displace along, imaginary or real: ORCA's mode "
@@ -209,7 +211,7 @@ def displace_along_mode(request: DisplaceRequest) -> DisplaceAnswer:  # noqa: C9
     return DisplaceAnswer(document=doc, lines=lines, code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Write the geometry moved along one normal mode of the job's final
     Hessian."""
     return _render(displace_along_mode(_read(args, job)))

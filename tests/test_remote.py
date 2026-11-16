@@ -129,6 +129,42 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
         asyncio.run(drive(t))
 
 
+# An annotation is evaluated when its function is defined on 3.6: a builtin
+# generic subscript, a `|` union and a typing name newer than 3.6 are a
+# TypeError there, so none may appear in any annotation of the helper.
+_REJECTED_GENERICS = {"list", "dict", "tuple", "set", "frozenset", "type"}
+_REJECTED_NAMES = {"Literal", "Final", "Protocol", "TypedDict", "Annotated",
+                   "TypeAlias", "ParamSpec", "Self"}
+
+
+def _annotations_newer_than_36(source: str) -> list[str]:
+    """The annotation forms in `source` that Python 3.6 cannot evaluate."""
+    import ast
+
+    annotations = []
+    for node in ast.walk(ast.parse(source, feature_version=(3, 6))):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            annotations.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.returns is not None:
+            annotations.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+    offenders = []
+    for annotation in annotations:
+        for item in ast.walk(annotation):
+            if (isinstance(item, ast.Subscript) and isinstance(item.value, ast.Name)
+                    and item.value.id in _REJECTED_GENERICS):
+                offenders.append(f"{item.value.id}[...]")
+            if isinstance(item, ast.BinOp) and isinstance(item.op, ast.BitOr):
+                offenders.append("a `|` union")
+            name = (item.attr if isinstance(item, ast.Attribute)
+                    else item.id if isinstance(item, ast.Name) else None)
+            if name in _REJECTED_NAMES:
+                offenders.append(name)
+    return sorted(set(offenders))
+
+
 def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     print("\nthe remote helper: 3.6 source, listing, chunks, squeue, processes")
     import ast
@@ -152,6 +188,10 @@ def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     found = [text for text in newer if text in source]
     check("the source parses as Python 3.6 and uses nothing newer",
           parses and not found, f"parses={parses} {why} found={found}")
+
+    offenders = _annotations_newer_than_36(source)
+    check("no annotation uses a form Python 3.6 cannot evaluate",
+          not offenders, f"{offenders}")
 
     names = ("orca", "orca_scf_mpi", "orcamon", "orca2", "xorca", "")
     check("the helper shares discovery's generated-input rule and liveness's ORCA names",

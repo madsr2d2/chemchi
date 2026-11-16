@@ -12,6 +12,8 @@ without loading it.
 """
 from __future__ import annotations
 
+import argparse
+
 import glob
 import os
 
@@ -26,7 +28,7 @@ HELP = "the candidate reacting atoms of a job, by role and Fukui index"
 EXAMPLE = "orcamon sites partners/benzyl-alcohol"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     address = p.add_mutually_exclusive_group()
     geometry_address(address, order=("point", "step"),
@@ -59,7 +61,7 @@ def _render(answer) -> Result:
                   kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED, code=EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """List a job's candidate reacting atoms: its roles from the one pattern
     table, each role's GFN2 Fukui index, and its flexibility. The job may be a
     draft that never ran."""

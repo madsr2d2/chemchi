@@ -24,10 +24,17 @@ orders above 0.1.
 """
 from __future__ import annotations
 
+
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from .parser import Program
+from typing import TYPE_CHECKING
+
+from .geometry import FileGeometry
+from .parser import GeometryPoint, Program
+
+if TYPE_CHECKING:
+    from .job import Job
 
 # D10: below this a distance-rule bond is weak, at least this an omitted
 # distance-rule bond is partial.
@@ -39,7 +46,7 @@ SOLID = "solid"
 DASHED = "dashed"
 
 
-def lines(value) -> tuple[str, ...]:
+def lines(value: float) -> tuple[str, ...]:
     """How an order is drawn (D15), as the lines the pane needs: one solid
     line for a pair the block does not cover (`None`); a dashed line under
     `WEAK_BELOW` -- which includes a covered pair the block omits, order
@@ -102,7 +109,7 @@ def read_wbo(path: Path, n: int) -> dict | None:
     return orders
 
 
-def for_point(job, point) -> BondOrders | None:
+def for_point(job: Job, point: GeometryPoint | FileGeometry) -> BondOrders | None:
     """The bond orders that belong to `point`, in the point's own numbering,
     or None when the point has none (D8, D9).
 
@@ -137,8 +144,10 @@ def for_point(job, point) -> BondOrders | None:
         orders = {pair: value for pair, value in orders.items()
                   if pair[0] < n and pair[1] < n}
         return BondOrders("Mayer", orders, covered)
-    if (job.state.program == Program.XTB and point is job.file_geometry
-            and job.state.result_geometry_file == point.source):
+    fallback = job.file_geometry
+    if (job.state.program == Program.XTB and fallback is not None
+            and point is fallback
+            and job.state.result_geometry_file == fallback.source):
         namespace = getattr(job.state.xtb, "namespace", None)
         wbo = read_wbo(job.state.path / (f"{namespace}.wbo" if namespace else "wbo"),
                        len(point.atoms))
@@ -156,7 +165,7 @@ def order(bo: BondOrders | None, i: int, j: int) -> float | None:
     return bo.orders.get((min(i, j), max(i, j)), 0.0)
 
 
-def disagreements(atoms: list, pairs, bo: BondOrders) -> list[tuple]:
+def disagreements(atoms: list, pairs: list, bo: BondOrders) -> list[tuple]:
     """The pairs the distance rule and `bo` read differently, as
     `(i, j, distance, order, kind)`, sorted by `(i, j)` (D10).
 

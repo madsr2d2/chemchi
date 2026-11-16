@@ -49,10 +49,11 @@ class Decision:
     current: str = ""
 
 
-def expected(elements, atoms, charge: int, mult: int, solvent: str | None,  # noqa: PLR0913
+def expected(elements: list, atoms: list, charge: int, mult: int, solvent: str | None,  # noqa: PLR0913
              runtype: str = RUNTYPE, method: str = OPT_METHOD,
              dynamics_method: str = DYNAMICS_METHOD, quick: str | None = QUICK,
-             active=ACTIVE, constraints: str | None = None) -> dict:
+             active: set | tuple = ACTIVE,
+             constraints: str | None = None) -> dict:
     """The identity a plan would derive now from `elements` and `atoms` (each
     an `(x, y, z)` triple) at the given charge, multiplicity and solvent.
 
@@ -97,7 +98,7 @@ def _level(doc: dict, number: int) -> dict:
     }
 
 
-def recorded(folder) -> tuple[dict | None, str | None]:
+def recorded(folder: Path) -> tuple[dict | None, str | None]:
     """The identity a search folder's own files state, or `(None, reason)`
     when it cannot be verified: a missing or unreadable `job.toml` or
     `job.xyz`, or a TOML that does not read `job.xyz`."""
@@ -256,7 +257,7 @@ def compare(recorded_identity: dict, wanted: dict) -> Decision:  # noqa: C901, P
     return Decision("reuse")
 
 
-def version(folder) -> str | None:
+def version(folder: Path) -> str | None:
     """The first `Version …` line of a search's `job.out`, or None. It is
     reported in the reuse and status lines and never compared."""
     try:
@@ -271,11 +272,11 @@ def accepted_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def consent_path(tree) -> Path:
+def consent_path(tree: Path | str) -> Path:
     return Path(tree) / "crest" / CONSENT_FILE
 
 
-def read_consent(tree) -> dict:
+def read_consent(tree: Path | str) -> dict:
     """The folder's `crest/consent.json` as a dict, or {} when it holds none
     or cannot be read."""
     try:
@@ -285,14 +286,14 @@ def read_consent(tree) -> dict:
     return document if isinstance(document, dict) else {}
 
 
-def consent_matches(tree, name: str, identity_digest: str) -> bool:
+def consent_matches(tree: Path | str, name: str, identity_digest: str) -> bool:
     """Whether `name`'s recorded consent is for this identity."""
     entry = read_consent(tree).get(name)
     return (isinstance(entry, dict)
             and entry.get("digest") == identity_digest)
 
 
-def write_consent(tree, name: str, identity_digest: str) -> None:
+def write_consent(tree: Path | str, name: str, identity_digest: str) -> None:
     """Record `name`'s consent for this identity, keeping every other entry."""
     path = consent_path(tree)
     path.parent.mkdir(parents=True, exist_ok=True)

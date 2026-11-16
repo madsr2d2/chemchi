@@ -47,7 +47,7 @@ def _chosen_kept(tree, document, plan, strict: bool = False, *,  # noqa: PLR0913
                               sets=sets, poses=poses)
 
 
-def route_marks(tree, document: Candidates | dict, record: dict | Document,
+def route_marks(tree: Path | str, document: Candidates | dict, record: dict | Document,
                 answers: dict | None = None,
                 members: set | None = None) -> dict:
     """What a saddle's ends say: whether the partners are at one end (a first
@@ -116,7 +116,7 @@ def _reached_nodes(edges: list, count: int) -> list:
                 queue.append(other)
     return reached
 
-def route_states(tree, document: Candidates | dict, saddles: list) -> dict:
+def route_states(tree: Path | str, document: Candidates | dict, saddles: list) -> dict:
     """Each verified saddle's connection state, by scan name: `first`,
     `later` or `not connected`. The species graph is the run's own verified
     saddles' IRC ends, with the reactants as node zero; a later step's end is
@@ -192,7 +192,7 @@ def _linear_limit(document: Candidates | dict, saddles: list, ranks: dict,  # no
             "an asynchronous proton transfer can be missed; a Candidate "
             "still without its own saddle after the fallback may be one.")
 
-def route_groups(tree, document: Candidates | dict, saddles: list,
+def route_groups(tree: Path | str, document: Candidates | dict, saddles: list,
                  precomputed: dict | None = None) -> dict:
     """The saddles split as the table shows them: reactions grouped by their
     condensed graph, unverified saddles, H atom lost, and no change.
@@ -245,7 +245,7 @@ def route_groups(tree, document: Candidates | dict, saddles: list,
     return {"reactions": reactions, "unverified": unverified,
             "h_lost": h_lost, "no_change": no_change}
 
-def route_funnel(tree, document: Candidates | dict, plan: Plan | dict | None,
+def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dict | None,
                  saddles: list | None = None) -> dict:
     """The route's funnel: Candidates, stable, under the ceiling, poses,
     scans, TS guesses, gate passes, distinct saddles and verified saddles."""
@@ -404,8 +404,11 @@ def render_screen_table(document: Candidates | dict,
     lines.append("")
     return "\n".join(lines)
 
-def render_route_table(document: Candidates | dict, plan: Plan | dict, saddles: list,  # noqa: C901, PLR0912, PLR0913, PLR0915
-                       notes=None, tree=None, docking=None) -> str:
+def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
+                       plan: Plan | dict | None, saddles: list,
+                       notes: list | None = None,
+                       tree: Path | str | None = None,
+                       docking: list | None = None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
     route's known limits."""
@@ -547,7 +550,7 @@ def render_route_table(document: Candidates | dict, plan: Plan | dict, saddles: 
         lines.append("")
     return "\n".join(lines)
 
-def crest_lowest(reader, job: str):
+def crest_lowest(reader: chain.Reader, job: str):
     """A CREST job's lowest conformer energy, read from the run's own
     `E lowest` (its report's final energy), or None when the job has none."""
     document = reader.show(job) or {}
@@ -556,7 +559,7 @@ def crest_lowest(reader, job: str):
         return None
     return float(energy)
 
-def crest_spread(folder) -> float | None:
+def crest_spread(folder: Path) -> float | None:
     """A finished ensemble's spread in kJ/mol: the highest conformer's energy
     minus the lowest, read from the frames' own comments at read time. None
     when no frame carries an energy, and 0.0 for a single conformer."""
@@ -595,7 +598,8 @@ def _crest_facts(tree, name: str, strict: bool = False):
     return (conformers if isinstance(conformers, int) else None,
             float(lowest) if isinstance(lowest, (int, float)) else None)
 
-def crest_record(name: str, identity: dict, reader, tree, state: str,  # noqa: PLR0913
+def crest_record(name: str, identity: dict,  # noqa: PLR0913
+                 reader: chain.Reader | None, tree: Path | str, state: str,
                  floor: int | None, strict: bool = False) -> dict:
     """One `plan.json` `crest` entry: what the search is and what it found.
 
@@ -663,7 +667,7 @@ def _status_crest(tree, plan: Plan | dict, strict: bool = False) -> dict:
                                    record.get("floor"), strict=strict)
     return fresh
 
-def removed_chain_folder(tree) -> str | None:
+def removed_chain_folder(tree: Path | str) -> str | None:
     """The first job folder the removed chain left under `tree`, or None,
     and None when `tree` holds a `plan.json`, which the status read judges.
 
@@ -716,9 +720,10 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         scan["answer"] for scan in plan.scans or []
         if (Path(tree) / "scans" / scan_folder_name(scan) / "ts-active").is_dir()})
 
-def route_reacted_candidate(tree, document: Candidates | dict, candidate: dict,
+def route_reacted_candidate(tree: Path | str, document: Candidates | dict,
+                            candidate: dict,
                             setdoc: bondset.BondSet | dict | None = None,
-                            poses=None):
+                            poses: list | None = None):
     """The reaction a pool pose already shows for this Candidate's set: the
     route's only source of `barrierless`. A render passes the set and poses it
     already read, and only a set whose `changes` match the
@@ -826,7 +831,7 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
         return "stopped"
     return "failed"
 
-def route_status_row(tree, document: Candidates | dict, plan: Plan | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
+def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
                      candidate: dict,
                      *, saddles: list, answers: dict, nested: list,
                      members: dict,
@@ -967,7 +972,8 @@ def route_status_row(tree, document: Candidates | dict, plan: Plan | dict,  # no
         "imaginary_modes": None if first is None else first.imaginary_modes,
     }
 
-def held_fallback_notes(tree, plan, nested=None) -> list:
+def held_fallback_notes(tree: Path | str, plan: Plan | None,
+                        nested: list | None = None) -> list:
     """The lines a route left for the scans whose held frame was not the
     pose's species, in plan order and then the kept Nested attempts'.
     `--status` reads the marker the scan tier wrote instead of rerunning the
@@ -992,8 +998,8 @@ def held_fallback_notes(tree, plan, nested=None) -> list:
             found.append(text)
     return found
 
-def read_status(tree, document: Candidates | dict, arm=None, cores: int = 1,  # noqa: PLR0913, PLR0915
-                records: list | None = None, reader=None,
+def read_status(tree: Path | str, document: Candidates | dict, arm: object=None, cores: int = 1,  # noqa: PLR0913, PLR0915
+                records: list | None = None, reader: object=None,
                 *, strict: bool = False) -> dict:
     """The totals and each Candidate's state `--status` prints, from the
     route's plan, scans and saddles. A folder with no plan has only the

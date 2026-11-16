@@ -3,6 +3,8 @@ and handler live here; the barrier is `core.reads.read_barrier`, which the chain
 reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 from ...core.reads import BarrierRequest, read_barrier
 from ..constants import EXIT_OK
 from ._shared import Command, Result, load_job, output, read_common
@@ -14,7 +16,7 @@ EXAMPLE = "orcamon barrier ts rc pc"
 _ROLES = ("ts", "rc", "pc")
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("ts", metavar="TS", help="the transition-state job (a finished single point)")
     p.add_argument("rc", metavar="RC", help="the reactant-complex job (a finished single point)")
     p.add_argument("pc", metavar="PC", help="the product-complex job (a finished single point)")
@@ -42,7 +44,7 @@ def _render(answer) -> Result:
     return Result(doc=answer.document, lines=answer.lines, code=EXIT_OK)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """The reaction's barrier between a transition state and its two endpoint
     complexes, from finished jobs."""
     return _render(read_barrier(_read(args)))

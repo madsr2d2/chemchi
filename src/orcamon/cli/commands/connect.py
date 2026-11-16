@@ -3,6 +3,8 @@ about this command lives here. It takes no JOB and is never refused on a
 remote root -- it opens the connection."""
 from __future__ import annotations
 
+import argparse
+
 import sys
 from dataclasses import dataclass
 
@@ -15,7 +17,7 @@ HELP = "open the ssh connection a remote root uses, typing a password or second 
 EXAMPLE = "orcamon connect cluster"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("host", metavar="HOST")
     p.add_argument("--check", action="store_true", help="only say whether the connection is open")
 
@@ -60,7 +62,7 @@ def open_connection(request: ConnectRequest) -> ConnectAnswer:
     return ConnectAnswer(code=EXIT_USAGE, error=f"could not connect to {host} (ssh exit {code})")
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Open the shared ssh connection a remote root uses."""
     return _render(open_connection(_read(args)))
 

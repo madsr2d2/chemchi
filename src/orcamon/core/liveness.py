@@ -213,7 +213,7 @@ class ProcessProbe(LivenessProbe):
 
     name = "process"
 
-    def snapshot(self, job_dirs=None):
+    def snapshot(self, job_dirs: list | None=None):
         entries = _orca_entries()
         stems = stems_from(entries)
         programs = programs_from(entries)
@@ -221,7 +221,7 @@ class ProcessProbe(LivenessProbe):
                               programs=programs.get(cwd))
                 for cwd, t in cwds_from(entries).items()}
 
-    def default(self, job_dir):
+    def default(self, job_dir: Path):
         return Liveness(False, self.name)
 
 
@@ -232,10 +232,10 @@ class MtimeProbe(LivenessProbe):
 
     name = "mtime"
 
-    def snapshot(self, job_dirs=None):
+    def snapshot(self, job_dirs: list | None=None):
         return {}
 
-    def default(self, job_dir):
+    def default(self, job_dir: Path):
         return Liveness(None, self.name)
 
 
@@ -299,7 +299,7 @@ class SlurmProbe(LivenessProbe):
         entries = _orca_entries()
         return cwds_from(entries), stems_from(entries), programs_from(entries)
 
-    def snapshot(self, job_dirs=None):
+    def snapshot(self, job_dirs: list | None=None):
         """Every SLURM job matched to a job directory. The candidates under a
         working directory are found by walking IT, not taken from the
         caller's list: `orcamon show` passes one directory, and a match that
@@ -350,7 +350,7 @@ class SlurmProbe(LivenessProbe):
                 sorted({ref.path for ref in discover(workdir)}) if workdir.is_dir() else [])
         return type(self)._dirs_cache[key]
 
-    def default(self, job_dir):
+    def default(self, job_dir: Path):
         note = self._ambiguous.get(_resolve(job_dir))
         age = _output_age(job_dir)
         if note is None and age is not None and age >= self.quiet_after:
@@ -421,7 +421,7 @@ class TestFileProbe(LivenessProbe):
 
     name = "test"
 
-    def snapshot(self, job_dirs=None):
+    def snapshot(self, job_dirs: list | None=None):
         path = os.environ.get(TEST_LIVENESS_VARIABLE)
         if path is None:
             return {}
@@ -438,7 +438,7 @@ class TestFileProbe(LivenessProbe):
             found[key] = Liveness(True, self.name, since=start)
         return found
 
-    def default(self, job_dir):
+    def default(self, job_dir: Path):
         return Liveness(False, self.name)
 
 

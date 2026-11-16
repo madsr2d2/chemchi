@@ -8,8 +8,8 @@ from pathlib import Path
 from . import bondset, candidates, pool
 from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool, source_poses, supplied_pool
-from .explore_records import (Reference, as_reference, read_candidates, read_plan,
-                              read_reference, read_provenance, read_set)
+from .explore_records import (Plan, Reference, as_reference, read_candidates,
+                              read_plan, read_reference, read_provenance, read_set)
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 from .units import EH_TO_KJ_PER_MOL
 
@@ -130,7 +130,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C90
                                                     pin=False)
                          if item.index == pose_index), None)
         found = set()
-        if pose is not None:
+        if pose is not None and setdoc is not None:
             resolved = pool.resolve(setdoc, pose.atoms)
             if resolved is not None:
                 found = {tuple(sorted(pair)) for pair in resolved.changes}
@@ -139,7 +139,7 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C90
     return found
 
 
-def scan_shared_with(tree, scan: dict, candidate: dict,  # noqa: PLR0913
+def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR0913
                       sets: dict | None = None, poses: dict | None = None,
                       cache: dict | None = None) -> bool:
     """Whether a Candidate shares a scan: a one-bond scan
@@ -225,8 +225,12 @@ def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0
     return resolve
 
 
-def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: PLR0913
-              plan=None, tree=None, sets=None, poses=None,
+def kept_sets(document: Candidates | dict | None, ceiling: float | None,  # noqa: PLR0913
+              allow_open_shell: bool,
+              reference: Reference | dict | None = None, *,
+              plan: Plan | dict | None = None,
+              tree: Path | str | None = None, sets: dict | None = None,
+              poses: dict | None = None,
               by_screen: bool = False) -> Kept:
     """The kept set of the plan that now stands, for a derived record's
     reader: the signatures and ranks of the Candidates `chosen` keeps, and
@@ -237,6 +241,8 @@ def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: P
         # No ceiling has dropped anything: the folder's own document is the
         # plan that stands, and every Candidate in it is kept.
         kept = list(getattr(document, "candidates", []) or [])
+    elif document is None:  # no document keeps nothing
+        kept = []
     else:
         kept = chosen(document, ceiling, allow_open_shell, reference)
     known = list(getattr(document, "candidates", []) or [])
@@ -250,7 +256,11 @@ def kept_sets(document, ceiling, allow_open_shell, reference=None, *,  # noqa: P
                 scans=scans)
 
 
-def every_kept(document, plan=None, tree=None, *, sets=None, poses=None) -> Kept:
+def every_kept(document: Candidates | dict | None,
+               plan: Plan | dict | None = None,
+               tree: Path | str | None = None, *,
+               sets: dict | None = None,
+               poses: dict | None = None) -> Kept:
     """The kept set that holds every Candidate the document names, and every
     scan the standing plan lists. The callers whose output the base branch
     showed unfiltered -- the route status, the funnel, the route table and
@@ -261,11 +271,17 @@ def every_kept(document, plan=None, tree=None, *, sets=None, poses=None) -> Kept
                      sets=sets, poses=poses)
 
 
-_UNREAD = object()
+class _Unread:
+    """A plan the caller has not read, distinct from a folder holding none."""
 
 
-def kept_for(tree, document=None, plan=_UNREAD, *, strict: bool = False,  # noqa: PLR0913
-             sets=None, poses=None):
+_UNREAD = _Unread()
+
+
+def kept_for(tree: Path | str, document: Candidates | dict | None = None,  # noqa: PLR0913
+             plan: Plan | dict | _Unread | None = _UNREAD, *,
+             strict: bool = False,
+             sets: dict | None = None, poses: dict | None = None):
     """The kept set the folder's standing plan keeps, for a derived record's
     reader. A folder that holds no readable Candidates document keeps
     nothing. A caller that already read the document and plan passes them,
@@ -274,15 +290,16 @@ def kept_for(tree, document=None, plan=_UNREAD, *, strict: bool = False,  # noqa
         try:
             document = read_candidates(Path(tree) / "candidates.json")
         except candidates.CandidatesFileError:
-            return kept_sets(None, None, True)
-    if plan is _UNREAD:
+            return kept_sets({}, None, True)
+    document = as_candidates(document)
+    if isinstance(plan, _Unread):
         plan = read_plan(tree, strict=strict)
     return kept_sets(document, document.ceiling, bool(document.open_shell),
                      read_reference(tree, strict=strict), plan=plan, tree=tree,
                      sets=sets, poses=poses, by_screen=one_consent(document))
 
 
-def all_kept_for(tree):
+def all_kept_for(tree: Path | str):
     """Every Candidate the folder's document names, and every scan its plan
     lists: the set a caller passes when the base branch's output showed the
     route's records unfiltered."""
@@ -293,7 +310,8 @@ def all_kept_for(tree):
     return every_kept(document, read_plan(tree), tree)
 
 
-def pool_record(tree, source: str, poses=None, name: str | None = None) -> dict:
+def pool_record(tree: Path | str, source: str, poses: list | None = None,
+                name: str | None = None) -> dict:
     """A plan's pool as display reads it from the source now: its source, the
     members kept and the lowest energy. `poses`, when the caller already read
     them, is the pool read once. A supplied pool also names the search

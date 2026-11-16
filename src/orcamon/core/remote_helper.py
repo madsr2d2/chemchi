@@ -11,6 +11,7 @@ orcamon never imports this module on the remote machine; it imports it
 locally for `BOOT`, for the tests, and so the mirroring rules live in one
 place.
 """
+from pathlib import Path
 import getpass
 import json
 import os
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import time
 import zlib
+from typing import Union
 
 # Answers this client version knows how to read.
 PROTOCOL = 1
@@ -35,13 +37,13 @@ ZLIB_LEVEL = 1
 SQUEUE_TIMEOUT_S = 10
 
 
-def is_orca_process(name):
+def is_orca_process(name: str):
     """The ORCA driver (`orca`) or one of its modules (`orca_scf_mpi`, ...);
     never `orcamon`, which would otherwise count itself (D8)."""
     return name == "orca" or name.startswith("orca_")
 
 
-def listing(root):
+def listing(root: Union[Path, str]):
     """The files the mirror keeps under `root`: {relative path: [inode, size,
     mtime_ns]}.
 
@@ -166,7 +168,7 @@ def _boot_time():
     raise OSError("no btime in /proc/stat")
 
 
-def plan_chunks(files, known, budget):
+def plan_chunks(files: dict, known: dict, budget: float):
     """What one call sends: `(chunks, pending, complete)`.
 
     A `.out` is the one file that grows, so its known entry is [inode,

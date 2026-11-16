@@ -9,6 +9,8 @@ nothing.
 """
 from __future__ import annotations
 
+import argparse
+
 from ...core import geometry
 from ...core.points import Address, requested_point
 from ...core.reads import ChangesRequest, read_changes
@@ -19,7 +21,7 @@ HELP = "the bonds between two jobs' geometries, against a planned set"
 EXAMPLE = "orcamon changes ts/irc/RC ts/irc/PC --against set.json"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("a", metavar="A",
                    help="the job or structure file the change starts from")
     p.add_argument("b", metavar="B",
@@ -57,7 +59,7 @@ def _render(answer) -> Result:
                   kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Report the bonds between A's and B's geometries, and with `--against`
     whether they are the reaction the set plans."""
     return _render(read_changes(_read(args)))

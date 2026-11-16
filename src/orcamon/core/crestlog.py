@@ -271,7 +271,7 @@ class CrestParser(Parser):
 
 
 
-def crest_progress(state: CrestState) -> str | None:
+def crest_progress(state: JobState) -> str | None:
     """How far a CREST run has come, in one line, or None before any stage.
 
     A metadynamics iteration knows its completed MTDs against the total CREST

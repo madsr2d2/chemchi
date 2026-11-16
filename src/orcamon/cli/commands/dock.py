@@ -5,6 +5,8 @@ command lives here: its name, help line and example, its arguments, its
 handler and its two declared facts."""
 from __future__ import annotations
 
+import argparse
+
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +25,7 @@ HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job wi
 EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("host", metavar="HOST",
                    help="the host job: its latest geometry (for a CREST job, its lowest "
                         "conformer), or --host-point")
@@ -397,7 +399,7 @@ def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR09
     return DockAnswer(document=doc, lines=text, code=draft_exit(found))
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Write a docking job from HOST and GUEST: an ORCA DOCKER job or, without
     `--orca-docker`, one `xtb dock` job per conformer."""
     return _render(dock_pair(_read(args)))

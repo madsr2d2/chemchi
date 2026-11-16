@@ -2,6 +2,8 @@
 command lives here."""
 from __future__ import annotations
 
+import argparse
+
 import time
 from dataclasses import dataclass
 
@@ -16,7 +18,7 @@ HELP = "what the person's orcamon TUI shows: job, geometry, picked atoms"
 EXAMPLE = "orcamon view --json"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     output(p)
 
 
@@ -140,7 +142,7 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     return ViewAnswer(document=json_doc, lines=lines)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """What the person's orcamon TUI shows."""
     return _render(read_view(_read(args)))
 

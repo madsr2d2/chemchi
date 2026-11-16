@@ -28,8 +28,8 @@ class Loading:
     no_cache: bool
 
 
-def load_ref(ref: JobRef, probe: LivenessProbe, snapshot, loading: Loading,
-             now=None) -> Job:
+def load_ref(ref: JobRef, probe: LivenessProbe, snapshot: dict,
+             loading: Loading, now: float | None = None) -> Job:
     """The job `ref` names, refreshed with the probe's snapshot. The state
     cache is read unless `no_cache`, and written only when this call read
     something: an unchanged finished job costs one stat and one small entry
@@ -45,7 +45,7 @@ def load_ref(ref: JobRef, probe: LivenessProbe, snapshot, loading: Loading,
     return job
 
 
-def load_job(arg: str, loading: Loading, probe: LivenessProbe, exclude=(),
+def load_job(arg: str, loading: Loading, probe: LivenessProbe, exclude: tuple=(),
              cwd: Path | None = None) -> Job:
     """The one job `arg` names under the root, loaded through `probe`. A
     relative path is tried from `cwd` when the caller reads in another folder

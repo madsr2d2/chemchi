@@ -3,6 +3,8 @@ arguments, its handler and its two declared facts live here; the summary itself
 is `core.reads.read_show`, which the chain reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 import os
 
 from ...core.job import Job
@@ -15,7 +17,7 @@ HELP = "one job's summary: identity, status, criteria, energy, flags"
 EXAMPLE = "orcamon show opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     output(p)
 
@@ -31,7 +33,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """One job's summary: the report, and the external xtb line when the job
     calls one."""
     return _render(read_show(_read(args, job)))

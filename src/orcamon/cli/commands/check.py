@@ -3,6 +3,8 @@ runs. Everything about this command lives here. It prints every line -- a cap
 would hide the errors it exists to show -- so it does not take `--max-lines`."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 
 from ...core import commandjob, inputcheck
@@ -19,7 +21,7 @@ HELP = "what in a job's input would fail or mislead before it runs"
 EXAMPLE = "orcamon check opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     output(p, lines=False)
 
@@ -80,7 +82,7 @@ def check_job(request: CheckRequest) -> CheckAnswer:
                        code=EXIT_JOB_BAD if result.errors else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """What in the input would fail or mislead before it runs; exit 1 on an
     error."""
     return _render(check_job(_read(args, job)))

@@ -4,6 +4,7 @@ graphs, the species a set reaches, and sameness across Candidates.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Iterable
 
 from . import bondset, chain
 from . import graph as cgr
@@ -34,21 +35,22 @@ def _saddle_end(tree, record, side: str):
     return {"elements": elements, "bonds": bonds,
             "species": species_of(elements, bonds)}
 
-def lone_h(species) -> bool:
+def lone_h(species: Species | None) -> bool:
     if species is None:
         return False
     return any(len(labels) == 1 and labels[0] == "H"
                for labels, _bonds in species.molecules)
 
-def record_reaction(tree, record):
+def record_reaction(tree: Path | str, record: Saddle | dict):
     rc, pc = _saddle_end(tree, record, "rc"), _saddle_end(tree, record, "pc")
     if rc is None or pc is None:
         return None, rc, pc
     return reaction_between(rc["elements"], rc["bonds"], pc["bonds"]), rc, pc
 
-def matches_answering_candidate(tree, document: Candidates | dict,  # noqa: PLR0913
+def matches_answering_candidate(tree: Path | str, document: Candidates | dict,  # noqa: PLR0913
                                 record: Saddle | dict | None,
-                                 reaction, answers: dict | None = None,
+                                 reaction: dict | None,
+                                 answers: dict | None = None,
                                  members: set | None = None) -> bool:
     """Whether a reaction is the set of any Candidate whose guess is this
     saddle: a hit reads every Candidate the merge gave the saddle, not any
@@ -107,7 +109,7 @@ def candidate_product(document: BondSet | dict):
         (after.add if change["kind"] == cgr.FORMED else after.discard)(pair)
     return clusters.product(labels, sorted(after))
 
-def pose_reaction(document: BondSet | dict, atoms, bonds=None):
+def pose_reaction(document: BondSet | dict, atoms: list, bonds: dict | None=None):
     """The reaction a docking pose shows against the set's partners, or None
     when its bond graph is the partners' own. The pose's atoms may be in
     either partner's order; the order that differs least is taken, as
@@ -149,7 +151,7 @@ def _reaction_changes(document: BondSet | dict, found: dict) -> dict:
                              for one, other in found["broken"])}
 
 def docking_answer(plan: chain.Plan, document: BondSet | dict | None = None,
-                   poses=None) -> dict | None:
+                   poses: list | None = None) -> dict | None:
     """The reaction a Start pool pose already shows that this Candidate's set
     plans, or None: a Candidate whose product matches a reacted pose reads
     `barrierless, product reached` and takes no TS search. `document`
@@ -171,7 +173,9 @@ def docking_answer(plan: chain.Plan, document: BondSet | dict | None = None,
                     _reaction_changes(document, found)}
     return None
 
-def docking_reactions(arm, tree, document: Candidates | dict, plan=None) -> list:  # noqa: C901
+def docking_reactions(arm: chain.ArmLike, tree: Path | str,  # noqa: C901
+                      document: Candidates | dict,
+                      plan: chain.Plan | None = None) -> list:
     """Every reaction the Start pool shows that no Candidate's product
     matches, one entry per distinct reaction however many poses show it.
     Each entry holds the pose numbers and the element pairs formed
@@ -215,7 +219,8 @@ def docking_reactions(arm, tree, document: Candidates | dict, plan=None) -> list
 # --------------------------------------------------------------------------
 # What the chain found
 # --------------------------------------------------------------------------
-def reaction_between(rc_elements, rc_bonds, pc_bonds):
+def reaction_between(rc_elements: list, rc_bonds: list | set,
+                     pc_bonds: list | set):
     """A reaction read from two end geometries: the condensed graph, its
     reverse and the changed bonds as element pairs. None when the two ends
     do not hold the same atoms."""
@@ -272,7 +277,7 @@ class Species:
 
     __slots__ = ("molecules",)
 
-    def __init__(self, molecules):
+    def __init__(self, molecules: Iterable):
         self.molecules = tuple(
             (tuple(labels), tuple(sorted(tuple(sorted(pair)) for pair in bonds)))
             for labels, bonds in molecules)
@@ -305,7 +310,8 @@ def _match_molecules(ones, others) -> bool:
             return True
     return False
 
-def same_species(one, other, notes=None) -> bool:
+def same_species(one: Species, other: Species,
+                 notes: list | None = None) -> bool:
     """Whether two species are the same multiset of molecules, by graph
     isomorphism. A comparison whose fingerprints agree but whose graphs do
     not is noted, so a mapping limit is never silently a "different"."""
@@ -347,7 +353,7 @@ def _components(elements, bonds) -> list:
         molecules.append((tuple(labels), tuple(found)))
     return molecules
 
-def species_of(elements, bonds) -> Species | None:
+def species_of(elements: list, bonds: list | set) -> Species | None:
     """The species a geometry and its bond graph hold, or None when either
     cannot be read."""
     if elements is None or bonds is None:
@@ -365,7 +371,7 @@ def reactant_species(document: Candidates | dict) -> Species:
                                        for pair in partner["bonds"]))))
     return Species(molecules)
 
-def graph_mapping(one, other):
+def graph_mapping(one: cgr.Graph, other: cgr.Graph):
     from . import graph as cgr
 
     return cgr.mapping(one, other)

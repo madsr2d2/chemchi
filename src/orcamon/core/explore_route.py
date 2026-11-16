@@ -17,6 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import bondset, candidates, chain, liveness, pool, runner
 from .edit import bonded_pairs
@@ -37,13 +38,13 @@ from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_pla
                               write_answer, write_nested, write_pass, write_saddle)
 from .explore_species import record_reaction, candidate_graph, graph_mapping, reaction_between
 
-def route_pid_path(tree) -> Path:
+def route_pid_path(tree: Path | str) -> Path:
     return Path(tree) / ROUTE_PID
 
-def route_stopped_path(tree) -> Path:
+def route_stopped_path(tree: Path | str) -> Path:
     return Path(tree) / ROUTE_STOPPED
 
-def write_route_pid(tree, kind: str = "route") -> None:
+def write_route_pid(tree: Path | str, kind: str = "route") -> None:
     """Record this process as the owner of the folder's jobs, before it
     starts any of them. `kind` is `route` for the TS tier and
     `plan` for the plan tier: both hold the folder against a second writing
@@ -53,7 +54,7 @@ def write_route_pid(tree, kind: str = "route") -> None:
     route_pid_path(tree).write_text(
         f"{pid} {socket.gethostname()} {runner.start_ticks(pid) or 0} {kind}\n")
 
-def clear_route_pid(tree) -> None:
+def clear_route_pid(tree: Path | str) -> None:
     """Remove the route record, only when it is this process's: a second
     `--ts` on the folder must not erase the first's."""
     try:
@@ -67,16 +68,16 @@ def clear_route_pid(tree) -> None:
     except OSError:
         pass
 
-def clear_route_stopped(tree) -> None:
+def clear_route_stopped(tree: Path | str) -> None:
     try:
         route_stopped_path(tree).unlink()
     except OSError:
         pass
 
-def write_route_stopped(tree) -> None:
+def write_route_stopped(tree: Path | str) -> None:
     route_stopped_path(tree).write_text("stopped\n")
 
-def folder_owner(tree) -> str | None:
+def folder_owner(tree: Path | str) -> str | None:
     """The kind of writing tier holding the folder: `plan` or `route` while
     its record names a live process, else None. A refusal names the tier it
     found, so a second tier is told what is running."""
@@ -88,7 +89,7 @@ def folder_owner(tree) -> str | None:
         return None
     return fields[3] if len(fields) > 3 else "route"
 
-def route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
+def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C901
     """The route that owns the folder's jobs: `running` while the pid it
     wrote is alive, `stopped` when it left its stop marker, `failed` when it
     wrote a pid and that process is gone without a stop, and None when no
@@ -128,15 +129,15 @@ def route_owner(tree, plans: bool = False) -> str | None:  # noqa: C901
         return "stopped"
     return None
 
-def route_scan_paths(tree, scan: dict) -> Path:
+def route_scan_paths(tree: Path | str, scan: dict) -> Path:
     return Path(tree) / "scans" / scan_folder_name(scan)
 
-def scan_xyz(atoms, comment: str) -> str:
+def scan_xyz(atoms: list, comment: str) -> str:
     return (f"{len(atoms)}\n{comment}\n"
             + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                       for element, x, y, z in atoms))
 
-def scan_input(scan: dict, atoms, held_value: float | None = None,
+def scan_input(scan: dict, atoms: list, held_value: float | None = None,
                held_auto: bool = False) -> str:
     """The measured xtb `$scan` input: `$constrain` holds each scanned
     coordinate, and `$scan` moves each bond from its start to its target in
@@ -187,14 +188,14 @@ def scan_input(scan: dict, atoms, held_value: float | None = None,
     lines.append("$end")
     return "\n".join(lines) + "\n"
 
-def scan_command(xtb, solvent: str | None, charge: int, mult: int) -> list:
+def scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
     """The command a scan runs: xtb on the pose with the scan's own input."""
     command = [str(xtb), "pose.xyz", "--opt", "--input", "scan.inp", "--gfn2"]
     if solvent:
         command += ["--alpb", solvent]
     return command + ["--chrg", str(charge), "--uhf", str(mult - 1)]
 
-def read_scan_profile(path) -> list:
+def read_scan_profile(path: Path | str) -> list:
     """A scan's frames as `(energy, atoms)`, from `xtbscan.log`'s comments
     (`energy: E`). Frames without an energy are left out."""
     found = []
@@ -218,8 +219,8 @@ def scan_guess(profile: list):
 def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
 
-def ts_input(atoms, active, solvent: str | None, charge: int, mult: int,  # noqa: PLR0913
-             guess: str, threads: int) -> str:
+def ts_input(atoms: list, active: set | None, solvent: str | None,  # noqa: PLR0913
+             charge: int, mult: int, guess: str, threads: int) -> str:
     """The pinned OptTS input: `%pal` for a job above one thread, `OptTS
     Freq` and `Calc_Hess true`; for TS-active, the answering Candidate's
     atoms, 0-based, with the Hessian taken over those atoms alone and
@@ -268,7 +269,7 @@ def irc_input(solvent: str | None, charge: int, mult: int, hess: str,  # noqa: P
     lines.append(f"* xyzfile {charge} {mult} {geometry}")
     return "\n".join(lines) + "\n"
 
-def end_command(xtb, side: str, solvent: str | None, charge: int,
+def end_command(xtb: Path, side: str, solvent: str | None, charge: int,
                 mult: int) -> list:
     """One IRC end's xtb minimisation, read back from `min<side>.xtbopt.xyz`."""
     command = [str(xtb), f"end{side}.xyz", "--opt", "tight", "--gfn2"]
@@ -285,7 +286,7 @@ def comment_energy(comment: str) -> float | None:
     match = re.search(r"[-+]?\d+\.\d+", comment)
     return float(match.group(0)) if match else None
 
-def read_end(path) -> dict | None:
+def read_end(path: Path | str) -> dict | None:
     """A minimised IRC end: its energy, elements and bond graph, read from
     the geometry xtb wrote. None when the file cannot be read or has no
     energy in its comment."""
@@ -472,7 +473,7 @@ def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
     return (1.0 if scan_guess(profile) is None else 0.0, rise,
             abs(begin - target))
 
-def nested_attempts(tree, document: candidates.Candidates | dict,  # noqa: PLR0913
+def nested_attempts(tree: Path | str, document: candidates.Candidates | dict,  # noqa: PLR0913
                     plan: Plan | dict, entries: list,
                     saddles: list, members: dict, sets: dict,
                     poses: dict) -> list:
@@ -535,7 +536,7 @@ class RouteInputs:
     """Everything one route run needs, as one value: the arm and the tree,
     the environment, the standing document and plan, the binaries and the
     core count, and whether the run stops at the merge."""
-    arm: object
+    arm: Arm
     tree: Path | str
     env: dict
     document: Candidates | dict
@@ -547,7 +548,7 @@ class RouteInputs:
 
 
 @contextlib.contextmanager
-def signal_handlers(handler):
+def signal_handlers(handler: signal.Handlers | Callable[..., object] | None):
     """Install `handler` for SIGTERM and SIGINT for the block, restoring
     whatever was there before on every exit path."""
     previous = previous_int = None
@@ -1120,7 +1121,7 @@ class RouteRun:
         with self.started_lock:
             self.started_jobs.add(job)
 
-    def run_child(self, command, cwd) -> str:
+    def run_child(self, command: list, cwd: Path | str) -> str:
         """One xtb step, with its process registered so a SIGTERM that stops
         the run ends it at once instead of waiting for it."""
         process = subprocess.Popen(
@@ -1135,7 +1136,7 @@ class RouteRun:
             with self.active_lock:
                 self.active.discard(process)
 
-    def interrupt(self, signum, frame) -> None:
+    def interrupt(self, signum: object, frame: object) -> None:
         self.stop.set()
         # This run's own `orcamon` children only, never a process by name:
         # a bystander called `orca` is not ours to signal.
@@ -1186,7 +1187,8 @@ def run_route(inputs: RouteInputs) -> dict:
     return RouteRun(inputs).run()
 
 
-def pair_charge_mult(arm, tree, document: candidates.Candidates | dict) -> tuple:
+def pair_charge_mult(arm: Arm, tree: Path | str,
+                     document: candidates.Candidates | dict) -> tuple:
     """The system's charge and multiplicity, from each partner job's own
     input: two partners' combined as the docking combines them, one
     molecule's own."""
@@ -1204,7 +1206,7 @@ def pair_charge_mult(arm, tree, document: candidates.Candidates | dict) -> tuple
         mult += int(data.get("mult") or 1) - 1
     return charge, max(1, mult)
 
-def normal_termination(path) -> bool:
+def normal_termination(path: Path | str) -> bool:
     try:
         text = Path(path).read_text(errors="replace")
     except OSError:
@@ -1212,7 +1214,7 @@ def normal_termination(path) -> bool:
     return any(line.strip() == "normal termination of xtb"
                for line in text.splitlines())
 
-def irc_end(folder, side: str):
+def irc_end(folder: Path, side: str):
     """An IRC's end geometry: `job_IRC_<side>.xyz`, else the last complete
     frame of `job_IRC_<side>_trj.xyz`."""
     single = Path(folder) / f"job_IRC_{side}.xyz"
@@ -1226,7 +1228,8 @@ def irc_end(folder, side: str):
     frames = read_xyz_frames(Path(folder) / f"job_IRC_{side}_trj.xyz")
     return frames[-1][1] if frames else None
 
-def _job_span(arm, tree, job) -> tuple[float, float] | None:
+def _job_span(arm: Arm, tree: Path | str,
+              job: str | Path) -> tuple[float, float] | None:
     """The job's own start and end as epoch seconds, from its `show`
     record's wall time and last output age, or None when it has neither."""
     document = chain.Reader(arm, tree).show(str(job)) or {}
@@ -1237,16 +1240,17 @@ def _job_span(arm, tree, job) -> tuple[float, float] | None:
     end = time.time() - age
     return end - wall, end
 
-def _run_orca_job(arm, tree, env, job,  # noqa: C901, PLR0913
+def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noqa: C901, PLR0913
                   retry: bool = False,
-                  on_start=None) -> tuple[str | None, bool]:
+                  on_start: Callable[[str], None] | None = None
+                  ) -> tuple[str | None, bool]:
     """Start and wait for one route job through the arm's own `orcamon`.
     `(None, started)` when it finished, `(note, started)` when it was refused,
     failed or stopped. `started` is False when this call started nothing, so
     a resumed `--ts` writes no timing row for a job it did not start. `retry`
     starts a job whose output ended badly again, keeping the old output: the
     route retries a failed IRC on the next `--ts`."""
-    tree = Path(tree)
+    job, tree = str(job), Path(tree)
     view = chain.View(chain.Reader(arm, tree))
     end = chain.job_end(view, job)
     if end.kind == "finished":
@@ -1302,17 +1306,17 @@ class Arm:
     arm), the folder its `orcamon` is in. Without one a step starts as
     `python -m orcamon` under this interpreter (`chain.process_command`)."""
 
-    def __init__(self, bin_dir, environment: dict):
+    def __init__(self, bin_dir: Path | str | None, environment: dict):
         self.bin = None if bin_dir is None else Path(bin_dir)
         self.environment = dict(environment)
 
-    def check_env(self, tree) -> dict:
+    def check_env(self, tree: Path | str) -> dict[str, str]:
         env = dict(self.environment)
         env["PWD"] = str(tree)
         env.pop("ORCAMON_ROOT", None)
         return env
 
-    def root_env(self, tree, driver: str) -> dict:
+    def root_env(self, tree: Path | str, driver: str) -> dict:
         return self.check_env(tree)
 
 def step_environment() -> dict:
@@ -1325,7 +1329,8 @@ def step_environment() -> dict:
     env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
     return env
 
-def stop_jobs(arm, tree, env, jobs, grace: float = 1) -> None:
+def stop_jobs(arm: Arm, tree: Path | str, env: dict, jobs: list | set,
+              grace: float = 1) -> None:
     """Stop the jobs this run started, by their folder and only those,
     through what `orcamon stop` does. `chain.stop_children`
     has already stopped the run's own `orcamon` children, so this starts the
@@ -1351,7 +1356,7 @@ def interrupt_signals():
     with signal_handlers(interrupt):
         yield
 
-def preexisting_jobs(tree) -> set:
+def preexisting_jobs(tree: Path | str) -> set:
     """Every job folder the tree already holds, so a draft a cut run left is
     run again rather than written again."""
     found = set()
@@ -1387,8 +1392,12 @@ def _ended(view, job: str, fallback: str = "") -> Failure | None:
                        else "stopped", kind="killed")
     return None
 
-def drive(arm, tree, env, view, steps: list, preexisting: set,  # noqa: C901, PLR0912, PLR0913, PLR0915
-          progress=None, on_start=None, chunked=None, on_chunk=None) -> Failure | None:
+def drive(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: C901, PLR0912, PLR0913, PLR0915
+          steps: list, preexisting: set,
+          progress: Callable[[str], None] | None = None,
+          on_start: Callable[[str], None] | None = None,
+          chunked: set | None = None,
+          on_chunk: Callable[[str], None] | None = None) -> Failure | None:
     """Run a chain's steps, resuming what the tree holds. Returns the
     step whose job ended badly as a `Failure`, or None when every step ran. A
     cut wait and a wait that timed out with its job still running raise
@@ -1498,7 +1507,7 @@ def drive(arm, tree, env, view, steps: list, preexisting: set,  # noqa: C901, PL
 # --------------------------------------------------------------------------
 # One tier's steps
 # --------------------------------------------------------------------------
-def write_set(arm, tree, env, view,  # noqa: PLR0913
+def write_set(arm: Arm, tree: Path | str, env: dict, view: chain.View,  # noqa: PLR0913
               document: candidates.Candidates | dict,
               candidate: dict) -> Failure | None:
     """Write Candidate N's partner set into its own folder, once.

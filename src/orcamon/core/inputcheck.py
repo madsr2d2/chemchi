@@ -16,6 +16,13 @@ count is orcamon's reading of the input geometry, not ORCA's.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .errors import UsageError
+
+if TYPE_CHECKING:
+    from .jobface import JobLike
+
 import math
 import os
 import re
@@ -421,7 +428,7 @@ def _pal_keyword_errors(keywords: list) -> list[Finding]:
     return errors
 
 
-def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
+def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     """Every finding `check` reads off a loaded job's input and machine.
 
     The geometry is the inline `* xyz` block or the file a `* xyzfile`
@@ -436,6 +443,8 @@ def check_input(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     request with its memory, and an existing output is reported: a re-run
     would overwrite it."""
     inp = job.input
+    if inp is None:  # `check` and `run` refuse a job with no readable input
+        raise UsageError(f"no readable input: {job.inp_path}")
     text = job.inp_path.read_text(errors="replace")
     errors: list[Finding] = []
     warnings: list[Finding] = []

@@ -3,6 +3,8 @@ Its arguments and handler live here; the frequencies are
 `core.reads.read_freqs`, which the chain reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 from ...core.job import Job
 from ...core.reads import FreqsRequest, read_freqs
 from ..constants import EXIT_JOB_BAD, EXIT_OK
@@ -13,7 +15,7 @@ HELP = "imaginary and lowest real vibrational frequencies, or the atoms one mode
 EXAMPLE = "orcamon freqs opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--lowest", type=int, default=6, metavar="K", help="real modes to list (default: %(default)s)")
     p.add_argument("--mode", type=int, metavar="N",
@@ -34,7 +36,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The imaginary and lowest real frequencies, or the atoms one mode
     moves."""
     return _render(read_freqs(_read(args, job)))

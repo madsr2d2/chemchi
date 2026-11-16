@@ -2,6 +2,8 @@
 this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,7 +19,7 @@ HELP = "replace picked atoms (and what lies beyond them) with a fragment: a subs
 EXAMPLE = "orcamon build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--at", nargs="+", type=int, required=True, metavar="ATOM",
                    help="one or two atoms to replace, ORCA's 0-based numbers")
@@ -182,7 +184,7 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
     return BuildAnswer(document=doc, lines=text, code=draft_exit(found))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Replace picked atoms and what lies beyond them with a fragment."""
     return _render(build_fragment(_read(args, job)))
 

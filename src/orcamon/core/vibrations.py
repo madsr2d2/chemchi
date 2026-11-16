@@ -17,6 +17,14 @@ that fits none of them is refused rather than drawn against the wrong atoms.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .parser import NormalMode
+
+if TYPE_CHECKING:
+    from .job import Job
+    from .parser import JobState
+
 import math
 from dataclasses import dataclass
 
@@ -26,26 +34,26 @@ MODE_AMPLITUDE_ANGSTROM = 0.20   # how far the largest-moving atom travels
 MODE_PERIOD_S = 2.5              # one full oscillation, seconds
 
 
-def imaginary_modes(state) -> list:
+def imaginary_modes(state: JobState) -> list:
     """The imaginary modes, most negative first; [] until a FINAL block."""
     if state.modes is None or not state.freqs_final:
         return []
     return sorted(state.modes, key=lambda mode: mode.cm1)
 
 
-def real_modes(state) -> list:
+def real_modes(state: JobState) -> list:
     """The real modes of the FINAL Hessian, lowest frequency first; [] until one."""
     if state.normal_modes is None or not state.freqs_final:
         return []
     return sorted((m for m in state.normal_modes if m.cm1 > 0), key=lambda m: (m.cm1, m.index))
 
 
-def find_mode(state, index: int):
+def find_mode(state: JobState, index: int):
     """ORCA's mode `index`, imaginary or real, or None."""
     return next((m for m in imaginary_modes(state) + real_modes(state) if m.index == index), None)
 
 
-def hessian_label(state) -> str | None:
+def hessian_label(state: JobState) -> str | None:
     """What the last frequency block is when it is not the job's result: the
     starting Hessian's, or one computed at a later cycle of an optimisation.
     None when the block is the result, or there is none."""
@@ -56,7 +64,7 @@ def hessian_label(state) -> str | None:
     return f"the Hessian's at cycle {state.freq_cycle}"
 
 
-def available_text(state) -> str:
+def available_text(state: JobState) -> str:
     """What a 'no such mode' message offers instead."""
     label = hessian_label(state)
     if label is not None:
@@ -69,12 +77,12 @@ def available_text(state) -> str:
     return text
 
 
-def no_such_mode_message(state, index: int) -> str:
+def no_such_mode_message(state: JobState, index: int) -> str:
     """The refusal for a mode number the job does not have."""
     return f"no mode {index} in this job; {available_text(state)}"
 
 
-def target_indices(n_atoms: int, n_mode_atoms: int, qm_atom_indices) -> list | None:
+def target_indices(n_atoms: int, n_mode_atoms: int, qm_atom_indices: set) -> list | None:
     """Which displayed atom each mode row belongs to, or None."""
     if n_mode_atoms == n_atoms:
         return list(range(n_atoms))
@@ -85,7 +93,7 @@ def target_indices(n_atoms: int, n_mode_atoms: int, qm_atom_indices) -> list | N
     return None
 
 
-def alternate_geometries(job) -> list:
+def alternate_geometries(job: Job) -> list:
     """Structures to try when the pane's own does not hold the mode.
 
     A multilayer `.out` can print only the QM block while the Hessian covers
@@ -93,8 +101,9 @@ def alternate_geometries(job) -> list:
     input names. `job.file_geometry` is set when the log printed nothing or
     only a subsystem, so it is tried first but may be None here."""
     candidates = []
-    if getattr(job, "file_geometry", None) is not None:
-        candidates.append(job.file_geometry.atoms)
+    fallback = getattr(job, "file_geometry", None)
+    if fallback is not None:
+        candidates.append(fallback.atoms)
     coords_file = getattr(getattr(job, "input", None), "coords_file", None)
     if coords_file:
         atoms = read_xyz(job.state.path / coords_file)
@@ -103,17 +112,19 @@ def alternate_geometries(job) -> list:
     return candidates
 
 
-def mode_geometry(candidates: list, qm_atom_indices, mode) -> tuple | None:
+def mode_geometry(candidates: list, qm_atom_indices: set | None,
+                  mode: NormalMode) -> tuple | None:
     """The `(atoms, qm_atom_indices)` to draw `mode` on, from the candidates
     in order, or None when none of them holds the mode."""
     n_mode_atoms = len(mode.vector) // 3
     for atoms in candidates:
-        if atoms and target_indices(len(atoms), n_mode_atoms, qm_atom_indices) is not None:
+        if atoms and target_indices(len(atoms), n_mode_atoms,
+                                    qm_atom_indices or set()) is not None:
             return list(atoms), qm_atom_indices
     return None
 
 
-def whole_system_point(job):
+def whole_system_point(job: Job):
     """The whole-system geometry of `job`: the latest point the log printed,
     or the file the input names when the log printed only a subsystem
     (`geometry_is_partial`) or nothing at all. None when there is neither."""
@@ -144,7 +155,7 @@ class ModeRefusal:
     message: str
 
 
-def resolve_mode(job, index: int, atoms=None):
+def resolve_mode(job: Job, index: int, atoms: list | None=None):
     """The geometry ORCA's mode `index` is drawn on, or why it is not.
 
     The structure the caller has in hand (`atoms` -- the pane's, the point's,
@@ -194,7 +205,9 @@ def _largest_norm(rows: list) -> float:
     return max((math.sqrt(x * x + y * y + z * z) for x, y, z in rows), default=0.0)
 
 
-def offsets(atoms: list, qm_atom_indices, mode, amplitude=MODE_AMPLITUDE_ANGSTROM) -> list | None:
+def offsets(atoms: list, qm_atom_indices: set,
+            mode: NormalMode,
+            amplitude: float = MODE_AMPLITUDE_ANGSTROM) -> list | None:
     """Per-atom (dx, dy, dz): `mode` scaled so its largest atom moves `amplitude`."""
     mapped = _mode_rows(len(atoms), qm_atom_indices, mode)
     if mapped is None:
@@ -211,7 +224,8 @@ def offsets(atoms: list, qm_atom_indices, mode, amplitude=MODE_AMPLITUDE_ANGSTRO
     return result
 
 
-def participation(atoms: list, qm_atom_indices, mode, top=None) -> list | None:
+def participation(atoms: list, qm_atom_indices: set, mode: NormalMode,
+                  top: int | None = None) -> list | None:
     """Which atoms `mode` moves, largest first: `(ORCA atom, element, relative)`.
 
     It ranks the printed displacement pattern -- the vector `offsets` scales
@@ -244,7 +258,7 @@ class Share:
     host: float
 
 
-def share(job, mode, n_atoms: int) -> tuple:
+def share(job: Job, mode: NormalMode, n_atoms: int) -> tuple:
     """The mode's squared-displacement split between the QM region and the host.
 
     Returns `(Share, None)` when the split is known, `(None, reason)` when the
@@ -293,7 +307,8 @@ def displaced(atoms: list, mode_offsets: list, sine: float) -> list:
             for (el, x, y, z), (dx, dy, dz) in zip(atoms, mode_offsets)]
 
 
-def displacement(atoms: list, qm_atom_indices, mode, amplitude: float,
+def displacement(atoms: list, qm_atom_indices: set, mode: NormalMode,
+                 amplitude: float,
                  direction: float = 1.0) -> list | None:
     """Per-atom (dx, dy, dz) of the physical displacement along `mode`.
 

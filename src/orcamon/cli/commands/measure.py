@@ -3,6 +3,8 @@ geometry. Its arguments and handler live here; the measurement is
 `core.reads.read_measure`, which the chain reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 import re
 
 from ...core.job import Job
@@ -17,7 +19,7 @@ HELP = "the distance, angle or dihedral between 2 to 4 atoms of a geometry"
 EXAMPLE = "orcamon measure opt/ts 12 15"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("atoms", nargs="*", type=int, metavar="ATOM",
                    help="ORCA's atom numbers, 0-based as the TUI labels them: 2 give a distance, "
@@ -55,7 +57,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
     by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
     return _render(read_measure(_read(args, job)))

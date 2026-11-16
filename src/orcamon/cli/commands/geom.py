@@ -3,6 +3,8 @@ arguments, its handler and its two declared facts live here; the geometry is
 `core.reads.read_geom`, which the chain reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 from ...core.job import Job
 from ...core.reads import GeomRequest, read_geom
 from ..constants import EXIT_JOB_BAD, EXIT_OK
@@ -13,7 +15,7 @@ HELP = "a geometry as XYZ: the latest, or a given cycle or scan step"
 EXAMPLE = "orcamon geom opt/ts --cycle 12 > ts12.xyz"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     geometry_address(p)
     p.add_argument("--region", choices=("all", "qm"), default="all",
@@ -35,7 +37,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """A geometry as XYZ: the whole system or a multilayer job's QM region,
     optionally only some atoms."""
     return _render(read_geom(_read(args, job)))

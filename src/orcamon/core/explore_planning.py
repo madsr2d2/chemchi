@@ -103,7 +103,8 @@ def partner_jobs(document: Candidates | dict) -> dict:
     return {name: partner.get("job") or f"partners/{name}"
             for name, partner in zip(("A", "B"), document.partners)}
 
-def drafts_for(arm, tree, document: Candidates | dict) -> dict:
+def drafts_for(arm: chain.ArmLike, tree: Path | str,
+               document: Candidates | dict) -> dict:
     """The partner drafts the chain's docking and mapping read, taken from
     the jobs the Reaction folder already holds: A and B for two partners, A
     alone for one molecule."""
@@ -126,7 +127,8 @@ def drafts_for(arm, tree, document: Candidates | dict) -> dict:
                                   chain.bond_pairs(atoms), rigid)
     return found
 
-def plan_for(arm, tree, document: Candidates | dict, candidate: dict, cores: int,  # noqa: PLR0913
+def plan_for(arm: chain.ArmLike, tree: Path | str,  # noqa: PLR0913
+             document: Candidates | dict, candidate: dict, cores: int,
              dock: str | None = None) -> chain.Plan:
     """One Candidate's plan: its set, its run and the docking it shares. A
     Start pool's plan follows the Candidate's shortlisted pose numbers."""
@@ -196,7 +198,7 @@ def pool_line(record: dict, name: str | None = None) -> str:
                 f"({runtype or 'identity unreadable'}, not this plan's search)")
     return f"{prefix}: " + str(source)
 
-def pool_poses(plan) -> list:
+def pool_poses(plan: chain.Plan) -> list:
     """Every pose of the docking folder's Start pool, numbered and read as
     the path reads them: `(point, atoms, Eopt)` per pose, the lowest energy
     first. A folder with no finished docking job holds no pose."""
@@ -232,7 +234,7 @@ def _scan_key(scan: dict) -> tuple:
 def _is_hydrogen(element: str) -> bool:
     return element == "H"
 
-def heavy_changes(changes: list, atoms) -> list:
+def heavy_changes(changes: list, atoms: list) -> list:
     """The changed bonds with a heavy atom at each end."""
     return [change for change in changes
             if not any(_is_hydrogen(atoms[atom][0])
@@ -310,7 +312,8 @@ def set_heavy_changes(setdoc: BondSet | dict) -> list:
             if all(not _is_hydrogen(bondset.element(setdoc, atom))
                    for atom in change["atoms"])]
 
-def nested_bound(document: Candidates | dict, sets: dict, poses: list, starts: int) -> int:
+def nested_bound(document: Candidates | dict, sets: dict, poses: list,
+                 starts: int) -> int:
     """The Nested fallback's worst case: three holds for every shortlisted
     pose of a Candidate with at least two changed heavy-atom bonds."""
     document = as_candidates(document)
@@ -324,8 +327,9 @@ def nested_bound(document: Candidates | dict, sets: dict, poses: list, starts: i
         count += len(pool.shortlist(setdoc, poses, starts))
     return NESTED_HOLDS * count
 
-def plan_scans(document: Candidates | dict, sets: dict, poses: list, starts: int,  # noqa: C901, PLR0912, PLR0913
-               charged_concerted: bool = False, tree=None) -> tuple[list, list]:
+def plan_scans(document: Candidates | dict, sets: dict, poses: list,  # noqa: C901, PLR0912, PLR0913
+               starts: int, charged_concerted: bool = False,
+               tree: Path | str | None = None) -> tuple[list, list]:
     """The scans a run plans, and the Candidates skipped by the charge rule.
 
     Every kept Candidate's shortlisted pose is mapped onto its set. A
@@ -414,11 +418,12 @@ def merged_scans(old: list, new: list) -> tuple[list, int]:
     return [*kept, *fresh], len(fresh)
 
 
-def shortlist_numbers(plan, count: int | None = None) -> list:
+def shortlist_numbers(plan: chain.Plan | None,
+                      count: int | None = None) -> list:
     """A Candidate's shortlisted pose numbers: the closest distinct poses of
     the Start pool, the shortlist grown to the run's `starts` when that is
     above three."""
-    if plan.tree is None:
+    if plan is None or plan.tree is None:
         return []
     try:
         document = read_set(plan.tree / plan.set_path)
@@ -431,7 +436,7 @@ def shortlist_numbers(plan, count: int | None = None) -> list:
         plan.run.get("starts") or 2)
     return [pose.index for pose in pool.shortlist(document, poses, wanted)]
 
-def refuse_unknown_sets(tree) -> None:
+def refuse_unknown_sets(tree: Path | str) -> None:
     """Refuse a `c<rank>/set.json` or `c<rank>/ec-<G>/set.json` this orcamon
     does not read, naming its schema. The chain's raw reads and the
     shortlist's read an unknown schema as `None`, which a tier would report

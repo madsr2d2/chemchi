@@ -3,6 +3,8 @@ Everything about this command lives here. Its progress on standard error
 while it runs is not a result."""
 from __future__ import annotations
 
+import argparse
+
 import re
 import signal
 import sys
@@ -61,7 +63,7 @@ def _valid_stage(want: str) -> bool:
     return want in fixed or _MTD_ITERATION_RE.fullmatch(want) is not None
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p, many=True)
     p.add_argument("--until", default=None, metavar="COND",
                    help="done | finished | change | attention | cycle>=N | step>=N | "
@@ -311,7 +313,7 @@ def wait_for(request: WaitRequest) -> WaitAnswer:  # noqa: C901
         _restore_sigterm(previous)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Block until a job meets a condition, then show it."""
     return _render(wait_for(_read(args)))
 

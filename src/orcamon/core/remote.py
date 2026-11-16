@@ -15,6 +15,7 @@ import subprocess
 import time
 import zlib
 from dataclasses import dataclass
+from typing import Callable
 from pathlib import Path
 
 from . import cache, remote_helper, steer
@@ -272,7 +273,7 @@ class RemoteProbe(SlurmProbe):
 
         return sorted({ref.path for ref in discover(workdir)})
 
-    def snapshot(self, job_dirs=None):
+    def snapshot(self, job_dirs: list | None=None):
         """The remote's queue or its process table, mapped into the mirror."""
         if self.use_slurm:
             return super().snapshot(job_dirs)
@@ -281,7 +282,7 @@ class RemoteProbe(SlurmProbe):
                               programs=programs.get(cwd))
                 for cwd, t in cwds.items()}
 
-    def default(self, job_dir):
+    def default(self, job_dir: Path):
         if self.use_slurm:
             return super().default(job_dir)
         return Liveness(False, "process")
@@ -567,7 +568,8 @@ class Mirror:
         }
 
     def sync(self, budget: int = SYNC_CALL_BYTES, batch: bool = True,
-             max_age: float = 0.0, progress=None) -> SyncResult:
+             max_age: float = 0.0,
+             progress: Callable[[int, int], None] | None = None) -> SyncResult:
         """Bring the mirror up to date, one helper run at a time (D4, D7).
 
         The exclusive flock makes a poll and a TUI refresh wait for each

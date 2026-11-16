@@ -25,6 +25,7 @@ import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, Iterable, Protocol
 
 from . import crestsearch, jobload, reads
 from .errors import UsageError
@@ -38,7 +39,7 @@ from .resolve import ResolveError
 # mode the set's own atoms do not move.
 SOFT_MODE = 50.0   # cm-1
 
-def mode_moves_the_set(rows, pairs) -> bool:
+def mode_moves_the_set(rows: list, pairs: list) -> bool:
     """Whether a TS mode moves the set: both atoms of one change among the
     atoms `freqs --mode` lists, or a mode led by a hydrogen a change moves.
     A hydrogen transfer's mode is the hydrogen's own: the heavy atoms it moves
@@ -51,12 +52,12 @@ def mode_moves_the_set(rows, pairs) -> bool:
     lead = max(rows, key=lambda row: row.get("relative") or 0.0)
     return lead.get("element") == "H" and any(lead.get("atom") in pair for pair in pairs)
 
-def stiff_modes(imaginary) -> list:
+def stiff_modes(imaginary: list | None) -> list:
     """The imaginary modes a minimum may not keep: those of SOFT_MODE or more."""
     return [mode for mode in imaginary or [] if abs(mode["cm1"]) >= SOFT_MODE]
 
 
-def process_command(arm) -> list:
+def process_command(arm: object) -> list:
     """The words that start `orcamon` as a process for an arm: the arm's own
     executable when it has one (a benchmark arm is a separate installed tree,
     run by its own code), else this interpreter's `-m orcamon`. `-P` keeps the
@@ -65,6 +66,12 @@ def process_command(arm) -> list:
     if bin_dir is not None:
         return [str(Path(bin_dir) / "orcamon")]
     return [sys.executable, "-P", "-m", "orcamon"]
+
+
+class ArmLike(Protocol):
+    """What a chain arm gives a reader: the environment a step runs in."""
+
+    def check_env(self, tree: Path | str) -> dict[str, str]: ...
 
 
 class Reader:
@@ -78,7 +85,7 @@ class Reader:
     no job, or one it cannot read, answers None; a document is the one the
     command's `--json` prints, lists for tuples and string keys."""
 
-    def __init__(self, arm, tree, no_cache: bool = False):
+    def __init__(self, arm: ArmLike, tree: Path | str, no_cache: bool = False):
         self.arm = arm
         self.tree = Path(tree)
         self.no_cache = no_cache
@@ -177,7 +184,7 @@ DEFAULT_CONFORMERS = 10   # the conformers docked per flexible partner
 XTB_DOCK_BUILD = "xtb 6.7.0 or a build containing PR #1089"
 
 
-def bond_pairs(atoms) -> list:
+def bond_pairs(atoms: list) -> list:
     """Every bond of a geometry by orcamon's rule, as (i, j) with i < j."""
     found = []
     for i in range(len(atoms)):
@@ -380,7 +387,8 @@ class Draft:
     """One partner's draft: what `new --smiles` wrote, its geometry's bonds
     and what `sites --no-fukui` says of its flexibility."""
 
-    def __init__(self, name, smiles, charge, mult, atoms, bonds, rigid):  # noqa: PLR0913
+    def __init__(self, name: str, smiles: str, charge: object,  # noqa: PLR0913
+                 mult: object, atoms: list, bonds: list, rigid: object):
         self.name = name
         self.smiles = smiles
         self.charge = charge
@@ -398,7 +406,7 @@ class Draft:
 class View:
     """One run's tree, read through a reader."""
 
-    def __init__(self, reader):
+    def __init__(self, reader: Reader):
         self.reader = reader
         self.tree = Path(reader.tree)
 
@@ -449,7 +457,7 @@ class JobEnd:
     reason: str = ""
 
 
-def job_end(view, job: str) -> JobEnd:
+def job_end(view: View | None, job: str) -> JobEnd:
     """Classify a chain job. One `show` answers it."""
     if view is None or not view.exists(job):
         return JobEnd("absent")
@@ -492,11 +500,13 @@ class Plan:
     and the set's own paths. The lines a tier runs are built from it by the
     command."""
 
-    def __init__(self, run: dict, entry: dict, drafts: dict, view, cores: int,  # noqa: PLR0913
-                 timeout=None, dock: str = "ec", set_path: str = "set.json",
+    def __init__(self, run: dict, entry: dict, drafts: dict,  # noqa: PLR0913
+                 view: View | None, cores: int,
+                 timeout: Callable[[str], str] | None = None,
+                 dock: str = "ec", set_path: str = "set.json",
                  jobs: dict | None = None,
                  conformers: int = DEFAULT_CONFORMERS,
-                 supplied=()):
+                 supplied: Iterable = ()):
         self.run = run
         self.entry = entry
         self.drafts = drafts
@@ -516,7 +526,7 @@ class Plan:
         self.set_path = set_path
         # A step's wait limit: its named placeholder in the dry mode, the
         # run's remaining wall-clock seconds in a real run.
-        self.timeout = timeout or (lambda name: name)
+        self.timeout: Callable[[str], str] = timeout or (lambda name: str(name))
         self.tree = Path(view.tree) if view is not None else None
         self.conformers = max(1, conformers)
         self.host, self.guest = self._host_guest()
@@ -527,7 +537,7 @@ class Plan:
         # The set's solvent, or None for TS-tools' gas phase.
         self.solvent = run.get("solvent")
 
-    def set_numbers(self, numbers) -> None:
+    def set_numbers(self, numbers: list) -> None:
         """The pose numbers a Candidate's scans start from, as the tier that
         reads the Start pool sets them."""
         self.numbers = list(numbers)
@@ -615,7 +625,7 @@ class Plan:
         return f"pool/{name}" if name in self.supplied else f"crest/{name}"
 
 
-def gate(view: View, job: str, pairs) -> bool:
+def gate(view: View, job: str, pairs: list) -> bool:
     """Exactly one imaginary mode of `SOFT_MODE` or more, with any
     softer ones beside it, and it moves the set: the scorer's rule,
     `mode_moves_the_set`, over the 8 atoms `freqs --mode` lists."""
@@ -641,13 +651,15 @@ class Children:
         self._live = set()
         self._stopped = False
 
-    def run(self, argv, **options):
+    def run(self, argv: list, *, cwd: Path | str | None = None,
+            env: dict | None = None):
         """`subprocess.run` with output captured, or None once stopped."""
         with self._lock:
             if self._stopped:
                 return None
             process = subprocess.Popen(argv, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True, **options)
+                                       stderr=subprocess.PIPE, text=True,
+                                       cwd=cwd, env=env)
             self._live.add(process)
         try:
             out, err = process.communicate()
@@ -691,7 +703,7 @@ def stop_children() -> None:
     CHILDREN.stop()
 
 
-def execute(arm, tree, env, step: Step):
+def execute(arm: object, tree: Path | str, env: dict, step: Step):
     """One step, run: a mkdir or a move in the tree, or the `orcamon` command
     the step names as a process. None for a step that runs nothing, or once
     the run was stopped."""

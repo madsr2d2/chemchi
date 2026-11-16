@@ -2,6 +2,8 @@
 about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +33,7 @@ def _missing_charge_or_mult(request: NewRequest) -> str | None:
     return "the following arguments are required: " + ", ".join(missing)
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("file", nargs="?", metavar="FILE",
                    help="a structure file: an .xyz, or a V2000 .mol/.sdf (its first record)")
     p.add_argument("--smiles", metavar="SMILES",
@@ -187,7 +189,7 @@ def make_job(request: NewRequest) -> NewAnswer:
     return result
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Write a NEW checked, not-run job from a structure file or a SMILES."""
     return _render(make_job(_read(args)))
 

@@ -61,7 +61,7 @@ def _canonical(path: tuple[int, ...]) -> tuple[int, ...]:
     return (path[0],) + tuple(reversed(path[1:]))
 
 
-def is_chair(atoms: list, ring) -> bool:
+def is_chair(atoms: list, ring: tuple) -> bool:
     """D11: `ring`'s six torsions `ring[k], ring[k+1], ring[k+2], ring[k+3]`
     (indices modulo six), each above `CHAIR_MIN_TORSION` in magnitude and
     every consecutive pair of opposite sign."""

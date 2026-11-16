@@ -25,7 +25,9 @@ from ...core.discovery import JobRef
 from ...core.errors import UsageError
 from ...core.job import Job
 from ...core.liveness import LivenessProbe, make_probe
+from ...core.inputcheck import InputCheck
 from ...core.points import Address
+from ...core.report import JobReport
 from ...core.report import external_xtb_text as _external_xtb_text
 from ...core.report import external_xtb as _external_xtb
 from ...core.resolve import ResolveError
@@ -133,7 +135,7 @@ def error(message: str) -> int:
     return EXIT_USAGE
 
 
-def emit(args, result: Result) -> int:
+def emit(args: argparse.Namespace, result: Result) -> int:
     """Print a handler's result as its kind says: the document under `--json`
     or its kind's text; then the error unless its kind keeps it out of the
     document's mode. Returns the code."""
@@ -199,7 +201,7 @@ def subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentP
     return {}
 
 
-def add_command(sub, cmd: Command) -> argparse.ArgumentParser:
+def add_command(sub: argparse._SubParsersAction, cmd: Command) -> argparse.ArgumentParser:
     """One subcommand parser, built from its module's declaration. Its own
     copy of the shared options defaults to SUPPRESS."""
     p = sub.add_parser(cmd.name, help=cmd.help,
@@ -255,8 +257,11 @@ _GEOMETRY_ARGUMENTS = {
 }
 
 
-def geometry_address(parser: argparse.ArgumentParser, order=("cycle", "step", "point"),
-                     prefix: str = "", help_map: dict | None = None) -> None:
+def geometry_address(parser: argparse.ArgumentParser
+                     | argparse._MutuallyExclusiveGroup,
+                     order: tuple = ("cycle", "step", "point"),
+                     prefix: str = "",
+                     help_map: dict | None = None) -> None:
     """`--cycle`, `--step` and `--point`, in `order`. `prefix` makes the A and
     B form `compare` uses (`a-`, `b-`); `help_map` overrides a help line whose
     wording differs there. `focus` lists `--point` first on purpose: a point
@@ -285,8 +290,10 @@ REPLACE_HELP = "replace the source job's {noun} in place (needs --yes)"
 YES_HELP = "with --replace: confirm the overwrite"
 
 
-def draft_target(container, *, required: bool = False, help_: str | None = None,
-                 note_on=None) -> None:
+def draft_target(container: argparse.ArgumentParser | argparse._MutuallyExclusiveGroup,
+                 *, required: bool = False, help_: str | None = None,
+                 note_on: argparse.ArgumentParser
+                 | argparse._MutuallyExclusiveGroup | None = None) -> None:
     """`--draft` on `container` (a parser or one of its mutually exclusive
     groups), and `--note` on `note_on` -- the parser that owns the group,
     because a note is not another way to write the job, so it must not join a
@@ -298,17 +305,22 @@ def draft_target(container, *, required: bool = False, help_: str | None = None,
         "--note", metavar="TEXT", help=NOTE_HELP)
 
 
-def no_focus(container, *, noun: str = "new") -> None:
+def no_focus(container: argparse.ArgumentParser
+             | argparse._MutuallyExclusiveGroup, *, noun: str = "new") -> None:
     container.add_argument("--no-focus", action="store_true",
                            help=NO_FOCUS_HELP.format(noun=noun))
 
 
-def replace_target(container, *, noun: str = "geometry") -> None:
+def replace_target(container: argparse.ArgumentParser
+                   | argparse._MutuallyExclusiveGroup, *,
+                   noun: str = "geometry") -> None:
     container.add_argument("--replace", action="store_true",
                            help=REPLACE_HELP.format(noun=noun))
 
 
-def confirm(container, *, help_: str | None = None) -> None:
+def confirm(container: argparse.ArgumentParser
+            | argparse._MutuallyExclusiveGroup, *,
+            help_: str | None = None) -> None:
     container.add_argument("--yes", action="store_true",
                            help=YES_HELP if help_ is None else help_)
 
@@ -329,7 +341,7 @@ class Common:
     mirror: remote.Mirror | None = None
 
 
-def read_common(args) -> Common:
+def read_common(args: argparse.Namespace) -> Common:
     return Common(Path(args.root).expanduser(), args.liveness, args.quiet_after,
                   args.no_cache, getattr(args, "mirror", None))
 
@@ -395,7 +407,7 @@ def _mirror_job_args(args, mirror: remote.Mirror) -> None:
         args.job = local(job)
 
 
-def attach_remote(args) -> int | None:
+def attach_remote(args: argparse.Namespace) -> int | None:
     """Point a command at the mirror of a remote root, or refuse (D6, D7, D9).
 
     `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
@@ -442,11 +454,12 @@ def _loading(opts: Common) -> jobload.Loading:
     return jobload.Loading(opts.root, opts.quiet_after, opts.no_cache)
 
 
-def load_ref(ref: JobRef, probe: LivenessProbe, snapshot, opts: Common, now=None) -> Job:
+def load_ref(ref: JobRef, probe: LivenessProbe, snapshot: dict, opts: Common,
+             now: float | None = None) -> Job:
     return jobload.load_ref(ref, probe, snapshot, _loading(opts), now=now)
 
 
-def load_job(opts: Common, arg: str, exclude=()) -> Job:
+def load_job(opts: Common, arg: str, exclude: tuple=()) -> Job:
     return jobload.load_job(arg, _loading(opts), liveness_probe(opts), exclude=exclude)
 
 
@@ -457,7 +470,7 @@ def draft_loader(opts: Common):
     return lambda path: load_job(opts, str(path))
 
 
-def draft_exit(findings) -> int:
+def draft_exit(findings: InputCheck) -> int:
     """The one rule for a written draft or a replaced seed: a check error
     exits 1 and the files are kept (D5)."""
     return EXIT_JOB_BAD if findings.errors else EXIT_OK
@@ -520,7 +533,7 @@ def rerun_hint(job: Job) -> str:
 # --- helpers more than one command uses -------------------------------------
 
 
-def progress_text(r) -> str:
+def progress_text(r: JobReport) -> str:
     # An IRC's progress is its two directions, in points, and lives in the
     # parsed rows rather than in the job's cycle.
     if r._path_progress is not None:
@@ -533,7 +546,7 @@ def progress_text(r) -> str:
     return "-"
 
 
-def read_address(args, side: str | None = None) -> Address:
+def read_address(args: argparse.Namespace, side: str | None = None) -> Address:
     """A command's geometry address; `side` picks one of `compare`'s two. A
     member the command does not take reads as unset."""
     prefix = f"{side}_" if side else ""
@@ -549,7 +562,7 @@ def no_tui() -> str:
             "ask the person to start `orcamon tui`")
 
 
-def written_run_types(keywords: str | None, template) -> set:
+def written_run_types(keywords: str | None, template: Job) -> set:
     """The run types of the `!` line a draft will carry: `--keywords` when
     given, the source input's own otherwise. Shared by `derive`'s relaxed-scan
     check and `displace --draft`'s optimizer check."""

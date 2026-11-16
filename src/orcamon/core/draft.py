@@ -12,6 +12,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import commandjob, steer
 from .cresttoml import FLAGS_PREFIX, MTD_RUNTYPES, ORCA_TEMPLATE
@@ -163,7 +164,7 @@ class Replace:
     warnings: list[str]
 
 
-def xyz_text(atoms, comment: str) -> str:
+def xyz_text(atoms: list, comment: str) -> str:
     """One XYZ frame: the count, the comment line, then one atom line each in
     the format `orcamon edit` writes its `-o` files in."""
     lines = [str(len(atoms)), comment]
@@ -273,7 +274,7 @@ def with_scan(text: str, letter: str, atoms: list[int],  # noqa: PLR0913
     return _before_geometry(text, f"%geom\n{block}end\n")
 
 
-def with_constraints(text: str, constraints) -> str:
+def with_constraints(text: str, constraints: list) -> str:
     """`text` with its `%geom` Constraints group replaced by `constraints` --
     `(i, j, value)` triples, the distance in angstrom. Any group the source
     carried is replaced, not added to, whether it opened as an own-line
@@ -417,7 +418,7 @@ def _drop_block(text: str, name: str) -> tuple[str, bool, list[str]]:
         dropped = True
 
 
-def with_qm_atoms(text: str, atoms) -> str:
+def with_qm_atoms(text: str, atoms: set | frozenset | list) -> str:
     """`text` with the atoms of its first uncommented `QMAtoms { }` list
     replaced by `atoms` (D5), written back as ORCA ranges.
 
@@ -549,13 +550,17 @@ def _copy_backup(path: Path, bak: Path) -> None:
         raise DraftError(f"cannot back up {path.name}: {exc}") from None
 
 
-def write_draft(job: Job, atoms: list, directory, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
+def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
                 keywords: str | None = None, inhess: Path | None = None,
-                qm_atoms=None, whole_system: bool = True,
-                charge: int | None = None, mult: int | None = None, docker=None,
+                qm_atoms: set | frozenset | None = None,
+                whole_system: bool = True,
+                charge: int | None = None, mult: int | None = None,
+                docker: tuple | None = None,
                 keep_header: bool = True,
-                scan=None, irc=None, single_point: bool = False, neb=None,
-                constraints=None,
+                scan: dict | tuple | None = None,
+                irc: tuple[Path, int, float] | None = None,
+                single_point: bool = False, neb: tuple | None = None,
+                constraints: list | None = None,
                 source_text: str | None = None, own_note: str | None = None) -> Draft:
     """Make the draft job `directory` from `job` with the geometry `atoms`.
 
@@ -742,7 +747,7 @@ def write_draft(job: Job, atoms: list, directory, note: str,  # noqa: C901, PLR0
     return Draft(directory, input_path, geometry, warnings)
 
 
-def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: int,  # noqa: PLR0913
+def write_new(atoms: list, directory: Path, source: str, keywords: str, charge: int, mult: int,  # noqa: PLR0913
               stem: str = "job", own_note: str | None = None) -> Draft:
     """Write a NEW job from a structure file, with no source job (D9).
 
@@ -774,10 +779,11 @@ def write_new(atoms, directory, source: str, keywords: str, charge: int, mult: i
     return Draft(directory, input_path, geometry, [])
 
 
-def write_dock(host_atoms, host_comment: str, guest_frames, guest_comment: str,  # noqa: PLR0913
-               keywords: str, charge: int, mult: int, host_atom: int | None,
-               guest_atom: int | None, ec_atoms, provenance: str, note: str,
-               directory, own_note: str | None = None,
+def write_dock(host_atoms: list, host_comment: str, guest_frames: list,  # noqa: PLR0913
+               guest_comment: str, keywords: str, charge: int, mult: int,
+               host_atom: int | None, guest_atom: int | None, ec_atoms: list,
+               provenance: str, note: str,
+               directory: Path, own_note: str | None = None,
                topology_check: bool = True) -> "Dock":
     """Write an ORCA-DOCKER job from two jobs' geometries (D20).
 
@@ -845,9 +851,11 @@ def orca_template_text(line: str) -> str:
     return line.strip() + "\n"
 
 
-def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # noqa: C901, PLR0912, PLR0913
+def write_crest_job(atoms: list, directory: Path, runtype: str, method: str, note: str,  # noqa: C901, PLR0912, PLR0913
                     charge: int, mult: int, threads: int, solvent: str | None = None,
-                    hold=None, force: float = HOLD_FORCE_DEFAULT, md_length_ps: float | None = None,
+                    hold: set | frozenset | None = None,
+                    force: float = HOLD_FORCE_DEFAULT,
+                    md_length_ps: float | None = None,
                     md_temp_k: float | None = None, orca_cmd: str | None = None,
                     orca_template: str | None = None, md_method: str | None = None,
                     quick_mode: str | None = None) -> Draft:
@@ -915,6 +923,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # n
     job_path = directory / "job.toml"
     job_path.write_text("\n".join(lines) + "\n")
     if method == "orca":
+        if orca_template is None:  # the check above refused it
+            raise DraftError("an ORCA level needs orca_cmd and the template text")
         (directory / ORCA_TEMPLATE).write_text(orca_template)
     if hold is not None:
         held = commandjob.xtb_ranges(i + 1 for i in hold)
@@ -930,7 +940,8 @@ def write_crest_job(atoms, directory, runtype: str, method: str, note: str,  # n
 
 def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0913, PLR0915
                   keywords: str | None = None, inhess: Path | None = None,
-                  qm_atoms=None, scan=None) -> Replace:
+                  qm_atoms: set | frozenset | None = None,
+                  scan: dict | tuple | None = None) -> Replace:
     """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
@@ -1061,7 +1072,7 @@ class DraftOutcome:
     tui_pid: int | None
 
 
-def load_written(path, root) -> Job:
+def load_written(path: Path | str, root: Path | str) -> Job:
     """The plain loader the TUI hands the operation: the written file as the
     job of its own directory, read with modification-time liveness and no
     cache. The command tier passes its own loader instead, which honours
@@ -1082,7 +1093,9 @@ def _check_written(job: Job) -> InputCheck:
     return check_input(job)
 
 
-def finish_draft(written, load, focus) -> DraftOutcome:
+def finish_draft(written: Draft | Replace | Dock,
+                 load: Callable[..., Job],
+                 focus: FocusIntent | None) -> DraftOutcome:
     """Finish a written draft or replace: load it, check it as `orcamon check`
     would, and queue it for the person's TUI when asked (D5).
 
@@ -1106,7 +1119,7 @@ def finish_draft(written, load, focus) -> DraftOutcome:
     return DraftOutcome(job, findings, queued, pid)
 
 
-def default_draft_dir(job_dir, root) -> Path:
+def default_draft_dir(job_dir: Path, root: Path | str) -> Path:
     """The first free `<job_dir>_edit<N>` beside the job (D10), or
     `<root>/edit<N>` when the job is the root itself."""
     job_dir, root = Path(job_dir), Path(root)

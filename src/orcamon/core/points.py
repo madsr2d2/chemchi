@@ -8,11 +8,19 @@ reached, or has fallen out of the kept history, is a `UsageError`.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .geometry import FileGeometry
+from .parser import GeometryPoint
+
+if TYPE_CHECKING:
+    from .job import Job
+    from .parser import JobState
+
 from dataclasses import dataclass
 
 from . import paths
 from .errors import UsageError
-from .job import Job
 from .report import describe_point
 
 
@@ -25,7 +33,8 @@ class Address:
     point: int | None = None
 
 
-def find_point(state, step: int | None, cycle: int | None):
+def find_point(state: JobState, step: int | None,
+               cycle: int | None) -> tuple[GeometryPoint | None, str]:
     """The point asked for, and the name it was asked by. Raises UsageError
     when the point was never reached or has fallen out of the history."""
     if step is None and cycle is None:
@@ -34,10 +43,10 @@ def find_point(state, step: int | None, cycle: int | None):
                 return p, "latest"
         return None, "latest"
     if step is not None and cycle is None:
-        p = state.scan.points.get(step)
-        if p is None:
+        found = state.scan.points.get(step)
+        if found is None:
             raise UsageError(f"scan step {step}: not reached (steps {_range(sorted(state.scan.points))})")
-        return p, f"scan step {step}"
+        return found, f"scan step {step}"
     key = (step, cycle)
     for p in state.points:
         if p.key == key:
@@ -105,7 +114,7 @@ def requested_point(job: Job, where: Address = Address(), whole_system: bool = T
     return point
 
 
-def point_doc(point) -> dict:
+def point_doc(point: GeometryPoint | FileGeometry) -> dict:
     """The JSON `point` block every command that reports a geometry shares."""
     return {"scan_step": point.scan_step, "cycle": point.cycle,
             "energy_eh": point.energy, "energy_label": point.energy_label,

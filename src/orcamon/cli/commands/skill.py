@@ -19,7 +19,7 @@ HELP = "print the agent skill, or install it for Claude Code"
 EXAMPLE = "orcamon skill install --project ."
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("action", nargs="?", choices=("install",), metavar="install",
                    help="write the skill to .claude/skills/orcamon/, dropping a topic this "
                         "orcamon no longer ships")
@@ -156,7 +156,7 @@ def run_skill(request: SkillRequest) -> SkillAnswer:
     return SkillAnswer(code=EXIT_USAGE, error=f"unknown skill action {action!r}")
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Print a skill file, check the installed skill or install it."""
     return _render(run_skill(_read(args)))
 

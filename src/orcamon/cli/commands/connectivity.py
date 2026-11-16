@@ -4,6 +4,8 @@ the chain reads in-process. It prints every line -- a complete bond list is the
 answer -- so it does not take `--max-lines`."""
 from __future__ import annotations
 
+import argparse
+
 from ...core.job import Job
 from ...core.reads import ConnectivityRequest, read_connectivity
 from ..constants import EXIT_JOB_BAD, EXIT_OK
@@ -14,7 +16,7 @@ HELP = "the bonds a run formed and broke"
 EXAMPLE = "orcamon connectivity opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--list", action="store_true",
                    help="also list every bond of the geometry compared, with its distance")
@@ -32,7 +34,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The bonds a run formed and broke (D3), from the first geometry the
     output printed to the geometry asked for."""
     return _render(read_connectivity(_read(args, job)))

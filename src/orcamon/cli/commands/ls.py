@@ -3,6 +3,8 @@ lives here: its name, help line and example, its arguments, its handler and
 its two declared facts."""
 from __future__ import annotations
 
+import argparse
+
 import re
 import time
 from dataclasses import dataclass
@@ -30,7 +32,7 @@ def _parse_duration(text: str) -> float:
     return float(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     from ._shared import output
 
     p.add_argument("--status", metavar="S[,S]", help="only jobs with these statuses")
@@ -203,7 +205,7 @@ def list_jobs(request: LsRequest) -> LsAnswer:  # noqa: C901, PLR0912
     return LsAnswer(document=doc, lines=lines, code=code)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """One line per job under the root."""
     return _render(list_jobs(_read(args)))
 

@@ -15,6 +15,8 @@ CLI starts without loading it.
 """
 from __future__ import annotations
 
+import argparse
+
 import re
 import sys
 from dataclasses import dataclass
@@ -39,7 +41,7 @@ _MAPPINGS = 2000
 _ATOM_TOKEN_RE = re.compile(r"([A-Za-z])(\d+)")
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("partners", nargs="*", metavar="PARTNER",
                    help="the two partner jobs, A then B; one partner with "
                         "--enumerate runs the molecule's own reactions")
@@ -1065,7 +1067,7 @@ def _render(answer: ProposeAnswer) -> Result:
     return Result(doc=answer.document, lines=answer.lines, kind=Kind.UNCAPPED)
 
 
-def handler(args) -> Result:
+def handler(args: argparse.Namespace) -> Result:
     """Write the reaction's Bond-change set and print it as the step-1
     question shows it, or enumerate the pair's Candidates and print their
     count."""

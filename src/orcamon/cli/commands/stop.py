@@ -3,6 +3,8 @@ command lives here. It is refused on a remote root: its processes are not on
 the mirror."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 
 from ...core import commandjob, runner
@@ -15,7 +17,7 @@ HELP = "stop a job's ORCA run on this machine: its whole process tree"
 EXAMPLE = "orcamon stop opt/ts"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--grace", type=float, default=10.0, metavar="S",
                    help="seconds between SIGTERM and SIGKILL (default: %(default)s)")
@@ -90,7 +92,7 @@ def stop_job(request: StopRequest) -> StopAnswer:
     return StopAnswer(document=doc, lines=lines)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """End a job's run on this machine: its processes and their trees."""
     return _render(stop_job(_read(args, job)))
 

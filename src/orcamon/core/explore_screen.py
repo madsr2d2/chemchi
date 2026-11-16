@@ -77,12 +77,28 @@ class _Embedded:
                       "products", file=sys.stderr, flush=True)
 
 
+class _Species(Protocol):
+    """A molecule the build tier hands the screen, as it reads it."""
+
+    smiles: str
+    charge: int
+    unpaired: int
+    atoms: list
+
+
 class _Forms(Protocol):
     """The build tier's form search, as this module calls it (RDKit stays in
     `build/`)."""
 
     def species_forms(self, smiles: str, charge: int, unpaired: int,
                       budget: float | None = None) -> list: ...
+
+    def stated_state(self, smiles: str) -> tuple | None: ...
+
+    def geometry_bonds(self, atoms: list) -> set: ...
+
+    def Species(self, smiles: str, charge: int, unpaired: int,
+                atoms: list, bonds: set) -> _Species: ...
 
 
 @dataclass
@@ -171,8 +187,8 @@ def _xtb(command, cwd, env, running: _Running | None):
     return subprocess.CompletedProcess(command, process.returncode, out, "")
 
 
-def optimise(binary, species, solvent: str | None, env: dict,
-              running: _Running | None = None) -> dict:
+def optimise(binary: Path, species: _Species, solvent: str | None,
+              env: dict, running: _Running | None = None) -> dict:
     """One species' GFN2 optimisation in a throwaway folder: its final energy,
     whether the optimisation converged, and the bond graph it ended with. The
     process is registered on `running`, so a stopped screen ends it."""
@@ -210,7 +226,8 @@ def optimise(binary, species, solvent: str | None, env: dict,
                 "bonds": observed}
 
 
-def _molecule_form(options: ExploreRequest, item: dict, chemistry, folder: Path):
+def _molecule_form(options: ExploreRequest, item: dict, chemistry: _Forms,
+                   folder: Path) -> _Species:
     """One molecule's own geometry, as the screen's provisional base: its job
     geometry at its job input's charge and multiplicity, never a guessed
     SMILES. The job is resolved relative to the Reaction folder being
@@ -228,13 +245,11 @@ def _molecule_form(options: ExploreRequest, item: dict, chemistry, folder: Path)
                          "no charge: the screen needs the molecule's own "
                          "charge")
     atoms = latest_atoms(job)
-    return chemistry.Species(smiles="", charge=int(charge),
-                             unpaired=max(0, int(mult or 1) - 1),
-                             atoms=atoms,
-                             bonds=chemistry.geometry_bonds(atoms))
+    return chemistry.Species("", int(charge), max(0, int(mult or 1) - 1),
+                             atoms, chemistry.geometry_bonds(atoms))
 
 
-def partner_forms(item: dict, chemistry) -> list:
+def partner_forms(item: dict, chemistry: _Forms) -> list:
     """A partner's stereoisomers, embedded: its SMILES may leave a centre
     open, and the partner's energy is measured from the lowest that holds."""
     smiles = item.get("smiles")
@@ -247,8 +262,11 @@ def partner_forms(item: dict, chemistry) -> list:
     state = chemistry.stated_state(smiles)
     # A partner is exempt from the products' budget (ADR 0052): a partner that
     # cannot be embedded aborts the screen, and it is embedded once.
-    forms = (chemistry.species_forms(smiles, *state, budget=None)
-             if state is not None else [])
+    if state is not None:
+        charge, unpaired = state
+        forms = chemistry.species_forms(smiles, charge, unpaired, budget=None)
+    else:
+        forms = []
     if not forms:
         raise ExploreError(f"partner {item['label']} ({smiles}) could not be embedded: "
                          "the screen cannot optimise it")

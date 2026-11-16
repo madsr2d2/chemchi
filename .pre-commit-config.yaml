@@ -13,6 +13,11 @@ repos:
         entry: .venv/bin/mypy
         language: system
         pass_filenames: false
+      - id: annotations
+        name: every public parameter is annotated
+        entry: .venv/bin/python tools/annotations.py
+        language: system
+        pass_filenames: false
       - id: reachability
         name: every top-level definition is reached
         entry: .venv/bin/python tools/reachability.py

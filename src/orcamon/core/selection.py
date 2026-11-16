@@ -73,7 +73,8 @@ def parse_ranges(text: str, n: int) -> frozenset[int]:
     return frozenset(atoms)
 
 
-def format_ranges(atoms, sep: str = " ") -> str:
+def format_ranges(atoms: set | list | tuple | frozenset[int],
+                  sep: str = " ") -> str:
     """The atoms written back as ORCA ranges: sorted and unique, every run of
     two or more consecutive numbers as `a:b`, a lone number as itself, joined
     by `sep`, and `""` for none."""
@@ -89,21 +90,22 @@ def format_ranges(atoms, sep: str = " ") -> str:
     return sep.join(parts)
 
 
-def orca_ranges(atoms) -> str:
+def orca_ranges(atoms: set | list | tuple | frozenset[int]) -> str:
     """`format_ranges` in the braces an ORCA input writes: `{0:3 5}`."""
     return "{" + format_ranges(atoms) + "}"
 
 
-def cli_ranges(atoms) -> str:
+def cli_ranges(atoms: set | list | tuple | frozenset[int]) -> str:
     """`format_ranges` with commas, the form a command line can take."""
     return format_ranges(atoms, ",")
 
 
-def adjacency(n: int, pairs, cut=()) -> list[list[int]]:
+def adjacency(n: int, pairs: list,
+              cut: list | tuple | None = ()) -> list[list[int]]:
     """The bond graph of a geometry of `n` atoms: for each atom, its
     neighbours ascending. Every pair of `cut`, given in either order, is left
     out, so a walk never crosses one of those bonds (D10)."""
-    removed = {frozenset(pair) for pair in cut}
+    removed = {frozenset(pair) for pair in cut or ()}
     neighbours: list[list[int]] = [[] for _ in range(n)]
     for i, j in pairs:
         if frozenset((i, j)) in removed:
@@ -113,7 +115,7 @@ def adjacency(n: int, pairs, cut=()) -> list[list[int]]:
     return [sorted(row) for row in neighbours]
 
 
-def molecule(adj: list[list[int]], sel) -> frozenset[int]:
+def molecule(adj: list[list[int]], sel: frozenset[int]) -> frozenset[int]:
     """Every atom reachable from `sel` through any path -- the molecule(s) the
     selection sits in. An iterative stack, so a 2000-atom chain is fine."""
     seen = set(sel)
@@ -126,7 +128,7 @@ def molecule(adj: list[list[int]], sel) -> frozenset[int]:
     return frozenset(seen)
 
 
-def grow(adj: list[list[int]], sel, steps: int = 1) -> frozenset[int]:
+def grow(adj: list[list[int]], sel: frozenset[int], steps: int = 1) -> frozenset[int]:
     """`sel` grown `steps` times, each step adding every neighbour of the
     current set: `steps=1` adds one bond shell, `steps=2` two."""
     result = frozenset(sel)
@@ -135,7 +137,7 @@ def grow(adj: list[list[int]], sel, steps: int = 1) -> frozenset[int]:
     return result
 
 
-def shrink(adj: list[list[int]], sel, steps: int = 1) -> frozenset[int]:
+def shrink(adj: list[list[int]], sel: frozenset[int], steps: int = 1) -> frozenset[int]:
     """`sel` shrunk `steps` times, each step keeping only the atoms whose
     every neighbour is still in the set: the outer layer comes off."""
     result = frozenset(sel)
@@ -167,7 +169,7 @@ def side(atoms: list, adj: list[list[int]], i: int, j: int) -> frozenset[int]:
     return frozenset(seen)
 
 
-def within(atoms: list, sel, radius: float) -> frozenset[int]:
+def within(atoms: list, sel: frozenset[int], radius: float) -> frozenset[int]:
     """`sel` plus every atom at most `radius` angstrom from a selected atom."""
     found = set(sel)
     for i, atom in enumerate(atoms):
@@ -176,12 +178,12 @@ def within(atoms: list, sel, radius: float) -> frozenset[int]:
     return frozenset(found)
 
 
-def within_molecules(atoms: list, adj: list[list[int]], sel, radius: float) -> frozenset[int]:
+def within_molecules(atoms: list, adj: list[list[int]], sel: frozenset[int], radius: float) -> frozenset[int]:
     """Every whole molecule that has an atom within `radius` of `sel`."""
     return molecule(adj, within(atoms, sel, radius))
 
 
-def hydrogens(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
+def hydrogens(atoms: list, adj: list[list[int]], sel: frozenset[int]) -> frozenset[int]:
     """`sel` plus every hydrogen bonded to a selected atom."""
     found = set(sel)
     for atom in sel:
@@ -191,7 +193,7 @@ def hydrogens(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
     return frozenset(found)
 
 
-def invert(n: int, sel) -> frozenset[int]:
+def invert(n: int, sel: frozenset[int]) -> frozenset[int]:
     """Every atom 0..n-1 that is not in `sel`."""
     return frozenset(i for i in range(n) if i not in sel)
 
@@ -263,7 +265,8 @@ def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:  # noqa: C
     return frozenset(best)
 
 
-def ring_system(adj: list[list[int]], atom: int, ring=None) -> frozenset[int]:
+def ring_system(adj: list[list[int]], atom: int,
+                ring: set | list | None = None) -> frozenset[int]:
     """Every atom reachable from `atom` through ring bonds alone: the fused
     rings `atom` belongs to (D8). `ring` is `ring_bonds(adj)` when not given,
     so a caller that checks many atoms computes it once."""
@@ -330,7 +333,8 @@ class Cut:
         return not self.reasons
 
 
-def cuts(atoms: list, adj: list[list[int]], sel) -> list[Cut]:
+def cuts(atoms: list, adj: list[list[int]],
+         sel: set | frozenset[int]) -> list[Cut]:
     """Every bond the group cuts, from the group's side out: for each selected
     atom ascending, each neighbour outside the group ascending, with the
     unrounded distance and D8's reasons in D8's order."""
@@ -356,7 +360,7 @@ def cuts(atoms: list, adj: list[list[int]], sel) -> list[Cut]:
     return found
 
 
-def clean_cuts(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
+def clean_cuts(atoms: list, adj: list[list[int]], sel: frozenset[int]) -> frozenset[int]:
     """`sel` grown until every cut bond is clean: each round adds the outside
     atom of every unclean cut, and the smallest ring through a cut unclean
     because of a ring (D8)."""
@@ -375,7 +379,7 @@ def clean_cuts(atoms: list, adj: list[list[int]], sel) -> frozenset[int]:
         result |= grow_by
 
 
-def formula(atoms: list, sel) -> str:
+def formula(atoms: list, sel: set | frozenset | tuple) -> str:
     """The group's Hill formula: C first, then H, then the other elements
     alphabetically when carbon is present; every element alphabetically
     without it. A count of one is not written, `""` for none."""
@@ -392,7 +396,7 @@ def formula(atoms: list, sel) -> str:
     return "".join(e + (str(counts[e]) if counts[e] > 1 else "") for e in order)
 
 
-def electrons(atoms: list, sel, caps: int) -> int | None:
+def electrons(atoms: list, sel: set | frozenset[int], caps: int) -> int | None:
     """D9: the neutral atoms' electrons plus one hydrogen cap per cut bond, or
     `None` when an element is not in the periodic table."""
     total = caps
@@ -404,7 +408,7 @@ def electrons(atoms: list, sel, caps: int) -> int | None:
     return total
 
 
-def pieces(adj: list[list[int]], sel) -> int:
+def pieces(adj: list[list[int]], sel: frozenset[int]) -> int:
     """How many connected components the selected atoms make in the bond
     graph: 2 for two molecules, 1 for one, 0 for none."""
     remaining = set(sel)

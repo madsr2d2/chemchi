@@ -2,6 +2,8 @@
 about this command lives here."""
 from __future__ import annotations
 
+import argparse
+
 import re
 from collections import deque
 from dataclasses import dataclass
@@ -23,7 +25,7 @@ ERRORS_RE = re.compile(f"{CRASH_RE.pattern}|{QM2_ERROR_RE.pattern}"
                        f"|{OPT_MAXITER_RE.pattern}|{LOST_IMAGE_RE.pattern}")
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--context", type=int, default=3, metavar="N", help="lines around each match (default: %(default)s)")
     output(p)
@@ -149,7 +151,7 @@ def find_errors(request: ErrorsRequest) -> ErrorsAnswer:
     return ErrorsAnswer(document=doc, lines=lines, code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     return _render(find_errors(_read(args, job)))
 
 

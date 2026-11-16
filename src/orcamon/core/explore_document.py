@@ -35,7 +35,7 @@ class Document:
         return to_json(self)
 
 
-def to_json(value):
+def to_json(value: object):
     """A record as the JSON value to write: its present fields, in order."""
     if isinstance(value, Document):
         return {item.name: to_json(getattr(value, item.name))

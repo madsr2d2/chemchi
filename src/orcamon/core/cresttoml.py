@@ -11,6 +11,7 @@ where the file lives and how it is found belong to `commandjob` and
 """
 from __future__ import annotations
 
+
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     # Annotation-only. `check_crest_job` still imports Finding and InputCheck
     # at runtime; this only settles the return annotation without a cycle.
     from .inputcheck import InputCheck
+    from .jobface import JobLike
 
 # Every runtype name CREST's own parser accepts, mapped to the label orcamon
 # shows. Aliases share a label; an unmapped name is shown as written.
@@ -345,7 +347,7 @@ def toml_input(doc: dict) -> JobInput:
     )
 
 
-def check_crest_job(job) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
+def check_crest_job(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     """What in a CREST TOML would fail or mislead before CREST starts (D12).
 
     The structure the TOML names must be there and read as atoms to count

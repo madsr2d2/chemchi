@@ -6,18 +6,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import candidates, explore_records as exrecords
+from . import candidates, chain, explore_records as exrecords
 from . import explore_route as exroute
 from . import explore_species as exspecies
 from . import explore_status as exstatus
 from . import explore_kept as exkept
 
 
-def render_summary(arm, folder: Path,  # noqa: PLR0913
+def render_summary(arm: chain.ArmLike | None, folder: Path,  # noqa: PLR0913
                    document: candidates.Candidates | dict,
                    cores: int = 1,
-                    chosen=None, states=None, selected=None, reports=None,
-                    stopped: bool = False, notes=None,
+                   chosen: object = None, states: object = None,
+                   selected: object = None, reports: object = None,
+                   stopped: bool = False, notes: list | None = None,
                     reference: exrecords.Reference | dict | None = None,
                     reference_note: str | None = None) -> dict:
     """Write `explore.md` from what the folder holds. A route folder's table
@@ -32,8 +33,8 @@ def render_summary(arm, folder: Path,  # noqa: PLR0913
 
 
 def write_route_table(folder: Path, document: candidates.Candidates | dict,
-                      plan: exrecords.Plan,
-                       notes: list, arm=None) -> list:
+                      plan: exrecords.Plan, notes: list,
+                      arm: chain.ArmLike | None = None) -> list:
     """Write `explore.md` from what the folder holds, and return its saddles.
     A table is always written from finished saddle records, never from a
     job that had not finished."""
@@ -46,9 +47,9 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
         docking = []
     else:
         try:
-            docking = exspecies.docking_reactions(
-                arm or exroute.Arm(None, dict(os.environ)), folder,
-                document)
+            engine: chain.ArmLike = (arm if arm is not None
+                                     else exroute.Arm(None, dict(os.environ)))
+            docking = exspecies.docking_reactions(engine, folder, document)
         except Exception:  # a pool that cannot be read is no reaction
             docking = []
     (folder / "explore.md").write_text(

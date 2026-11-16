@@ -7,6 +7,8 @@ writes the chosen destination (a file, a draft or a replaced seed) -- and
 `_render` builds the `Result`."""
 from __future__ import annotations
 
+import argparse
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,7 +29,7 @@ HELP = ("write a changed copy of a geometry: rotate a bond, set a distance, an a
         "or a dihedral, or move a group")
 EXAMPLE = "orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz"
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     what = p.add_mutually_exclusive_group(required=True)
     what.add_argument("--rotate-bond", nargs=3, metavar=("I", "J", "DEG"),
@@ -398,7 +400,7 @@ def _render(answer: EditAnswer) -> Result:
                   kind=Kind.UNCAPPED if answer.uncapped else Kind.CAPPED)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Write a checked copy of a job's geometry with one side of a bond turned
     or slid, and never in place unless `--replace` asks (D1, D5, D15): the
     source geometry is chosen as `geom` chooses it, the output is a NEW file,

@@ -1123,7 +1123,7 @@ def _provenance_lines(job) -> list[str]:
     return lines
 
 
-def provenance_smiles(job, load: LoadJob, warnings) -> str | None:
+def provenance_smiles(job: Job, load: LoadJob, warnings: list) -> str | None:
     """The SMILES on the job's or an ancestor's leading `new: smiles …`
     Provenance line, or None. A draft copies its ancestors' lines, so a header
     holding any `new:` line holds its whole lineage. A header without one

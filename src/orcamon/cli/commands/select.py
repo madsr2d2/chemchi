@@ -33,7 +33,7 @@ class _Step(argparse.Action):
         setattr(namespace, "steps", steps)
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.set_defaults(steps=[])
     p.add_argument("--atoms", action=_Step, metavar="SPEC",
@@ -356,7 +356,7 @@ def select_atoms(request: SelectRequest) -> SelectAnswer:  # noqa: C901, PLR0912
     return SelectAnswer(document=doc, lines=lines)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """A group of atoms, built step by step in command-line order."""
     return _render(select_atoms(_read(args, job)))
 

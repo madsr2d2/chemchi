@@ -6,6 +6,8 @@ request, `_work_*` writes the job (the CREST branch has its own pair), and the
 result is built from those plain values."""
 from __future__ import annotations
 
+import argparse
+
 import math
 import os
 import re
@@ -32,7 +34,7 @@ EXAMPLE = "orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2"
 MD_TEMP_DEFAULT = 298.15
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     out = p.add_mutually_exclusive_group(required=True)
     # `--replace` before `--draft`: the group has to stay contiguous in the
@@ -1127,7 +1129,7 @@ def _read(args, job):
     return _read_orca(args, opts, job, loader)
 
 
-def derive_draft(request):
+def derive_draft(request: DeriveCrestRequest | DeriveOrcaRequest):
     """The draft a request asks for, as its answer."""
     if isinstance(request, DeriveCrestRequest):
         return _work_crest(request)
@@ -1139,7 +1141,7 @@ def _render(answer) -> Result:
                   code=draft_exit(answer.findings), kind=Kind.UNCAPPED)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Write a NEW job from one of the job's geometries (D6): the source
     input's text with its `!` lines optionally replaced by --keywords and its
     geometry replaced by the requested point's. It is checked like

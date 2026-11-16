@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from .geometry import FileGeometry
+from .parser import GeometryPoint
 from .paths import PathPoint
 
 STEER_SCHEMA = 1
@@ -54,7 +55,7 @@ def scan_path(pid: int | None = None) -> Path:
     return state_dir() / f"scan-{host_name()}-{pid or os.getpid()}.json"
 
 
-def write_json(path: Path, doc) -> None:
+def write_json(path: Path, doc: object) -> None:
     """Write `doc` at `path` atomically: a temporary file beside it, then
     rename (D3). A reader never sees a half-written document, and a crash
     leaves the previous one in place."""
@@ -114,8 +115,11 @@ def current_view() -> dict | None:
     return views[0] if views else None
 
 
-def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=None,  # noqa: PLR0913
-                group=None, beside=None) -> str:
+def write_focus(view: dict, file: object,  # noqa: PLR0913
+                atoms: list | tuple | None = (), point: object = None,
+                step: int | None = None, cycle: int | None = None,
+                mode: object = None, group: list | tuple | None = None,
+                beside: object = None) -> str:
     """Write one focus request for `view`'s TUI and return its id (D3, D9).
 
     The request's keys, its id's form and the steering schema number live
@@ -132,7 +136,7 @@ def write_focus(view, file, atoms=(), point=None, step=None, cycle=None, mode=No
     doc = {
         "schema": STEER_SCHEMA, "id": request_id, "file": str(file),
         "point": point, "step": step, "cycle": cycle,
-        "mode": mode, "atoms": list(atoms), "group": group,
+        "mode": mode, "atoms": list(atoms or ()), "group": group,
         "requested_unix_s": time.time(),
     }
     if beside is not None:
@@ -171,7 +175,8 @@ def remove_stale() -> int:
     return removed
 
 
-def geometry_address(shown, following: bool) -> list[str]:
+def geometry_address(shown: GeometryPoint | FileGeometry | PathPoint | None,
+                     following: bool) -> list[str]:
     """`orcamon geom`'s own flags for the geometry the pane shows: the path
     point it has scrubbed to, or the step and cycle of the printed one.
     A path point is addressed even while following: on an IRC or NEB the

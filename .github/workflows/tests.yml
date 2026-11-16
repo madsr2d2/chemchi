@@ -23,6 +23,8 @@ jobs:
         run: .venv/bin/ruff check .
       - name: The type checker over core and cli
         run: .venv/bin/mypy
+      - name: Every public parameter is annotated
+        run: .venv/bin/python tools/annotations.py
       - name: Every top-level definition is reached
         # A definition nothing reaches from the package's entry points is
         # dead code; the allow-list states each name the check cannot see

@@ -23,7 +23,7 @@ class Graph:
 
     __slots__ = ("labels", "edges")
 
-    def __init__(self, labels, edges):
+    def __init__(self, labels: list, edges: dict):
         self.labels = list(labels)
         self.edges = edges
 
@@ -36,7 +36,7 @@ class Graph:
         return self.edges.get(i, {}).get(j)
 
 
-def graph(labels, bonds) -> Graph:
+def graph(labels: list, bonds: list | set) -> Graph:
     """`bonds` as `(i, j, label)` triples over `labels`'s node order. A
     repeated pair keeps its last label; a self-pair is ignored."""
     edges: dict[int, dict] = {i: {} for i in range(len(labels))}
@@ -48,7 +48,7 @@ def graph(labels, bonds) -> Graph:
     return Graph(labels, edges)
 
 
-def cgr(labels, before, after) -> Graph:
+def cgr(labels: list, before: list | set, after: list | set) -> Graph:
     """The condensed graph of reaction from two bond sets over one atom
     order: kept is `before ∩ after`, formed is `after - before`, broken is
     `before - after`."""
@@ -60,7 +60,7 @@ def cgr(labels, before, after) -> Graph:
                  + [(i, j, BROKEN) for i, j in old - new])
 
 
-def product(labels, bonds) -> Graph:
+def product(labels: list, bonds: list | set) -> Graph:
     """The product alone: the same graph with every edge unlabelled, so it
     compares with another product by its atoms and bonds alone."""
     return graph(labels, [(i, j, "") for i, j in
@@ -156,7 +156,7 @@ def mapping(one: Graph, other: Graph) -> list | None:
     return next(mappings(one, other, limit=1), None)
 
 
-def automorphism(one: Graph, first: int, second: int, fixed=()) -> bool:  # noqa: C901
+def automorphism(one: Graph, first: int, second: int, fixed: tuple = ()) -> bool:  # noqa: C901
     """Whether an automorphism of `one` carries `first` onto `second` and
     fixes every node in `fixed`.
 
@@ -213,7 +213,7 @@ def _same_orbit(one: Graph, first: int, second: int) -> bool:
     return automorphism(one, first, second)
 
 
-def colours(labels, bonds) -> list:
+def colours(labels: list, bonds: list | set) -> list:
     """Each node's colour from the graph's own refinement: its element, then
     the multiset of its neighbours' colours, until the partition stops
     splitting. Two nodes with equal colours are structurally alike as far as

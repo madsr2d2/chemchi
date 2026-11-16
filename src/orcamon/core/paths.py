@@ -14,9 +14,11 @@ reading only results.
 """
 from __future__ import annotations
 
+
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from . import cresttoml
 from .crestlog import asks_for_another_runtype, crest_progress
@@ -25,7 +27,19 @@ from .status import Status
 from .explore_records import read_provenance
 from .pool import DockingPool, read_pool, write_pool
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
+from .jobface import JobLike
 from .parser import Program
+
+if TYPE_CHECKING:
+    from .geometry import FileGeometry
+    from .parser import GeometryPoint, JobState
+
+
+class _JobPath(JobLike, Protocol):
+    """A job as the path builder reads it: `JobLike` plus the status its
+    `live_path` writes."""
+
+    status: Status
 
 
 @dataclass(eq=False)
@@ -171,7 +185,7 @@ def _job_side(job_dir: Path) -> tuple[str, int]:
             int(found.group(2)))
 
 
-def xtb_dock_poses(directory) -> list:
+def xtb_dock_poses(directory: Path) -> list:
     """Every finished `xtb dock` job's final structures under `directory`, as
     `(side, number, structure, energy_eh, atoms, source)` sorted by ascending
     energy, side, number and structure.
@@ -196,7 +210,7 @@ def xtb_dock_poses(directory) -> list:
     return poses
 
 
-def pinned_dock_poses(directory, pin: bool = False) -> list:
+def pinned_dock_poses(directory: Path, pin: bool = False) -> list:
     """The pool's poses with their pinned numbers, as `(point, side, number,
     structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
     pose's number is recorded in `pool.json` the first time the docking is
@@ -226,7 +240,7 @@ def pinned_dock_poses(directory, pin: bool = False) -> list:
     return rows
 
 
-def supplied_pool(directory) -> bool:
+def supplied_pool(directory: Path) -> bool:
     """Whether a folder is a supplied pool: a finished search's conformers
     copied in beside the record of where they came from (ADR 0028)."""
     directory = Path(directory)
@@ -234,7 +248,7 @@ def supplied_pool(directory) -> bool:
             and (directory / "provenance.json").is_file())
 
 
-def supplied_pool_charge(directory) -> tuple:
+def supplied_pool_charge(directory: Path) -> tuple:
     """The charge and multiplicity a supplied pool's provenance records, which
     the plan wrote from the partner's own draft; `(None, None)` for a folder
     that is not a supplied pool or records neither."""
@@ -294,7 +308,7 @@ def _xtb_dock_path(job) -> PathView | None:
     return PathView("docker", points, 0)
 
 
-def reaction_path(job) -> PathView | None:
+def reaction_path(job: _JobPath) -> PathView | None:
     """The job's IRC, NEB or finished CREST ensemble path, or None when it
     has none.
 
@@ -383,7 +397,7 @@ def _crest_search_is_live(job) -> bool:
         and run_types <= _SEARCH_RUN_TYPES | _SEARCH_SPEEDS
 
 
-def live_path(job) -> PathView | None:
+def live_path(job: _JobPath) -> PathView | None:
     """The conformers a running CREST search has found so far, or None.
 
     The provisional view (ADR 0008): the same path shape a finished ensemble
@@ -634,7 +648,8 @@ def _last_docker_guest(state) -> int | None:
                  if guest.poses_file == state.docker.poses_file), None)
 
 
-def docker_guest_of(job, point) -> int | None:
+def docker_guest_of(job: _JobPath,
+                    point: GeometryPoint | FileGeometry) -> int | None:
     """The guest structure the DOCKER job's geometry `point` came from, or
     None when the point is not one of the DOCKER result's geometries.
 
@@ -661,7 +676,7 @@ def docker_guest_of(job, point) -> int | None:
     return _last_docker_guest(state)
 
 
-def docker_guest_charge(state, guest: int) -> tuple | None:
+def docker_guest_charge(state: JobState, guest: int) -> tuple | None:
     """The `Final charge and multiplicity` pair the DOCKER section of `guest`
     printed, or None when the output printed none for it: each section prints
     one pair, so the pairs belong to the sections -- and the guests that
@@ -768,7 +783,7 @@ def _docker_pose_path(job) -> PathView | None:  # noqa: C901
     return view
 
 
-def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
+def path_summary(state: JobState) -> tuple[str, str] | None:  # noqa: C901
     """The one-line `show`/`ls` description of an IRC, NEB or finished CREST
     ensemble and its progress fraction, read from the parsed state alone --
     `ls` calls it for every job, so it may not touch a file. None when the
@@ -798,18 +813,22 @@ def path_summary(state) -> tuple[str, str] | None:  # noqa: C901
     if _docker_per_guest(state) and state.docker.guests:
         # One point per guest: name the docked guest, the number `--point`
         # takes, never the last section's pose number.
-        docked = state.docker.guests.get(state.docker.docked_guest)
+        guest_name = state.docker.docked_guest
+        docked = (state.docker.guests.get(guest_name)
+                  if guest_name is not None else None)
         if docked is not None and docked.lowest_ie_kcal is not None:
-            g = state.docker.docked_guest
-            return (f"DOCKER     guest {g} docked · interaction energy "
-                    f"{docked.lowest_ie_kcal:.2f} kcal/mol", f"docked guest {g}")
+            return (f"DOCKER     guest {guest_name} docked · interaction energy "
+                    f"{docked.lowest_ie_kcal:.2f} kcal/mol",
+                    f"docked guest {guest_name}")
         done = sum(1 for guest in state.docker.guests.values() if guest.lowest_pose is not None)
-        n = state.docker.guest_count
-        return (f"DOCKER     {done} of {n} guests docked", f"{done}/{n} guests")
+        guest_count = state.docker.guest_count
+        return (f"DOCKER     {done} of {guest_count} guests docked",
+                f"{done}/{guest_count} guests")
     if state.docker.lowest_structure is not None:
-        n = state.docker.lowest_structure
+        lowest_structure: int | None = state.docker.lowest_structure
         return (f"DOCKER     lowest interaction energy {state.docker.lowest_ie_kcal:.2f} "
-                f"kcal/mol (structure {n})", f"best pose {n}")
+                f"kcal/mol (structure {lowest_structure})",
+                f"best pose {lowest_structure}")
     backward = state.irc.rows.get("backward", [])
     forward = state.irc.rows.get("forward", [])
     if not backward and not forward:

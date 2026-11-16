@@ -8,6 +8,8 @@ document and the lines -- and `_render` builds the `Result`. What the command pr
 out as they did."""
 from __future__ import annotations
 
+import argparse
+
 import os
 import shlex
 import shutil
@@ -52,7 +54,7 @@ def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str
     return source, list(values), {**values, **os.environ}
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--orca", metavar="PATH",
                    help="the ORCA binary (default: $ORCAMON_ORCA, or the env file, "
@@ -348,7 +350,7 @@ def _render(answer: RunAnswer) -> Result:
                   kind=Kind.LINES_IN_JSON if answer.refused else Kind.UNCAPPED)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Start ORCA, xtb or CREST on this machine (D3, D4, D6). Every refusal
     comes before anything is written, so the job's directory is untouched
     unless the run actually starts: a login node, no binary, a job already

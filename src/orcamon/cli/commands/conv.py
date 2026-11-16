@@ -3,6 +3,8 @@ command lives here: its name, help line and example, its arguments, its
 handler and its two declared facts."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 
 from ...core.job import Job
@@ -16,7 +18,7 @@ HELP = "the geometry convergence table, one row per cycle"
 EXAMPLE = "orcamon conv opt/ts --last 20"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--last", type=int, default=10, metavar="N", help="cycles to show (default: %(default)s)")
     output(p)
@@ -57,7 +59,7 @@ def convergence(request: ConvRequest) -> ConvAnswer:
     return ConvAnswer(document=doc, lines=lines, code=job_exit(job))
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     return _render(convergence(_read(args, job)))
 
 

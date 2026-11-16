@@ -3,6 +3,8 @@ command lives here. The renderer is the `tui` extra, imported inside the
 handler so the module needs only the standard library."""
 from __future__ import annotations
 
+import argparse
+
 import io
 import math
 import re
@@ -29,7 +31,7 @@ EXAMPLE = "orcamon snapshot opt/ts -o view.txt"
 SNAPSHOT_MAX_SIDE = 256
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("-o", "--output", metavar="FILE",
                    help="write plain text to FILE instead of standard output")
@@ -193,7 +195,7 @@ def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PL
                                  f"{source}{mode_text}"], code=code)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Render a job's latest geometry as text, with the renderer the TUI's
     geometry pane draws with."""
     return _render(draw_snapshot(_read(args, job)))

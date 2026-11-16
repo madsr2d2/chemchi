@@ -3,6 +3,8 @@ Its arguments and handler live here; the rows are `core.reads.read_energies`,
 which the chain reads in-process."""
 from __future__ import annotations
 
+import argparse
+
 from ...core.job import Job
 from ...core.reads import EnergiesRequest, read_energies
 from ..constants import EXIT_JOB_BAD, EXIT_OK
@@ -13,7 +15,7 @@ HELP = "the energy of every geometry, or of every scan step"
 EXAMPLE = "orcamon energies scan"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--last", type=int, metavar="N",
                    help="rows to show (default: 50 for an optimization, every step for a scan)")
@@ -30,7 +32,7 @@ def _render(answer) -> Result:
                   code=EXIT_JOB_BAD if answer.bad else EXIT_OK)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """The energy of every geometry, or of every scan step."""
     return _render(read_energies(_read(args, job)))
 

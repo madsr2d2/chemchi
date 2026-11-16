@@ -2,6 +2,8 @@
 this command lives here. The no-running-TUI message is the shared one."""
 from __future__ import annotations
 
+import argparse
+
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +22,7 @@ EXAMPLE = "orcamon focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3"
 FOCUS_POLL_S = 0.1
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--atoms", metavar="I,J,…",
                    help="atoms to ring and measure: ORCA's 0-based numbers, comma-separated, up to 4")
@@ -193,7 +195,7 @@ def focus_job(request: FocusRequest) -> FocusAnswer:  # noqa: C901, PLR0912, PLR
                        error=f"the TUI (pid {pid}) could not show it: {document['message']}")
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Put a job in front of the person: their TUI jumps to it."""
     return _render(focus_job(_read(args, job)))
 

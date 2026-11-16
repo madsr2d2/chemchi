@@ -46,7 +46,7 @@ def store_path(key: str) -> Path:
     return steer.state_dir() / "selections" / name
 
 
-def fingerprint(atoms) -> str:
+def fingerprint(atoms: list) -> str:
     """A short fingerprint of the elements a geometry's atoms have, in
     order: two geometries that differ in any element are different, and a
     selection saved on one is stale on the other (D4)."""
@@ -121,7 +121,7 @@ def load_all(key: str) -> dict[str, Named]:
     return found
 
 
-def save(key: str, name: str, sel, geometry_atoms) -> bool:
+def save(key: str, name: str, sel: frozenset[int], geometry_atoms: list) -> bool:
     """Save `sel` as `name` for the job, recording the atom count and
     element fingerprint of `geometry_atoms`.
 
@@ -152,7 +152,7 @@ def delete(key: str, name: str) -> bool:
     return True
 
 
-def stale(named: Named, geometry_atoms) -> str | None:
+def stale(named: Named, geometry_atoms: list) -> str | None:
     """Why `named` cannot be used on `geometry_atoms`, or None when it can:
     the geometry has a different atom count, or the same count with other
     elements somewhere (D4)."""

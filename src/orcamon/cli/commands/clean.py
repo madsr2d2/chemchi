@@ -3,6 +3,8 @@ command lives here. It is refused on a remote root: it deletes on this
 machine."""
 from __future__ import annotations
 
+import argparse
+
 from dataclasses import dataclass
 
 from ...core import inventory
@@ -19,7 +21,7 @@ HELP = ("delete a job's own scratch files (displaced-gradient, cosmo, gbw, tmp);
 EXAMPLE = "orcamon clean opt/ts --scratch --dry-run"
 
 
-def add_arguments(p) -> None:
+def add_arguments(p: argparse.ArgumentParser) -> None:
     job_argument(p)
     p.add_argument("--scratch", action="store_true",
                    help="the job's scratch: <stem>_D*, <stem>*.cosmo, <stem>*.gbw* except <stem>.gbw, "
@@ -84,7 +86,7 @@ def clean_scratch(request: CleanRequest) -> CleanAnswer:
     return CleanAnswer(document=doc, lines=lines)
 
 
-def handler(args, job) -> Result:
+def handler(args: argparse.Namespace, job: Job) -> Result:
     """Delete the job's own scratch files."""
     return _render(clean_scratch(_read(args, job)))
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Callable, Iterable
 
 from . import bondset
 from . import graph as cgr
@@ -131,8 +132,10 @@ class Kept:
     scan's record belongs to the plan that still holds its scan; a scan the
     plan no longer lists is unattributable and stays, answering to none."""
 
-    def __init__(self, signatures=(), ranks=(), known_signatures=(),
-                 known_ranks=(), scans=None):
+    def __init__(self, signatures: Iterable = (), ranks: Iterable = (),
+                 known_signatures: Iterable = (), known_ranks: Iterable = (),
+                 scans: Callable[[str, int], ScanIdentity] | None = None
+                 ) -> None:
         self.signatures = frozenset(signatures)
         self.ranks = frozenset(ranks)
         self.known_signatures = frozenset(known_signatures)
@@ -142,7 +145,7 @@ class Kept:
         # a callable that works one out on demand.
         self.scans = scans
 
-    def holds(self, identity) -> bool:
+    def holds(self, identity: object) -> bool:
         if isinstance(identity, ScanIdentity) and self.scans is not None:
             # The plan holds every scan it lists; one it no longer lists is
             # unattributable and stays. A lower ceiling can drop the
@@ -159,14 +162,14 @@ class Kept:
             return True
         return answer not in self.known_ranks
 
-    def holds_rank(self, rank) -> bool:
+    def holds_rank(self, rank: int) -> bool:
         """Whether the plan keeps the Candidate `rank` names; a rank the
         document no longer lists is unattributable and stays."""
         if rank in self.ranks:
             return True
         return rank not in self.known_ranks
 
-    def scan_identity(self, name: str, answer) -> ScanIdentity:
+    def scan_identity(self, name: str, answer: int) -> ScanIdentity:
         """The identity of the shared scan in folder `name`: its standing
         plan row's spec and the first Candidate in rank order that planned
         it, else the rank the record itself names."""
@@ -182,7 +185,7 @@ class Kept:
                 f"{len(self.ranks)} ranks)")
 
 
-def set_signature(changes) -> str:
+def set_signature(changes: list) -> str:
     """A Bond-change set's canonical signature: its changes as sorted JSON,
     so two records of one set compare equal whatever order the file lists
     them in. A Nested scan's folder name carries the same string, so one
@@ -216,7 +219,7 @@ def scan_folder_name(scan: dict) -> str:
                 tuple(sorted(scanned or ())),
                 round(float(scan.get("held_separation") or 0.0), 6))
         if scan["kind"] == "nested":
-            spec += (set_signature(scan.get("set")),)
+            spec += (set_signature(scan.get("set") or []),)
         digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
         word = "proton" if scan["kind"] == "proton-transfer" else "nested"
         return f"p{scan['pose']}-{word}-{digest}"
@@ -280,7 +283,7 @@ HELD_FALLBACK_MARKER = "held-fallback"
 # xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
 BOHR_PER_ANGSTROM = 1.8897
 
-def scan_target(elements, change: dict) -> float:
+def scan_target(elements: list, change: dict) -> float:
     """The length a scanned bond moves to: a formed bond its covalent sum, a
     broken bond 1.6 times it."""
     first, second = change["bond"]

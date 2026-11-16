@@ -31,7 +31,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bondset
+from . import bondset, candidates
+from .bondset import BondSet
 from .candidates import as_candidates
 from . import graph as graphs
 from .edit import bonded_pairs
@@ -47,17 +48,20 @@ DEFAULT_STARTS = 2
 SINGLE_STARTS = 3
 
 
-def starts(document, asked: int | None = None) -> int:
+def starts(document: candidates.Candidates | BondSet | dict,
+           asked: int | None = None) -> int:
     """The run's starts: `asked` when given, else the value the document
     stored, else 3 for one molecule and 2 for two partners, never below
     one."""
-    document = as_candidates(document)
+    stored_document = (as_candidates(document)
+                       if isinstance(document, (candidates.Candidates, dict))
+                       else None)
     if asked is not None:
         return max(1, int(asked))
-    stored = getattr(document, "starts", None)
+    stored = getattr(stored_document, "starts", None)
     if stored is not None:
         return max(1, int(stored))
-    partners = getattr(document, "partners", None) or []
+    partners = getattr(stored_document, "partners", None) or []
     return SINGLE_STARTS if len(partners) == 1 else DEFAULT_STARTS
 @dataclass(frozen=True)
 class Pose:
@@ -150,7 +154,8 @@ def _contacts(document, atoms, found: list) -> tuple:
     return tuple(sorted((key, tuple(sorted(values))) for key, values in by_pair.items()))
 
 
-def resolve(document, atoms, bonds=None) -> Resolved | None:
+def resolve(document: BondSet | dict, atoms: list,
+            bonds: list | set | None = None) -> Resolved | None:
     """The set mapped onto `atoms` by the symmetry choice `propose --resolve`
     makes: the one that puts the set's forming pairs closest, counting a bond
     formed inside a partner as well as one between partners. None when the
@@ -214,7 +219,8 @@ def duplicates(one: Resolved, other: Resolved, energy_one: float,
     return True
 
 
-def shortlist(document: bondset.BondSet | dict, poses, count: int | None = None) -> list:
+def shortlist(document: bondset.BondSet | dict, poses: list,
+              count: int | None = None) -> list:
     """The `count` closest distinct poses of `poses`: mapped onto the set,
     scored by their forming-distance sums, ties to the lower energy, with a
     pose the duplicate rule makes one of an earlier pose taking no place.
@@ -254,7 +260,7 @@ class DockingPool(Document):
     poses: list
 
 
-def read_pool(directory) -> DockingPool:
+def read_pool(directory: Path) -> DockingPool:
     """A docking folder's pinned pose numbers, or an empty record when it
     holds none."""
     try:
@@ -266,6 +272,6 @@ def read_pool(directory) -> DockingPool:
     return DockingPool(schema=1, poses=document.get("poses") or [])
 
 
-def write_pool(directory, record: DockingPool) -> None:
+def write_pool(directory: Path, record: DockingPool) -> None:
     (Path(directory) / "pool.json").write_text(
         json.dumps(to_json(record), indent=1) + "\n")
