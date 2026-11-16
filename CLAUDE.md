@@ -208,7 +208,8 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   narrate what the code used to do or name the issue that changed it. A
   measured fact or a design decision behind the code lives in `docs/adr/`, and
   the comment cites that ADR by number.
-- README `--help` blocks are pasted at `COLUMNS=90`.
+- README `--help` blocks are pasted at `COLUMNS=90` under Python 3.11 or 3.12
+  (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a
   multi-ticket spec, merges to `master` when its tests pass; a pull request is
   opened only when the person asks for one.

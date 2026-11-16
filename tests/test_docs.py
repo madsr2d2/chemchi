@@ -2504,12 +2504,32 @@ def test_the_readme_help_matches_the_parser():
     stray = [name for name in pasted if name not in names]
     check("the README pastes no block for a command the parser does not register",
           not stray, f"a pasted block for: {', '.join(stray)}")
+    # The blocks are pasted from the supported floor's argparse. From 3.13
+    # argparse writes `-o, --output FILE` for `-o FILE, --output FILE` and
+    # wraps a usage line's groups at other points, so the CI's newest Python
+    # (ADR 0057) compares what every version renders alike: each shown option
+    # string the parser has appears in its pasted block.
+    import argparse
+    import re
+
+    byte_for_byte = sys.version_info < (3, 13)
+    parsers = {"global": parser, **commands}
     for name in names:
-        if name in pasted:
-            label = "global" if name == "global" else f"orcamon {name}"
+        if name not in pasted:
+            continue
+        label = "global" if name == "global" else f"orcamon {name}"
+        if byte_for_byte:
             check(f"the README's {label} block matches the parser",
                   pasted[name] == rendered[name],
                   _first_help_difference(pasted[name], rendered[name]))
+            continue
+        options = [option for action in parsers[name]._actions
+                   if action.help != argparse.SUPPRESS
+                   for option in action.option_strings]
+        absent = [option for option in options
+                  if not re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", pasted[name])]
+        check(f"the README's {label} block names every option the parser has",
+              not absent, f"not in the pasted block: {', '.join(absent)}")
 
 
 def test_the_docs_name_group_selection():
