@@ -404,6 +404,16 @@ for scans, not a prediction of a reaction. Each is one entry in a ranked list
 that the screen narrows and the route scans.
 _Avoid_: trial, guess, option
 
+**Consent block**:
+The `consent` object in `candidates.json` (schema 3): for each of the seven
+exploration inputs, whether it was ever explicitly supplied in the folder, is
+a known default or is unknown, and the partners whose conformer search is
+accepted. It records explicitness, not a person's approval. It is not a
+conformer search's recorded acceptance (`crest/consent.json`, which `crest_ok`
+reads) and not the skill's approval points. A schema-2 file has none and gets
+no reconstructed history.
+_Avoid_: approval log, mode
+
 **One-bond scan**:
 An xtb `$scan` of one changed bond of a Candidate from a pose's distance to
 its target, formed bonds to the covalent sum and broken bonds to 1.6 times it.

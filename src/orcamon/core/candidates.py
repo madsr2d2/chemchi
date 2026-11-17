@@ -12,7 +12,7 @@ result.
 The document is versioned like the report and the set: a changed key set bumps
 `schema`, and the reader refuses a schema it does not know.
 
-    schema       2
+    schema       3
     partners     one or two entries, A then B, as the set file holds them;
                  the screen adds each partner's `energy_kj`
     bounds       max_form, max_break, max_changes
@@ -27,21 +27,27 @@ The document is versioned like the report and the set: a changed key set bumps
     candidates   rank, changes, products, screen; the screen's keys are
                  stable, product_energy_kj (the products' summed energy in
                  kJ/mol), above_ceiling and open_shell
+    consent      the Consent block (`core/consent.py`, ADR 0059): which
+                 inputs were supplied, are known defaults or are unknown,
+                 and the partners whose conformer search is accepted. Schema
+                 3 added it; a schema-2 file has none, and the reader still
+                 accepts it.
 """
 from __future__ import annotations
 
 from typing import overload
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .explore_document import Document
+from .explore_document import MISSING, Document, Missing
 
-SCHEMA = 2
+SCHEMA = 3
+READABLE_SCHEMAS = (2, 3)
 
 TOP_KEYS = ("schema", "partners", "bounds", "region", "source", "solvent",
-            "open_shell", "ceiling", "starts", "candidates")
+            "open_shell", "ceiling", "starts", "candidates", "consent")
 BOUND_KEYS = ("max_form", "max_break", "max_changes")
 CANDIDATE_KEYS = ("rank", "changes", "products", "screen")
 PRODUCT_KEYS = ("smiles", "charge", "unpaired")
@@ -176,6 +182,15 @@ class Candidates(Document):
     ceiling: float | None
     starts: int | None
     candidates: list
+    consent: dict | Missing = MISSING
+    # Whether the file this record was read from carried no Consent block
+    # (a schema-2 file): the fact survives the migration write, so the plan
+    # can say `not recorded` for the invocation that read it.
+    entered_unrecorded: bool = field(init=False, default=False,
+                                     metadata={"derived": True})
+
+    def __post_init__(self) -> None:
+        self.entered_unrecorded = self.consent is MISSING
 
 
 def read_candidates_value(document: dict) -> Candidates:
@@ -190,7 +205,8 @@ def read_candidates_value(document: dict) -> Candidates:
                       open_shell=document.get("open_shell"),
                       ceiling=document.get("ceiling"),
                       starts=document.get("starts"),
-                      candidates=document.get("candidates") or [])
+                      candidates=document.get("candidates") or [],
+                      consent=document.get("consent", MISSING))
 
 
 @overload

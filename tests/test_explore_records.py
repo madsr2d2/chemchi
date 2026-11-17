@@ -30,6 +30,17 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "data", "records")
 
 
+# The block the plan writes over the screened schema-2 fixture (literal, from
+# the per-name plan rule): the fixture's own `--screen --solvent none` named
+# the solvent; its recorded ceiling and finished docking mean the plan applied
+# no default of either; the fixture's request names no conformers cap, so the
+# plan applied the default 10.
+EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["conformers"],
+                    "unknown": ["bounds", "region", "starts", "ceiling",
+                                "poses"],
+                    "crest_ok": []}
+
+
 def _records():
     from orcamon.core import explore_records
 
@@ -116,10 +127,23 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
             (folder / "plan.json").unlink()
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("the plan tier exits 0", code == 0, f"{code} {(out + err)[-400:]}")
-        check("candidates.json is the bytes the base branch wrote",
-              (folder / "candidates.json").read_bytes()
-              == (base / "candidates.json").read_bytes(),
+        written_candidates = json.loads((folder / "candidates.json").read_text())
+        base_candidates = json.loads((base / "candidates.json").read_text())
+        check("candidates.json keeps every base-branch field but the schema "
+              "and the Consent block, byte for byte",
+              {key: value for key, value in written_candidates.items()
+               if key not in ("schema", "consent")}
+              == {key: value for key, value in base_candidates.items()
+                  if key != "schema"},
               f"{(folder / 'candidates.json').read_text()[:200]}")
+        check("the plan migrated the schema-2 document to schema 3 and its "
+              "block records only what the plan applied: no flag, request "
+              "or recorded ceiling named the poses count beyond the "
+              "fixture's finished docking, so only the screen's solvent and "
+              "the conformers default are known",
+              written_candidates["schema"] == 3
+              and written_candidates["consent"] == EXPECTED_CONSENT,
+              f"{written_candidates.get('consent')}")
         written = json.loads((folder / "plan.json").read_text())
         before = json.loads((base / "plan.json").read_text())
         check("plan.json keeps every base-branch field but the pool record",

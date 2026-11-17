@@ -2503,11 +2503,15 @@ def test_the_readme_states_both_schemas():
           f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
     from orcamon.core import bondset, candidates
-    check("the README gives the set's and the Candidates' schemas",
-          f"`set.json` and `candidates.json` each carry their own `schema`, "
-          f"currently {bondset.SCHEMA}" in flat
-          and bondset.SCHEMA == candidates.SCHEMA == 2,
-          "the set's or the Candidates' schema is missing or stale")
+    check("the README gives the set's schema, 2",
+          f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
+          in flat and bondset.SCHEMA == 2,
+          "the set's schema is missing or stale")
+    check("the README gives the Candidates' schema, 3, and its history",
+          f"`candidates.json` carries its own `schema`, currently "
+          f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 3
+          and "schema 3 added `consent`" in flat,
+          "the Candidates' schema or its schema-3 history is missing or stale")
 
 
 def test_the_readme_help_matches_the_parser():

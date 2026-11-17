@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from . import candidates
+from . import candidates, consent
 from . import explore_pools as expools
 from .explore_records import Reference, read_reference, write_candidates
 from .explore_route import Arm, step_environment
@@ -446,6 +446,15 @@ def _partner_species(options: ExploreRequest,
         _keep_interrupt(handler)
 
 
+def _record_solvent(options: ExploreRequest,
+                    document: candidates.Candidates) -> None:
+    """The screen's Consent record: the document leaves schema 2 here, and
+    the solvent is supplied when `--solvent` named it (ADR 0059)."""
+    consent.migrate(document)
+    if options.solvent is not None:
+        consent.note(document, "solvent", consent.SUPPLIED)
+
+
 def _screen(options: ExploreRequest, document: candidates.Candidates | dict,
             path: Path) -> None:
     """The product screen (ADR 0052): as one pool, optimise every distinct
@@ -461,6 +470,7 @@ def _screen(options: ExploreRequest, document: candidates.Candidates | dict,
     elif options.open_shell:
         document.open_shell = True
     document.solvent = solvent_name
+    _record_solvent(options, document)
     pending = [candidate for candidate in document.candidates
                if candidate["screen"] is None]
     if not pending:

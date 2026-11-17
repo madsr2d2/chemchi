@@ -154,10 +154,14 @@ held frame was no longer the pose's species and started from the pose.
 `changes` and `set`, and a Proton-transfer scan adds `held`, `proton` and
 `held_separation`. `nested.json` is schema 1: `schema` and `attempts`, an
 attempt holding the scan's keys plus `held`, `scanned` and
-`held_separation`, and its `folder` once planned. `set.json` and `candidates.json`
-each carry their own `schema`, currently 2: schema 2 removed the set's
-`reacting_pair`, added the Candidates' `starts`, and stores energies and the
-ceiling in kJ/mol, with a schema-1 file refused by every reader. A Candidate row whose TS job runs also carries `imaginary_modes`,
+`held_separation`, and its `folder` once planned. `set.json` carries its own
+`schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
+energies and the ceiling in kJ/mol, with a schema-1 file refused by every
+reader. `candidates.json` carries its own `schema`, currently 3: schema 2 added
+the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
+`unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
+unknown, and which partners' conformer search is accepted), and a schema-2 file
+is still read. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

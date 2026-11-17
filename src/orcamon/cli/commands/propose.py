@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import bondset, candidates, explore_records, geometry, graph, selection
+from ...core import bondset, candidates, consent, explore_records, geometry, graph, selection
 from ...core.bondset import BondSet
 from ...core.reads import provenance_smiles
 from ._shared import (Kind, Command, Common, Result, UsageError, load_job, output,
@@ -62,13 +62,16 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="write Candidate N of the Candidates file as a set file")
     p.add_argument("--candidates", metavar="FILE", default="candidates.json",
                    help="with --pick: the Candidates file to read (default: %(default)s)")
-    p.add_argument("--max-form", type=int, default=2, metavar="N",
-                   help="with --enumerate: the most bonds a set forms (default: %(default)s)")
-    p.add_argument("--max-break", type=int, default=3, metavar="N",
-                   help="with --enumerate: the most bonds a set breaks (default: %(default)s)")
-    p.add_argument("--max-changes", type=int, default=5, metavar="N",
+    # The three bounds default to None so a bound given at its default value
+    # can be told from an omitted one (ADR 0059); `resolved_bounds` applies
+    # the published defaults.
+    p.add_argument("--max-form", type=int, metavar="N",
+                   help="with --enumerate: the most bonds a set forms (default: 2)")
+    p.add_argument("--max-break", type=int, metavar="N",
+                   help="with --enumerate: the most bonds a set breaks (default: 3)")
+    p.add_argument("--max-changes", type=int, metavar="N",
                    help="with --enumerate: the most bonds a set changes in all "
-                        "(default: %(default)s)")
+                        "(default: 5)")
     p.add_argument("--atoms", nargs="+", metavar="ATOM",
                    help="with --enumerate: the Search region, the atoms whose bonds may "
                         "change, each a partner letter and a 0-based atom such as a3 b5")
@@ -92,12 +95,25 @@ class ProposeRequest:
     enumerate: bool
     pick: int | None
     candidates: str
-    max_form: int
-    max_break: int
-    max_changes: int
+    max_form: int | None
+    max_break: int | None
+    max_changes: int | None
     atoms: tuple
     set: str
     out: str | None
+
+    def bounds_supplied(self) -> bool:
+        """Whether any bound flag was given, whatever its value."""
+        return (self.max_form is not None or self.max_break is not None
+                or self.max_changes is not None)
+
+    def resolved_bounds(self) -> tuple[int, int, int]:
+        """The form, break and changes bounds: each flag's value, or the
+        published default 2, 3 and 5 where it was not given (an explicit
+        zero stays zero)."""
+        return (2 if self.max_form is None else self.max_form,
+                3 if self.max_break is None else self.max_break,
+                5 if self.max_changes is None else self.max_changes)
 
 
 @dataclass(frozen=True)
@@ -600,9 +616,10 @@ def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
                      if change["kind"] == graph.FORMED) for document in sets)
     broken = max(sum(1 for change in document["changes"]
                      if change["kind"] == graph.BROKEN) for document in sets)
-    return {"max_form": max(flags.max_form, formed),
-            "max_break": max(flags.max_break, broken),
-            "max_changes": flags.max_changes}
+    most_form, most_break, most_changes = flags.resolved_bounds()
+    return {"max_form": max(most_form, formed),
+            "max_break": max(most_break, broken),
+            "max_changes": most_changes}
 
 
 def _product_candidates(partners: list, flags: ProposeRequest,
@@ -614,7 +631,7 @@ def _product_candidates(partners: list, flags: ProposeRequest,
 
     if flags.product is None:  # the flags require one of the three sources
         raise UsageError("--product needs a reaction")
-    sets = _product_sets(partners, flags.product, flags.max_changes)
+    sets = _product_sets(partners, flags.product, flags.resolved_bounds()[2])
     bounds = _product_bounds(sets, flags)
     region = _search_region(partners, flags.atoms)
     product = _product_side(flags.product)
@@ -725,11 +742,12 @@ def _bounds(flags: ProposeRequest, single: bool = False) -> dict:
     """The enumeration's bounds, refused when a count cannot mean anything.
     With one partner a set need form no bond, so `--max-form 0` is allowed."""
     least = 0 if single else 1
-    if flags.max_form < least or flags.max_break < 0 or flags.max_changes < 1:
+    most_form, most_break, most_changes = flags.resolved_bounds()
+    if most_form < least or most_break < 0 or most_changes < 1:
         raise UsageError(f"--max-form takes at least {least}, --max-break 0 or "
                          "more, and --max-changes at least 1")
-    return {"max_form": flags.max_form, "max_break": flags.max_break,
-            "max_changes": flags.max_changes}
+    return {"max_form": most_form, "max_break": most_break,
+            "max_changes": most_changes}
 
 
 # The most non-bonds a one-molecule run enumerates with no Search region: above
@@ -784,6 +802,19 @@ def _enumerated(partners: list, flags: ProposeRequest,
         "candidates": chosen,
     }
     return document, without_region, len(pruned)
+
+
+def _prior_candidates(out: str) -> candidates.Candidates | None:
+    """The Candidates file a re-enumeration would replace, or None when there
+    is none. A file this orcamon cannot read is refused with nothing written,
+    so a re-enumeration never discards a file whose provenance it cannot
+    carry (ADR 0059)."""
+    if not Path(out).exists():
+        return None
+    try:
+        return explore_records.read_candidates(out)
+    except candidates.CandidatesFileError as exc:
+        raise UsageError(f"--enumerate: {exc}") from None
 
 
 def _enumerate_lines(document: dict, without_region: int | None,
@@ -991,6 +1022,8 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
         partners = [_partner_document(argument, job, label, opts, warnings)
                     for argument, job, label in zip(flags.partners, jobs, labels)]
         if flags.enumerate:
+            prior = _prior_candidates(out)
+
             def progress(text):
                 print(text, file=sys.stderr)
             if flags.mapped is not None:
@@ -1013,6 +1046,9 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                 document, without_region, pruned = _enumerated(
                     partners, flags, progress, charge=charge)
             document["starts"] = 3 if single else 2
+            document["consent"] = consent.enumeration(
+                prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
+                region=bool(flags.atoms))
             replaced = explore_records.write_candidates(out, document)
             lines = _enumerate_lines(document, without_region, pruned)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")

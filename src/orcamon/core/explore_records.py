@@ -150,10 +150,11 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
         raise candidates.CandidatesFileError(
             f"{path}: the Candidates are not a JSON document")
     schema = document.get("schema")
-    if schema != candidates.SCHEMA:
+    if schema not in candidates.READABLE_SCHEMAS:
         raise candidates.CandidatesFileError(
             f"{path}: Candidates schema {schema!r} is unknown: this orcamon "
-            f"reads schema {candidates.SCHEMA}")
+            "reads schemas "
+            + " and ".join(str(item) for item in candidates.READABLE_SCHEMAS))
     return candidates.Candidates(schema=schema, partners=document["partners"],
                       bounds=document["bounds"], region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
@@ -161,7 +162,8 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
                       open_shell=document.get("open_shell"),
                       ceiling=document.get("ceiling"),
                       starts=document.get("starts"),
-                      candidates=document["candidates"])
+                      candidates=document["candidates"],
+                      consent=document.get("consent", MISSING))
 
 
 def write_candidates(path: Path | str, document: candidates.Candidates | dict) -> bool:

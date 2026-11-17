@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import cache, candidates, envfile, liveness, resolve, runner
+from . import cache, candidates, consent, envfile, liveness, resolve, runner
 from .explore_shared import ExploreError
 from .explore_records import read_candidates, write_candidates
 from .geometry import FileGeometry
@@ -172,4 +172,5 @@ def record_starts(options: ExploreRequest, document: candidates.Candidates,
     if options.starts < 1:
         raise ExploreError("--starts takes at least 1")
     document.starts = options.starts
+    consent.note(document, "starts", consent.SUPPLIED)
     write_candidates(path, document)

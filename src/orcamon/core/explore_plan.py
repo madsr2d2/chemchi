@@ -27,6 +27,7 @@ from . import explore_kept as exkept, explore_pools as expools
 from . import pool, runner
 from .chain import XTB_DOCK_BUILD
 from .explore_screen import SCREEN_TIMEOUT_S, optimise, partner_forms
+from . import consent
 from .candidates import Candidates, as_candidates
 from .explore_document import Missing
 from .explore_records import (Plan, Reference, as_plan, read_set,
@@ -239,6 +240,27 @@ def _requested(value: int | Missing | None) -> int | None:
     """A request's recorded count, None when the file left the key out (its
     `MISSING` sentinel) or the folder has no request."""
     return value if isinstance(value, int) else None
+
+
+def _how_ceiling(options: ExploreRequest, document: Candidates) -> str | None:
+    """How the ceiling this plan applies came to be: supplied when
+    `--ceiling` names it, a default when neither the flag nor the folder
+    holds one, and None when it is the folder's own recorded ceiling (its
+    provenance stands). Read before `mark` records the value."""
+    if options.ceiling is not None:
+        return consent.SUPPLIED
+    return consent.DEFAULT if document.ceiling is None else None
+
+
+def _record_consent(document: Candidates, how: dict) -> None:
+    """Record what this plan knows of its inputs' provenance, `how` naming
+    each of ceiling, poses and conformers as SUPPLIED, DEFAULT or None for no
+    new evidence. A document with no block is migrated either way (ADR
+    0059)."""
+    consent.migrate(document)
+    for name, kind in how.items():
+        if kind is not None:
+            consent.note(document, name, kind)
 
 
 def _crest_floor(old_plan: Plan | dict | None, name: str, flag: int | None) -> int | None:
@@ -786,6 +808,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             # A different supplied pool is a different zero: the reference is
             # rewritten from it, as a first plan writes it.
             old_reference = None
+        how_ceiling = _how_ceiling(options, document)
         ceiling = (options.ceiling if options.ceiling is not None
                    else (document.ceiling
                          if document.ceiling is not None
@@ -806,6 +829,13 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                     "energy_eh": lowest.energy_eh}]))
         state.reference = reference
         explanning.mark(document, ceiling, reference)
+        # `--poses` and `--conformers` are option provenance: a one-molecule
+        # plan applies neither, and no default is recorded for them.
+        _record_consent(document, {
+            "ceiling": how_ceiling,
+            "poses": (consent.SUPPLIED if options.poses is not None else None),
+            "conformers": (consent.SUPPLIED if options.conformers is not None
+                           else None)})
         write_candidates(path, document)
         crossed = sorted(_above_ranks(document, ceiling, reference) - before)
         kept = exkept.chosen(document, ceiling,
@@ -1154,8 +1184,9 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
         raise ExploreError(f"explore --plan: --poses {options.poses} differs from "
                          f"the finished docking's --nfinal {docked}; the "
                          "docking is not redone")
+    stored_poses = _requested(request.poses if request else None) or docked
     dock_poses = (options.poses if options.poses is not None
-                  else _requested(request.poses if request else None) or docked or 15)
+                  else stored_poses or 15)
     lower_cap = (options.conformers is not None and stored_conformers is not None
                  and options.conformers < stored_conformers)
     if lower_cap and any_dock_finished:
@@ -1295,6 +1326,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                              f"{' '.join(str(exc).split())}")
         state.reference = reference
         mapped = exkept.one_consent(document)
+        how_ceiling = None if mapped else _how_ceiling(options, document)
         ceiling = None if mapped else (
             options.ceiling if options.ceiling is not None
             else (document.ceiling
@@ -1304,7 +1336,14 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                               old_reference)
         if ceiling is not None:
             explanning.mark(document, ceiling, reference)
-            write_candidates(path, document)
+        _record_consent(document, {
+            "ceiling": how_ceiling,
+            "poses": (consent.SUPPLIED if options.poses is not None
+                      else None if stored_poses else consent.DEFAULT),
+            "conformers": (consent.SUPPLIED if options.conformers is not None
+                           else None if stored_conformers
+                           else consent.DEFAULT)})
+        write_candidates(path, document)
         crossed = sorted(_above_ranks(
             document, ceiling, reference) - before)
         dock_failures = []

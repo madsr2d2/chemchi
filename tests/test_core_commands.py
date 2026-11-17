@@ -155,7 +155,11 @@ SET_CHANGE_KEYS = ["atoms", "classes", "kind"]
 
 
 CANDIDATES_TOP_KEYS = ["schema", "partners", "bounds", "region", "source",
-                       "solvent", "open_shell", "ceiling", "starts", "candidates"]
+                       "solvent", "open_shell", "ceiling", "starts", "candidates",
+                       "consent"]
+
+
+CANDIDATES_CONSENT_KEYS = ["supplied", "defaults", "unknown", "crest_ok"]
 
 
 CANDIDATES_BOUNDS_KEYS = ["max_form", "max_break", "max_changes"]
@@ -2396,7 +2400,7 @@ def test_one_partner_refuses_mapped_and_product():
 
 
 def test_the_candidates_file_keys_are_stable():
-    print("\n#304: candidates.json's key sets and schema 2 are the contract")
+    print("\n#304: candidates.json's key sets and schema 3 are the contract")
     import json
     import tempfile
     from pathlib import Path
@@ -2413,11 +2417,21 @@ def test_the_candidates_file_keys_are_stable():
         check("the bounds' keys are exactly these",
               document is not None
               and list(document["bounds"]) == CANDIDATES_BOUNDS_KEYS
-              and document["schema"] == 2
+              and document["schema"] == 3
               and document["source"] == {"kind": "enumerated"}
               and document["bounds"] == {"max_form": 2, "max_break": 3,
                                          "max_changes": 5},
               f"{document and (document['schema'], document['bounds'], document['source'])}")
+        check("the Consent block's keys are exactly these, and a fresh "
+              "enumeration's lists partition the seven names",
+              document is not None
+              and list(document["consent"]) == CANDIDATES_CONSENT_KEYS
+              and document["consent"] == {
+                  "supplied": [],
+                  "defaults": ["bounds", "region", "starts", "ceiling",
+                               "poses", "conformers"],
+                  "unknown": ["solvent"], "crest_ok": []},
+              f"{document and document.get('consent')}")
         check("a Candidate's keys are exactly these",
               document is not None and all(
                   list(candidate) == CANDIDATES_CANDIDATE_KEYS
