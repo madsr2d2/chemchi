@@ -21,7 +21,7 @@ needs. The partners' total charge is the sum their SMILES state, since a set
 file holds no charge.
 
 RDKit is imported at module level: only `orcamon propose --enumerate` imports
-this module, which keeps RDKit out of the CLI's startup (ADR 0058).
+this module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 

@@ -1,13 +1,13 @@
 """The rigid molecule's Start pool: an RDKit ETKDG ensemble of 10.
 
 A molecule with no rotatable bond and no flexible ring needs no conformer
-search (ADR 0027). `orcamon explore --plan` embeds its job geometry with
+search. `orcamon explore --plan` embeds its job geometry with
 ETKDG, keeps the job's atom order, and optimises every member at GFN2 under
 `conf/`; a member whose optimisation changes the bond graph is not a pool
 member.
 
 RDKit is imported at module level: only `orcamon explore --plan` imports this
-module, which keeps RDKit out of the CLI's startup (ADR 0058).
+module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 

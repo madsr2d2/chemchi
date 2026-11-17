@@ -1,4 +1,4 @@
-"""The Consent block of `candidates.json` (ADR 0059): which exploration
+"""The Consent block of `candidates.json`: which exploration
 inputs were supplied, are known defaults or are unknown, and what a schema-2
 file is never given. Every expected list is a literal from the issue's table
 or its per-name plan rule, never a production helper's answer."""

@@ -354,8 +354,8 @@ def liveness_probe(opts: Common) -> LivenessProbe:
 
 def root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
-    `run` (ADR-0009), from the process's environment: the nearest
-    `.orcamon.env` at or above the root (ADR-0025), merged UNDER it so the
+    `run`, from the process's environment: the nearest
+    `.orcamon.env` at or above the root, merged UNDER it so the
     process still wins on a clash. Returns `(the file looked for, the
     mapping)`, and a malformed file is a `UsageError`."""
     return envfile.root_environment(opts.root, dict(os.environ))

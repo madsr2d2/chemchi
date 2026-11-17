@@ -2,7 +2,7 @@
 a `<stem>.inp` that reads as an ORCA input.
 
 A directory may hold several jobs, each named by its own input file, and a
-directory itself is not one (ADR-0033).
+directory itself is not one.
 """
 from __future__ import annotations
 

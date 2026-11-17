@@ -3805,7 +3805,7 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():  # noqa: PLR0915
                   f"{pane()!r}")
 
             # An agent reading the view is told the geometry is provisional
-            # and is handed no command for it (ADR 0008): `--point` would be
+            # and is handed no command for it: `--point` would be
             # refused, and a command without it would answer for the input
             # geometry, a different structure from the one drawn.
             app.query_one("#geometry").focus()
@@ -4002,8 +4002,7 @@ def test_the_tui_charts_a_multi_guest_docker_job():
 
 def test_the_jobs_pane_rebuilds_once_a_pass_ends():
     print("\nthe jobs pane: a Job that gains its log renames its row, and the "
-          "list is rebuilt once the pass ends, not on each of its batches "
-          "(D9, ADR-0050)")
+          "list is rebuilt once the pass ends, not on each of its batches")
     import asyncio
     import tempfile
     from pathlib import Path

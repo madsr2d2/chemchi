@@ -24,7 +24,7 @@ repos:
         language: system
         pass_filenames: false
       - id: issue-references
-        name: comments cite an ADR, never an issue
+        name: comments cite neither an issue nor an ADR
         entry: .venv/bin/python tools/issue_references.py
         language: system
         pass_filenames: false

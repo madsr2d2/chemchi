@@ -1,8 +1,7 @@
 """Change a geometry: turn or slide one side of a molecule about a bond, never in place.
 
 Every function returns a NEW list of atoms and leaves the one it was given
-alone. Which side moves, how an angle and a group move, and what is refused
-are ADR-0043's.
+alone.
 """
 from __future__ import annotations
 
@@ -587,7 +586,7 @@ def move_text(group: list, reference: list, move: GroupMove) -> str:
 
 def bond_changes(before_atoms: list, after_atoms: list) -> tuple[list, list, int]:
     """`(formed, broken, bonds after)` between two geometries of one size,
-    under the same bond rule an edit uses (`geometry.bonds`, ADR 0058).
+    under the same bond rule an edit uses (`geometry.bonds`).
 
     Each entry is `(a, b, distance_before, distance_after)` with `a < b`, and
     both lists are sorted. The shared rule is the point: "what did the run do

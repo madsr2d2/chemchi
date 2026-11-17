@@ -13,8 +13,7 @@ kept atoms first, in their order, and appends the fragment's heavy atoms and
 their hydrogens (D7).
 
 RDKit and numpy are imported at module level: this module is only ever
-imported by `orcamon build`, which keeps them out of the CLI's startup
-(ADR 0058).
+imported by `orcamon build`, which keeps them out of the CLI's startup.
 """
 from __future__ import annotations
 
@@ -184,8 +183,8 @@ def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], l
 def _align(fragment: Chem.Mol, conf_id: int, host: Chem.Mol,
            pairs: list[tuple[int, int]]) -> tuple[dict[int, np.ndarray], float]:
     """Every atom of one fragment conformer, moved by the rigid fit that takes
-    each pair's fragment atom onto its host atom, and the RMS of that fit
-    (ADR 0012). The fit is RDKit's and never takes the reflection.
+    each pair's fragment atom onto its host atom, and the RMS of that fit.
+    The fit is RDKit's and never takes the reflection.
 
     The pairs are checked first: the aligner fits any map it is given without
     complaint, so a wrong one would place the fragment somewhere plausible.
@@ -292,7 +291,7 @@ def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tupl
     end fitted onto the anchor and the picked atom, then turned about that
     axis in 15 degree steps; the turn whose nearest other heavy atom to a kept
     atom is furthest wins. Two points leave that one rotation free, which is
-    why the spin exists (ADR 0012).
+    why the spin exists.
     """
     axis = picked - anchor
     axis = axis / np.linalg.norm(axis)

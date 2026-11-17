@@ -2,8 +2,7 @@
 library only.
 
 The answer is three small files per process on Linux. psutil stays a fallback
-for platforms without /proc, and only when it happens to be installed
-(ADR-0036).
+for platforms without /proc, and only when it happens to be installed.
 """
 from __future__ import annotations
 

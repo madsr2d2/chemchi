@@ -46,7 +46,7 @@ jobs:
         # dead code; the allow-list states each name the check cannot see
         # reached.
         run: .venv/bin/python tools/reachability.py
-      - name: Comments cite an ADR, never an issue
+      - name: Comments cite neither an issue nor an ADR
         # A comment gives the present reason; the tracker is not where it
         # lives, and a program's own `#123` string is not a reference.
         run: .venv/bin/python tools/issue_references.py

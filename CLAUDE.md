@@ -16,7 +16,7 @@ HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last li
 .venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 103 source files"
 .venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 103 modules under src/orcamon/core and src/orcamon/cli"
 .venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
+.venv/bin/python tools/issue_references.py                # "0 issue or ADR references in comments and docstrings of 133 files under src/orcamon"
 ```
 
 `mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
@@ -203,11 +203,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   code, tests, skill text or README text it deletes or replaces; "nothing" is a
   permitted answer and is stated. A removal considered and declined is part of
   the ticket, not left implicit.
-- **A comment gives the present reason and cites an ADR, never a ticket.** A
-  comment or docstring explains why the code is the way it is now; it does not
-  narrate what the code used to do or name the issue that changed it. A
-  measured fact or a design decision behind the code lives in `docs/adr/`, and
-  the comment cites that ADR by number.
+- **A comment gives the present reason and cites neither a ticket nor an
+  ADR.** A comment or docstring explains why the code is the way it is now; it
+  does not narrate what the code used to do, name the issue that changed it or
+  point at a decision record. `tools/issue_references.py` fails on either.
 - README `--help` blocks are pasted at `COLUMNS=90` under Python 3.11 or 3.12
   (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a

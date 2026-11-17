@@ -1,4 +1,4 @@
-"""A per-project environment file for the jobs `orcamon run` starts (ADR-0005).
+"""A per-project environment file for the jobs `orcamon run` starts.
 
 The nearest `.orcamon.env` at or above the root -- overridable with
 `run --env-file FILE` -- holds plain `KEY=VALUE` lines so a project can give
@@ -89,9 +89,8 @@ def find(start: Path | str) -> Path | None:
 
 def root_environment(root: Path, environment: dict[str, str]) -> tuple[Path, dict[str, str]]:
     """The environment a binary is resolved in for a command that is not
-    `run` (ADR-0009): the nearest `.orcamon.env` at or above `root`
-    (ADR-0025), merged UNDER `environment` so the caller's environment still
-    wins on a clash. Returns `(the file looked for, the mapping)`. A
+    `run`: the nearest `.orcamon.env` at or above `root`, merged UNDER
+    `environment` so the caller's environment still wins on a clash. Returns `(the file looked for, the mapping)`. A
     malformed file is a `UsageError`, as it is for `run`; a missing one is
     not an error. The environment is the request's, never the process's: a
     read called in another thread must resolve binaries the caller's way."""

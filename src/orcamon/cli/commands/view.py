@@ -135,7 +135,7 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
         lines.append(f"{'as select':<11}{doc['as_select']}")
     if doc.get("as_measure"):
         lines.append(f"{'as measure':<11}{doc['as_measure']}")
-    # A provisional geometry (ADR 0008) has no command: the document's `as_*`
+    # A provisional geometry has no command: the document's `as_*`
     # values are all None for it, and the geometry line already says why.
     if doc.get("as_xyz"):
         lines.append(f"{'as XYZ':<11}{doc['as_xyz']}")

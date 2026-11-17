@@ -4,7 +4,7 @@ Both front ends warn when an installed copy of the skill differs from what
 this orcamon ships: the command tier on stderr, the TUI on its status line. The
 check lives here so the TUI needs nothing of the command tier. The shipped
 files, including `reference.md` rendered from the command tier's argparse
-parser, are handed in by whoever starts the front end (ADR 0054): this module
+parser, are handed in by whoever starts the front end: this module
 never builds a parser.
 """
 from __future__ import annotations

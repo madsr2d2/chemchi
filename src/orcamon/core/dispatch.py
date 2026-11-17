@@ -1,6 +1,6 @@
 """Which parser a job's log gets: the ORCA parser in `parser`, or the one beside
 the xtb or CREST log reader. It sits above all three because each of those
-modules builds on `parser` (ADR 0054)."""
+modules builds on `parser`."""
 from __future__ import annotations
 
 from pathlib import Path

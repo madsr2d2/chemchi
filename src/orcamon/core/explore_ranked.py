@@ -1,5 +1,5 @@
 """The ranked saddles: one projection of a route's kept saddles, and the
-`ts/` folder that shows it as a filesystem view (ADR 0061).
+`ts/` folder that shows it as a filesystem view.
 
 The projection ranks the verified First-step saddles once per scan by their
 stored `E(TS) - reference` height, and sorts every other saddle into the

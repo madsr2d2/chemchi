@@ -7,7 +7,7 @@ so `orcamon build` keeps its own measured settings (300 conformers, seed 11,
 500 iterations, never UFF) and `orcamon new --smiles` embeds one.
 
 RDKit is imported at module level: only `orcamon.build` imports this module,
-which keeps RDKit out of the CLI's startup (ADR 0058).
+which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 

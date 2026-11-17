@@ -1,8 +1,7 @@
 """A draft: a NEW job directory made from an edited geometry.
 
 `write_draft` writes a fresh directory from a source input and geometry;
-`write_replace` keeps backups and writes over the source job. Both formats,
-what is inherited and what is refused are ADR-0044's.
+`write_replace` keeps backups and writes over the source job.
 """
 from __future__ import annotations
 

@@ -43,9 +43,5 @@
       "exit": 0,
       "why": "the written draft checks clean"
     }
-  ],
-  "source": {
-    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
-    "lines": [[11807, 11862], [12254, 12304], [13676, 13835]]
-  }
+  ]
 }

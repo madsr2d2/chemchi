@@ -1,4 +1,4 @@
-"""The terminal driver the TUI runs on: the mouse is read in cells (ADR-0004).
+"""The terminal driver the TUI runs on: the mouse is read in cells.
 
 Textual asks the terminal whether it supports in-band resize (mode 2048) and,
 on a yes, turns on pixel mouse coordinates (mode 1016) with it, without asking

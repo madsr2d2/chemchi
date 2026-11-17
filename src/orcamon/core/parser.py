@@ -819,7 +819,7 @@ class Parser:
         # Almost nothing in a job.out matches almost any of these patterns:
         # the cycle banner is rare and the crash, QM2-error and eigenvalue
         # markers rarer still, so trying every pattern on every line costs
-        # far more than it finds (ADR-0039). The two prefilters below decide
+        # far more than it finds. The two prefilters below decide
         # in one pass each whether the group is worth trying.
         if _RARE_MARKERS_RE.search(line):
             self._feed_marker(line)
@@ -1230,8 +1230,7 @@ class Parser:
                     # no other marker distinguishing them. Keep the LARGEST
                     # block seen for this cycle: the full system is always a
                     # superset of any QM-region subset, so it is always the
-                    # biggest, where the last block printed is the subset
-                    # (ADR-0039).
+                    # biggest, where the last block printed is the subset.
                     point = self.current_point()
                     if self._start_point is None:
                         self._start_point = point

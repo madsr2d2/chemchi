@@ -107,8 +107,7 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
             or any(path.glob("g*/final_structures.xyz"))):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
     # A supplied pool: a finished search's conformers copied in beside their
-    # provenance, read as one path so a docking takes them by frame number
-    # (ADR 0028).
+    # provenance, read as one path so a docking takes them by frame number.
     if ((path / "conformers.xyz").is_file()
             and (path / "provenance.json").is_file()):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="crest")

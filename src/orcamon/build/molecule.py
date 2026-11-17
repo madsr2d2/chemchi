@@ -1,4 +1,4 @@
-"""One RDKit molecule from supplied bonds: the shared constructor (ADR 0058).
+"""One RDKit molecule from supplied bonds: the shared constructor.
 
 orcamon decides what is bonded (`geometry.bonds`, or a set file's pairs), and
 RDKit is handed that connectivity rather than perceiving its own: a molecule

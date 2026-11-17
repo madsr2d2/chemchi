@@ -82,8 +82,7 @@ def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912
     are set afterwards (D8). `--note TEXT` gives the draft its own Note,
     written one comment line per line of TEXT after its Provenance lines
     (D5); it is refused with `-o`, which writes no input. The build package is
-    imported here, inside the handler, so RDKit is not loaded at startup
-    (ADR 0058)."""
+    imported here, inside the handler, so RDKit is not loaded at startup."""
     job = request.job
     if request.draft is not None:
         orca_only(job, "build --draft")

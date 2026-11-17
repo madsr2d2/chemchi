@@ -180,7 +180,7 @@ class EditSession:
         # job's own latest geometry.
         self.job: Job | None = None
         # What the pane reads the job's geometry and QM region from: the job's
-        # published snapshot, which no scan thread writes (ADR 0055), or None
+        # published snapshot, which no scan thread writes, or None
         # for the job itself. Identity -- which job, which edits -- stays
         # `job`'s.
         self.view: Job | None = None
@@ -349,8 +349,7 @@ class EditSession:
     def set_picks(self, atoms) -> Outcome:
         """Show `atoms` as picked: ringed and labelled, and measured in the
         pane title (D5, D7). New picks discard nothing: the edits stay and
-        only the newest stops being live while the picks are someone else's
-        (D7, ADR 0011)."""
+        only the newest stops being live while the picks are someone else's."""
         self.picks = tuple(atoms)
         return Outcome(changed=True)
 
@@ -359,7 +358,7 @@ class EditSession:
         ringed. Every change empties the undo stack except those `[`/`]`/`M`
         make, which keep it so `[` undoes them exactly (D5). A new group
         discards nothing: a group-move edit stops being live while the group
-        is someone else's (D4, ADR 0011)."""
+        is someone else's."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
@@ -404,7 +403,7 @@ class EditSession:
     def live_edit(self) -> PendingEdit | None:
         """The newest edit while the picks -- ordered, as the edit recorded
         them -- and, for a group move, the group are the ones it was made
-        with; no other edit is ever live (D7, ADR 0011)."""
+        with; no other edit is ever live."""
         edit = self.edits[-1] if self.edits else None
         if edit is None or edit.picked != tuple(self.picks):
             return None

@@ -362,7 +362,7 @@ refused by the same mismatch line.
 The same shortlist and duplicate rule apply to one molecule and two partners. A set that
 forms a bond shortlists the 3 lowest sums of forming distances, ties by energy; one that
 forms none the 3 lowest energies. `--starts N` overrides the count (default 3 for one
-molecule, 2 for two partners). Both go through the same scans (ADR 0024).
+molecule, 2 for two partners). Both go through the same scans.
 
 A one-molecule set is read on the atoms it names: its pool — `crest/A`, its `conf/`
 ensemble or a supplied search — is in the molecule's own atom order. The enumeration

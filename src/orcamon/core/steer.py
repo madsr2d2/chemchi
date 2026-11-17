@@ -1,7 +1,6 @@
 """Where the TUI and the CLI agree the other one is: the shared state files.
 
-The files, their names and the liveness rule are ADR-0045's; this module
-reads, writes and removes them atomically.
+This module reads, writes and removes them atomically.
 """
 from __future__ import annotations
 
@@ -183,7 +182,7 @@ def geometry_address(shown: GeometryPoint | FileGeometry | PathPoint | None,
     pane draws the path's focus, not the job's latest printed geometry, so
     `geom`'s default would return a different structure. Empty while it
     follows the newest printed geometry, where that default is already
-    what the pane draws. Empty too for a provisional point (ADR 0008): a
+    what the pane draws. Empty too for a provisional point: a
     running CREST search's conformer is not a result and `geom --point`
     refuses it, so it has no address -- and the view hands out no command
     for it at all, since one without an address would answer for another

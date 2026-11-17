@@ -17,7 +17,7 @@ triplet O2 can be written `O=O`. A tautomer RDKit prefers is reported, and
 axial stereo SMILES cannot write is a warning.
 
 RDKit is imported at module level: only `orcamon new --smiles` imports this
-module, which keeps RDKit out of the CLI's startup (ADR 0058).
+module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 

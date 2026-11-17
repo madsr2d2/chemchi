@@ -25,7 +25,7 @@ HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job wi
 EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
 
 # `--labels A B` names the two jobs, in the order they are given, as the two
-# partners of a pair docking; no other pair of labels is read (ADR 0060).
+# partners of a pair docking; no other pair of labels is read.
 LABELS = ("A", "B")
 
 

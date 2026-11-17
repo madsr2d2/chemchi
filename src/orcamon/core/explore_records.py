@@ -73,7 +73,7 @@ def as_reference(reference: Reference | dict | None) -> Reference | None:
 def _write(path, record) -> bool:
     """Write a record, or a dictionary a caller built, as one JSON document:
     a temporary file beside the target is replaced over it, so a write that
-    fails leaves the previous document whole (ADR 0052). The record is
+    fails leaves the previous document whole. The record is
     serialised before the file is made, so a value that cannot be written
     never reaches the target."""
     target = Path(path)
@@ -179,8 +179,7 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
 
 def consent_shape_ok(block: object) -> bool:
     """Whether `block` is a Consent block: exactly its four keys, lists of
-    names, the first three partitioning the inputs in their fixed order
-    (ADR 0059)."""
+    names, the first three partitioning the inputs in their fixed order."""
     if not isinstance(block, dict) or set(block) != set(consent.KEYS):
         return False
     if not all(isinstance(block[key], list) for key in consent.KEYS):
@@ -250,7 +249,7 @@ def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
 
 
 # What an exploration entry refuses beside the record schemas: a docking entry
-# of the old role-named tree, `dock/g<N>` or `dock/h<N>` (ADR 0060).
+# of the old role-named tree, `dock/g<N>` or `dock/h<N>`.
 _OLD_DOCK_ENTRY = re.compile(r"[gh][0-9]+")
 
 # The remedy every refusal of `unsupported_tree` ends with.
@@ -321,7 +320,7 @@ class Request(Document):
     poses: int | Missing = MISSING
     charged_concerted: bool = False
     # The two upstream jobs a pair docking was made from, `{"A": job, "B":
-    # job}`; a one-molecule folder's request carries none (ADR 0060).
+    # job}`; a one-molecule folder's request carries none.
     partners: dict | Missing = MISSING
 
 
@@ -510,8 +509,7 @@ def _read_record(tree, path, strict: bool):
 def pose_entries(poses: list) -> list:
     """The pool's poses as `plan.json` names them: the point, the label, the
     structure and the energy, and for a docking pose the upstream conformers
-    `a` and `b` that name it; another pool's pose names its side and guest
-    (ADR 0060)."""
+    `a` and `b` that name it; another pool's pose names its side and guest."""
     return [_pose_entry(pose) for pose in poses]
 
 

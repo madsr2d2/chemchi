@@ -1,6 +1,6 @@
 """Start and stop ORCA, xtb and CREST: find the binary, tell a login node, end a tree.
 
-ADR-0042 records the one way each is done -- the binary rule, the login-node
+Each has one way of being done here: the binary rule, the login-node
 refusal, the signals and the processes a stop selects.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ class RunError(Exception):
 
 def resolution_help(program: str, flag: str, env_file: Path | None) -> str:
     """The tail of a not-found message: how to name the binary, and the
-    per-root file that can name it once and for all (ADR-0009)."""
+    per-root file that can name it once and for all."""
     how = f"pass {flag} PATH or set ORCAMON_{program.upper()}"
     if env_file is not None:
         how += f" in {env_file}"
@@ -66,7 +66,7 @@ def find_orca(explicit: str | None = None, env: Mapping[str, str] | None = None,
 
     `env` is the environment `ORCAMON_ORCA` is looked up in -- the process
     environment unless a caller passes the per-root `.orcamon.env` merged
-    UNDER it, so the process still wins (ADR-0009). `env_file` is that file's
+    UNDER it, so the process still wins. `env_file` is that file's
     path, named in a not-found message so the caller knows where the value can
     be recorded once."""
     env = os.environ if env is None else env
@@ -92,8 +92,7 @@ def find_program(program: str, explicit: str | None = None,
                  env_file: Path | None = None) -> Path:
     """D4: the xtb or CREST binary: `explicit`, else `$ORCAMON_XTB` /
     `$ORCAMON_CREST`, else `xtb` / `crest` on PATH. `env` and `env_file` are
-    `find_orca`'s, so the per-root environment file can name the binary too
-    (ADR-0009).
+    `find_orca`'s, so the per-root environment file can name the binary too.
 
     Unlike ORCA, neither program has module files to recognize it by, so the
     program must say its own name in `--version`; anything else is refused
@@ -369,7 +368,7 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
     """D4: start ORCA on `<stem>.inp` in `job_dir`, detached, and watch it for
     `settle` seconds. Returns `(pid, returncode, tail)`: the code is None and
     the tail empty while it is still running. `env` is the child's environment
-    (the merged `.orcamon.env`, ADR-0005); None inherits this process's."""
+    (the merged `.orcamon.env`); None inherits this process's."""
     job_dir = Path(job_dir)
     out_path = job_dir / f"{stem}.out"
     # Mode "x": a second run must never overwrite the first one's output.
@@ -414,8 +413,8 @@ def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],  # 
 
     The command is the job file's tokens with its own first element -- the
     program's name -- replaced by the resolved binary, run without a shell.
-    `env` is the child's base environment (the merged `.orcamon.env`,
-    ADR-0005), the parent's when None; on top of it the threads the command
+    `env` is the child's base environment (the merged `.orcamon.env`),
+    the parent's when None; on top of it the threads the command
     names are set and `OMP_STACKSIZE=4G` when neither names one. The child's
     stack limit is raised in `preexec_fn`. Mode `"x"` output, as for ORCA:
     never overwrite."""

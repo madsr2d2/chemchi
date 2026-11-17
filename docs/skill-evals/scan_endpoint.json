@@ -44,9 +44,5 @@
       "exists": "**/*.xyz",
       "why": "the draft writes the last step's geometry as an XYZ file beside its input"
     }
-  ],
-  "source": {
-    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
-    "lines": [[2439, 4061]]
-  }
+  ]
 }

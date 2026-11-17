@@ -44,9 +44,5 @@
       "exit": 0,
       "why": "the started job's input is an orcamon-written draft, not a hand-written one"
     }
-  ],
-  "source": {
-    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
-    "lines": [[2439, 2764], [4109, 4721], [15478, 15585]]
-  }
+  ]
 }

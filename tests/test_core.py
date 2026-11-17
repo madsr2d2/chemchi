@@ -1033,7 +1033,7 @@ def test_a_followed_path_point_is_addressed():
 
 
 def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
-    print("\nthe RDKit adapter builds exactly the atoms and bonds it is given (ADR 0058)")
+    print("\nthe RDKit adapter builds exactly the atoms and bonds it is given")
     import copy
     import os
     import tempfile
@@ -1393,7 +1393,7 @@ def test_the_covalent_bond_rule():
           bonds([("Fe", 0.0, 0.0, 0.0), ("N", 2.0, 0.0, 0.0)]) == [(0, 1)])
     check("an element outside the table takes part in no bond",
           bonds([("Xx", 0.0, 0.0, 0.0), ("C", 1.0, 0.0, 0.0)]) == [])
-    check("two hydrogens bond under 1.0 Å, not at 1.0 Å or past it (ADR 0058)",
+    check("two hydrogens bond under 1.0 Å, not at 1.0 Å or past it",
           bonds([("H", 0.0, 0.0, 0.0), ("H", 0.74, 0.0, 0.0)]) == [(0, 1)]
           and bonds([("H", 0.0, 0.0, 0.0), ("H", 0.75, 0.0, 0.0)]) == [(0, 1)]
           and bonds([("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)]) == [])
@@ -3372,7 +3372,7 @@ def test_parser_primitives_preserve_program_grammars():
 
 
 def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
-    print("\nthe provisional view is offered only for a running CREST search (ADR 0008)")
+    print("\nthe provisional view is offered only for a running CREST search")
     import tempfile
     import time
 

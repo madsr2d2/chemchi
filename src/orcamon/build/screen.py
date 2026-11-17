@@ -10,7 +10,7 @@ with the one bond rule the package uses (`core.geometry.bonds`), so "the bond
 graph changed" means the same thing here as in every other command.
 
 RDKit is imported at module level: only `orcamon explore --screen` imports
-this module, which keeps RDKit out of the CLI's startup (ADR 0058).
+this module, which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ RELAX_ITERS = 2000
 MAX_STEREO = 8
 
 # The wall-clock seconds one species' RDKit work may take, across all its
-# forms (ADR 0052). A species that will not embed would otherwise hold the
+# forms. A species that will not embed would otherwise hold the
 # screen: the measured cost was 9-11 s a product and one product went past
 # 240 s, so this is about ten times the typical one.
 EMBED_BUDGET_S = 120.0
@@ -85,8 +85,8 @@ def species_forms(smiles: str, charge: int, unpaired: int,
     it is the wrong one. The screen optimises every form and keeps the lowest
     that holds its bonds. `MAX_STEREO` bounds the expansion.
 
-    `budget` is the seconds all of one species' RDKit work may take
-    (ADR 0052), `EMBED_BUDGET_S` by default and unbounded when None. A
+    `budget` is the seconds all of one species' RDKit work may take,
+    `EMBED_BUDGET_S` by default and unbounded when None. A
     species that runs out of budget is unbuildable whole: it returns no
     forms, so the lowest energy it would have reported never depends on
     where the clock stopped."""
@@ -134,7 +134,7 @@ def _conformers(mol, deadline: float | None) -> tuple[list, bool]:
     """The conformers an embedding of `mol` produced, and whether the species'
     budget ran out doing it. One try from ETKDG, then one from random
     coordinates when that finds nothing; a conformer id below zero is a
-    timed-out embed, never a conformer (ADR 0052)."""
+    timed-out embed, never a conformer."""
     params = AllChem.ETKDGv3()
     params.randomSeed = SEED
     _bounded(params, deadline)

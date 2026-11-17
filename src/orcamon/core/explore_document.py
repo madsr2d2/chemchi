@@ -1,8 +1,7 @@
 """The base of the exploration's typed records: `Document`, which every
 record extends, `MISSING` for a key the file did not carry, and `to_json`, which
 turns a record into the document the writer emits. Each record type lives
-beside the rules that read it (`bondset`, `candidates`) or in `explore_records`
-(ADR 0054)."""
+beside the rules that read it (`bondset`, `candidates`) or in `explore_records`."""
 from __future__ import annotations
 
 from dataclasses import dataclass, fields

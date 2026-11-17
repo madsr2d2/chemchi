@@ -2,7 +2,7 @@
 
 A group is an unordered set of ORCA's 0-based atom numbers next to the 1-4
 ordered picks; every walk crosses `geometry.bonds()`. Ranges, the bonds a
-group would cut as a QM or xtb layer, and what it holds are ADR-0046's.
+group would cut as a QM or xtb layer, and what it holds are in this module.
 """
 from __future__ import annotations
 
@@ -205,7 +205,7 @@ def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
     it: a bond is in a ring exactly when it is not a bridge, and RDKit's ring
     search is iterative, so a 2000-atom chain cannot hit the recursion limit.
     The graph is the supplied bonds only, with every atom stood in by carbon,
-    which ring membership does not read (ADR 0058)."""
+    which ring membership does not read."""
     from ..build.molecule import supplied_bond_mol
 
     pairs = sorted({(min(a, b), max(a, b)) for a in range(len(adj)) for b in adj[a]})
@@ -366,7 +366,7 @@ def formula(atoms: list, sel: Iterable[int] | None = None) -> str:
     carbon is present; every element alphabetically without it. It counts the
     atoms given, never inferred hydrogens, charge or radicals. A count of one
     is not written, `""` for none. Only `atom[0]`, the symbol, is read, and an
-    unknown symbol takes its alphabetical place (ADR 0058)."""
+    unknown symbol takes its alphabetical place."""
     counts: dict[str, int] = {}
     for i in (range(len(atoms)) if sel is None else sel):
         counts[atoms[i][0]] = counts.get(atoms[i][0], 0) + 1

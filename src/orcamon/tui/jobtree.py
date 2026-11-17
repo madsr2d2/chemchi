@@ -375,7 +375,7 @@ def folder_of(tree_path: str) -> str | None:
     file row hangs under keeps the deepest path -- the tree path's own
     directory. `ancestors` answers the same question by walking the trie, but
     the batch that discovers thousands of Jobs must not build it once per
-    Job (ADR-0050)."""
+    Job."""
     directory, _, _ = tree_path.rpartition("/")
     return directory or None
 

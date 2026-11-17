@@ -1,5 +1,5 @@
 """The Consent block: what `candidates.json` records of how each exploration
-input got its value (ADR 0059).
+input got its value.
 
 The block is `{"supplied", "defaults", "unknown", "crest_ok"}`. The first
 three partition `NAMES`, each list in that fixed order. `supplied` means the
@@ -89,7 +89,7 @@ def accept(document: candidates.Candidates, partners: Iterable[str]) -> None:
 def report(document: candidates.Candidates) -> dict | None:
     """The block a command reports for this invocation: the document's block,
     or None when the file it read had none (a schema-2 file), even though its
-    own write has migrated it since (ADR 0059)."""
+    own write has migrated it since."""
     if document.entered_unrecorded or not isinstance(document.consent, dict):
         return None
     return document.consent

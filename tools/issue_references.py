@@ -1,12 +1,14 @@
-"""Fail when a comment or docstring under a package names an issue number.
+"""Fail when a comment or docstring under a package names an issue or an ADR.
 
     python tools/issue_references.py [PACKAGE]
 
 Every comment token and every docstring is read with the tokenizer, so a `#`
 followed by digits inside a program's own string is not a reference and is
-not flagged. A reference to an ADR (`ADR-0024`) is allowed; a reference to an
-issue (`#123`, `#123, gate 4`) is not, because the reason a line gives must
-be the present one and the tracker is not where it lives.
+not flagged. A reference to an issue (`#123`, `#123, gate 4`) or to an ADR
+(the word ADR, an optional `s`, an optional space or hyphen and four digits;
+a list is flagged by its first number) is not allowed, because the
+reason a line gives must be the present one and neither the tracker nor a
+decision record is where it lives.
 
 Exit 0 when the tree is clean, 1 naming every reference found, 2 when the
 package is not a directory. Standard library only; nothing imports it.
@@ -21,8 +23,10 @@ import sys
 import tokenize
 from pathlib import Path
 
-# `#` and two or more digits: an issue number. `ADR-0024` has no `#`.
-REFERENCE = re.compile(r"#\d{2,}")
+# `#` and two or more digits: an issue number. `ADR`, an optional `s`, an
+# optional space or hyphen and four digits: an ADR citation. A list of numbers
+# is flagged by its first.
+REFERENCE = re.compile(r"#\d{2,}|\bADRs?[- ]?[0-9]{4}")
 
 
 def docstrings(text: str) -> set[tuple[int, int, int, int]]:
@@ -42,7 +46,7 @@ def docstrings(text: str) -> set[tuple[int, int, int, int]]:
 
 
 def references(path: Path) -> list[tuple[int, str]]:
-    """(line, text) of every issue reference in a file's comments and
+    """(line, text) of every issue or ADR reference in a file's comments and
     docstrings."""
     text = path.read_text(encoding="utf-8")
     spans = docstrings(text)
@@ -73,10 +77,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{path}:{line}: {text}")
             found += 1
     if found:
-        print(f"{found} issue reference(s) in comments and docstrings under {root}",
+        print(f"{found} issue or ADR reference(s) in comments and docstrings under {root}",
               file=sys.stderr)
         return 1
-    print(f"0 issue references in comments and docstrings of {len(files)} files under {root}")
+    print(f"0 issue or ADR references in comments and docstrings of {len(files)} files under {root}")
     return 0
 
 

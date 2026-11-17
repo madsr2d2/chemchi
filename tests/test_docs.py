@@ -31,6 +31,7 @@ from support.fixtures import (
     screen_standin,
 )
 import os
+import re
 import subprocess
 import sys
 
@@ -330,59 +331,45 @@ def _skill_md_mentions(text):
     return found
 
 
-def _adr_cite(number):
-    """An `ADR-NNNN` citation, assembled so this file's own examples are never
-    read as citations: the check scans the test tier, and a literal example
-    here would be flagged as dangling."""
-    return "ADR-%04d" % int(number)
+# An ADR citation: the word, an optional `s`, an optional space or hyphen and
+# four digits, case-sensitive, anywhere on a line; a list flags on its first
+# number. The test files that plant citations on purpose are the only ones the
+# standing scan skips.
+ADR_CITATION = re.compile(r"\bADRs?[- ]?[0-9]{4}")
+_ADR_FIXTURE_FILES = ("tests/test_issue_references.py", "tests/test_docs.py")
 
 
-def adr_problems(root):  # noqa: C901
-    """The ADR hygiene problems under `root`, each a string naming what is
-    wrong: a `docs/adr/` numeric prefix shared by more than one file, or an
-    `ADR-NNNN` citation in the source tier (`src/`) or the test tier (`tests/`)
-    that does not resolve to exactly one ADR file, named by its path. `root` is
-    a checkout, so the check runs as well on a synthetic tree. The docs tier is
-    skipped on purpose: `docs/agents/domain.md` teaches ADR usage with a
-    made-up citation, and scanning it would flag a teaching example."""
-    import re
-    from pathlib import Path
+def _public_tier_files(root):
+    """The files the public tier holds under `root`: every `*.py` and `*.md`
+    under `src/`, `tests/` and `tools/` (the skill's `.md` files included),
+    everything under `docs/skill-evals/`, and `README.md`, `CONTRIBUTING.md`
+    and the top-level `docs/*.md`. Build and cache folders are left out."""
+    found = []
+    for tier in ("src", "tests", "tools"):
+        for pattern in ("*.py", "*.md"):
+            found.extend((root / tier).rglob(pattern))
+    found.extend(path for path in (root / "docs" / "skill-evals").rglob("*")
+                 if path.is_file())
+    found.extend(root / name for name in ("README.md", "CONTRIBUTING.md"))
+    found.extend((root / "docs").glob("*.md"))
+    return sorted(path for path in set(found) if path.is_file()
+                  and not any(part == "__pycache__" or part.endswith(".egg-info")
+                              for part in path.parts))
 
-    root = Path(root)
-    adr_dir = root / "docs" / "adr"
-    by_number = {}
-    for path in sorted(adr_dir.glob("*.md")) if adr_dir.is_dir() else []:
-        match = re.match(r"(\d+)", path.name)
-        if match:
-            by_number.setdefault(int(match.group(1)), []).append(path.name)
 
-    problems = []
-    for number, names in sorted(by_number.items()):
-        if len(names) > 1:
-            problems.append(
-                f"ADR number {_adr_cite(number)} is shared by {', '.join(names)}")
-
-    citation = re.compile(r"ADR-(\d{4})(?!\d)")
-    for tier in ("src", "tests"):
-        base = root / tier
-        if not base.is_dir():
+def adr_citations(root):
+    """`path:line: text` for every ADR citation in the public tier under
+    `root`, outside the test files that plant citations on purpose."""
+    found = []
+    for path in _public_tier_files(root):
+        rel = path.relative_to(root).as_posix()
+        if rel in _ADR_FIXTURE_FILES:
             continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
-                continue
-            if any(part == "__pycache__" or part.endswith(".egg-info")
-                   for part in path.parts):
-                continue
-            rel = path.relative_to(root)
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            for number in citation.findall(text):
-                names = by_number.get(int(number), [])
-                if len(names) == 0:
-                    problems.append(f"{rel}: {_adr_cite(number)} matches no ADR")
-                elif len(names) > 1:
-                    problems.append(
-                        f"{rel}: {_adr_cite(number)} matches {len(names)} ADRs")
-    return problems
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for number, line in enumerate(text.splitlines(), 1):
+            if ADR_CITATION.search(line):
+                found.append(f"{rel}:{number}: {line.strip()[:100]}")
+    return found
 
 
 def _pasted_help_blocks(readme):
@@ -2101,61 +2088,17 @@ def test_the_skill_describes_the_product_table():
           words[:300])
 
 
-def test_the_docs_name_the_connection_states():
-    print("\n#341: GLOSSARY defines first, later and not connected, and its "
-          "Energy ceiling is in kJ/mol")
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
-    for term in ("First step", "Later step"):
-        check(f"GLOSSARY defines {term}",
-              f"**{term}**:" in glossary, f"{term} is missing")
-    start = glossary.find("**Energy ceiling**:")
-    block = glossary[start:].split("\n**", 1)[0] if start >= 0 else ""
-    check("its Energy ceiling entry says kJ/mol",
-          "kJ/mol" in block, block[:300])
-
-
 def test_the_docs_carry_the_reaction_vocabulary():
-    print("\nthe glossary, barrier.md and ADR 0013 carry the reaction workflow's terms")
+    print("\nbarrier.md carries the reaction workflow's terms")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
-    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
-    for term, avoid in (("One-bond scan", "single-bond scan, relaxed scan"),
-                        ("Concerted scan", "all-bond scan, simultaneous scan"),
-                        ("TS guess", "transition-state candidate, peak geometry"),
-                        ("TS-active OptTS", "constrained OptTS, first OptTS"),
-                        ("full OptTS", "free OptTS, second OptTS"),
-                        ("Verified", "confirmed, validated"),
-                        ("Hit", "match, success"),
-                        ("no peak", "barrierless, no barrier"),
-                        ("Candidate", "trial, guess, option"),
-                        ("Search region", "reactive atoms, reacting pair, active site"),
-                        ("Energy ceiling", "cutoff, threshold, filter"),
-                        ("Reaction folder", "project folder, run folder")):
-        start = section.find(f"**{term}**:")
-        block = section[start:].split("\n**", 1)[0] if start >= 0 else ""
-        check(f"the glossary defines {term} with its Avoid list",
-              bool(block) and f"_Avoid_: {avoid}" in block, f"{block!r}")
-
     barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
     check("barrier.md's Choose the path says a Seed-set TS from explore.md asks only "
           "the single-point level",
           "explore.md" in choose and "Seed set" in choose
           and "single-point level" in choose, choose)
-
-    adr = (root / "docs" / "adr" /
-           "0013-the-encounter-complex-is-docked-at-gfn.md")
-    adr_text = adr.read_text(encoding="utf-8") if adr.is_file() else ""
-    check("ADR 0013 records why the EC is docked at GFN, and that the IRC minimum is "
-          "the barrier's reference",
-          all(word in adr_text for word in ("GFN-xTB", "GFN-FF", "ALPB",
-                                            "biased starting structure", "IRC")),
-          f"{adr.name}: {adr_text[:200]!r}")
 
 
 def _workflow_steps(text: str) -> list[dict[str, str]]:
@@ -2329,25 +2272,10 @@ def test_scratch_is_ignored_at_the_root():
 
 
 def test_the_cache_decision_is_recorded():
-    print("\nthe cache ADR exists, supersedes 0037, and the docs follow it")
+    print("\nthe docs follow the cache's JSON entry")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    adrs = list((root / "docs" / "adr").glob("0056-*.md"))
-    check("ADR 0056 exists", len(adrs) == 1, f"{adrs}")
-    if adrs:
-        text = adrs[0].read_text()
-        check("it records the version, the JSON entry and the old entry",
-              "CACHE_VERSION" in text and "JSON" in text
-              and "pickle" in text, "missing a fact")
-    old = list((root / "docs" / "adr").glob("0037-*.md"))
-    check("ADR 0037 is superseded by 0056",
-          bool(old) and any(line.startswith("Superseded by ADR 0056")
-                            for line in old[0].read_text().splitlines()),
-          f"{[path.name for path in old]}")
-    cache = (root / "src" / "orcamon" / "core" / "cache.py").read_text()
-    check("the cache module cites ADR 0056", "ADR 0056" in cache,
-          "no citation")
     readme = (root / "README.md").read_text()
     state = readme.split("## State cache", 1)
     section = state[1].split("\n## ", 1)[0] if len(state) == 2 else ""
@@ -2356,7 +2284,7 @@ def test_the_cache_decision_is_recorded():
 
 
 def test_the_gate_commands_agree():
-    print("\nthe hook and CI run the same gates, and CLAUDE.md names each")
+    print("\nthe hook and CI run the same gates")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
@@ -2378,11 +2306,6 @@ def test_the_gate_commands_agree():
         static.append(command.strip())
     check("the hooks run the workflow's static gates",
           set(hooks) == set(static), f"hooks={hooks} static={static}")
-    claude = (root / "CLAUDE.md").read_text()
-    block = claude.split("```bash", 1)
-    code = block[1].split("```", 1)[0] if len(block) == 2 else ""
-    missing = [command for command in static if command not in code]
-    check("CLAUDE.md's Tests block names every gate", not missing, f"{missing}")
 
 
 def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
@@ -2407,10 +2330,8 @@ def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
 
     claim = re.compile(r"\[build\]|build.{0,20}extra|optional extra|starts without it",
                        re.IGNORECASE)
-    live = [root / "README.md", root / "CLAUDE.md", root / "GLOSSARY.md",
-            root / "LANDSCAPE.md", root / "pyproject.toml",
-            *sorted((root / "src").rglob("*.py")), *sorted((root / "src").rglob("*.md")),
-            *sorted((root / "docs" / "agents").rglob("*.md"))]
+    live = [root / "README.md", root / "pyproject.toml",
+            *sorted((root / "src").rglob("*.py")), *sorted((root / "src").rglob("*.md"))]
     found = [(path.name, line.strip()) for path in live
              for line in path.read_text(encoding="utf-8").splitlines() if claim.search(line)]
     check("no live file calls RDKit optional or names a build extra",
@@ -2500,55 +2421,6 @@ def test_the_type_checker_rejects_planted_errors():
           f"exit={done.returncode} {done.stdout[-400:]} {done.stderr[-400:]}")
 
 
-def test_adr_citations_and_numbers_are_sound():
-    print("\nADR numbers are unique and every ADR citation resolves")
-    import tempfile
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    problems = adr_problems(root)
-    check("the real checkout has no ADR collision or dangling citation",
-          not problems, "; ".join(problems))
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp)
-        (tree / "docs" / "adr").mkdir(parents=True)
-        (tree / "docs" / "adr" / "0001-first.md").write_text("# first\n")
-        (tree / "docs" / "adr" / "0002-second.md").write_text("# second\n")
-        (tree / "docs" / "adr" / "0002-collision.md").write_text("# collision\n")
-        (tree / "docs" / "agents").mkdir(parents=True)
-        (tree / "docs" / "agents" / "domain.md").write_text(
-            f"a teaching example, {_adr_cite(7)}\n")
-        (tree / "src").mkdir()
-        (tree / "src" / "mod.py").write_text(
-            f"see {_adr_cite(1)}, {_adr_cite(2)} and {_adr_cite(9)}\n")
-        (tree / "tests").mkdir()
-        (tree / "tests" / "test_mod.py").write_text(f"checks {_adr_cite(8)}\n")
-
-        problems = adr_problems(tree)
-        check("a shared numeric prefix is named, with its files",
-              any("0002" in p and "collision" in p and "second" in p for p in problems),
-              f"{problems}")
-        check("a citation to a shared prefix is ambiguous, named by path",
-              any("mod.py" in p and _adr_cite(2) in p for p in problems), f"{problems}")
-        check("a dangling citation in the source tier is named by path",
-              any("mod.py" in p and _adr_cite(9) in p for p in problems), f"{problems}")
-        check("a dangling citation in the test tier is named by path",
-              any("test_mod.py" in p and _adr_cite(8) in p for p in problems),
-              f"{problems}")
-        check("a resolvable citation is not flagged",
-              not any(_adr_cite(1) in p for p in problems), f"{problems}")
-        check("a docs-tier teaching example is not scanned",
-              not any(_adr_cite(7) in p for p in problems), f"{problems}")
-
-        (tree / "docs" / "adr" / "0002-collision.md").unlink()
-        (tree / "docs" / "adr" / "0004-gap.md").write_text("# fourth\n")
-        (tree / "src" / "mod.py").write_text(f"see {_adr_cite(1)} and {_adr_cite(2)}\n")
-        (tree / "tests" / "test_mod.py").unlink()
-        check("a corrected tree with a numbering gap is green",
-              not adr_problems(tree), f"{adr_problems(tree)}")
-
-
 def test_the_docs_name_xtb_and_crest():
     print("\nthe README points at the skill, which tells xtb and CREST runs apart")
     from pathlib import Path
@@ -2624,7 +2496,7 @@ def test_the_readme_help_matches_the_parser():
     # The blocks are pasted from the supported floor's argparse. From 3.13
     # argparse writes `-o, --output FILE` for `-o FILE, --output FILE` and
     # wraps a usage line's groups at other points, so the CI's newest Python
-    # (ADR 0057) compares what every version renders alike: each shown option
+    # compares what every version renders alike: each shown option
     # string the parser has appears in its pasted block.
     import argparse
     import re
@@ -3466,24 +3338,11 @@ def test_the_docs_describe_running_xtb_and_crest():
 
 
 def test_the_docs_name_the_pair_view():
-    print("\n#243: the glossary defines the pair view, CLAUDE.md names its "
-          "layout module and state, and the README focus block carries --beside")
+    print("\n#243: the README focus block carries --beside")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text()
-    claude = (root / "CLAUDE.md").read_text()
     readme = (root / "README.md").read_text()
-    words = " ".join(glossary.split())
-    check("GLOSSARY.md defines the pair view as two jobs in one pane, each in "
-          "its own numbering, read-only apart from the picks",
-          "**Pair view**:" in glossary
-          and "Two jobs drawn in the one geometry pane for picking, each in its "
-              "own numbering; read-only apart from the picks." in words,
-          "the entry or its words are missing")
-    check("CLAUDE.md's TUI ownership line names tui/pairview.py and the pair state",
-          "tui/pairview.py" in claude and "the pair state" in claude,
-          "the ownership line is missing them")
     check("the README's focus block carries both pair flags",
           "--beside JOB" in readme and "--beside-atoms J,…" in readme,
           "the focus block is stale")
@@ -3511,58 +3370,11 @@ def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
           "the README's sites block is missing")
 
 
-def test_the_glossary_defines_the_bond():
-    print("\nthe glossary defines the Bond: the 1.2 tolerance and the 1.0 Å H-H exception")
-    from pathlib import Path
-
-    glossary = (Path(__file__).resolve().parents[1] / "GLOSSARY.md").read_text()
-    start = glossary.find("**Bond**:")
-    entry = " ".join(glossary[start:glossary.find("\n\n", start)].split()) if start >= 0 else ""
-    check("GLOSSARY.md has a Bond entry", start >= 0, "no **Bond**: entry")
-    check("it gives the 1.2 tolerance on the covalent radii and the 1.0 Å H-H exception",
-          "1.2 times the sum of their covalent radii" in entry
-          and "two hydrogens, which are bonded under 1.0 Å" in entry, entry)
-
-
-def test_the_glossary_defines_a_candidate_site():
-    print("\nthe glossary defines a candidate site under Reactions and barriers")
-    from pathlib import Path
-
-    glossary = (Path(__file__).resolve().parents[1] / "GLOSSARY.md").read_text()
-    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
-    words = " ".join(section.split())
-    expected = ("**Candidate site**: an atom `sites` lists with a role "
-                "(strong nucleophile, weak nucleophile, electrophile, H donor, "
-                "H acceptor, radical), that role's Fukui index, its symmetry "
-                "class (the atom's orbit in the bond graph, named by its "
-                "smallest atom — the enumeration's own class) and its formal "
-                "charge. A strong "
-                "nucleophile can act in the protomer as drawn; a weak one (a "
-                "neutral alcohol or ether O) needs deprotonation or activation "
-                "first, which a workflow that never changes the protomer cannot "
-                "do. _Avoid_: reactive centre, hot spot")
-    check("the glossary's candidate site entry has the spec's words and Avoid list",
-          expected in words, words[:400])
-
-
 def test_the_docs_name_the_reacting_pair():
-    print("\nthe glossary retires the reacting pair and points at the Start pool")
+    print("\nnew-jobs.md still names new --smiles, and the eval README forgets the old first step")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text()
-    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
-    words = " ".join(section.split())
-    expected = ("**Reacting pair**: Retired; a Candidate's start is a pose of the "
-                "**Start pool**.")
-    check("the glossary's Reacting pair is a one-line pointer to Start pool",
-          expected in words, words[:400])
-
-    adrs = sorted((root / "docs" / "adr").glob("0016-*.md"))
-    check("ADR 0016 is there", len(adrs) == 1, f"{adrs}")
-    adr = " ".join(adrs[0].read_text().split()) if adrs else ""
-    check("ADR 0016 is superseded by ADR 0023",
-          "ADR 0023" in adr and "Superseded" in adr, adr[:300])
     new_jobs = " ".join(
         (root / "src" / "orcamon" / "skill" / "new-jobs.md").read_text().split())
     check("new-jobs.md still names new --smiles beside new FILE",
@@ -3573,16 +3385,10 @@ def test_the_docs_name_the_reacting_pair():
 
 
 def test_the_docs_name_the_start_pool():
-    print("\nthe glossary and explore.md define the Start pool and its start rule")
+    print("\nexplore.md defines the Start pool and its start rule")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    glossary = (root / "GLOSSARY.md").read_text()
-    section = glossary.split("## Reactions and barriers", 1)[1].split("\n## ", 1)[0]
-    words = " ".join(section.split())
-    check("the glossary defines Start pool from the xtb docking",
-          "**Start pool**:" in words and "xtb docking" in words,
-          words[:400])
     skill = " ".join((root / "src" / "orcamon" / "skill" / "explore.md")
                      .read_text(encoding="utf-8").split())
     check("explore.md describes the pool and a Candidate's poses",
@@ -3592,24 +3398,56 @@ def test_the_docs_name_the_start_pool():
           "--starts N" in skill and "default 2" in skill, skill[:400])
 
 
-def test_the_glossary_defines_the_condensed_graph_and_miss_stage():
-    print("\n#261: GLOSSARY.md defines the condensed graph of reaction and a miss stage")
+def test_the_public_tier_cites_no_adr():
+    print("\nthe public tier cites no ADR, and the scan names a planted citation")
+    import tempfile
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "GLOSSARY.md").read_text()
-    graph = [line for line in text.splitlines()
-             if line.startswith("**Condensed graph of reaction")]
-    stage = [line for line in text.splitlines() if line.startswith("**Miss stage")]
-    check("exactly one Condensed graph of reaction entry", len(graph) == 1, f"{graph}")
-    check("exactly one Miss stage entry", len(stage) == 1, f"{stage}")
-    def block(header):
-        rest = text.split(header, 1)[1]
-        return rest.split("\n**", 1)[0]
+    found = adr_citations(root)
+    check("the checkout's public tier holds no ADR citation", not found,
+          "; ".join(found[:5]))
 
-    check("both carry an _Avoid_ line",
-          "_Avoid_:" in block("**Condensed graph of reaction")
-          and "_Avoid_:" in block("**Miss stage"), f"{graph} {stage}")
+    planted = "AD" "R 0024"
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        files = {
+            "tests/test_planted.py": f"# see {planted}\n",
+            "src/pkg/skill/topic.md": f"A sentence ({planted}).\n",
+            "tools/tool.py": f'"""A tool, {planted}."""\n',
+            "docs/skill-evals/scenario.json": f'{{"why": "{planted}"}}\n',
+            "README.md": f"{planted}\n",
+            "CONTRIBUTING.md": f"{planted}\n",
+            "docs/page.md": f"{planted}\n",
+            "tests/test_issue_references.py": f"# {planted}\n",
+            "tests/test_docs.py": f"# {planted}\n",
+            "docs/adr/0001-private.md": f"{planted}\n",
+            "docs/sub/page.md": f"{planted}\n",
+            "tests/data/records/sample.txt": f"{planted}\n",
+            "tests/clean.py": "VALUE = 1\n",
+        }
+        for name, text in files.items():
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        found = adr_citations(tree)
+        named = sorted(line.split(":", 1)[0] for line in found)
+        check("it names each planted citation in a test file, a skill file, a tool, "
+              "a skill eval, the README, CONTRIBUTING and a top-level page",
+              named == sorted(["tests/test_planted.py", "src/pkg/skill/topic.md",
+                               "tools/tool.py", "docs/skill-evals/scenario.json",
+                               "README.md", "CONTRIBUTING.md", "docs/page.md"]),
+              f"{named}")
+        check("it skips the two planted-fixture test files, the private ADR "
+              "folder, subfolders of docs, other test data and a clean file",
+              not any(name in ("tests/test_issue_references.py", "tests/test_docs.py",
+                               "docs/adr/0001-private.md", "docs/sub/page.md",
+                               "tests/data/records/sample.txt", "tests/clean.py")
+                      for name in named), f"{named}")
+        (tree / "tests/test_planted.py").write_text("# nothing\n", encoding="utf-8")
+        check("a file with the citation removed is no longer named",
+              not any(line.startswith("tests/test_planted.py:")
+                      for line in adr_citations(tree)), "")
 
 
 BLACK_BOX_TESTS = [
@@ -3622,6 +3460,7 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
+    "test_the_public_tier_cites_no_adr",
     "test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three",
     "test_the_tui_shows_the_stale_skill_line_at_start",
     "test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line",
@@ -3648,9 +3487,7 @@ TESTS = [
     "test_the_skill_explore_short_path_names_every_tier",
     "test_the_skill_states_the_unattended_path",
     "test_the_skill_describes_the_product_table",
-    "test_the_docs_name_the_connection_states",
     "test_the_docs_carry_the_reaction_vocabulary",
-    "test_adr_citations_and_numbers_are_sound",
     "test_the_type_checker_config_is_one_route",
     "test_ci_extras_are_declared",
     "test_ci_covers_supported_python_endpoints",
@@ -3683,11 +3520,8 @@ TESTS = [
     "test_the_built_distribution_carries_the_licence_and_no_job_output",
     "test_the_docs_name_the_pair_view",
     "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
-    "test_the_glossary_defines_the_bond",
-    "test_the_glossary_defines_a_candidate_site",
     "test_the_docs_name_the_reacting_pair",
     "test_the_docs_name_the_start_pool",
-    "test_the_glossary_defines_the_condensed_graph_and_miss_stage",
 ]
 
 

@@ -3,7 +3,7 @@ searches it derives, resumes and verifies, the start pool it builds, the
 reference it makes and the scans it plans into `plan.json`.
 
 It starts no ORCA job; a one-molecule plan's pool is its conformers, a
-two-partner plan's is its xtb docking (ADR 0027).
+two-partner plan's is its xtb docking.
 """
 from __future__ import annotations
 
@@ -271,7 +271,7 @@ def _accepted_searches(plan: chain.Plan | _OneCrestPlan, folder: Path) -> list[s
     """The partners whose conformer search has a recorded acceptance for the
     identity this plan would derive now, in A, B order. A rigid partner and a
     supplied pool have no search to accept, and a missing, malformed or
-    stale-identity entry is not an acceptance (ADR 0059)."""
+    stale-identity entry is not an acceptance."""
     return [name for name in _crest_names(plan)
             if crestsearch.consent_matches(
                 folder, name, crestsearch.digest(_crest_identity(plan, name)))]
@@ -282,7 +282,7 @@ def _record_consent(document: Candidates, how: dict,
     """Record what this plan knows of its inputs' provenance, `how` naming
     each of ceiling, poses and conformers as SUPPLIED, DEFAULT or None for no
     new evidence, and `accepted` the partners whose conformer search is
-    accepted. A document with no block is migrated either way (ADR 0059)."""
+    accepted. A document with no block is migrated either way."""
     consent.migrate(document)
     consent.accept(document, accepted)
     for name, kind in how.items():
@@ -488,7 +488,7 @@ def _verify_dock_partners(folder: Path, plan: chain.Plan,
                           request: exrecords.Request | None) -> None:
     """Refuse to reuse docking work the request does not record as made from
     these two partners' jobs: a folder with `a<N>-b<M>` jobs and no recorded
-    partners, or other ones, is not adopted (ADR 0060)."""
+    partners, or other ones, is not adopted."""
     if not _dock_jobs(folder, plan.dock):
         return
     recorded = request.partners if request else None
@@ -634,7 +634,7 @@ def _pool_specs(values, partners: int) -> dict:
     """The finished searches a `--pool` run names, by partner: `--pool DIR`
     for a one-molecule plan, and `--pool A=DIR` or `--pool B=DIR`,
     repeatable, for a two-partner one. A bare directory on a pair names no
-    partner and is refused with the form it takes (ADR 0028)."""
+    partner and is refused with the form it takes."""
     found: dict = {}
     for value in values or []:
         text = str(value)
@@ -764,7 +764,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     molecule's pool is the `conf/` ETKDG ensemble; a flexible one's is its
     one `crest/A` search, read directly; a run given `--pool` uses the
     finished search it names, copied in as a supplied pool. The reference is
-    that pool's lowest member, and no docking runs (ADR 0027)."""
+    that pool's lowest member, and no docking runs."""
     document = as_candidates(document)
     folder = path.parent
     if not any(candidate["screen"] is not None
@@ -1035,7 +1035,7 @@ def _read_supplied_search(given: str, draft) -> _SuppliedSearch:  # noqa: C901
     checked against the molecule's elements and bond graph and renumbered into
     the molecule's own atom order when the search wrote another one. A search
     of another molecule, of no frame, or with no energy in any frame is
-    refused; nothing is written (ADR 0028)."""
+    refused; nothing is written."""
     from . import graph as graphs
     from .geometry import bonds
 
@@ -1526,7 +1526,7 @@ def _make_reference(arm, folder: Path, document: Candidates | dict, binaries: di
     """Make `reference.json` from each partner's own energy: a flexible
     partner's lowest CREST conformer, read directly, and a rigid partner's
     internal xtb optimisation in a temporary folder, as the screen does. A
-    supplied partner's is its copied pool's lowest frame (ADR 0028)."""
+    supplied partner's is its copied pool's lowest frame."""
     from ..build import screen as chemistry
 
     document = as_candidates(document)

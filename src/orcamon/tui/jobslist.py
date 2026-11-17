@@ -76,7 +76,7 @@ class JobsList:
         # but not applied yet keeps showing READING. It lives
         # beside `records` because `entries` rebuilds those wholesale, and
         # survives folds, so a folder reopened shows current data without a
-        # rescan; `remove` drops it with the Job's one record (ADR-0002).
+        # rescan; `remove` drops it with the Job's one record.
         self._facts: dict[str, str] = {}
         # Every folder row's rollup (D5, D9): its most severe kind and that
         # kind's count, or None for a cell that shows nothing (D10), keyed by
@@ -106,7 +106,7 @@ class JobsList:
         self.jobs.append(job)
 
     def remove(self, label: str) -> bool:
-        """Drop one Job and its one record (ADR-0002). Deleting the record
+        """Drop one Job and its one record. Deleting the record
         takes its tree path, shown file, report and offset with it, and its
         cached fact, so no stale status can be repainted for a Job that is
         gone. Every folder above it may count one less, and a folder that held
@@ -129,7 +129,7 @@ class JobsList:
         return {label: record.offset for label, record in self.records.items()}
 
     def apply_discovery(self, new: list, removed: set) -> None:
-        """Apply a discovery pair on the main thread (ADR-0002): each removed
+        """Apply a discovery pair on the main thread: each removed
         Label loses its one record, and the new Jobs join the list. A Job
         discovered later has its own folder opened here at once (D10), so it
         shows without the person folding anything; a top-level Job has no own
@@ -138,7 +138,7 @@ class JobsList:
 
         One listing answers the whole batch: a walk that finds thousands of
         Jobs must not build the tree once per Job, and the folders they open
-        are added in one set rather than a copy per Job (ADR-0050)."""
+        are added in one set rather than a copy per Job."""
         for label in removed:
             self.remove(label)
         for job in new:
@@ -178,7 +178,7 @@ class JobsList:
         has given a status yet keeps no fact, so its row still reads READING.
         The folders' rollups are recomputed only when a fact actually moved:
         they are derived from the facts, so a batch that changed none cannot
-        change a count (ADR-0050)."""
+        change a count."""
         raised = []
         jobs = {job.label: job for job in self.jobs}
         moved = False
@@ -373,7 +373,7 @@ class JobsList:
         The directories are counted in one pass first: a tree of thousands of
         Jobs is listed on every rebuild, so asking "does another Job share
         this directory?" by scanning the list per Job would make the pane
-        quadratic in the tree (ADR-0050)."""
+        quadratic in the tree."""
         entries: list[tuple[str, str]] = []
         seen: set[str] = set()
         records: dict[str, JobRecord] = {}
@@ -499,9 +499,9 @@ class JobsList:
         return under
 
     def successor(self, removed: set) -> str | None:
-        """The job row the cursor moves to when the selected job is removed
-        (ADR-0002): the next job row still in the pane, else the previous,
-        else None for the placeholder."""
+        """The job row the cursor moves to when the selected job is removed:
+        the next job row still in the pane, else the previous, else None for
+        the placeholder."""
         order = [row.job for row in self._rows if row.job is not None]
         if self.selected not in order:
             return None

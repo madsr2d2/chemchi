@@ -1,7 +1,7 @@
 """The Start pool's rules: the duplicate rule, one scoring function and the
 shortlist.
 
-Exploration starts every Candidate from a pool of docked poses (ADR 0023).
+Exploration starts every Candidate from a pool of docked poses.
 This module holds the three rules over plain data and the standard library,
 so the CLI and the chain read the pool the same way:
 
@@ -16,7 +16,7 @@ so the CLI and the chain read the pool the same way:
   makes: the mapping that puts the forming pairs closest.
 * **The shortlist.** The `count` closest distinct poses by that score, ties
   to the lower energy. `count` is the run's starts: 2 by default for two
-  partners, 3 for one molecule (ADR 0027).
+  partners, 3 for one molecule.
 
 The set document is `bondset`'s: its partners carry the atoms and the bonds
 the partner graph is built from, and every change names two partner atoms.
@@ -46,20 +46,20 @@ POOL_FILE = "pool.json"
 POOL_SCHEMA = 2
 
 # An exploration's docking job: partner A's conformer `a` with partner B's
-# conformer `b`, named with the upstream numbers (ADR 0060).
+# conformer `b`, named with the upstream numbers.
 PAIR_JOB = re.compile(r"a(\d+)-b(\d+)")
 
 
 def pair_union(a_points: Iterable[int], b_points: Iterable[int]) -> list:
     """The `(a, b)` conformer pairs a labelled docking makes: `(1, 1)` once,
     each of A's points against B's lowest and each of B's points against A's
-    lowest. It is the union of those, never their product (ADR 0060)."""
+    lowest. It is the union of those, never their product."""
     return [(1, 1), *((a, 1) for a in a_points if a != 1),
             *((1, b) for b in b_points if b != 1)]
 
 
 def pair_label(a: int, b: int | None, structure: int | None) -> str:
-    """A pair pose's label, `A<N> · B<M>, structure S` (ADR 0060)."""
+    """A pair pose's label, `A<N> · B<M>, structure S`."""
     return f"A{a} · B{b}, structure {structure}"
 
 
@@ -73,7 +73,7 @@ DUPLICATE_KJ = 0.4
 DUPLICATE_ANGSTROM = 0.15
 
 # How many starts a Candidate's search takes when the run names no `--starts`:
-# one molecule's shortlist is 3 (ADR 0027), two partners' is 2.
+# one molecule's shortlist is 3, two partners' is 2.
 DEFAULT_STARTS = 2
 SINGLE_STARTS = 3
 
@@ -101,7 +101,7 @@ class Pose:
     the upstream conformer of each partner (`a`, `b`), and the standalone
     unlabelled docking's the guest or host conformer (`side`, `guest`), so the
     table and the plan can name it `A7 · B1, structure 3` or `guest N ·
-    structure M` (ADR 0060)."""
+    structure M`."""
     index: int
     atoms: tuple
     energy_eh: float

@@ -22,7 +22,7 @@ with at least two sp3 ring atoms. A molecule with neither is rigid, which the
 next step uses to skip its conformer search.
 
 RDKit is imported at module level: only `orcamon sites` imports this module,
-which keeps RDKit out of the CLI's startup (ADR 0058).
+which keeps RDKit out of the CLI's startup.
 """
 from __future__ import annotations
 

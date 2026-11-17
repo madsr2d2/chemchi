@@ -1,6 +1,6 @@
 """Which Candidates and scans a plan now keeps, for a derived record's reader:
 the Candidates a ceiling keeps, the kept set built from them, and the identity
-a shared scan answers to (ADR 0054)."""
+a shared scan answers to."""
 from __future__ import annotations
 
 from pathlib import Path

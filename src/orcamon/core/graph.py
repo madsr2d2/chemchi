@@ -8,7 +8,7 @@ labels and all, so every symmetry-equivalent atom counts as the same atom.
 Bond orders, charges and stereochemistry are not in the graph.
 
 What this module holds is the part RDKit does not give with the same
-contract (ADR 0058): the colour refinement over element and labelled edges
+contract: the colour refinement over element and labelled edges
 (`colours`, `joint_colours`), the enumeration of every isomorphism in a fixed
 order under a limit (`mappings`, `mapping`), the fixed-node automorphism
 test and the exact orbits built on it (`automorphism`, `orbits`), and the

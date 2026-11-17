@@ -272,7 +272,7 @@ class ConvergencePlot(PlotextPlot):
         super().__init__(*args, **kwargs)
         self._job: Job | None = None
         # What the plot reads: the job's published snapshot when it is given
-        # one, else the job itself (ADR 0055).
+        # one, else the job itself.
         self._data: Job | None = None
         self._points: list = []
         # The plotted x of each point, aligned with `_points`, for the arrow order.
@@ -300,7 +300,7 @@ class ConvergencePlot(PlotextPlot):
         or an NEB -- is drawn as its own points: its dots are the path, not
         the job's SCF iterations or optimization cycles. A running CREST
         search is drawn live: its conformers so far once it has any, its
-        progress while it has none (ADR 0008)."""
+        progress while it has none."""
         live = paths.live_path(job)
         if live is not None:
             self._view = live
@@ -332,7 +332,7 @@ class ConvergencePlot(PlotextPlot):
             self.selected_index,
             # A running CREST search's progress sits in the title before it
             # has any point to plot, so a new stage, iteration or MTD count
-            # must move the signature (ADR 0008).
+            # must move the signature.
             getattr(state, "stage", None),
             getattr(state, "iteration", None),
             getattr(state, "mtd_done", None),
@@ -346,7 +346,7 @@ class ConvergencePlot(PlotextPlot):
 
     def show_job(self, job: Job | None, data: Job | None = None) -> None:  # noqa: C901, PLR0912, PLR0915
         """Plot `job`. `data` is what is read from: the job's snapshot, which
-        no scan thread is writing (ADR 0055); the job itself when none is
+        no scan thread is writing; the job itself when none is
         given. The job alone decides whether the selection is new."""
         data = job if data is None else data
         is_new_selection = job is not self._job
@@ -405,7 +405,7 @@ class ConvergencePlot(PlotextPlot):
                     if points:
                         # CREST has written conformers: the chart plots them
                         # like any finished ensemble, but the title is the
-                        # spec's fixed provisional wording (ADR 0008).
+                        # spec's fixed provisional wording.
                         self.plt.title(f"CREST ensemble so far: {len(points)} conformers "
                                        "(running — not a result)")
                         self.plt.xlabel("conformer")
@@ -1884,8 +1884,8 @@ class TextGeometry(RotatableGeometryImage):
     UI thread; the depth comes through the replaceable `backlog_depth`
     callable, as the cell size comes through `cell_pixels`.
 
-    A paced frame sends only the cells that changed since the last one
-: it builds the frame once, diffs its cells against the last
+    A paced frame sends only the cells that changed since the last one: it
+    builds the frame once, diffs its cells against the last
     painted picture, and writes one span per changed run to the terminal.
     An unchanged frame writes nothing. A repaint the cache cannot describe
     -- a new job, a resize, a theme -- still goes through Textual whole, and
@@ -2226,7 +2226,7 @@ class TextGeometry(RotatableGeometryImage):
 
     def show_job(self, job: Job | None, point=None, view: Job | None = None) -> None:
         """Show `job` at `point`, reading its geometry from `view`, the job's
-        snapshot (ADR 0055), when one is given."""
+        snapshot, when one is given."""
         if self.session.show(job, point, view).job_changed:
             # D4: a new job opens in its type's display defaults. The session
             # has already cleared the picks, the group, its undo and a
@@ -2880,7 +2880,7 @@ class MonitorApp(App):
     ]
 
     def get_driver_class(self) -> type[Driver]:
-        """ADR-0004: where Textual would run on its own POSIX driver, run on
+        """Where Textual would run on its own POSIX driver, run on
         the one built on it that reads the mouse in cells. Any other choice
         of Textual's stands: the driver `TEXTUAL_DRIVER` names, and the one
         for Windows, where ours cannot even be imported."""
@@ -2913,7 +2913,7 @@ class MonitorApp(App):
         # the remote's last sync.
         self.mirror = mirror
         # The files this orcamon ships as its skill, for the stale-skill line.
-        # `orcamon tui` hands them in (ADR 0054); an app built without them
+        # `orcamon tui` hands them in; an app built without them
         # has nothing to compare an installed copy to and shows no line.
         self.skill_files = skill_files
         self.exclude = tuple(exclude)
@@ -3603,7 +3603,7 @@ class MonitorApp(App):
         moving the table cursor to its row: the agent names the job, and its
         row can have moved since the agent read the view file. A label that
         names no job in the list is ignored -- the pane keeps whatever it was
-        showing (ADR-0002). A search that hides the job is cleared first, so
+        showing. A search that hides the job is cleared first, so
         the job a focus names is shown rather than filtered away (search)."""
         table = self.query_one("#job_table", JobTree)
         self.jobs_list.entries()
@@ -3995,7 +3995,7 @@ class MonitorApp(App):
         tree -- so it runs here rather than on the main thread: later passes
         are cheap because nothing has usually been appended, but a job writing
         hard, or a tree with big outputs, would stall the UI for as long as the
-        parse took (ADR-0048).
+        parse took.
 
         The selected job is read first, so the job being looked at is ready
         before the rest, then the others by how much each has left to read --
@@ -4021,7 +4021,7 @@ class MonitorApp(App):
         try:
             offsets = self.call_from_thread(self.jobs_list.offsets)
             jobs = list(self.jobs)
-            # ADR-0002: the per-Job stat drops a Job removed from disk within
+            # The per-Job stat drops a Job removed from disk within
             # a tick, without asking the walk to decide it.
             gone_now = scan.gone_from_disk(jobs)
             if gone_now:
@@ -4062,7 +4062,7 @@ class MonitorApp(App):
             cheap_batch = []
 
             def flush() -> None:
-                """Push what this pass has so far to the table (ADR-0048):
+                """Push what this pass has so far to the table:
                 rows fill in as the pass reads instead of only at its end."""
                 nonlocal batch, cheap_batch, last_apply
                 self.call_from_thread(self._apply_scan, list(batch),
@@ -4315,13 +4315,13 @@ class MonitorApp(App):
             self._rebuild_rows()
 
     def _successor_label(self, removed: set) -> str | None:
-        """The job row the cursor moves to when the selected job is removed
-        (ADR-0002): the next job row still in the pane, else the previous,
-        else None for the placeholder."""
+        """The job row the cursor moves to when the selected job is removed:
+        the next job row still in the pane, else the previous, else None for
+        the placeholder."""
         return self.jobs_list.successor(removed)
 
     def _apply_discovery(self, new: list, removed: set) -> None:
-        """Apply a discovery pair on the main thread (ADR-0002). A removed job
+        """Apply a discovery pair on the main thread. A removed job
         takes its row and its one list record with it; when it was the selected
         job, the selection moves to its neighbour so the panes never keep
         drawing a job that is not there. The list opens a newly discovered
@@ -4429,7 +4429,7 @@ class MonitorApp(App):
         # (D9): its row shows a stale name until the tree is rebuilt. Every
         # rebuild repaints every row, so it waits for the pass to end rather
         # than running on each batch of it, which would rebuild the pane
-        # several times a second while a scan reads (ADR-0050). Outside a
+        # several times a second while a scan reads. Outside a
         # pass there is none to wait for, so the check runs at once.
         if final or not self._scan_lock.locked():
             recorded = self._tree_files
@@ -4525,7 +4525,7 @@ class MonitorApp(App):
             return
         # The panes render the snapshot the scan thread published after its
         # last read of this job, so the render never waits for the job's lock
-        # and never skips (ADR 0055).
+        # and never skips.
         self._render_detail(job, snapshot=snapshot)
 
     def _render_detail(self, job: Job | None, placeholder: str = "No job selected",
@@ -4595,7 +4595,7 @@ class MonitorApp(App):
         if job is None:
             values = viewdoc.ViewValues(**common)
         else:
-            # Read from the snapshot the pane drew (ADR 0055).
+            # Read from the snapshot the pane drew.
             data = session.data_for(job)
             atoms, shown = geometry_shown(data, point)
             energy, de, words, _label = geometry_energy(chart, data, point, shown)
@@ -4709,7 +4709,7 @@ class MonitorApp(App):
             title += (f" · QM {len(change[0])} → {len(change[1])} · "
                       "w writes · esc drops")
         if data is not None and paths.live_path(data) is not None:
-            # ADR 0008: what the pane draws for a running CREST search is not
+            # What the pane draws for a running CREST search is not
             # a result, and the border always says so -- at the end, so no
             # measurement or group can come after it.
             title += " · running · provisional (not a result)"

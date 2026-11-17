@@ -306,7 +306,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
                 plan: Plan | dict | None, saddles: list) -> dict:
     """The ranked index of the saddles a route table lists, read as
     `read_status` reads them: the table writer numbers `ts` from it and
-    `rebuild_view` shows it (ADR 0061)."""
+    `rebuild_view` shows it."""
     plain = [_plain(record) for record in saddles]
     kept = _kept(tree, document, plan)
     answers = read_answers(tree, kept)
@@ -321,7 +321,7 @@ def route_index(tree: Path | str, document: Candidates | dict,
 def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
                  marks: dict, known: tuple) -> dict:
     """The ranked index of a route's kept saddles, as `--status` reports its
-    `ranked` and the table writer numbers `ts` (ADR 0061): the same projection
+    `ranked` and the table writer numbers `ts`: the same projection
     over the same records, read from them and never from the view on disk.
     `known` is the plan's scans and the answers its Candidates gave them."""
     scans, answers = known

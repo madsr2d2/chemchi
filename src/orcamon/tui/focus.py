@@ -1,4 +1,4 @@
-"""An agent's `orcamon focus` request, decided without a terminal (ADR 0055).
+"""An agent's `orcamon focus` request, decided without a terminal.
 
 The TUI claims a request file by a rename, asks this module what to do with
 it each tick, and drives its widgets for the one answer that shows something.

@@ -1,5 +1,5 @@
-"""What the Consent block's `crest_ok` and the plan's consent line report
-(ADR 0059): only a conformer search with a recorded acceptance for the
+"""What the Consent block's `crest_ok` and the plan's consent line report: only
+a conformer search with a recorded acceptance for the
 identity the plan would derive now. Every expected value is a literal."""
 import os
 import sys

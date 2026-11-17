@@ -663,7 +663,7 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
     """Step one for an ORCA job: read and validate the flags into plain values.
     A CREST or xtb source has no ORCA input, so it gives the geometry and the
     charge and multiplicity only and the `!` line must come from `--keywords`
-    or an ORCA template's `--like` (ADR-0010)."""
+    or an ORCA template's `--like`."""
     crest_only = (args.method is not None or args.solvent is not None
                   or args.threads is not None or args.charge is not None
                   or args.mult is not None or args.md_length is not None

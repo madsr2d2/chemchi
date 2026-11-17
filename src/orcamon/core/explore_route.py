@@ -413,7 +413,7 @@ def _held_geometry(tree, entries: list, scan: dict, pose):
     One-bond scan when that frame is still the pose's species, else the pose.
     Returns `(atoms, held separation, auto, refused)`, where `refused` says a
     near frame existed and was not the pose's species: the run reports that
-    fallback, while no near frame at all is ADR 0031's silent pose start."""
+    fallback, while no near frame at all is a silent pose start."""
     held = sorted(scan["held"])
     profile = _one_bond_profile(tree, entries, scan["pose"], held)
     near = _nearest_frame(profile, held[0], held[1],
@@ -1266,7 +1266,7 @@ def _run_orca_job(arm: Arm, tree: Path | str, env: dict, job: str | Path,  # noq
     if (tree / job / "job.out").is_file() and not restart:
         return f"failed: {end.status or 'ended'}", False
     # A short settle: the route starts many small jobs, and a program
-    # that died at once is still seen through run's own exit (ADR-0040).
+    # that died at once is still seen through run's own exit.
     step = chain.Run(job, settle=1,
                      rerun=restart and (tree / job / "job.out").is_file())
     if on_start is not None:

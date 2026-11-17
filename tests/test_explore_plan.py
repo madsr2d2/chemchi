@@ -610,7 +610,7 @@ def test_the_geometry_gets_the_screen():
 
 
 def test_the_env_file_also_resolves_the_binary():
-    print("\nrun: <root>/.orcamon.env also names ORCAMON_ORCA/ORCAMON_CREST (ADR-0009)")
+    print("\nrun: <root>/.orcamon.env also names ORCAMON_ORCA/ORCAMON_CREST")
     import tempfile
     from pathlib import Path
 
@@ -3929,7 +3929,7 @@ def test_labelled_docking_reuse_checks_partner_provenance():
                       and (calls.stat().st_size if calls.exists() else 0) == started,
                       f"{code} {text[-300:]} "
                       f"{sorted(set(_tree_digest(folder).items()) ^ set(digest.items()))}")
-            # A changed supplied pool is ADR 0051's rewrite route: it rewrites
+            # A changed supplied pool is a rewrite route: it rewrites
             # dock/ and records the new partners, whatever the old record held.
             source = _finished_supplied_search(
                 root, folder, conformers=2, lowest=-30.25,

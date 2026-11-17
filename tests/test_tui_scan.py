@@ -1,5 +1,5 @@
 """The TUI's scan decisions (`orcamon.tui.scan`) and the snapshot a full read
-publishes (`Job.publish`, ADR 0055), with no terminal and no app.
+publishes (`Job.publish`), with no terminal and no app.
 
 Every test touches a package function in this process, so every one is
 internal: `BLACK_BOX_TESTS` is empty. The expected values come from the rules

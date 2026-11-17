@@ -2,8 +2,7 @@
 
 An entry is the parsed record, serialised as JSON under the job's own cache
 key, and `update_job` then reads only what was appended since -- the same
-incremental read the TUI does between ticks. ADR 0056 records the versioned
-JSON entry; ADR 0037 records the measured cost the cache saves.
+incremental read the TUI does between ticks.
 
 An entry is trusted only when all of these hold, and is otherwise discarded
 and the output parsed from zero:
@@ -14,9 +13,7 @@ and the output parsed from zero:
   offset -- a re-run replaces or truncates it.
 
 Any failure to read, decode or check an entry means "no entry", never an
-error: the cache can only make orcamon faster, not make it fail. An entry
-written in the old format is not read at all, and any entry at the same key
-with another suffix is removed when the new entry is written.
+error: the cache can only make orcamon faster, not make it fail.
 """
 from __future__ import annotations
 
@@ -167,7 +164,7 @@ def _restore_parser_fields(parser: Parser, saved: dict) -> None:
 
 
 def _relink(state, start_point=None) -> None:
-    """Put back the identities a pickle kept and JSON cannot: the first
+    """Put back the identity JSON cannot keep: the first
     point's atoms are `start_atoms` itself, so a lookup by `is` still finds
     the first geometry."""
     if not state.start_atoms:
@@ -236,12 +233,4 @@ def save(parser: Parser) -> bool:
             raise
     except OSError:
         return False
-    # The base branch's old entry lived at this key under another suffix: it
-    # is no entry now, so it goes with the new one.
-    try:
-        for other in target.parent.glob(target.stem + ".*"):
-            if other != target:
-                other.unlink(missing_ok=True)
-    except OSError:
-        pass
     return True

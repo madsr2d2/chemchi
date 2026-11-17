@@ -6,8 +6,8 @@ state and the same `compute_status` / `no_log_status` rule the full read asks:
 one status rule, never a second copy of a termination or crash marker. A
 marker before the tail is not seen, a CREST interrupt before the tail leaves
 the abnormal-termination line reading failed rather than stopped, and a job
-the liveness says is alive gets no cheap status at all; ADR-0034 records
-those limits and the measured cost they buy.
+the liveness says is alive gets no cheap status at all. Those limits are the
+price of reading a tail instead of the whole log.
 
 What the tail gave is memoised by the log's identity, so an unchanged log
 costs one `stat` per call. The status itself is recomputed from the memo, the

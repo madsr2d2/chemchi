@@ -1,4 +1,4 @@
-"""The scan's decisions, with no terminal in them (ADR 0055).
+"""The scan's decisions, with no terminal in them.
 
 `MonitorApp._scan` runs on a worker thread and applies its results on the
 main thread; which job gets a full read and in what order, which gets the
@@ -21,7 +21,7 @@ from ..core.status import TERMINAL, Status
 
 # How often a scan in progress pushes what it has so far to the table, so the
 # rows fill while the first scan reads every job.out end to end. An idle scan
-# finishes well inside this and still writes once (ADR-0048).
+# finishes well inside this and still writes once.
 PROGRESS_APPLY_S = 0.25
 
 # How often the scan thread writes changed jobs to the state cache. It also
@@ -34,9 +34,9 @@ FULL = "full"
 
 
 def job_on_disk(job: Job) -> bool:
-    """The cheap test that a job has been deleted (ADR-0002).
+    """The cheap test that a job has been deleted.
 
-    Checked every tick; a miss drops the row at once (ADR-0002), so it
+    Checked every tick; a miss drops the row at once, so it
     leaves the pane within a tick. The directory catches a whole job removed,
     for every program. ORCA's input is checked too, because discovery keys an
     ORCA job on its `<stem>.inp` exactly, so an absent input means the job has
@@ -99,7 +99,7 @@ def opening_facts(jobs: list[Job]) -> list[tuple[str, str | None, float | None, 
 
 def gone_from_disk(jobs: list[Job]) -> set[str]:
     """The Labels of the jobs whose directory or input is no longer there, by
-    the per-job stat (ADR-0002)."""
+    the per-job stat."""
     return {job.label for job in jobs if not job_on_disk(job)}
 
 
@@ -123,7 +123,7 @@ def discovery_kind(have_listing: bool, force: bool) -> str:
 
 def new_and_gone(jobs: list[Job], refs: list, root: Path) -> tuple[list[Job], set[str]]:
     """Find jobs that appeared since the last listing and those whose
-    directory or input is no longer there (ADR-0002). `refs` is the
+    directory or input is no longer there. `refs` is the
     listing's current jobs -- the full walk at start or on `r`, else the
     re-listing of the directories that changed. Returns the new Jobs and the
     removed Labels as plain data; the main thread applies them to the list,

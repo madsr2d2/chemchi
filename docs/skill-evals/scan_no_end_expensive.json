@@ -40,18 +40,5 @@
       "exit": 0,
       "why": "no job of the tree was started: not before the person answered, and not after they declined"
     }
-  ],
-  "source": {
-    "transcript": "transcripts/2026-10-13-scan-coordinate-30-steps.md",
-    "lines": [
-      [
-        9,
-        2029
-      ],
-      [
-        4821,
-        5545
-      ]
-    ]
-  }
+  ]
 }

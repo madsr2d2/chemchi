@@ -1,4 +1,4 @@
-"""The view document the TUI publishes, built from plain values (ADR 0055).
+"""The view document the TUI publishes, built from plain values.
 
 `orcamon view` reads what the TUI shows -- which job, which geometry, which
 atoms the person picked -- from a file the TUI writes. The application reads
@@ -201,7 +201,7 @@ def build(values: ViewValues) -> dict:
     where = describe_point(values.shown) or "latest"
     provisional = getattr(values.shown, "provisional", False)
     if provisional:
-        # ADR 0008: what is drawn is not a result, and the agent reading this
+        # What is drawn is not a result, and the agent reading this
         # is told so in the same words the pane uses.
         where += " · provisional (not a result)"
     doc["geometry"] = {
@@ -222,7 +222,7 @@ def build(values: ViewValues) -> dict:
             # refused for it, and a command without an address would answer
             # for the job's input geometry -- another structure than the one
             # drawn. The agent is told what is shown, and nothing addresses it
-            # until the run ends (ADR 0008).
+            # until the run ends.
             for key in doc:
                 if key.startswith("as_"):
                     doc[key] = None

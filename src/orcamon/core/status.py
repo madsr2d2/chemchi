@@ -7,8 +7,7 @@ finished; whether the CHEMISTRY did is the separate findings list
 
 A job whose process is gone with no termination line is STOPPED when a
 person, a time limit or a lost node ended it -- ORCA reported no error -- and
-a liveness source that cannot tell (`alive is None`) never produces it
-(ADR-0035).
+a liveness source that cannot tell (`alive is None`) never produces it.
 """
 from __future__ import annotations
 

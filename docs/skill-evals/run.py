@@ -29,7 +29,7 @@ hand-run format already uses:
              or {"command": SHELL, "exit": CODE}, each with a "why". Paths are
              relative to the scenario's root; `present` holds when some matched
              file contains the regex, `absent` when every matched file lacks it
-  source     {"transcript": PATH, "lines": [[FIRST, LAST], ...]}
+  source     optional: the spec and section a scenario was written from; unread
 
 A scenario without `messages` is skipped. An optional `person` key holds the
 facts a model needs to answer the agent's questions; without it the scripted

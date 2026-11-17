@@ -55,7 +55,7 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
             docking = exspecies.docking_reactions(engine, folder, document)
         except Exception:  # a pool that cannot be read is no reaction
             docking = []
-    # A saddle the view cannot place is a named error (ADR 0061), raised only
+    # A saddle the view cannot place is a named error, raised only
     # after the table is written: the saddles that finished and the notes are
     # never lost to it, and their `ts` cells stay blank.
     failure: exranked.RankError | None = None

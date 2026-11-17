@@ -654,8 +654,7 @@ Parsed state is kept in `$XDG_CACHE_HOME/orcamon/` (default
 `~/.cache/orcamon/`), so a finished job's output is read once. An entry is
 the parsed record as JSON under a `CACHE_VERSION`; it is read only at that
 version and only when the output is the same file (inode) and at least as long,
-and an entry of another version or an old-format one is read as no entry
-(ADR 0056). `--no-cache` bypasses it. The TUI writes the cache
+and an entry of another version is read as no entry. `--no-cache` bypasses it. The TUI writes the cache
 after its first full scan, every 60 s, at exit, and on SIGHUP/SIGTERM (a
 terminal or multiplexer pane can go away without a clean exit).
 

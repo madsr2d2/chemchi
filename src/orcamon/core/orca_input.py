@@ -150,8 +150,7 @@ def whole_system_charge(document: JobInput | None) -> tuple[int | None, int | No
     whole system in `%qmmm`, so a `total` layer wins when it is there; a
     multilayer document with no total falls back to the document's own values,
     not to no answer. `(None, None)` means there is no document. A supplied
-    pool is a different question, whose answer is in `Job.charge_and_mult`
-    (ADR 0028)."""
+    pool is a different question, whose answer is in `Job.charge_and_mult`."""
     if document is None:
         return None, None
     if document.multilayer and "total" in document.layers:

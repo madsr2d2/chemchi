@@ -1,7 +1,6 @@
 """Remote roots: a local mirror of the files orcamon reads on another machine.
 
-The mirror, what is mirrored, freshness and the connection are ADR-0041's;
-this module names a mirror's path, syncs it and reads a path as a local one.
+This module names a mirror's path, syncs it and reads a path as a local one.
 """
 from __future__ import annotations
 

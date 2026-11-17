@@ -50,7 +50,7 @@ SCREEN_POLL_S = 0.5
 
 class _Embedded:
     """How many product keys have finished embedding, and the progress line
-    that says so (ADR 0052). A line is written whole and the count only
+    that says so. A line is written whole and the count only
     rises: the keys' tasks finish on several threads."""
 
     def __init__(self, total: int) -> None:
@@ -119,7 +119,7 @@ def _key(product: dict) -> str:
 
 
 class _Running:
-    """The GFN2 processes the screen has running now (ADR 0052). An interrupt
+    """The GFN2 processes the screen has running now. An interrupt
     ends them, so a stopped screen does not wait out an optimisation with
     minutes left on it; a run started after the stop never starts."""
 
@@ -166,7 +166,7 @@ def _xtb(command, cwd, env, running: _Running | None):
     """One xtb call under the screen's timeout: its finished process, or None
     when it ran past `SCREEN_TIMEOUT_S`, a stop killed it, or nothing started
     it. With `running`, the process is registered while it runs, so an
-    interrupted screen ends it instead of waiting it out (ADR 0052)."""
+    interrupted screen ends it instead of waiting it out."""
     if running is None:
         return subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True,
@@ -260,7 +260,7 @@ def partner_forms(item: dict, chemistry: _Forms) -> list:
     # states, as a product does: an anion screened neutral shifts every
     # reaction energy of the pair.
     state = chemistry.stated_state(smiles)
-    # A partner is exempt from the products' budget (ADR 0052): a partner that
+    # A partner is exempt from the products' budget: a partner that
     # cannot be embedded aborts the screen, and it is embedded once.
     if state is not None:
         charge, unpaired = state
@@ -298,7 +298,7 @@ def _screened(task: _Task, product: dict) -> list:
     """One product key's screen: embed the species, then optimise each of its
     forms at GFN2 in the order they came back. A species that raises is a
     species with no forms, so one unbuildable product fails its own key and
-    not the screen (ADR 0052)."""
+    not the screen."""
     try:
         forms = task.chemistry.species_forms(product["smiles"],
                                              product["charge"],
@@ -353,7 +353,7 @@ def _interrupt_handler():
 def _keep_interrupt(handler) -> None:
     """Put the person's SIGINT handler back. RDKit's embedding installs its
     own handler and leaves it in place, so after the first species a Ctrl-C
-    would reach neither Python nor the screen's stop (ADR 0052)."""
+    would reach neither Python nor the screen's stop."""
     if handler is not None:
         signal.signal(signal.SIGINT, handler)
 
@@ -395,7 +395,7 @@ def _record_screened(futures: dict, pending: list,
     """Record each pending Candidate the moment every one of its product keys
     has an answer, and checkpoint `candidates.json` every
     `SCREEN_WRITE_CHUNKS` of the records, so a kill keeps the work the screen
-    finished (ADR 0052). A Candidate with no product keys is recorded at once:
+    finished. A Candidate with no product keys is recorded at once:
     its products sum to nothing, as they do on a serial screen."""
     left: list[set] = []
     waiting: dict[str, list[int]] = {}
@@ -432,7 +432,7 @@ def _partner_species(options: ExploreRequest,
                      chemistry, handler) -> list:
     """Each partner's forms, embedded in this thread. The person's SIGINT
     handler is put back however the embedding ends, since RDKit's would
-    otherwise outlive the screen (ADR 0052)."""
+    otherwise outlive the screen."""
     document = candidates.as_candidates(document)
     try:
         if len(document.partners) == 1:
@@ -449,7 +449,7 @@ def _partner_species(options: ExploreRequest,
 def _record_solvent(options: ExploreRequest,
                     document: candidates.Candidates) -> None:
     """The screen's Consent record: the document leaves schema 2 here, and
-    the solvent is supplied when `--solvent` named it (ADR 0059)."""
+    the solvent is supplied when `--solvent` named it."""
     consent.migrate(document)
     if options.solvent is not None:
         consent.note(document, "solvent", consent.SUPPLIED)
@@ -457,7 +457,7 @@ def _record_solvent(options: ExploreRequest,
 
 def _screen(options: ExploreRequest, document: candidates.Candidates | dict,
             path: Path) -> None:
-    """The product screen (ADR 0052): as one pool, optimise every distinct
+    """The product screen: as one pool, optimise every distinct
     product species of the Candidates not yet screened -- a task per species
     key, the partners first -- and record each Candidate as soon as its own
     species are done, checkpointing the file as it goes."""

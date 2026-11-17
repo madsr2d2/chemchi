@@ -11,7 +11,7 @@ explains it. `--enumerate` writes every Candidate the pair could undergo
 within the bounds, and `--pick` writes one of them.
 
 RDKit is imported only inside the handler, as `new --smiles` does, so the
-CLI's startup does not load it (ADR 0058).
+CLI's startup does not load it.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--candidates", metavar="FILE", default="candidates.json",
                    help="with --pick: the Candidates file to read (default: %(default)s)")
     # The three bounds default to None so a bound given at its default value
-    # can be told from an omitted one (ADR 0059); `resolved_bounds` applies
+    # can be told from an omitted one; `resolved_bounds` applies
     # the published defaults.
     p.add_argument("--max-form", type=int, metavar="N",
                    help="with --enumerate: the most bonds a set forms (default: 2)")
@@ -808,7 +808,7 @@ def _prior_candidates(out: str) -> candidates.Candidates | None:
     """The Candidates file a re-enumeration would replace, or None when there
     is none. A file this orcamon cannot read is refused with nothing written,
     so a re-enumeration never discards a file whose provenance it cannot
-    carry (ADR 0059)."""
+    carry."""
     if not Path(out).exists():
         return None
     try:
@@ -876,7 +876,7 @@ def _resolved(opts, set_path: str, argument: str) -> dict:
     # One mapping for every change, so a hydrogen that forms one bond and
     # breaks another is the same hydrogen in both. Among the symmetry-
     # equivalent mappings, the one that puts the set's forming pairs closest,
-    # a bond formed inside a partner counted too (ADR 0023).
+    # a bond formed inside a partner counted too.
     found = pool.resolve(document, atoms, pairs)
     if found is None:
         if graph.mapping(_product_graph(document), observed) is not None:

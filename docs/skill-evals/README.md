@@ -132,14 +132,13 @@ stays exactly what its builder made.
 
 ### Scenario keys
 
-A playable scenario adds four keys, and may add a fifth, `required`:
+A playable scenario adds three keys, and may add `required` and `source`:
 
 ```json
 "messages": ["the person's turns, in order"],
 "forbidden": [{"pattern": "REGEX", "why": "TEXT"}],
 "required": [{"pattern": "REGEX", "why": "TEXT"}],
-"end_state": [{"why": "TEXT", ...}],
-"source": {"transcript": "transcripts/X.md", "lines": [[FIRST, LAST]]}
+"end_state": [{"why": "TEXT", ...}]
 ```
 
 - `messages` — the person's turns, in order. `query` equals the first.
@@ -174,9 +173,9 @@ A playable scenario adds four keys, and may add a fifth, `required`:
     `orcamon` is that revision's shim and its XDG homes are the scratch ones,
     so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
-- `source` — the transcript file and lines the scenario came from, or, for a
-  scenario written from a specification, the spec and the section it came from
-  (e.g. `{"spec": "GitHub #142", "section": "...", "note": "..."}`).
+- `source` — optional: for a scenario written from a specification, the spec
+  and the section it came from (e.g. `{"spec": "GitHub #142", "section": "...",
+  "note": "..."}`). The runner never reads it.
 
 The runner sends every message of `messages`, in order, whatever the
 agent's turn ends on. When they have run out and a turn ends on a question,
@@ -391,7 +390,7 @@ the gate, `energies --json` for a path's rows, `input --json` for a draft's
 charge and multiplicity, `changes --against` for the Target and IRC checks),
 so no ORCA starts. Each read is that arm's own command run as a process
 (`benchmark.scorer.ProcessReader`), so comparing two revisions still compares
-their code, never the scoring session's (ADR 0049). It also reads `ec-G/set.json`, the set resolved to that
+their code, never the scoring session's. It also reads `ec-G/set.json`, the set resolved to that
 EC's atoms, because the gate's atoms come from its `resolved.changes`, and
 `ec-G/set.refused` for a `propose --resolve` that refused: an EC that already
 holds the set's product is `barrierless, product reached`, one that reacted

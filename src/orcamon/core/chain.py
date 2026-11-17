@@ -473,7 +473,7 @@ class Plan:
         if jobs:
             self.jobs.update(jobs)
         # The partners whose Start pool is a finished search copied in under
-        # `pool/<name>` rather than one this plan's search found (ADR 0028).
+        # `pool/<name>` rather than one this plan's search found.
         self.supplied = set(supplied or ())
         # The one docking job's name, and the partner set `propose --resolve`
         # reads. Every Candidate starts from the same Start pool.

@@ -90,7 +90,7 @@ def _mark(value, shared: bool = False):
 
 class _Clones:
     """The copies of the records a Job's containers hold, kept from one
-    publish to the next (ADR 0055). A parser fills such a record in place
+    publish to the next. A parser fills such a record in place
     while its cycle prints, so a snapshot holds a copy of it; a record that
     has not changed since the last publish keeps the copy it had, so a pane
     that follows a point by identity sees a new one only when it changed. One
@@ -187,7 +187,7 @@ class Job:
         # all need nothing more.
         self.status_known = False
         # Held by the scan thread while it mutates `state`. The UI never takes
-        # it: it renders `snapshot` (ADR 0055), because iterating a deque
+        # it: it renders `snapshot`, because iterating a deque
         # another thread is appending to raises.
         self.lock = threading.Lock()
         # What the panes render: a copy of this Job as its last full read left
@@ -238,7 +238,7 @@ class Job:
         input's `total` layer, the input's own otherwise, and `(None, None)`
         when the job has no input or its input does not say. A supplied pool
         has no job input; its provenance carries the molecule's own, which the
-        plan wrote from the partner's draft (ADR 0028)."""
+        plan wrote from the partner's draft."""
         if self.input is None:
             return supplied_pool_charge(self.state.path)
         if self.input.multilayer:
@@ -698,8 +698,8 @@ class Job:
 
 
 class JobSnapshot(Job):
-    """A Job as one full read left it, for a reader on another thread
-    (ADR 0055). Its parsed record's containers are copies, so nothing the scan
+    """A Job as one full read left it, for a reader on another thread. Its
+    parsed record's containers are copies, so nothing the scan
     thread appends later reaches it; its elements, a geometry's atoms and the
     scalars are shared with the Job. It is read, never refreshed.
 

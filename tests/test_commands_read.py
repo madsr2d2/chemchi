@@ -254,7 +254,7 @@ def test_the_chains_reads_answer_what_the_commands_print():
 
 def test_two_readers_on_two_threads_each_read_their_own_environment_and_tree():
     print("\n#458: the route reads from worker threads; each Reader answers from "
-          "its own environment and tree, never the process's (ADR 0049)")
+          "its own environment and tree, never the process's")
     import os
     import tempfile
     import threading
@@ -1176,7 +1176,7 @@ def test_a_cached_connectivity_run_equals_the_cold_run():
 
 
 def test_an_xtb_or_crest_cache_entry_is_read_back():
-    print("\nan xtb and a CREST cache entry restore, as the pickle did")
+    print("\nan xtb and a CREST cache entry restore")
     import tempfile
     from pathlib import Path
 
@@ -4027,61 +4027,6 @@ def test_the_cache_version_and_record_shape_stay_in_step():
           f"stored {expected}, found {(cache.CACHE_VERSION, digest)}")
 
 
-def test_an_old_pickle_cache_entry_is_no_entry():
-    print("\nthe base branch's pickle entry is discarded, parsed again and replaced")
-    import json
-    import os
-    import pickle
-    import tempfile
-    from pathlib import Path
-
-    from orcamon.core import cache
-
-    fixture = Path(__file__).parent / "data" / "old_cache.pickle"
-    saved = os.environ.get("XDG_CACHE_HOME")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp) / "tree"
-        job_dir = root / "job"
-        job_dir.mkdir(parents=True)
-        out = job_dir / "job.out"
-        out.write_text(SYNTHETIC_OUTPUT)
-        os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
-        try:
-            argv = ["--root", str(root), "--liveness", "mtime"]
-            cold, cold_out, cold_err = run_orcamon(
-                [*argv, "--no-cache", "show", "job"])
-            # The base branch's entry, stamped with this log's inode so the
-            # base branch reads it rather than refusing it.
-            key, cached = pickle.loads(fixture.read_bytes())
-            cached.path, cached.stem = job_dir, "job"
-            cached.inode = out.stat().st_ino
-            cached.offset = len(SYNTHETIC_OUTPUT.encode())
-            cached.has_out = True
-            base_entry = cache.entry_path(out).with_suffix(".pickle")
-            base_entry.parent.mkdir(parents=True, exist_ok=True)
-            base_entry.write_bytes(pickle.dumps((key, cached),
-                                                protocol=pickle.HIGHEST_PROTOCOL))
-            check("the base-branch pickle entry is planted", base_entry.exists())
-            code, shown, err = run_orcamon([*argv, "show", "job"])
-            check("show succeeds and says what a cold run says",
-                  code == 0 and shown == cold_out and err == cold_err,
-                  f"{code} {shown!r} {err!r}")
-            entry = cache.entry_path(out)
-            fresh = entry.exists() and entry.suffix == ".json"
-            document = json.loads(entry.read_text()) if fresh else {}
-            check("the pickle is replaced by a versioned JSON entry",
-                  fresh and document.get("version")
-                  == getattr(cache, "CACHE_VERSION", None),
-                  f"{entry} {fresh} {document.get('version')}")
-            check("and the old pickle at the same key is deleted",
-                  not base_entry.exists())
-        finally:
-            if saved is None:
-                os.environ.pop("XDG_CACHE_HOME", None)
-            else:
-                os.environ["XDG_CACHE_HOME"] = saved
-
-
 BLACK_BOX_TESTS = [
     'test_ls_filters_and_groups_by_method',
     'test_ls_says_where_an_irc_is',
@@ -4144,7 +4089,6 @@ TESTS = [
     "test_a_cached_state_equals_a_fresh_parse",
     "test_a_cache_entry_at_any_cut_point_resumes_like_a_fresh_parse",
     "test_the_cache_version_and_record_shape_stay_in_step",
-    "test_an_old_pickle_cache_entry_is_no_entry",
     "test_the_cheap_status_reads_each_programs_tail",
     "test_the_cheap_status_agrees_with_a_full_read",
     "test_the_cheap_status_memoises_by_inode_size_and_mtime",

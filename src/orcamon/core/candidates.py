@@ -27,7 +27,7 @@ The document is versioned like the report and the set: a changed key set bumps
     candidates   rank, changes, products, screen; the screen's keys are
                  stable, product_energy_kj (the products' summed energy in
                  kJ/mol), above_ceiling and open_shell
-    consent      the Consent block (`core/consent.py`, ADR 0059): which
+    consent      the Consent block (`core/consent.py`): which
                  inputs were supplied, are known defaults or are unknown,
                  and the partners whose conformer search is accepted. Schema
                  3 added it; a schema-2 file has none, and the reader still

@@ -2,7 +2,7 @@
 
 `orcamon explore` no longer reads a Reaction folder the replaced chain made,
 so the stage rules that decide a benchmark entry's verdict live here, beside
-the scorer that asks them, and not in the package (ADR-0024).
+the scorer that asks them, and not in the package.
 
 `ec_stage` reads one encounter complex of a recorded tree: its set document,
 the jobs the chain wrote under it and, when the caller passes them, the

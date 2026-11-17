@@ -1603,7 +1603,7 @@ def test_each_job_opens_in_its_defaults():
 def test_deleting_a_job_removes_its_row_live():  # noqa: PLR0915
     print("\ndeleting a job's directory drops its row and bookkeeping on the "
           "next scan, moves the selection to its neighbour and clears the "
-          "panes (ADR-0002)")
+          "panes")
     import asyncio
     import shutil
     import tempfile

@@ -19,7 +19,7 @@ from pathlib import Path
 # Jmol/CPK colours, so a structure drawn here reads the same as in a real
 # viewer. Carbon is mid grey rather than a viewer's near-black: on the fixed
 # dark background a shaded sphere needs its own tone to read through, and the
-# renderer reads it from here (ADR-0038).
+# renderer reads it from here.
 ELEMENT_COLORS = {
     "H": "#FFFFFF", "C": "#909090", "N": "#3050F8", "O": "#FF0D0D",
     "F": "#90E050", "P": "#FF8000", "S": "#FFFF30", "Cl": "#1FF01F",
@@ -49,7 +49,7 @@ COVALENT_RADII: dict[str, float] = {
     "At": 1.50, "Rn": 1.50,
 }
 BOND_TOLERANCE = 1.2  # a bond is under this multiple of the radii sum
-H_H_BOND = 1.0  # angstrom: two hydrogens are bonded under this distance (ADR 0058)
+H_H_BOND = 1.0  # angstrom: two hydrogens are bonded under this distance
 
 # Atomic numbers, H (1) to Rn (86) in periodic-table order: `check` sums these
 # to count a whole system's electrons against its multiplicity (D6).
@@ -138,7 +138,7 @@ VIEWER = (0.0, 0.0, 1.0)
 HALF_VECTOR = _normalize(tuple(light + viewer for light, viewer in zip(LIGHT, VIEWER)))
 
 # VMD's names, the terms the person works in: CPK, vdW (spheres at the
-# van der Waals radius) and wireframe (ADR-0038).
+# van der Waals radius) and wireframe.
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
 REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 
@@ -291,7 +291,7 @@ def cross(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]:
 def bond_limit(one: str, other: str) -> float:
     """The longest distance the one bond rule (D2) reads as a bond between
     these two elements: `BOND_TOLERANCE * (r_one + r_other)`, except for two
-    hydrogens, which are bonded under `H_H_BOND` (ADR 0058). Both elements
+    hydrogens, which are bonded under `H_H_BOND`. Both elements
     must be in `COVALENT_RADII`."""
     if one == "H" and other == "H":
         return H_H_BOND
@@ -326,7 +326,7 @@ def _cells_around(grid: dict[tuple[int, int, int], list[int]],
 
 
 def bonds(atoms: list) -> list[tuple[int, int]]:
-    """The one bond rule (D2, ADR 0058): i and j are bonded when they are
+    """The one bond rule: i and j are bonded when they are
     closer than `bond_limit` of their elements, which is `BOND_TOLERANCE *
     (r_i + r_j)` with `r` the element's Cordero covalent radius
     (`COVALENT_RADII`), except that two hydrogens are bonded under `H_H_BOND`

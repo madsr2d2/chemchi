@@ -1,4 +1,4 @@
-"""Two hydrogens 0.9 Å apart are bonded (ADR 0058): each surface that reads
+"""Two hydrogens 0.9 Å apart are bonded: each surface that reads
 `geometry.bonds` shows it. The rule itself is `test_the_covalent_bond_rule`."""
 import os
 import sys

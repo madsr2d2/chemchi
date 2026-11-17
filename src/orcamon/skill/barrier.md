@@ -70,7 +70,7 @@ by `orcamon compare` -- and let the person say which is the reactant (RC) and
 which the product (PC): their answer names them, whatever the IRC's sign.
 
 On the quick path, once the barrier is quoted, the temporary one-step IRC
-directory is deleted (ADR-0007), so the tree is the TS with its two endpoints.
+directory is deleted, so the tree is the TS with its two endpoints.
 The full IRC of the IRC-first path is a result and is kept.
 
 ## On a multilayer host
@@ -117,9 +117,8 @@ frequency jobs the free-energy barrier, `dH`, `T*dS`, the 1 atm→1 M
 standard-state term (zero: RC, TS and PC are one species each), the Wigner
 coefficient and both rate constants. Give forward as `E(TS)-E(RC)` and
 reverse as `E(TS)-E(PC)`, at the temperature the jobs computed -- ask which when a job computed several.
-The composite free energy, and why it is the geometry tier's free energy plus
-the single-point change rather than the geometry method's own energy, are in
-ADR-0006.
+The composite free energy is the geometry tier's free energy plus the
+single-point change, not the geometry method's own energy.
 
 ## Where it lands
 

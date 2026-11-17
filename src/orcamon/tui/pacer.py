@@ -3,7 +3,6 @@
 `FramePacer` is told how long each frame took to build and answers the
 interval to wait before the next one. It is pure and terminal-free -- no
 Textual, no clock of its own -- so the rate is testable with plain numbers.
-The build rule, the wire interval and the rates are ADR-0047's.
 """
 from __future__ import annotations
 

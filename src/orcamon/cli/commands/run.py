@@ -35,8 +35,8 @@ EXAMPLE = "orcamon run opt/ts"
 
 
 def _run_environment(opts: Common, env_file: str | None) -> tuple[Path, list[str] | None, dict]:
-    """The environment `run` starts a job with (ADR-0005): the `--env-file`,
-    or the nearest `.orcamon.env` at or above the root (ADR-0025), merged
+    """The environment `run` starts a job with: the `--env-file`,
+    or the nearest `.orcamon.env` at or above the root, merged
     UNDER the process environment, so a one-off `XTBEXE=… orcamon run` wins
     on a clash. Returns `(the file looked for, its keys in order, the child's
     environment)`; the keys are None when the file does not exist, so the

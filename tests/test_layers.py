@@ -3,7 +3,7 @@ and no import cycle closes, lazy imports counted.
 
     python tests/test_layers.py
 
-The layers, bottom up (ADR 0054): the root package `orcamon` (its `__init__`
+The layers, bottom up: the root package `orcamon` (its `__init__`
 imports nothing of the package); the core (`orcamon.core`) and the build tier
 (`orcamon.build`), which may import each other; the shared front-end package
 (`orcamon.shared`); the command tier (`orcamon.cli`) and the TUI
@@ -14,9 +14,8 @@ imports `orcamon.tui.app`.
 
 This tests a private invariant. The import structure of the source is not
 something a command's output, an exit code or a file on disk can show, so there
-is no seam above it (CLAUDE.md's "Tests assert at the seam" allows a test that
-pins such an invariant and says why). It reads the package's source files with
-`ast` and imports no package module, so it is not a black-box test (no argv in,
+is no seam above it, so a test may pin such an invariant if it says why. It
+reads the package's source files with `ast` and imports no package module, so it is not a black-box test (no argv in,
 no output out): `BLACK_BOX_TESTS` is empty.
 """
 import ast

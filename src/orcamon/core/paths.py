@@ -9,7 +9,7 @@ ensemble is a path of the same shape (D10): the frames of
 `crest_conformers.xyz`, each with the energy in its comment. `reaction_path`
 is the one RESULT builder, cached on the job, so the CLI and the TUI cannot
 be shown different lists. `live_path` is its provisional sibling for a
-running CREST search (ADR 0008): the TUI alone calls it, and the CLI keeps
+running CREST search: the TUI alone calls it, and the CLI keeps
 reading only results.
 """
 from __future__ import annotations
@@ -63,7 +63,7 @@ class PathPoint:
     scan_step: None = None
     cycle: int = 0
     key: None = None
-    # A conformer of a CREST search that is still running (ADR 0008): drawn,
+    # A conformer of a CREST search that is still running: drawn,
     # never a result, so no command can address it.
     provisional: bool = False
 
@@ -249,7 +249,7 @@ def pinned_dock_poses(directory: Path, pin: bool = False) -> list:
 
 def supplied_pool(directory: Path) -> bool:
     """Whether a folder is a supplied pool: a finished search's conformers
-    copied in beside the record of where they came from (ADR 0028)."""
+    copied in beside the record of where they came from."""
     directory = Path(directory)
     return ((directory / "conformers.xyz").is_file()
             and (directory / "provenance.json").is_file())
@@ -274,7 +274,7 @@ def _supplied_pool_path(job) -> PathView | None:
     `conformers.xyz`, numbered from 1 in the order the search wrote them, each
     energy the first float in its comment and its dE from the lowest. A pool
     is a supplied result, not a run: no termination line is asked for, and the
-    provenance beside it says where it came from (ADR 0028)."""
+    provenance beside it says where it came from."""
     directory = job.state.path
     if not supplied_pool(directory):
         return None
@@ -384,7 +384,7 @@ _SEARCH_SPEEDS = frozenset({"Quick", "SQuick", "MQuick"})
 
 # The statuses a provisional view may be shown for: a run the status itself
 # calls running. A finished, failed or stopped run is not live, and neither is
-# a queued one, whose output is an earlier run's (ADR 0008). A quiet run is
+# a queued one, whose output is an earlier run's. A quiet run is
 # not either: quiet is what a run becomes when nothing can tell whether it
 # still runs, so a killed one stays quiet for ever, and the pane would go on
 # saying "running" beside a status that does not.
@@ -393,7 +393,7 @@ _LIVE_STATUSES = frozenset({Status.RUNNING})
 
 def _crest_search_is_live(job) -> bool:
     """Whether the job may be a CREST conformer search still running: the
-    condition under which the TUI may draw it provisionally (ADR 0008).
+    condition under which the TUI may draw it provisionally.
 
     A killed run leaves its log's last stage behind and looks just like a
     running one to the parser; liveness is what tells them apart, so a
@@ -416,7 +416,7 @@ def _crest_search_is_live(job) -> bool:
 def live_path(job: _JobPath) -> PathView | None:
     """The conformers a running CREST search has found so far, or None.
 
-    The provisional view (ADR 0008): the same path shape a finished ensemble
+    The provisional view: the same path shape a finished ensemble
     is, for a live search only -- None for a finished job, a killed run, a
     job that is not CREST and a CREST run that is not a search. Read from the
     conformer ensemble file at CREST's checkpoints, and rebuilt only when

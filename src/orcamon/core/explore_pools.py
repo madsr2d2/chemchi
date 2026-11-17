@@ -1,6 +1,6 @@
 """The Start pool a plan's source holds: the poses of an xTB docking, of a
 rigid molecule's conformers, of a finished conformer search or of a supplied
-pool, read from the folder (ADR 0054)."""
+pool, read from the folder."""
 from __future__ import annotations
 
 import re
@@ -21,7 +21,7 @@ def dock_pool(directory: Path, pin: bool = True) -> list:
     With `pin`, a pair pose's number is recorded in `dock/pool.json` the first
     time the docking is read: a pair that finishes later takes the next
     numbers, and a rerun never changes the pose an existing start refers to.
-    A read passes `pin=False`, so only `--plan` pins (ADR 0060)."""
+    A read passes `pin=False`, so only `--plan` pins."""
     found = paths.pinned_dock_poses(directory, pin=pin)
     poses = []
     for point, who, structure, energy, atoms, _source in found:
@@ -50,8 +50,7 @@ def text_energy(text: str) -> float | None:
 def conf_pool(directory: Path) -> list:
     """The members a rigid molecule's `conf/` folder holds: one `Pose` per
     `<N>/` whose GFN2 optimisation finished and kept the member's bond graph,
-    numbered from 1 as first read. A changed bond graph is not a member
-    (ADR 0027)."""
+    numbered from 1 as first read. A changed bond graph is not a member."""
     from ..build import screen as chemistry
 
     directory = Path(directory)

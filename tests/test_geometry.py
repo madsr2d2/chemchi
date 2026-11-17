@@ -1731,7 +1731,7 @@ def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
 
 def test_the_jobs_list_stays_linear_in_the_job_count():
     print("\nthe JobsList lists and takes in a tree of thousands in one pass "
-          "over the Jobs, not one pass per Job (ADR-0050)")
+          "over the Jobs, not one pass per Job")
     import time as _time
     from types import SimpleNamespace
 
@@ -1742,8 +1742,7 @@ def test_the_jobs_list_stays_linear_in_the_job_count():
     class Counted:
         """A Job stand-in counting every read of its state: the startup batch
         and the fold or search key both list the whole tree, and either one
-        walking the tree per Job is what froze the pane on a large tree
-        (ADR-0050)."""
+        walking the tree per Job is what froze the pane on a large tree."""
 
         def __init__(self, label, directory):
             self.label = label
