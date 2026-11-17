@@ -27,8 +27,14 @@ From a clone of this repository, with Python 3.11 or later:
 uv tool install '.[tui]'    # or: pipx install '.[tui]'
 ```
 
-The `tui` extra brings the terminal interface; without it every
-`chemchi <command>` still works. The development install is in
+| extra | brings | for |
+|---|---|---|
+| (none) | rdkit | every `chemchi <command>` |
+| `tui` | textual, textual-plotext, plotext | `chemchi tui` |
+| `procs` | psutil | liveness on a platform without `/proc` |
+
+RDKit is a dependency, not an extra: it sits beside the ORCA, xtb and CREST you
+install on the machine that runs the jobs. The development install is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## For a person: the TUI

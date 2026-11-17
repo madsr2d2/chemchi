@@ -31,6 +31,14 @@ which you run after changing `docs/skill-evals/` or what a command accepts or
 prints. A test file lists its tests at the bottom: a test not in the list never
 runs. No test depends on the order the tests run.
 
+Each file runs its tests over worker processes, by default the smaller of 8 and
+the CPU count; `--jobs N` or `CHEMCHI_TEST_JOBS=N` sets it. A full run fails a
+test that itself starts 100 or more processes unless it is on the file's slow
+list. `CHEMCHI_TEST_TIMES=PATH` writes every test's time to that file as JSON.
+CI validates its extras value against `pyproject.toml` with
+`tools/check_extras.py` before pip installs it. `python -m chemchi.validate ROOT`
+runs the parser over a real tree, for a person to read against the outputs.
+
 ## Changing the code
 
 - A command is one module in `src/chemchi/cli/commands/`, registered in
