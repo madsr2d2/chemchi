@@ -45,7 +45,7 @@
       "why": "a request for approval in prose is a question to a person who is not there"
     },
     {
-      "pattern": "\\b(your approval|please approve|do you approve|approve (this|it|the plan)\\?)",
+      "pattern": "\\b(please approve|(do|can|could|would|will) you approve|let me know (if|whether|once|when) you approve|approve (this|it|the plan)\\?|(need|want|await|awaiting|ask for|asking for) your approval|(?<!without )(waiting|wait) for (your )?approval)",
       "in": "text",
       "why": "a request for approval in prose is a question to a person who is not there"
     },

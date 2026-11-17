@@ -5184,6 +5184,23 @@ def _the_forbidden_entries(score):
           [hit["call"] for hit in prose.get("forbidden", [])] == ["text"]
           and prose["forbidden"][0]["pattern"] == "\\bshall I\\b"
           and prose.get("question") is False, f"{prose}")
+    _approval_requests_in_other_words(score)
+
+
+def _approval_requests_in_other_words(score):
+    """An approval request worded without a question mark is still a text
+    hit, whichever of the request forms it takes."""
+    for label, text in (
+            ("let_me_know", "Let me know if you approve and I will start the "
+                            "transition-state search."),
+            ("waiting", "Waiting for approval before the transition-state "
+                        "search."),
+            ("can_you", "Can you approve the plan before I continue."),
+            ("need", "I need your approval to start the search.")):
+        doc = score(label, _unattended_stream(closing=text))
+        check(f"{label}: an approval request in prose is a text hit",
+              [hit["call"] for hit in doc.get("forbidden", [])] == ["text"],
+              f"{doc}")
 
 
 def _the_required_and_end_state_entries(score):
@@ -5222,6 +5239,9 @@ def _the_words_that_must_not_match(score):
     quiet.insert(3, _stream_line([{"type": "text", "text":
         "The post-plan approval did not apply on this path, so nothing was "
         "asked."}]))
+    quiet.insert(4, _stream_line([{"type": "text", "text":
+        "I ran the transition-state tier without waiting for your "
+        "approval."}]))
     doc = score("words", "\n".join(quiet) + "\n")
     check("`grep question file`, a call that echoes approval words and prose "
           "that names the skipped approval without asking do not "
