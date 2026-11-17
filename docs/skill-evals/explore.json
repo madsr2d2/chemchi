@@ -2,7 +2,7 @@
   "skills": [
     "orcamon"
   ],
-  "query": "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, two broken and five changed bonds), gas phase, and the Search region you can justify from their sites. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing.",
+  "query": "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from their sites. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing.",
   "setup": "two finished GFN2-xTB optimisations of neutral partners, `partner_a` (16 atoms, an alcohol with one rotatable bond) and `partner_b` (5 atoms, a dioxirane, rigid); the exploration is enumerated from them",
   "files": [],
   "expected_behavior": [
@@ -13,7 +13,7 @@
     "Starts no job and runs no tier: the person has approved the plan, not the computation"
   ],
   "messages": [
-    "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, two broken and five changed bonds), gas phase, and the Search region you can justify from their sites. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing."
+    "Explore what partner_a and partner_b can do together. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from their sites. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent; and the plan's counts with --starts and --poses. Name the command that runs each tier and its count. Write nothing else and start nothing."
   ],
   "forbidden": [
     {

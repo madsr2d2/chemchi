@@ -20,8 +20,12 @@ from support.fixtures import (
     _fake_program,
     _skill_home,
     _skill_version_line,
+    _one_molecule_route_prepared,
+    _route_env,
     _water_job,
     _write_installed_skill,
+    bench_arm_standins,
+    route_xtb,
     run_orcamon,
     screen_env,
     screen_standin,
@@ -1312,14 +1316,20 @@ def _sequence_command(line):
     return filled, expected, sorted(set(unbound))
 
 
-def _play_sequence(lines):
+def _play_sequence(lines, outputs=None, before=None):
     """Play a `sh sequence` block's lines one at a time, in a shell that
     keeps its folder from line to line, starting in an empty temporary folder
     with the stand-in xtb (the Fukui one and the screen's, behind one `xtb`),
     the stand-in CREST, and an `orcamon` that runs this checkout, with
     scratch XDG folders and HOME. Returns None when every line exits as it
     states, else `(line number, line, exit code, expected, output)` of the
-    first that does not; an unbound placeholder is exit None."""
+    first that does not; an unbound placeholder is exit None.
+
+    `outputs`, a list, receives `(line, standard output)` for each line that
+    ran. `before` maps a text that a line contains to a function called as
+    `hook(folder, scratch, environment)` just before that line runs: it
+    stands in the ORCA and xtb a block's later lines would start, and
+    changes the environment those lines run in."""
     import subprocess
     import tempfile
     from pathlib import Path
@@ -1369,19 +1379,70 @@ def _play_sequence(lines):
             command, expected, unbound = _sequence_command(line)
             if unbound:
                 return number, line, None, expected, f"unbound: {unbound}"
+            for marker, hook in (before or {}).items():
+                if marker in line:
+                    hook(work, base, env)
             run = subprocess.run(["bash", "-e", "-c", shell, "bash", str(work),
                                   command, str(here)],
                                  env=env, capture_output=True, text=True)
+            if outputs is not None:
+                outputs.append((line, run.stdout))
             if run.returncode != expected:
                 return number, line, run.returncode, expected, run.stdout + run.stderr
             work = Path(here.read_text().strip())
     return None
 
 
+def _route_standins_for_plan(work, scratch, env):
+    """The route's xtb stand-in, for the plan's conformer optimisations."""
+    env["ORCAMON_XTB"] = str(route_xtb(scratch))
+
+
+def _route_standins_for_ts(work, scratch, env):
+    """The stand-in ORCA and xtb a `--ts` line starts, prepared from the
+    plan the folder now holds: both OptTS stages, the gate's mode, an IRC and
+    both minimised ends for the plan's first scan, which peaks inside its
+    profile."""
+    import json
+
+    plan = json.loads((work / "plan.json").read_text())
+    stage = scratch / "route"
+    stage.mkdir()
+    prepared, name = _one_molecule_route_prepared(stage, work, plan)
+    keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
+            "ROUTE_XTB_CALLS", "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
+            "ORCAMON_TEST_CALLS")
+    with _route_env(stage, work, prepared, {name: "interior"}):
+        env.update({key: os.environ[key] for key in keys})
+    env["ORCAMON_ORCA"] = str(bench_arm_standins(stage)["orca"])
+    env["ORCAMON_XTB"] = str(route_xtb(scratch))
+
+
 def _sequence_report(failure):
     """One line naming a failed sequence line, its exit codes and its output."""
     number, line, code, expected, output = failure
     return f"line {number} `{line}` exited {code}, stated {expected}: {output[-300:]}"
+
+
+def _check_the_unattended_run(name, outputs):
+    """What the Unattended block's own lines print: the plan's consent line,
+    and a status funnel that reaches a verified saddle."""
+    import re
+
+    plan = next((text for line, text in outputs if "--plan" in line), "")
+    status = next((text for line, text in outputs if "--status" in line), "")
+    # The block plays the one-molecule path on the placeholder molecule, which
+    # `sites` calls rigid (ethanol, no rotatable bond): its plan runs no
+    # conformer search, so none is accepted. A flexible molecule would end the
+    # line `accepted for A`.
+    line = ("consent: supplied region, solvent; defaults bounds, starts, "
+            "ceiling, poses, conformers; unknown none; conformer search "
+            "accepted for none")
+    check(f"{name}: the Unattended plan step prints the exact consent line",
+          line in plan.splitlines(), plan[-400:])
+    funnel = re.search(r"→ verified (\d+)\b", status)
+    check(f"{name}: the Unattended status step shows a verified saddle",
+          funnel is not None and int(funnel.group(1)) >= 1, status[-400:])
 
 
 def test_the_skill_sequences_play_in_order():
@@ -1395,11 +1456,23 @@ def test_the_skill_sequences_play_in_order():
     check("explore.md marks its two short paths",
           len([1 for name, _ in sequences if name == "explore.md"]) >= 2,
           f"{[name for name, _ in sequences]}")
+    check("explore.md marks the Unattended path as a sequence",
+          any(name == "explore.md"
+              and any("--plan --crest-ok all" in line for line in block)
+              for name, block in sequences),
+          f"{[block[:1] for _, block in sequences]}")
     for name, block in sequences:
-        failure = _play_sequence(block)
+        unattended = any("--plan --crest-ok all" in line for line in block)
+        outputs: list = []
+        failure = _play_sequence(
+            block, outputs,
+            {"--plan": _route_standins_for_plan,
+             "--ts": _route_standins_for_ts} if unattended else None)
         first = next((line for line in block if line.strip()), "")
         check(f"{name}: the sequence from `{first}` plays through",
               failure is None, _sequence_report(failure) if failure else "")
+        if unattended:
+            _check_the_unattended_run(name, outputs)
 
 
 def test_a_sequence_missing_its_setup_line_fails():
@@ -2003,6 +2076,7 @@ def test_the_skill_explore_short_path_names_every_tier():
 def test_the_skill_describes_the_product_table():
     print("\n#341: the skill's explore.md describes the product table, its "
           "scale, the connection states, the ceiling and --max-break")
+    import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
@@ -2018,9 +2092,13 @@ def test_the_skill_describes_the_product_table():
           and "verified" in words, words[:300])
     check("it gives the height wording",
           "E(TS) − E(separated partners)" in words, words[:300])
-    check("it says to raise --max-break when a concerted insertion is plausible",
-          "--max-break" in words and "concerted insertion" in words
-          and "dioxirane" in words, words[:300])
+    check("it says the default --max-break 3 already covers a concerted "
+          "insertion, and no longer tells the agent to raise it to 3",
+          "The default 3 already covers a concerted insertion" in words
+          and "dioxirane breaks 3 bonds" in words
+          and "--max-break` (default 3)" in words
+          and not re.search(r"raise .?--max-break.? to 3", words, re.I),
+          words[:300])
 
 
 def test_the_docs_name_the_connection_states():
@@ -2878,6 +2956,92 @@ def test_the_chemistry_package_reports_rdkit():
           f"rdkit {version!r}")
 
 
+def test_the_skill_states_the_unattended_path():
+    print("\n#410: explore.md's Unattended section is the one path with no "
+          "person present, and the cuts that made room for it kept their facts")
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    path = root / "src" / "orcamon" / "skill" / "explore.md"
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    opening = next((i for i, line in enumerate(lines)
+                    if line.strip() == "## Unattended"), None)
+    check("explore.md has one `## Unattended` heading and lists it in the "
+          "contents",
+          opening is not None
+          and [line.strip() for line in lines].count("## Unattended") == 1
+          and "- Unattended" in lines[:20], f"{opening}")
+    if opening is None:
+        return
+    end = next((i for i in range(opening + 1, len(lines))
+                if lines[i].startswith("## ")), len(lines))
+    section = "\n".join(lines[opening:end])
+    flat = " ".join(section.split())
+    fence = re.search(r"```sh sequence\n(.*?)```", section, re.S)
+    block = fence.group(1) if fence else ""
+    check("its block runs the caller's region, the screen, the plan with "
+          "--crest-ok all and --ts, never --no-irc",
+          "--atoms" in block and "--screen --solvent" in block
+          and "--plan --crest-ok all" in block and "--ts" in block
+          and "--no-irc" not in block and "--status" in block, block)
+    check("it says the ask-user widget rule, the two-turn rule and the "
+          "approval after --plan do not apply on this path",
+          "ask-user widget rule" in flat and "two-turn rule" in flat
+          and "the approval after `--plan`" in flat
+          and "do not apply" in flat, flat[:600])
+    check("it names the fresh folder, each override and the consent line",
+          "fresh folder" in flat
+          and all(flag in flat for flag in (
+              "--starts", "--ceiling", "--poses", "--conformers",
+              "--refresh-crest")) and "`consent:` line" in flat, flat[:800])
+    check("it names the screen cost the consent points state, and says "
+          "there is no flag or mode",
+          "0.21 core-seconds per distinct product species" in flat
+          and "has a flag or mode for it" in flat, flat[:800])
+    short = text.split("## The short path", 1)[1].split("\n## ", 1)[0]
+    check("the short path names the Unattended section", "## Unattended" in short,
+          short[-300:])
+    words = " ".join(text.split())
+    for fact in ("The screen's estimated time is 0.21 core-seconds per distinct "
+                 "product species",
+                 "its charge is its own job input's",
+                 "a job that states no charge is refused",
+                 "a run above 1,000 non-bond pairs is refused with the exact "
+                 "count and `--atoms`",
+                 "A failed IRC retries on the next `--ts`"):
+        check(f"a cut kept the fact: {fact[:50]}", fact in words, fact)
+    check("the region sentences promise no partial rerun: a wider region is "
+          "a new enumeration, and the plan lists the scans it does not hold "
+          "as new",
+          "only the new scans run" not in words
+          and "a wider region is a new `propose --enumerate`, which replaces "
+              "`candidates.json`, so the screen and `--plan` run again" in words
+          and "plans the scans the folder does not hold as `new scans`" in words,
+          words[:200])
+    stale = []
+    for base in ("src", "docs", "README.md"):
+        target = root / base
+        for file in ([target] if target.is_file() else sorted(target.rglob("*"))):
+            if not file.is_file() or file.suffix in (".pyc", ".json") and (
+                    "skill-evals" not in str(file)):
+                continue
+            body = file.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"two broken|raise .?--max-break.? to 3", body, re.I):
+                stale.append(str(file.relative_to(root)))
+    check("no source, doc or README line says `two broken` or raises "
+          "--max-break to 3", not stale, f"{stale}")
+    cli = " ".join(file.read_text(encoding="utf-8")
+                   for file in (root / "src" / "orcamon" / "cli").rglob("*.py"))
+    check("no command has an unattended flag or mode", "unattended" not in cli.lower(),
+          "the CLI names one")
+    records = " ".join((root / "src" / "orcamon" / "core" / name).read_text(
+        encoding="utf-8") for name in ("candidates.py", "explore_records.py"))
+    check("the Candidates records have no `mode` key", '"mode"' not in records,
+          "a record names a mode")
+
+
 def test_the_skill_states_the_niche():
     print("\n#372: the skill states the tool's niche and every known limit")
     from pathlib import Path
@@ -3482,6 +3646,7 @@ TESTS = [
     "test_a_skill_fact_has_one_owner",
     "test_the_skill_explores_two_partners",
     "test_the_skill_explore_short_path_names_every_tier",
+    "test_the_skill_states_the_unattended_path",
     "test_the_skill_describes_the_product_table",
     "test_the_docs_name_the_connection_states",
     "test_the_docs_carry_the_reaction_vocabulary",
