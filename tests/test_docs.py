@@ -399,7 +399,7 @@ PRIVATE_POINTER = re.compile(
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[ \t]*$", re.M | re.S)
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
-_INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>\n]*)>|([^\s)]*))[^)\n]*\)")
+_INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*(?:<([^>\n]*)>|([^\s)]*))[^)\n]*\)")
 _LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))", re.M)
 
 
@@ -3758,6 +3758,7 @@ def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
             "image": "![x](docs/missing.png)",
             "reference definition": "[x]: docs/missing.md",
             "link text wrapped onto the next line": "[the command\nreference](docs/missing.md)",
+            "link text holding a bracket pair": "See [the [1] page](docs/missing.md).",
         }
         for form, text in checked.items():
             check(f"{form}: a missing target fails",
