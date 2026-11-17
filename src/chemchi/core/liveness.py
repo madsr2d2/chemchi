@@ -33,14 +33,13 @@ QUIET_AFTER_S = 1800.0
 
 
 def is_orca_process(name: str) -> bool:
-    """The ORCA driver (`orca`) or one of its modules (`orca_scf_mpi`, ...).
-    Not `chemchi`, whose console script would otherwise count itself."""
+    """The ORCA driver (`orca`) or one of its modules (`orca_scf_mpi`, ...)."""
     return name == "orca" or name.startswith("orca_")
 
 
 def program_of(name: str) -> str | None:
     """Which program a process name is (`orca`, `xtb` or `crest`), or None
-    when it is none of them (XC9). `xtb_helper` and `chemchi` are neither."""
+    when it is none of them (XC9). `xtb_helper` is neither."""
     if is_orca_process(name):
         return "orca"
     if name == "xtb" or name == "crest":

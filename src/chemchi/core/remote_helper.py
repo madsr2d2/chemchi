@@ -38,8 +38,7 @@ SQUEUE_TIMEOUT_S = 10
 
 
 def is_orca_process(name: str):
-    """The ORCA driver (`orca`) or one of its modules (`orca_scf_mpi`, ...);
-    never `chemchi`, which would otherwise count itself (D8)."""
+    """The ORCA driver (`orca`) or one of its modules (`orca_scf_mpi`, ...)."""
     return name == "orca" or name.startswith("orca_")
 
 

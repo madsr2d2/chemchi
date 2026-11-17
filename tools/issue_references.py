@@ -55,9 +55,14 @@ def references(path: Path) -> list[tuple[int, str]]:
         span = (token.start[0], token.start[1], token.end[0], token.end[1])
         if token.type == tokenize.COMMENT or (
                 token.type == tokenize.STRING and span in spans):
-            for match in REFERENCE.finditer(token.string):
-                found.append((token.start[0], token.string.strip()[:120]))
-                break
+            match = REFERENCE.search(token.string)
+            if match:
+                before = token.string[:match.start()]
+                line = token.start[0] + before.count("\n")
+                start = before.rfind("\n") + 1
+                end = token.string.find("\n", match.end())
+                text = token.string[start:end if end >= 0 else None]
+                found.append((line, text.strip()[:120]))
     return found
 
 

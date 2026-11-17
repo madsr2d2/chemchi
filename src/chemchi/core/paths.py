@@ -4,7 +4,7 @@ A reaction path here is the sequence of geometries ORCA computed along an
 IRC or an NEB, each with the energy it printed for it -- the transition state
 between the two IRC directions, or image 0 of an NEB. The energies come from
 the iteration ROWS in the log and the geometries from the trajectory files
-the log names; D2-D6 of `PLAN_CHEMCHI_PATHS.md` hold. A finished CREST run's
+the log names. A finished CREST run's
 ensemble is a path of the same shape (D10): the frames of
 `crest_conformers.xyz`, each with the energy in its comment. `reaction_path`
 is the one RESULT builder, cached on the job, so the CLI and the TUI cannot

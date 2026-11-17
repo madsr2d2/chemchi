@@ -333,10 +333,9 @@ def _skill_md_mentions(text):
 
 # An ADR citation: the word, an optional `s`, an optional space or hyphen and
 # four digits, case-sensitive, anywhere on a line; a list flags on its first
-# number. The test files that plant citations on purpose are the only ones the
-# standing scan skips.
+# number. The tests that plant citations build them from split strings, so
+# no file is skipped.
 ADR_CITATION = re.compile(r"\bADRs?[- ]?[0-9]{4}")
-_ADR_FIXTURE_FILES = ("tests/test_issue_references.py", "tests/test_docs.py")
 
 
 def _public_tier_files(root):
@@ -359,12 +358,10 @@ def _public_tier_files(root):
 
 def adr_citations(root):
     """`path:line: text` for every ADR citation in the public tier under
-    `root`, outside the test files that plant citations on purpose."""
+    `root`."""
     found = []
     for path in _public_tier_files(root):
         rel = path.relative_to(root).as_posix()
-        if rel in _ADR_FIXTURE_FILES:
-            continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for number, line in enumerate(text.splitlines(), 1):
             if ADR_CITATION.search(line):
@@ -402,7 +399,7 @@ PRIVATE_POINTER = re.compile(
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[ \t]*$", re.M | re.S)
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
-_INLINE_LINK = re.compile(r"!?\[[^\]\n]*\]\(\s*(?:<([^>\n]*)>|([^\s)]*))[^)\n]*\)")
+_INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>\n]*)>|([^\s)]*))[^)\n]*\)")
 _LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))", re.M)
 
 
@@ -3640,16 +3637,17 @@ def test_the_public_tier_cites_no_adr():
             path.write_text(text, encoding="utf-8")
         found = adr_citations(tree)
         named = sorted(line.split(":", 1)[0] for line in found)
-        check("it names each planted citation in a test file, a skill file, a tool, "
+        check("it names each planted citation in a test file (the two that plant "
+              "citations on purpose included), a skill file, a tool, "
               "a skill eval, the README, CONTRIBUTING and a top-level page",
-              named == sorted(["tests/test_planted.py", "src/pkg/skill/topic.md",
+              named == sorted(["tests/test_planted.py", "tests/test_issue_references.py",
+                               "tests/test_docs.py", "src/pkg/skill/topic.md",
                                "tools/tool.py", "docs/skill-evals/scenario.json",
                                "README.md", "CONTRIBUTING.md", "docs/page.md"]),
               f"{named}")
-        check("it skips the two planted-fixture test files, the private ADR "
-              "folder, subfolders of docs, other test data and a clean file",
-              not any(name in ("tests/test_issue_references.py", "tests/test_docs.py",
-                               "docs/adr/0001-private.md", "docs/sub/page.md",
+        check("it skips the private ADR folder, subfolders of docs, other test "
+              "data and a clean file",
+              not any(name in ("docs/adr/0001-private.md", "docs/sub/page.md",
                                "tests/data/records/sample.txt", "tests/clean.py")
                       for name in named), f"{named}")
         (tree / "tests/test_planted.py").write_text("# nothing\n", encoding="utf-8")
@@ -3759,6 +3757,7 @@ def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
             "angle brackets": "[x](<docs/missing page.md>)",
             "image": "![x](docs/missing.png)",
             "reference definition": "[x]: docs/missing.md",
+            "link text wrapped onto the next line": "[the command\nreference](docs/missing.md)",
         }
         for form, text in checked.items():
             check(f"{form}: a missing target fails",

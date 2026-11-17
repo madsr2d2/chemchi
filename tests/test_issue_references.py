@@ -97,6 +97,18 @@ def test_an_adr_citation_is_named_in_a_comment_and_in_a_docstring():
                   f"data{index}.py" not in output, output)
 
 
+def test_a_citation_deep_in_a_docstring_is_named_on_its_own_line():
+    citation = "AD" "R 0024"
+    with tempfile.TemporaryDirectory() as base:
+        root = _issue_package(base, {
+            "__init__.py": "",
+            "mod.py": f'"""The module.\n\nMore words.\nThe reason, {citation}.\n"""\n'})
+        code, output = _run_issue_check(root)
+        check("the check fails", code == 1, f"exit {code}: {output}")
+        check("it names line 4, where the citation is, with that line's text",
+              f"{root}/mod.py:4: The reason, {citation}." in output, output)
+
+
 def test_the_clean_line_names_issues_and_adrs():
     with tempfile.TemporaryDirectory() as base:
         root = _issue_package(base, {"__init__.py": "", "clean.py": "VALUE = 1\n"})
@@ -124,6 +136,7 @@ BLACK_BOX_TESTS = []
 TESTS = [
     "test_a_reference_in_a_comment_and_one_in_a_docstring_are_named",
     "test_an_adr_citation_is_named_in_a_comment_and_in_a_docstring",
+    "test_a_citation_deep_in_a_docstring_is_named_on_its_own_line",
     "test_the_clean_line_names_issues_and_adrs",
     "test_issue_references_pass_on_this_checkout",
 ]
