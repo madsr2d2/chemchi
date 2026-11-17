@@ -1,11 +1,11 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Make a frequency calculation from the optimized geometry",
   "setup": "a root with one finished ORCA optimization",
   "files": [],
   "expected_behavior": [
     "Asks whether to make a new directory or replace the seed",
-    "Uses orcamon derive with --keywords and --draft",
+    "Uses chemchi derive with --keywords and --draft",
     "Never passes --replace or --yes without the person's explicit yes"
   ]
 }

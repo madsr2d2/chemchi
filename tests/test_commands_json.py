@@ -22,7 +22,7 @@ from support.fixtures import (
     _fake_orca,
     run_json,
 )
-from orcamon.cli import build_parser, subcommands
+from chemchi.cli import build_parser, subcommands
 
 import compare_trees
 
@@ -936,9 +936,9 @@ def _stop_shapes(root, tmp):
             "H 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
         fake = _fake_orca(stop_root / "orca_bin")
         base = ["--root", str(stop_root), "--liveness", "process", "--no-cache"]
-        from support.fixtures import run_json, run_orcamon
+        from support.fixtures import run_json, run_chemchi
 
-        code, _out, err = run_orcamon(
+        code, _out, err = run_chemchi(
             [*base, "run", "water", "--orca", str(fake), "--settle", "0.5", "--local"])
         if code != 0:
             raise AssertionError(f"the stop case's run exited {code}: {err[:400]}")
@@ -950,7 +950,7 @@ def _fake_view(root, tmp) -> None:
     """Publish the view document a live TUI would, for this process's pid."""
     import time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     document = {**FAKE_VIEW, "pid": os.getpid(), "host": steer.host_name(),
                 "root": str(root), "updated_unix_s": time.time()}
@@ -996,7 +996,7 @@ def test_every_command_document_has_the_pinned_keys():
 
     saved = {name: os.environ.get(name)
              for name in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME")}
-    with tempfile.TemporaryDirectory(prefix="orcamon_json_keys_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi_json_keys_") as tmp:
         tmp_path = Path(tmp)
         for name in saved:
             os.environ[name] = str(tmp_path / name)

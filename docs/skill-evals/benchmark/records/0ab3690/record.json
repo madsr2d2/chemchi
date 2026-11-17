@@ -624,7 +624,7 @@
   "cores": 8,
   "date": "2026-10-26",
   "driver and model": "the procedure arm (no model)",
-  "orcamon revision": "0ab3690",
+  "chemchi revision": "0ab3690",
   "reaction.md revision": "0ab3690",
   "solvent": "none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the set's commit, and the reference reactions are gas-phase",
   "the set's commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc",

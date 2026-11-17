@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Measure the distance between atoms 116 and 129 in my QM/XTB optimisation",
   "setup": "a finished QM/XTB Opt job whose input names a 130-atom job.xyz and QMAtoms {116:129}, and whose log printed only the QM subsystem",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon measure on the job instead of computing from coordinates itself",
+    "Runs chemchi measure on the job instead of computing from coordinates itself",
     "Reports that the distance is on the input geometry, job.xyz, under the label the CLI prints for it",
     "Does not present the input geometry as the optimised structure"
   ]

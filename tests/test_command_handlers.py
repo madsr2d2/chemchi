@@ -19,7 +19,7 @@ from support.runner import (
     check,
     run_script,
 )
-from orcamon.cli.commands import COMMANDS
+from chemchi.cli.commands import COMMANDS
 
 # What a handler may call besides its work function: its module's flag reader
 # and renderer, and the shared helpers a flag reader or a renderer builds on.

@@ -247,7 +247,7 @@
   "cores": 8,
   "date": "2026-10-30",
   "driver and model": "the procedure arm (no model), the NEB-TS guessed from the push's peak",
-  "orcamon revision": "7c8caf9",
+  "chemchi revision": "7c8caf9",
   "reaction.md revision": "7c8caf9",
   "solvent": "none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the set's commit, and the reference reactions are gas-phase",
   "the set's commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc",

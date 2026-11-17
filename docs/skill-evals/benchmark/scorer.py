@@ -1,6 +1,6 @@
 """Score a finished run tree, or a bonds-level input, against the set.
 
-The tree is read through the arm's `orcamon` commands, run in the runner's
+The tree is read through the arm's `chemchi` commands, run in the runner's
 isolated environment: `connectivity --list --json` for a complex's bonds,
 `geom --json` for its atoms, `freqs --json` for the gate and the endpoint
 checks, `energies --json` for a path's rows, `input --json` for a draft's
@@ -31,10 +31,10 @@ from pathlib import Path
 from . import cgr
 
 # The reader and the rules the chain decides a step by live in the package,
-# so `orcamon explore` and the arm read one tree the same way. The encounter
+# so `chemchi explore` and the arm read one tree the same way. The encounter
 # complex's stage classification is the replaced chain's, which the package no
 # longer reads: it lives in `benchmark.stages`, beside the scorer that asks it.
-from orcamon.core import bondset
+from chemchi.core import bondset
 
 from .stages import (  # noqa: F401 -- re-exported as scorer.<name>
     JOB_FAILED, LIMIT, OUT_OF_SCOPE, STAGES, ec_stage, rank,
@@ -45,7 +45,7 @@ _CANDIDATE_DIR = re.compile(r"^c(\d+)$")
 
 
 class ProcessReader:
-    """One tree, read through an arm's own `orcamon`.
+    """One tree, read through an arm's own `chemchi`.
 
     An arm is a separate installed tree, scored by its own code, never by the
     code of the session that scores it: each read is the arm's command, run
@@ -61,9 +61,9 @@ class ProcessReader:
         self.env = arm.check_env(self.tree)
 
     def command(self, *argv, cwd=None, env=None) -> subprocess.CompletedProcess:
-        """The arm's `orcamon` run with `argv`, in the tree by default."""
+        """The arm's `chemchi` run with `argv`, in the tree by default."""
         prefix = ["--no-cache"] if self.no_cache else []
-        return subprocess.run([str(self.arm.bin / "orcamon"), *prefix, *argv],
+        return subprocess.run([str(self.arm.bin / "chemchi"), *prefix, *argv],
                               cwd=Path(cwd) if cwd is not None else self.tree,
                               env=dict(env) if env is not None else self.env,
                               capture_output=True, text=True, timeout=self.timeout)
@@ -107,7 +107,7 @@ class Reader(ProcessReader):
 
     def set_document(self, ec: str):
         """The EC's resolved set, or None when it has none (not written yet,
-        refused, or a schema this orcamon does not read). Read directly: its
+        refused, or a schema this chemchi does not read). Read directly: its
         `resolved.changes` are the gate's atoms."""
         try:
             document = json.loads((self.tree / ec / "set.json").read_text())
@@ -230,7 +230,7 @@ def route_records(tree, document: dict) -> list:
     """The route's finished saddles with the reaction their IRC ends show, as
     the scoring reads them. A saddle whose ends could not be read has no
     reaction and is not here."""
-    from orcamon.core import explore_kept, explore_records, explore_status
+    from chemchi.core import explore_kept, explore_records, explore_status
 
     tree = Path(tree)
     found = []
@@ -314,11 +314,11 @@ def built_failed(entry: dict, reader: Reader) -> dict | None:
         charges.append(charge)
         if mult != entry["multiplicity"]:
             return _result(entry, "built failed",
-                           reason=f"{draft}: multiplicity {mult} (orcamon) vs "
+                           reason=f"{draft}: multiplicity {mult} (chemchi) vs "
                                   f"{entry['multiplicity']} (set)")
     if sum(charges) != entry["charge"]:
         return _result(entry, "built failed",
-                       reason=f"charge {sum(charges)} (orcamon) vs "
+                       reason=f"charge {sum(charges)} (chemchi) vs "
                               f"{entry['charge']} (set)")
     return None
 

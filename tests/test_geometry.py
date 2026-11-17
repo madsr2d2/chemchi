@@ -32,24 +32,24 @@ from support.fixtures import (
     irc_tree,
     neb_tree,
     report_job,
-    run_orcamon,
+    run_chemchi,
     tone_ramp,
     feed_text,
     in_block,
 )
 import math
-from orcamon.core.parser import IrcRow
-from orcamon.core.job import Job
-from orcamon.core.parser import JobState
-from orcamon.core.liveness import Liveness
-from orcamon.core.parser import NebRow
+from chemchi.core.parser import IrcRow
+from chemchi.core.job import Job
+from chemchi.core.parser import JobState
+from chemchi.core.liveness import Liveness
+from chemchi.core.parser import NebRow
 from pathlib import Path
-from orcamon.core.status import Status
-from orcamon.core.report import build_report
-from orcamon.core.status import compute_status
-from orcamon.core.report import geometry_shown
-from orcamon.core.report import render_plain
-from orcamon import validate
+from chemchi.core.status import Status
+from chemchi.core.report import build_report
+from chemchi.core.status import compute_status
+from chemchi.core.report import geometry_shown
+from chemchi.core.report import render_plain
+from chemchi import validate
 
 def geometry_qm_region(atoms):
     """The multilayer variant of `geometry_fixture`: its first two fifths as
@@ -61,7 +61,7 @@ def _drawing_matches_screen_positions(frame, atoms, view):
     """Whether the dot buffer draws every atom where `screen_positions` puts
     it, up to the one uniform inset the drawing applies to keep rings inside
     the pane. The depth is exact."""
-    from orcamon.core.geometry import screen_positions
+    from chemchi.core.geometry import screen_positions
 
     cx, cy = frame.dots_w / 2, frame.dots_h / 2
     pixels = screen_positions(atoms, view, (frame.dots_w, frame.dots_h))
@@ -97,8 +97,8 @@ def _bresenham(x0, y0, x1, y1):
 
 def test_text_draws_the_environment_as_thin_desaturated_bonds():
     print("\nD6, gates 7: the environment is thin desaturated bonds and nothing else")
-    from orcamon.core.geometry import View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, element_color
+    from chemchi.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0),                      # environment, unbonded
              ("C", -2.5, 0.0, 0.9), ("C", -2.5, 0.0, -0.9),  # a QM bond behind it
@@ -134,8 +134,8 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
 
 def test_vdw_draws_no_bond_sticks_in_text():
     print("\nD7: vdW is drawn in text, with no bond sticks, framed so its spheres never clip")
-    from orcamon.core.geometry import BALL_BOND_RGB, View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import BALL_BOND_RGB, View, atom_radius
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, -0.9, 0.0), ("C", 0.0, 0.9, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
@@ -164,8 +164,8 @@ def test_vdw_draws_no_bond_sticks_in_text():
 def test_vdw_keeps_the_environment_in_text():
     print("\nD6/D7: vdW drops the QM bond sticks in text, not the "
           "environment's thin desaturated sticks")
-    from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import BALL_BOND_RGB, View, element_color
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 1.2, 0.0, 0.0),          # QM
              ("C", 0.0, 4.0, 0.0), ("C", 1.5, 4.0, 0.0), ("C", 3.0, 4.0, 0.0)]
@@ -205,8 +205,8 @@ def test_vdw_keeps_the_environment_in_text():
 def test_text_vdw_framing_agrees_with_picking():
     print("\nD7: in vdW the drawing is screen_positions' rule, so drawing and "
           "picking agree")
-    import orcamon.shared.geometry_text as _text
-    from orcamon.core.geometry import View, atom_radius, screen_positions
+    import chemchi.shared.geometry_text as _text
+    from chemchi.core.geometry import View, atom_radius, screen_positions
 
     atoms = geometry_fixture()
     view = View(representation="vdw", show_labels=False)
@@ -253,8 +253,8 @@ def test_text_vdw_framing_agrees_with_picking():
 
 def test_text_see_through_ghosts_the_environment():
     print("\nD8: x ghosts the environment and hands the dot to the QM atom behind it")
-    from orcamon.core.geometry import SEE_THROUGH_ALPHA, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import SEE_THROUGH_ALPHA, View, element_color
+    from chemchi.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),            # QM, behind the host bond
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond in front
@@ -299,8 +299,8 @@ def test_text_see_through_ghosts_the_environment():
 
 def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
     print("\nD9: l writes the visible, unpicked QM atoms' numbers")
-    from orcamon.core.geometry import LABEL_RGB, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import LABEL_RGB, View
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 2.0, 0.0, 0.0),      # 0: near, picked
              ("C", -2.0, 0.0, 0.0),     # 1: hidden directly behind 0
@@ -335,8 +335,8 @@ def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
 def test_distance_labels_are_the_qm_qm_bond_lengths():
     print("\ndistances: each visible QM-QM bond's length, two decimals, centred on "
           "its midpoint")
-    from orcamon.core.geometry import DISTANCE_RGB, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import DISTANCE_RGB, View
+    from chemchi.shared import geometry_text
 
     cells = (60, 30)
 
@@ -428,11 +428,11 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 def test_a_pick_is_ringed_and_labelled_in_text():
     print("\nD11: a pick is a cyan ring at the shared ring scale, with its number at the centre")
     import math as _math
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         BALL_SCALE, DEFAULT_VDW_RADIUS, LABEL_RGB, SELECTION_RGB,
         SELECTION_RING_SCALE, VDW_RADII, View,
     )
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     for hidden in (False, True):
@@ -464,8 +464,8 @@ def test_a_pick_is_ringed_and_labelled_in_text():
 def test_a_pick_ring_leaves_the_owner_map_alone():
     print("\nD11/D14: a pick's ring paints over the frame, it takes no dot in "
           "the owner map")
-    from orcamon.core.geometry import SELECTION_RGB, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import SELECTION_RGB, View
+    from chemchi.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),   # 0: the picked atom, at the back
              ("O", 2.0, 0.0, 0.62)]   # 1: nearer, under the pick's ring
@@ -500,8 +500,8 @@ def test_a_pick_ring_leaves_the_owner_map_alone():
 def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
     print("\ntext mode: a pick's ring owns every cell it touches, so its cyan "
           "never repaints the picture it crosses")
-    from orcamon.core.geometry import SELECTION_RGB, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import SELECTION_RGB, View
+    from chemchi.shared import geometry_text
 
     def cyan_cells(frame):
         """`{cell: the colours of its inked dots}` for every cyan cell."""
@@ -549,8 +549,8 @@ def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
 
 def test_the_group_tints_an_environment_atoms_bonds():
     print("\nD11: an environment atom in the group has its bond halves tinted")
-    from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0), ("O", 0.0, 3.0, 0.0), ("O", 0.0, 4.4, 0.0)]
     qm = {0}
@@ -569,8 +569,8 @@ def test_the_group_tints_an_environment_atoms_bonds():
 def test_the_group_tints_once_with_see_through():
     print("\nD11/D8: a group atom's dots get one GROUP_TINT mix, after the "
           "see-through composite")
-    from orcamon.core.geometry import GROUP_RGB, GROUP_TINT, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View
+    from chemchi.shared import geometry_text
 
     atoms = [("C", -2.0, 0.0, 0.0),           # QM, behind the host bond
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]  # the host bond
@@ -602,12 +602,12 @@ def test_the_group_tints_once_with_see_through():
 def test_the_text_palette_is_one_shared_contrast_rule():
     print("\nD12: one contrast function, no text-only styles left")
     import re
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         MIN_CONTRAST_LUMA, View, element_color, luma,
     )
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
-    source = Path(HERE).parent / "src" / "orcamon"
+    source = Path(HERE).parent / "src" / "chemchi"
     stale = []
     helpers = []
     for path in sorted(source.rglob("*.py")):
@@ -677,9 +677,9 @@ def test_the_text_palette_is_one_shared_contrast_rule():
 
 def test_bond_orders_draw_the_lines_the_reading_names():
     print("\nD15: an order is one reading, drawn as the lines it names")
-    from orcamon.core.bondorders import BondOrders, lines
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.bondorders import BondOrders, lines
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, -0.8, 0.0), ("O", 0.0, 0.8, 0.0)]
     view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -748,12 +748,12 @@ def test_bond_orders_draw_the_lines_the_reading_names():
 def test_bond_orders_come_from_the_core():
     print("\nD15: the renderer owns no rule for reading an order")
     import re
-    source = Path(HERE).parent / "src" / "orcamon"
+    source = Path(HERE).parent / "src" / "chemchi"
     body = (source / "shared" / "geometry_text.py").read_text()
     found = [definition for definition in re.findall(r"def (\w+)", body)
              if "order" in definition]
     check("no order-to-drawing function lives in the renderer", not found, f"{found}")
-    from orcamon.core import bondorders
+    from chemchi.core import bondorders
     check("the one reading is the core's", callable(bondorders.lines))
 
 
@@ -761,8 +761,8 @@ def test_a_dot_aspect_keeps_a_rings_shape():
     print("\nD13: a terminal cell's dot aspect stretches a ring and keeps it round")
     import math
 
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, 0.0, 0.0)]
     # Dots are 120x160 here, so the width frames the ring at both aspects and
@@ -790,8 +790,8 @@ def test_a_dot_aspect_keeps_a_rings_shape():
 
 def test_the_default_dot_aspect_draws_the_stage_four_frame():
     print("\nD13: no aspect is byte-for-byte the 2x4 cell's frame")
-    from orcamon.core.geometry import REPRESENTATIONS, View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import REPRESENTATIONS, View
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     layer = geometry_qm_region(atoms)
@@ -811,8 +811,8 @@ def test_no_atom_leaves_the_pane_at_any_dot_aspect():
     print("\nD13: an aspect stretches the frame so an atom's ring still fits the pane")
     import math
 
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     cells = (60, 30)
@@ -839,8 +839,8 @@ def test_no_atom_leaves_the_pane_at_any_dot_aspect():
 
 def test_picking_follows_the_dot_aspect():
     print("\nD13: the fallback pick follows the aspect the frame was drawn with")
-    from orcamon.core.geometry import View, pick_atom, screen_positions
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, pick_atom, screen_positions
+    from chemchi.shared import geometry_text
 
     # World z is screen y at elev 0, azim 0, and these hydrogens are about a
     # dot and a half across here, so each is a couple of braille dots.
@@ -869,8 +869,8 @@ def test_picking_follows_the_dot_aspect():
 def test_a_label_never_writes_over_a_picks_number():
     print("\nD4/D11: picks draw last, so with `l` on no neighbour's label "
           "writes over a pick's number")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     cells = (60, 30)
     view = View(elev=0, azim=0, show_labels=True, fog=False, selected=(12,))
@@ -910,8 +910,8 @@ def test_a_label_never_writes_over_a_picks_number():
 def test_a_glyph_outside_the_pane_is_not_written():
     print("\nD11/D9: a glyph outside the pane's columns is dropped, and one "
           "that runs past the right edge is clipped")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     cells = (30, 12)
     atoms = [("C", 1.5 * k, 1.5 * k, 0.0) for k in range(-6, 7)]
@@ -953,8 +953,8 @@ def test_a_glyph_outside_the_pane_is_not_written():
 
 def test_the_text_owner_map_picks_the_atom_it_drew():
     print("\nD14: the dot owner map names the atom drawn under the click")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     view = View(show_labels=False)
@@ -1000,10 +1000,10 @@ def test_the_text_owner_map_picks_the_atom_it_drew():
 
 def test_a_click_picks_the_atom_under_it():
     print("\na click picks the atom its projection is nearest, and toggles it")
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         REPRESENTATIONS, View, pick_atom, screen_positions, toggle_selection,
     )
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     molecules = [("C", 0.1, 0.2, 0.3), ("O", 1.3, -0.4, 0.2), ("H", -0.9, 0.8, -0.5),
                  ("N", 0.4, 1.5, 1.1), ("K", -1.2, -1.0, 0.6)]
@@ -1055,7 +1055,7 @@ def test_a_click_picks_the_atom_under_it():
 
 def test_the_job_tree_rows():
     print("\nthe job list's rows are a pure function of entries and open folders (D7, D8)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     E = [("a/bad", "a/bad/job.out"), ("a/ok", "a/ok/job.out"),
          ("b/c/deep", "b/c/deep/job.inp"), ("top", "top/job.out")]
@@ -1122,7 +1122,7 @@ def test_the_job_tree_rows():
 def test_a_row_names_its_path():
     print("\na selected row names the exact path it stands for, inside the "
           "root, ignoring a colliding tree path's [stem] suffix")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     root = Path("/tmp/opencode/rowpath")
     tree_paths = {
@@ -1159,7 +1159,7 @@ def test_a_row_names_its_path():
 def test_the_job_list_searches():
     print("\nthe jobs list searches label and shown file by case-insensitive "
           "subsequence, as a flat list in order (search)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     E = [("calc/mol_opt", "calc/mol_opt/opt.out"),
          ("calc/scan", "calc/scan/scan.log"),
@@ -1199,7 +1199,7 @@ def test_the_job_list_searches():
 def test_the_job_list_sorts():
     print("\nthe jobs list sorts by status (needs a look first) or label, and "
           "reverses, as a flat list (sort)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     E = [
         ("run_b", "run_b/job.out"), ("quiet", "quiet/job.out"),
@@ -1263,7 +1263,7 @@ def test_the_job_list_ranks_substring_matches():
     print("\na search puts jobs whose label or shown file holds the query as "
           "one piece before subsequence-only matches, stably; a sort drops "
           "that ranking (search, sort)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     E = [("a_b", "a_b/job.out"), ("abinitio", "abinitio/job.out"),
          ("axb", "axb/job.out"), ("scan", "run_ab.log"),
@@ -1287,7 +1287,7 @@ def test_the_job_list_ranks_substring_matches():
 def test_the_flat_list_shows_the_tail_of_a_long_label():
     print("\na flat row too long for the job column ends in the job's own "
           "label tail, so deep siblings stay distinguishable (search, sort)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     E = [("a/deep/very_long_directory/calc_a",
           "a/deep/very_long_directory/calc_a/job.out"),
@@ -1312,8 +1312,8 @@ def test_the_jobs_list_owns_the_list():  # noqa: PLR0915
           "D8, D10)")
     from types import SimpleNamespace
 
-    from orcamon.tui.jobslist import JobsList
-    from orcamon.tui import jobtree
+    from chemchi.tui.jobslist import JobsList
+    from chemchi.tui import jobtree
 
     root = Path("/tmp/opencode/jobslist-owns")
 
@@ -1468,8 +1468,8 @@ def test_the_jobs_list_owns_the_status_facts():  # noqa: PLR0915
           "(#201)")
     from types import SimpleNamespace
 
-    from orcamon.core.status import Flag
-    from orcamon.tui.jobslist import JobsList
+    from chemchi.core.status import Flag
+    from chemchi.tui.jobslist import JobsList
 
     root = Path("/tmp/opencode/jobslist-facts")
 
@@ -1602,7 +1602,7 @@ def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
           "(#202, D5, D9, D10)")
     from types import SimpleNamespace
 
-    from orcamon.tui.jobslist import JobsList
+    from chemchi.tui.jobslist import JobsList
 
     root = Path("/tmp/opencode/jobslist-folder-facts")
 
@@ -1735,7 +1735,7 @@ def test_the_jobs_list_stays_linear_in_the_job_count():
     import time as _time
     from types import SimpleNamespace
 
-    from orcamon.tui.jobslist import JobsList
+    from chemchi.tui.jobslist import JobsList
 
     reads = []
 
@@ -1788,7 +1788,7 @@ def test_the_jobs_list_stays_linear_in_the_job_count():
 def test_the_jobs_list_names_the_job_to_open_on():
     print("\nthe JobsList names the Job the TUI opens on: the latest-started "
           "running Job, else the newest file (#212, #215)")
-    from orcamon.tui.jobslist import JobsList
+    from chemchi.tui.jobslist import JobsList
 
     listing = JobsList()
 
@@ -1839,7 +1839,7 @@ def test_the_jobs_list_names_the_job_to_open_on():
 def test_the_edit_session_shows_a_job_and_a_point():
     print("\nthe EditSession owns the shown job and path point, with no terminal "
           "(#75)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     first = _session_job(cycles=2)
     second = _session_job(stem="other", cycles=2)
@@ -1875,8 +1875,8 @@ def test_the_edit_session_shows_a_job_and_a_point():
 def test_the_edit_session_owns_the_edit_state():  # noqa: PLR0915
     print("\nthe EditSession owns the picks, the group, the pending QM-region "
           "change and the pending edits, and drops them by its rules (#75)")
-    from orcamon.core import edit as geometry_edit
-    from orcamon.tui.editsession import EditSession, PendingEdit
+    from chemchi.core import edit as geometry_edit
+    from chemchi.tui.editsession import EditSession, PendingEdit
 
     job = _session_job(cycles=2)
     other = _session_job(stem="other")
@@ -1989,8 +1989,8 @@ def test_the_edit_session_owns_the_edit_state():  # noqa: PLR0915
 def test_the_edit_session_walks_the_group():
     print("\nthe EditSession's group walks -- grow, take the molecule, shrink and "
           "move the picks -- and their refusals (#75)")
-    from orcamon.core.geometry import bonds as geometry_bonds
-    from orcamon.tui.editsession import EditSession
+    from chemchi.core.geometry import bonds as geometry_bonds
+    from chemchi.tui.editsession import EditSession
 
     wires = geometry_bonds(SELECT_ATOMS)
     session = EditSession()
@@ -2061,7 +2061,7 @@ def test_the_edit_session_cycles_the_qm_region():
           "QMAtoms, and refuses with today's wording (#75)")
     import tempfile
 
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     input_line = "! B97-3c\n%pal nprocs 1 end\nQMAtoms {0:3}\n* xyz 0 1\n*\n"
     with tempfile.TemporaryDirectory() as tmp:
@@ -2125,8 +2125,8 @@ def test_the_edit_session_cycles_the_qm_region():
 def test_the_edit_session_previews_and_steps_an_edit():
     print("\nthe EditSession previews a value edit and a group move, steps a "
           "live preview, and refuses with today's wording (#75)")
-    from orcamon.core.geometry import measure
-    from orcamon.tui.editsession import GROUP_MOVE_STEP, NUDGE_STEP, EditSession
+    from chemchi.core.geometry import measure
+    from chemchi.tui.editsession import GROUP_MOVE_STEP, NUDGE_STEP, EditSession
 
     bad_picks = ("pick 2, 3 or 4 atoms first (s, or click them): a distance, "
                  "an angle or a dihedral")
@@ -2228,7 +2228,7 @@ def test_the_edit_session_backs_out_in_order():
     print("\nthe EditSession backs out one step at a time: the newest edit, the "
           "pending QM-region change, then -- past the widget's animation -- "
           "the picks, then the group (#75)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     job = _session_job(cycles=2)
     early, _ = job.state.points
@@ -2284,7 +2284,7 @@ def test_escape_removes_one_edit_at_a_time():
           "the picks and the group untouched; with none left the order goes on "
           "to the QM change, the widget's animation, the picks and the group "
           "(#122)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     job = _session_job(atoms=SELECT_ATOMS)
     session = EditSession()
@@ -2373,7 +2373,7 @@ def test_the_edit_session_says_what_w_would_write():
           "write (#75)")
     import tempfile
 
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     with tempfile.TemporaryDirectory() as tmp:
         job = _session_job(stem="qmx", root=tmp, cycles=2,
@@ -2446,8 +2446,8 @@ def test_the_edit_session_says_what_w_would_write():
 def test_one_pending_edit_composites_like_the_single_edit():
     print("\na session's one-element list of pending edits draws and writes the "
           "atoms the single preview did (#120)")
-    from orcamon.core import edit as geometry_edit
-    from orcamon.tui.editsession import EditSession, PendingEdit
+    from chemchi.core import edit as geometry_edit
+    from chemchi.tui.editsession import EditSession, PendingEdit
 
     job = _session_job(cycles=2)
     early, late = job.state.points
@@ -2504,8 +2504,8 @@ def test_one_pending_edit_composites_like_the_single_edit():
 def test_the_edit_session_composes_several_edits():
     print("\nthe EditSession composes its pending edits in order, draws the "
           "composite, and steps only the newest (#121)")
-    from orcamon.core.geometry import measure
-    from orcamon.tui.editsession import EditSession
+    from chemchi.core.geometry import measure
+    from chemchi.tui.editsession import EditSession
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
              ("H", -0.24, 0.93, 0.0)]
@@ -2559,7 +2559,7 @@ def test_the_edit_session_composes_several_edits():
 def test_setting_the_picks_or_group_discards_no_edits():
     print("\nre-picking and regrouping discard no pending edit, g keeps them, "
           "and e on an older edit's atoms appends (#121)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
              ("H", -0.24, 0.93, 0.0)]
@@ -2603,7 +2603,7 @@ def test_setting_the_picks_or_group_discards_no_edits():
 def test_only_the_newest_edit_is_live_with_its_own_picks_and_group():
     print("\nthe newest edit is live only while the picks -- and for a group "
           "move, the group -- equal the ones it was made with (#121)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     job = _session_job(cycles=2)
     session = EditSession()
@@ -2643,8 +2643,8 @@ def test_only_the_newest_edit_is_live_with_its_own_picks_and_group():
 def test_the_edit_prompts_measure_the_composite_and_the_geometry_before_the_live_edit():
     print("\na new edit's now is on the drawn composite, a live edit's now is on "
           "the geometry before it, and ten steps land half an angstrom on (#121)")
-    from orcamon.core.geometry import measure
-    from orcamon.tui.editsession import NUDGE_STEP, EditSession
+    from chemchi.core.geometry import measure
+    from chemchi.tui.editsession import NUDGE_STEP, EditSession
 
     job = _session_job(atoms=MOVE_ATOMS)
     session = EditSession()
@@ -2691,7 +2691,7 @@ def test_write_target_names_every_edit_and_the_session_selection():
           "the QM change, and holds the session's picks and group (#121)")
     import tempfile
 
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     with tempfile.TemporaryDirectory() as tmp:
         water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
@@ -2732,7 +2732,7 @@ def test_write_target_names_every_edit_and_the_session_selection():
 
 def test_twenty_edits_have_no_cap_and_write_in_order():
     print("\ntwenty pending edits are kept and w names all twenty in order (#121)")
-    from orcamon.tui.editsession import EditSession
+    from chemchi.tui.editsession import EditSession
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0),
              ("H", -0.24, 0.93, 0.0)]
@@ -2758,7 +2758,7 @@ def test_twenty_edits_have_no_cap_and_write_in_order():
 
 def test_a_status_reads_in_five_letters():
     print("\nthe job list's status is short enough for its column (D5)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     order = (Status.RUNNING, Status.QUIET, Status.QUEUED,
              Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
@@ -2774,7 +2774,7 @@ def test_a_status_reads_in_five_letters():
 def test_a_folder_row_counts_its_worst_kind():
     print("\na folder row shows only its worst kind below it and that kind's "
           "count, or nothing (D5, D9)")
-    from orcamon.tui import jobtree
+    from chemchi.tui import jobtree
 
     folder = jobtree.Row("dir:a", "a/", 0, None, "a", False)
     rollup = lambda *pairs: jobtree._folder_rollup(folder.is_open,
@@ -2925,9 +2925,9 @@ def test_the_irc_path_is_built():
     print("\nan IRC's path is built from its rows and trajectories, once")
     import tempfile
 
-    from orcamon.core.geometry import read_xyz_frames
-    from orcamon.core.paths import PathPoint, reaction_path
-    from orcamon.core.report import describe_point
+    from chemchi.core.geometry import read_xyz_frames
+    from chemchi.core.paths import PathPoint, reaction_path
+    from chemchi.core.report import describe_point
 
     gone = Liveness(False, "process")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2989,8 +2989,8 @@ def test_the_irc_path_is_built():
 
 def test_the_irc_is_summarised_and_flagged():
     print("\nan IRC says where it is, and a direction that hit MaxIter is flagged")
-    from orcamon.core.paths import path_summary
-    from orcamon.core.status import FLAG_CODES
+    from chemchi.core.paths import path_summary
+    from chemchi.core.status import FLAG_CODES
 
     state = JobState(path=Path("/nonexistent"), stem="job")
     feed_state(state, IRC_OUT)
@@ -3027,7 +3027,7 @@ def test_the_neb_is_parsed_and_built():
     print("\nan NEB's iteration rows and its current path are read")
     import tempfile
 
-    from orcamon.core.paths import path_summary, reaction_path
+    from chemchi.core.paths import path_summary, reaction_path
 
     state = JobState(path=Path("/nonexistent"), stem="job")
     feed_state(state, _NEB_OUT)
@@ -3083,7 +3083,7 @@ def test_an_neb_ts_keeps_its_path_after_the_ts_optimisation():
           "trajectory")
     import tempfile
 
-    from orcamon.core.paths import reaction_path
+    from chemchi.core.paths import reaction_path
 
     # NEB-TS writes the path, then starts an OptTS from the climbing image,
     # which prints its own trajectory line.
@@ -3168,7 +3168,7 @@ def test_a_job_that_ends_during_its_refresh_is_not_stopped():
     print("\n#284: liveness is settled before the output is read, so a program that "
           "writes its last line and exits mid-refresh reads FINISHED, not STOPPED")
     import tempfile
-    from orcamon.core import job as job_module
+    from chemchi.core import job as job_module
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / "j"
@@ -3196,7 +3196,7 @@ def test_a_job_that_ends_during_its_refresh_is_not_stopped():
 
 
 def _edited_angle_atoms(root):
-    """One `orcamon edit --set-angle 0 1 3 90` on a literal five-atom job:
+    """One `chemchi edit --set-angle 0 1 3 90` on a literal five-atom job:
     the exit code, the atoms it wrote, whether the input is unchanged and the
     run's output."""
     job = root / "j"
@@ -3205,7 +3205,7 @@ def _edited_angle_atoms(root):
                 "C 0.0 0.0 0.0\nC 1.5 0.0 0.0\nH -0.5 1.0 0.0\n"
                 "O 2.0 1.0 0.0\nH 2.0 1.0 1.0\n*\n")
     (job / "job.inp").write_text(original)
-    code, out, err = run_orcamon([
+    code, out, err = run_chemchi([
         "--root", str(root), "--liveness", "mtime", "--no-cache",
         "edit", "j", "--set-angle", "0", "1", "3", "90",
         "-o", str(root / "out.xyz"), "--no-focus"])
@@ -3224,8 +3224,8 @@ def test_vector_consolidation_preserves_caller_policies():
     import math
     import tempfile
 
-    from orcamon.core import geometry
-    from orcamon.tui import pairview
+    from chemchi.core import geometry
+    from chemchi.tui import pairview
 
     check("dot of asymmetric vectors is the hand-computed 32",
           geometry.dot((1, 2, 3), (4, 5, 6)) == 32,
@@ -3346,7 +3346,7 @@ def test_vector_consolidation_preserves_caller_policies():
 
 def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
     print("\nthe text pane's frame pacer answers the interval a frame cost calls for (#167)")
-    from orcamon.tui.pacer import FramePacer
+    from chemchi.tui.pacer import FramePacer
 
     ceiling = 1.0 / 24
 
@@ -3381,7 +3381,7 @@ def test_the_frame_pacer_answers_the_interval_plain_numbers_show():
 def test_the_frame_pacer_paces_by_the_wire_backlog():
     print("\nthe text pane's pacer slows only for a wire that is really behind, "
           "and comes back at once")
-    from orcamon.tui.pacer import FramePacer
+    from chemchi.tui.pacer import FramePacer
 
     ceiling = 1.0 / 24
     cap = FramePacer.WIRE_MAX_S

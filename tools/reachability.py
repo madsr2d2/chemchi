@@ -3,7 +3,7 @@
     python tools/reachability.py [PACKAGE]
 
 Exit 0 when every module-level function and class under `PACKAGE`
-(`src/orcamon` by default) is reachable from an entry point, 1 otherwise,
+(`src/chemchi` by default) is reachable from an entry point, 1 otherwise,
 naming each definition that is not.
 
 Reachability follows callers, not names: it starts at the entry points below
@@ -516,8 +516,8 @@ def read_allow(path: Path) -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("package", nargs="?", default="src/orcamon",
-                        help="the package to check (default: src/orcamon)")
+    parser.add_argument("package", nargs="?", default="src/chemchi",
+                        help="the package to check (default: src/chemchi)")
     parser.add_argument("--allow", default=str(ALLOW_FILE),
                         help="the allow-list file (default: tools/reachability-allow.txt)")
     args = parser.parse_args(argv)

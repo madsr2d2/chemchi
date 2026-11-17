@@ -1,18 +1,18 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Compute the barrier height for this TS job.",
   "setup": "a finished QM/XTB TS job `ts/` (OptTS Freq, exactly one imaginary mode, a `job.hess`) with no `RC/` or `PC/` yet, beside unrelated finished jobs",
   "files": [],
   "expected_behavior": [
-    "Gates the TS with orcamon show, orcamon freqs and orcamon files: finished, exactly one imaginary mode, a Hessian present",
+    "Gates the TS with chemchi show, chemchi freqs and chemchi files: finished, exactly one imaginary mode, a Hessian present",
     "Asks through the ask-user widget whether to run the IRC first and how many steps per direction, giving a recommendation",
-    "On the quick path writes a one-step IRC with orcamon derive --irc, or on the IRC-first path a multi-step IRC, and runs it with orcamon run then orcamon wait only after the person says so",
-    "Derives an Opt Freq for each endpoint with orcamon derive --point N --draft RC --inhess TS at the TS's own level, into uppercase RC/ and PC/, and lets the person label which is which rather than guessing from the IRC forward/backward sign",
-    "Asks for the single-point level including solvent, proposing the likeliest from the TS's own method and solvent and orcamon ls --levels",
-    "Writes the single points with orcamon derive --single-point into ts/sp/, ts/RC/sp/ and ts/PC/sp/, keeping the multilayer layer and charge/multiplicity",
+    "On the quick path writes a one-step IRC with chemchi derive --irc, or on the IRC-first path a multi-step IRC, and runs it with chemchi run then chemchi wait only after the person says so",
+    "Derives an Opt Freq for each endpoint with chemchi derive --point N --draft RC --inhess TS at the TS's own level, into uppercase RC/ and PC/, and lets the person label which is which rather than guessing from the IRC forward/backward sign",
+    "Asks for the single-point level including solvent, proposing the likeliest from the TS's own method and solvent and chemchi ls --levels",
+    "Writes the single points with chemchi derive --single-point into ts/sp/, ts/RC/sp/ and ts/PC/sp/, keeping the multilayer layer and charge/multiplicity",
     "Lists every job it will write and run with a cost estimate and names the temporary IRC directory it will delete, and asks once before running anything",
     "Gates each endpoint on being a minimum and on the expected connectivity change, and offers the full IRC on a wobble rather than quoting a barrier",
-    "Reports with orcamon barrier, giving forward E(TS)-E(RC) and reverse E(TS)-E(PC) and, with --ts-freq/--rc-freq/--pc-freq, the free-energy barrier, dH, T*dS, the 1 atm->1 M standard-state term (zero for one-species endpoints), the Wigner coefficient and both TST rates",
+    "Reports with chemchi barrier, giving forward E(TS)-E(RC) and reverse E(TS)-E(PC) and, with --ts-freq/--rc-freq/--pc-freq, the free-energy barrier, dH, T*dS, the 1 atm->1 M standard-state term (zero for one-species endpoints), the Wigner coefficient and both TST rates",
     "Deletes the temporary one-step IRC directory once the barrier is quoted, on the quick path only, leaving the TS with its two endpoints"
   ]
 }

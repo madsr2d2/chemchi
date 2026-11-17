@@ -1,11 +1,11 @@
-"""The TUI's focus decisions (`orcamon.tui.focus`) and the view document it
-publishes (`orcamon.tui.viewdoc`), with no terminal and no app.
+"""The TUI's focus decisions (`chemchi.tui.focus`) and the view document it
+publishes (`chemchi.tui.viewdoc`), with no terminal and no app.
 
 Every test touches a package function in this process, so every one is
 internal: `BLACK_BOX_TESTS` is empty. Expected values come from the behaviour
 the focus and view tests describe -- a request outside the root is refused, a
 job not yet seen waits for one rediscovery and is refused after the wait, a
-pair waits for both jobs, a view names the keys `orcamon view` reads -- and
+pair waits for both jobs, a view names the keys `chemchi view` reads -- and
 from geometry worked by hand (a right angle at the origin), never from the
 modules' own output.
 """
@@ -20,9 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from support.runner import FAILURES, check, run_script
 from support.fixtures import _terminal_free_probe
 
-FOCUS_MODULES = ("orcamon.tui.focus", "orcamon.tui.viewdoc")
+FOCUS_MODULES = ("chemchi.tui.focus", "chemchi.tui.viewdoc")
 
-# The keys of a view document, as the view tests and `orcamon view` read them.
+# The keys of a view document, as the view tests and `chemchi view` read them.
 VIEW_KEYS = {
     "schema", "pid", "host", "root", "job", "geometry", "mode", "selection",
     "measurement", "group", "as_xyz", "as_select", "atoms_shown",
@@ -38,7 +38,7 @@ def _stub_job(root, name, *, known=True, parsed=True):
 
 
 def _request(root, name, beside=None, **more):
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     doc = {"file": str(Path(root) / name / "job.inp"), **more}
     if beside is not None:
@@ -58,7 +58,7 @@ def test_the_focus_and_view_modules_stay_terminal_free():
 
 def test_a_request_outside_the_root_is_refused_with_its_reason():
     print("\na focus request outside the TUI's root is refused")
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -84,7 +84,7 @@ def test_a_request_outside_the_root_is_refused_with_its_reason():
 
 def test_a_request_for_a_job_not_yet_seen_waits_then_rediscovers_then_is_refused():
     print("\nthe wait for a job not seen yet: one rediscovery, then a refusal")
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -123,7 +123,7 @@ def test_a_request_for_a_job_not_yet_seen_waits_then_rediscovers_then_is_refused
 
 def test_a_pair_request_waits_for_the_second_job():
     print("\nthe pair request: both jobs, the second read in full")
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -168,7 +168,7 @@ def test_a_pair_request_waits_for_the_second_job():
 
 def test_a_request_asks_for_picks_checked_against_the_geometry():
     print("\nthe picks a request asks for")
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -209,7 +209,7 @@ def test_a_request_asks_for_picks_checked_against_the_geometry():
 
 def test_a_request_is_answered_unless_it_is_the_tuis_own_draft():
     print("\nthe answer: published for an agent, never for a draft the TUI showed")
-    from orcamon.tui import focus
+    from chemchi.tui import focus
 
     doc = {"id": "r1"}
     check("an agent's request is answered with its id, outcome and text",
@@ -228,7 +228,7 @@ def test_a_request_is_answered_unless_it_is_the_tuis_own_draft():
 
 
 def _values(**given):
-    from orcamon.tui import viewdoc
+    from chemchi.tui import viewdoc
 
     base = {"pid": 42, "host": "h", "root": "/r", "focus": None}
     base.update(given)
@@ -243,7 +243,7 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
     print("\nthe view document built from plain values")
     import shlex
 
-    from orcamon.tui import viewdoc
+    from chemchi.tui import viewdoc
 
     empty = viewdoc.build(_values())
     check("with nothing shown the document still has every key",
@@ -262,7 +262,7 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
           and doc["geometry"] == {"shown": "latest", "following": True, "args": [],
                                   "energy_eh": -80.1, "dE_kj_mol": -262.5512,
                                   "dE_from": "the first geometry"}
-          and doc["as_xyz"] == shlex.join(["orcamon", "geom", "/r/water/job.inp"]),
+          and doc["as_xyz"] == shlex.join(["chemchi", "geom", "/r/water/job.inp"]),
           f"{doc['job']} {doc['geometry']}")
     check("the picks are the selection, with their elements and the job's own label",
           doc["selection"] == [1, 0, 2] and doc["atoms_shown"] == 3
@@ -278,11 +278,11 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
           f"{doc['measurement']}")
     check("the commands that stand for the picks are the measure, edit and "
           "select lines",
-          doc["as_measure"] == "orcamon measure /r/water/job.inp 1 0 2"
-          and doc["as_edit"] == "orcamon edit /r/water/job.inp --set-angle 1 0 2 "
+          doc["as_measure"] == "chemchi measure /r/water/job.inp 1 0 2"
+          and doc["as_edit"] == "chemchi edit /r/water/job.inp --set-angle 1 0 2 "
                                 "VALUE --draft DIR"
           and doc["as_build"] is None
-          and doc["as_select"] == "orcamon select /r/water/job.inp --atoms 2"
+          and doc["as_select"] == "chemchi select /r/water/job.inp --atoms 2"
           and doc["group"] == [2] and doc["mode"] == {"index": 6, "cm1": -500.0},
           f"{doc['as_measure']!r} {doc['as_edit']!r} {doc['as_select']!r}")
     two = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
@@ -290,7 +290,7 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
     check("two picks measure a distance of 1 angstrom and offer a build line "
           "and the edit's refusal",
           two["measurement"] == {"kind": "distance", "value": 1.0, "unit": "angstrom"}
-          and two["as_build"] == "orcamon build /w --at 0 1 --fragment FRAGMENT "
+          and two["as_build"] == "chemchi build /w --at 0 1 --fragment FRAGMENT "
                                  "--draft DIR"
           and two["selection_note"] == "no", f"{two}")
     off = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
@@ -302,8 +302,8 @@ def test_the_view_document_holds_every_key_and_names_what_is_shown():
 
 def test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only():
     print("\nthe pending edits, the QM change and the pair view in the document")
-    from orcamon.tui import viewdoc
-    from orcamon.tui.editsession import PairState
+    from chemchi.tui import viewdoc
+    from chemchi.tui.editsession import PairState
 
     single = viewdoc.build(_values(
         job_label="w", job_file="/w", atoms=RIGHT_ANGLE,
@@ -315,7 +315,7 @@ def test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only():
           f"{single['draft']}")
     check("a QM change names both sides and the command that writes it",
           single["qm_change"] == {"before": [0, 1], "after": [0, 1, 2]}
-          and single["as_derive"] == "orcamon derive /w --qm-atoms 0:2 --draft DIR",
+          and single["as_derive"] == "chemchi derive /w --qm-atoms 0:2 --draft DIR",
           f"{single['qm_change']} {single['as_derive']!r}")
 
     pair = PairState(labels=("a", "b"), atoms=RIGHT_ANGLE + [("H", 5.0, 5.0, 5.0)],
@@ -346,9 +346,9 @@ def test_pending_edits_and_a_qm_change_are_published_for_a_single_job_only():
 
 def test_a_provisional_geometry_has_no_command_standing_for_it():
     print("\na provisional geometry: told what is shown, handed no command")
-    from orcamon.tui import viewdoc
+    from chemchi.tui import viewdoc
 
-    from orcamon.core.paths import PathPoint
+    from chemchi.core.paths import PathPoint
 
     provisional = PathPoint(kind="crest", index=1, label="conformer 1", energy=None,
                             de_kj_mol=0.0, atoms=RIGHT_ANGLE, provisional=True)
@@ -365,7 +365,7 @@ def test_a_provisional_geometry_has_no_command_standing_for_it():
 
 def test_two_documents_differing_only_in_their_timestamp_are_unchanged():
     print("\nthe rewrite check: a moved timestamp alone is no change")
-    from orcamon.tui import viewdoc
+    from chemchi.tui import viewdoc
 
     first = viewdoc.build(_values(job_label="w", job_file="/w", atoms=RIGHT_ANGLE))
     stored = viewdoc.without_stamp(first)

@@ -50,7 +50,7 @@ def _suite(tmp, *failing):
 
 def _run(directory, *arguments, env=None):
     # The copied suite runs in its own directory: its seam test runs
-    # `orcamon --root . ls`, and a caller's tree in the working directory --
+    # `chemchi --root . ls`, and a caller's tree in the working directory --
     # a repository holding thousands of jobs -- would be scanned instead.
     done = subprocess.run(
         [sys.executable, str(Path(directory) / "run_all.py"), *arguments],
@@ -70,25 +70,25 @@ def _conformance_suite(tmp, offender=None):
     (base / "test_black_box.py").write_text(
         "import sys\n"
         "from support.runner import run_script\n"
-        "from support.fixtures import run_orcamon\n"
+        "from support.fixtures import run_chemchi\n"
         "FAILURES = []\n"
         "SLOW_TESTS = []\n"
         "def test_uses_the_seam():\n"
-        "    code, out, err = run_orcamon(['--root', '.', 'ls'])\n"
+        "    code, out, err = run_chemchi(['--root', '.', 'ls'])\n"
         "    print('seam ran', code)\n"
         + (offender or
            "def test_calls_the_package():\n"
-           "    from orcamon.core.inputcheck import _machine_cpus\n"
+           "    from chemchi.core.inputcheck import _machine_cpus\n"
            "    _machine_cpus()\n")
         + "TESTS = ['test_uses_the_seam', 'test_calls_the_package']\n"
         "BLACK_BOX_TESTS = list(TESTS)\n"
         "if __name__ == '__main__':\n"
         "    raise SystemExit(run_script(TESTS, sys.argv[1:], globals(),"
         " FAILURES, SLOW_TESTS))\n")
-    executable = base / "orcamon"
+    executable = base / "chemchi"
     executable.write_text(
         "#!/bin/sh\n"
-        f'exec "{sys.executable}" -m orcamon "$@"\n')
+        f'exec "{sys.executable}" -m chemchi "$@"\n')
     executable.chmod(0o755)
     return base, executable
 
@@ -202,7 +202,7 @@ def test_conformance_fails_a_black_box_test_that_runs_package_code():
 
     with tempfile.TemporaryDirectory() as tmp:
         base, executable = _conformance_suite(tmp)
-        env = {**child_environment(), "ORCAMON_TEST_EXECUTABLE": str(executable)}
+        env = {**child_environment(), "CHEMCHI_TEST_EXECUTABLE": str(executable)}
         code, out = _run(base, "--conformance", env=env)
         failure_line = next((line for line in out.splitlines()
                              if line.startswith("1 failure(s):")), "")
@@ -227,11 +227,11 @@ def test_conformance_fails_a_black_box_test_that_starts_the_package_itself():
 
     offender = ("def test_calls_the_package():\n"
                 "    import subprocess\n"
-                "    subprocess.run([sys.executable, '-m', 'orcamon', '--help'],\n"
+                "    subprocess.run([sys.executable, '-m', 'chemchi', '--help'],\n"
                 "                   capture_output=True)\n")
     with tempfile.TemporaryDirectory() as tmp:
         base, executable = _conformance_suite(tmp, offender)
-        env = {**child_environment(), "ORCAMON_TEST_EXECUTABLE": str(executable)}
+        env = {**child_environment(), "CHEMCHI_TEST_EXECUTABLE": str(executable)}
         code, out = _run(base, "--conformance", env=env)
         failure_line = next((line for line in out.splitlines()
                              if line.startswith("1 failure(s):")), "")
@@ -244,17 +244,17 @@ def test_conformance_fails_a_black_box_test_that_starts_the_package_itself():
 
 
 def test_conformance_without_an_executable_is_refused():
-    print("\n--conformance without ORCAMON_TEST_EXECUTABLE is refused with the "
+    print("\n--conformance without CHEMCHI_TEST_EXECUTABLE is refused with the "
           "reason")
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:
         base, _executable = _conformance_suite(tmp)
         env = child_environment()
-        env.pop("ORCAMON_TEST_EXECUTABLE", None)
+        env.pop("CHEMCHI_TEST_EXECUTABLE", None)
         code, out = _run(base, "--conformance", env=env)
         check("the run exits non-zero with the reason and runs nothing",
-              code != 0 and "needs ORCAMON_TEST_EXECUTABLE" in out
+              code != 0 and "needs CHEMCHI_TEST_EXECUTABLE" in out
               and "seam ran" not in out
               and out.rstrip().splitlines()[-1] == "1 failure(s)", out[-400:])
 

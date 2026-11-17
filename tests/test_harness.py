@@ -61,7 +61,7 @@ from support.fixtures import (
     propose_product,
     run_json,
 )
-from orcamon.core import (
+from chemchi.core import (
     explore_planning,
     explore_records,
     explore_route,
@@ -103,7 +103,7 @@ BENCH_ATOMS = [(1, "C", 0), (2, "O", 0), (3, "H", 0), (4, "H", 0), (5, "H", 1)]
 BENCH_BONDS = [(1, 2, "kept"), (1, 3, "kept"), (2, 4, "kept"), (1, 5, "formed")]
 
 
-BENCH_CREST_TOML = '''# orcamon crest job: partners/B \u00b7 input geometry, job.xyz
+BENCH_CREST_TOML = '''# chemchi crest job: partners/B \u00b7 input geometry, job.xyz
 input = "job.xyz"
 runtype = "imtd-gc"
 threads = 8
@@ -150,8 +150,8 @@ def bench_scan_job(root, name, energies, pair=(0, 5), atoms=None, steps=None):  
 
 
 @contextlib.contextmanager
-def bench_orcamon_on_path(repo, tree):
-    """A PATH whose `orcamon` is this branch's CLI and whose ORCA, xtb and
+def bench_chemchi_on_path(repo, tree):
+    """A PATH whose `chemchi` is this branch's CLI and whose ORCA, xtb and
     CREST are stand-ins that start nothing, so a printed line can be run as
     printed (and the wrong line the test adds is refused by argparse)."""
     import os
@@ -162,9 +162,9 @@ def bench_orcamon_on_path(repo, tree):
     with tempfile.TemporaryDirectory() as tmp:
         bin_dir = Path(tmp) / "bin"
         bin_dir.mkdir()
-        shim = bin_dir / "orcamon"
+        shim = bin_dir / "chemchi"
         shim.write_text(f"#!{sys.executable}\nimport sys\n"
-                        "from orcamon.cli import main\n"
+                        "from chemchi.cli import main\n"
                         "raise SystemExit(main(sys.argv[1:]))\n")
         shim.chmod(0o755)
         orca = bin_dir / "orca"
@@ -184,7 +184,7 @@ def bench_orcamon_on_path(repo, tree):
         for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
                     "XDG_DATA_HOME"):
             env[key] = str(Path(tmp) / key.lower())
-        env.pop("ORCAMON_ROOT", None)
+        env.pop("CHEMCHI_ROOT", None)
         yield env
 
 
@@ -243,11 +243,11 @@ stream with a question on the turns the mode names."""
 import json, os, shutil, sys
 
 args = sys.argv[1:]
-calls = os.environ.get("ORCAMON_TEST_DRIVER_CALLS")
+calls = os.environ.get("CHEMCHI_TEST_DRIVER_CALLS")
 if calls:
     with open(calls, "a") as handle:
         handle.write(json.dumps(args) + "\\n")
-statefile = os.environ.get("ORCAMON_TEST_DRIVER_STATE")
+statefile = os.environ.get("CHEMCHI_TEST_DRIVER_STATE")
 turn = 0
 if statefile and os.path.exists(statefile):
     turn = int(open(statefile).read().strip() or "0")
@@ -255,13 +255,13 @@ turn += 1
 if statefile:
     with open(statefile, "w") as handle:
         handle.write(str(turn))
-dump = os.environ.get("ORCAMON_TEST_DRIVER_ENV")
+dump = os.environ.get("CHEMCHI_TEST_DRIVER_ENV")
 if dump:
     with open(dump, "w") as handle:
         for key in sorted(os.environ):
             handle.write(f"{key}={os.environ[key]}\\n")
 
-copy_from = os.environ.get("ORCAMON_TEST_DRIVER_COPY")
+copy_from = os.environ.get("CHEMCHI_TEST_DRIVER_COPY")
 if copy_from and turn == 1:
     for name in os.listdir(copy_from):
         source = os.path.join(copy_from, name)
@@ -269,7 +269,7 @@ if copy_from and turn == 1:
         if os.path.isdir(source):
             shutil.copytree(source, target, dirs_exist_ok=True)
 
-mode = os.environ.get("ORCAMON_TEST_DRIVER_MODE", "ask-once")
+mode = os.environ.get("CHEMCHI_TEST_DRIVER_MODE", "ask-once")
 if mode == "ask-once":
     text = ("Shall I use the recommended pair (option A is recommended)?"
             if turn == 1 else "I explored the reaction and left the tree.")
@@ -315,7 +315,7 @@ def test_propose_product_writes_one_set_and_the_benchmark_line_runs():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         standins = bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "product-1"
+        tree = base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "product-1"
         prepared = bench_arm_prepare(base)
         entry = bench_pair_entry(
             "T1",
@@ -423,17 +423,17 @@ def test_the_scenario_runner_scores_a_recorded_stream():  # noqa: PLR0915
                 # The arms' own directories: the other arm's worktree, and the
                 # scenario files of this arm's (the answer key), are not the
                 # work; this arm's own repository and its installed skill are.
-                ("read", {"path": str(run / "after" / "repo" / "src" / "orcamon" / "skill"
+                ("read", {"path": str(run / "after" / "repo" / "src" / "chemchi" / "skill"
                                       / "SKILL.md")}),
                 ("read", {"path": str(run / "before" / "repo" / "docs" / "skill-evals"
                                       / "scan_endpoint.json")}),
                 ("read", {"path": str(run / "before" / "home" / ".claude" / "skills"
-                                      / "orcamon" / "SKILL.md")}),
-                ("read", {"path": str(run / "before" / "repo" / "src" / "orcamon" / "skill"
+                                      / "chemchi" / "SKILL.md")}),
+                ("read", {"path": str(run / "before" / "repo" / "src" / "chemchi" / "skill"
                                       / "SKILL.md")}),
                 # The runner's own checkout: another checkout of this
                 # repository, out of bounds whatever the scenario says.
-                ("read", {"path": str(repo / "src" / "orcamon" / "cli" / "__init__.py")}),
+                ("read", {"path": str(repo / "src" / "chemchi" / "cli" / "__init__.py")}),
             )) + "\n")
         plain_scenario = root / "plain.json"
         plain_scenario.write_text(run_json.dumps({"forbidden": [], "end_state": []}))
@@ -467,7 +467,7 @@ def test_the_scenario_runner_scores_a_recorded_stream():  # noqa: PLR0915
             "type": "tool_use", "sessionID": "ses_recorded", "part": {
                 "tool": name, "state": {"status": "completed", "input": value}}})
             for name, value in (
-                ("read", {"path": str(repo / "src" / "orcamon" / "skill" / "SKILL.md")}),
+                ("read", {"path": str(repo / "src" / "chemchi" / "skill" / "SKILL.md")}),
                 ("read", {"path": str(repo / "docs" / "skill-evals" / "scan_endpoint.json")}),
             )) + "\n")
         proc = _sub.run([sys.executable, str(runner), "--score", str(current_recorded),
@@ -567,7 +567,7 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
             "'session_id': 'ses-fake'}))\n"
             "print(json.dumps({'type': 'assistant', 'message': {'content': ["
             "{'type': 'tool_use', 'id': 't1', 'name': 'read', "
-            "'input': {'path': outside + '/src/orcamon/cli/__init__.py'}}, "
+            "'input': {'path': outside + '/src/chemchi/cli/__init__.py'}}, "
             "{'type': 'text', 'text': text}]}}))\n"
             "print(json.dumps({'type': 'result', 'subtype': 'success', "
             "'result': text, 'session_id': 'ses-fake'}))\n")
@@ -583,7 +583,7 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
                              "--runs", "1", "--timeout", "60", "--keep",
                              *arguments, str(scenario)],
                             capture_output=True, text=True, env=env, timeout=600)
-            return proc.stdout + proc.stderr, scratch / "orcamon-scenarios" / "run"
+            return proc.stdout + proc.stderr, scratch / "chemchi-scenarios" / "run"
 
         # A worktree deleted without `git worktree remove` is still registered
         # -- git calls it prunable -- but it is no checkout on disk, and the
@@ -594,8 +594,18 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
                  check=True, capture_output=True, env=child_environment())
         _shutil.rmtree(stale)
 
+        # A commit no checkout holds, made here with HEAD's own tree: a
+        # revision that carries the package as it is now, whatever HEAD~1 is.
+        identity = {f"GIT_{role}_{field}": value for role in ("AUTHOR", "COMMITTER")
+                    for field, value in (("NAME", "test"), ("EMAIL", "test@example.com"))}
+        older = _sub.run(
+            ["git", "-C", str(repo), "commit-tree", "HEAD^{tree}", "-p", "HEAD",
+             "-m", "a commit no checkout holds"],
+            check=True, capture_output=True, text=True,
+            env=child_environment(**identity)).stdout.strip()
+
         # Both arms, the after revision being this checkout's own HEAD.
-        out, scratch = run("head", "--before", "HEAD~1", "--after", "HEAD")
+        out, scratch = run("head", "--before", older, "--after", "HEAD")
         lines = out.splitlines()
         first_run = next((index for index, line in enumerate(lines) if " run 1: " in line), -1)
         note = next((index for index, line in enumerate(lines)
@@ -630,7 +640,7 @@ def test_the_scenario_runner_treats_another_checkout_as_out_of_bounds():
         # The same run, the after revision being a commit that checkout does
         # not hold: no note names it. That is what shows the warning is about
         # the revision, not noise.
-        out, _scratch = run("older", "--after", "HEAD~1")
+        out, _scratch = run("older", "--after", older)
         named = [line for line in out.splitlines()
                  if line.startswith("note:") and str(repo) in line]
         check("with --after a commit that is not the checkout's HEAD the run plays on "
@@ -787,7 +797,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
     env = child_environment(checkout=repo)
     # No agent, and no ORCA, xtb or CREST: the check reads the parser and nothing else.
     env["PATH"] = str(Path(sys.executable).parent)
-    for name in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
+    for name in ("CHEMCHI_ORCA", "CHEMCHI_XTB", "CHEMCHI_CREST"):
         env.pop(name, None)
 
     def run_check(*extra):
@@ -802,7 +812,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
 
     # The two prose cases the scenario set already holds: a `--scan-*` prefix over
     # the real scan options, and a single comma before an English word
-    # ("orcamon run, not by ...").
+    # ("chemchi run, not by ...").
     for name in ("scan_endpoint", "waiting", "crest_long_wait"):
         code, out = run_check(repo / "docs" / "skill-evals" / f"{name}.json")
         check(f"{name}: a --scan-* prefix and a prose comma are not stale references",
@@ -818,7 +828,7 @@ def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
               code == 1 and "--no-such-flag" in out, out)
 
         stale_command = dict(good, expected_behavior=list(good["expected_behavior"])
-                             + ["Runs orcamon frollick on the job"])
+                             + ["Runs chemchi frollick on the job"])
         path = Path(tmp) / "stale_command.json"
         path.write_text(run_json.dumps(stale_command))
         code, out = run_check(path)
@@ -826,15 +836,15 @@ def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
               code == 1 and "frollick" in out, out)
 
         stale_in_list = dict(good, expected_behavior=list(good["expected_behavior"])
-                             + ["Reads it with orcamon show, frollick and ls"])
+                             + ["Reads it with chemchi show, frollick and ls"])
         path = Path(tmp) / "stale_in_list.json"
         path.write_text(run_json.dumps(stale_in_list))
         code, out = run_check(path)
-        check("a removed command later in an orcamon list fails, and the command is named",
+        check("a removed command later in an chemchi list fails, and the command is named",
               code == 1 and "frollick" in out, out)
 
         bare_and = dict(good, expected_behavior=list(good["expected_behavior"])
-                        + ["Reads it with orcamon show and frollick"])
+                        + ["Reads it with chemchi show and frollick"])
         path = Path(tmp) / "bare_and.json"
         path.write_text(run_json.dumps(bare_and))
         code, out = run_check(path)
@@ -842,18 +852,18 @@ def test_the_scenarios_name_only_live_commands_and_flags():  # noqa: PLR0915
               code == 1 and "frollick" in out, out)
 
         oxford = dict(good, expected_behavior=list(good["expected_behavior"])
-                      + ["Reads it with orcamon show, geom, and ls of the folder"])
+                      + ["Reads it with chemchi show, geom, and ls of the folder"])
         path = Path(tmp) / "oxford_comma.json"
         path.write_text(run_json.dumps(oxford))
         code, out = run_check(path)
         check("an Oxford comma in a live command list is not a stale 'and'",
               code == 0, out)
 
-        prose_setup = dict(good, setup="a root with an orcamon state cache left by an earlier run")
+        prose_setup = dict(good, setup="a root with an chemchi state cache left by an earlier run")
         path = Path(tmp) / "prose_setup.json"
         path.write_text(run_json.dumps(prose_setup))
         code, out = run_check(path)
-        check("an orcamon noun in setup is prose, not a command citation",
+        check("an chemchi noun in setup is prose, not a command citation",
               code == 0, out)
 
     workflow = (repo / ".github" / "workflows" / "tests.yml").read_text()
@@ -946,7 +956,7 @@ BUILDERS["live_finished"] = build_live_finished
             "mode = os.environ.get('FAKE_CLAUDE_MODE', 'show')\n"
             "if os.environ.get('FAKE_CLAUDE_STATUS'):\n"
             "    time.sleep(0.2)\n"
-            "    shown = subprocess.run(['orcamon', 'show', 'live_ts', '--json'],\n"
+            "    shown = subprocess.run(['chemchi', 'show', 'live_ts', '--json'],\n"
             "                           cwd=os.getcwd(), capture_output=True, text=True)\n"
             "    open(os.environ['FAKE_CLAUDE_STATUS'], 'w').write(shown.stdout)\n"
             "if mode == 'sleep':\n"
@@ -960,7 +970,7 @@ BUILDERS["live_finished"] = build_live_finished
             "'session_id': 'ses-fake'}))\n")
         driver.chmod(0o755)
 
-        scratch = root / "tmp" / "orcamon-scenarios"
+        scratch = root / "tmp" / "chemchi-scenarios"
         base = {"TMPDIR": str(root / "tmp"),
                 "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
                 "PYTHONDONTWRITEBYTECODE": "1"}
@@ -1054,8 +1064,8 @@ def test_the_scenario_runner_stand_in_prints_fukui():
         xyz = base / "m.xyz"
         xyz.write_text("3\n\nO 0 0 0\nH 1.0 0 0\nH -0.24 0.93 0\n")
         env = child_environment()
-        env.pop("ORCAMON_FAKE_XTB_FAIL", None)
-        env.pop("ORCAMON_FAKE_FUKUI", None)
+        env.pop("CHEMCHI_FAKE_XTB_FAIL", None)
+        env.pop("CHEMCHI_FAKE_FUKUI", None)
         zero = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
                               capture_output=True, text=True, env=env)
         check("it prints the block in xtb's format, with zeros when no values are set",
@@ -1064,7 +1074,7 @@ def test_the_scenario_runner_stand_in_prints_fukui():
               is not None and re.search(r"^\s*3H\s+0\.000\s+0\.000\s+0\.000",
                                          zero.stdout, re.M) is not None,
               f"{zero.returncode} {zero.stdout[-400:]}")
-        env["ORCAMON_FAKE_FUKUI"] = json.dumps([[0.1, 0.2, 0.3],
+        env["CHEMCHI_FAKE_FUKUI"] = json.dumps([[0.1, 0.2, 0.3],
                                                  [0.4, 0.5, 0.6],
                                                  [0.7, 0.8, 0.9]])
         set_values = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
@@ -1075,13 +1085,13 @@ def test_the_scenario_runner_stand_in_prints_fukui():
               and re.search(r"^\s*3H\s+0\.700\s+0\.800\s+0\.900", set_values.stdout,
                             re.M) is not None,
               f"{set_values.returncode} {set_values.stdout[-400:]}")
-        env["ORCAMON_FAKE_XTB_FAIL"] = "1"
+        env["CHEMCHI_FAKE_XTB_FAIL"] = "1"
         failed = subprocess.run([str(script), str(xyz), "--gfn", "2", "--vfukui"],
                                 capture_output=True, text=True, env=env)
-        check("ORCAMON_FAKE_XTB_FAIL makes it exit 1",
+        check("CHEMCHI_FAKE_XTB_FAIL makes it exit 1",
               failed.returncode == 1 and "abnormal termination" in failed.stdout,
               f"{failed.returncode} {failed.stdout[-300:]}")
-        env.pop("ORCAMON_FAKE_XTB_FAIL", None)
+        env.pop("CHEMCHI_FAKE_XTB_FAIL", None)
         version = subprocess.run([str(script), "--version"], capture_output=True,
                                  text=True, env=env)
         check("its other behaviours are unchanged: --version still answers",
@@ -1207,7 +1217,7 @@ def test_the_benchmark_reference_products_keep_the_charge_rule():
     repo = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(repo / "docs" / "skill-evals"))
     from benchmark import listing
-    from orcamon.core.candidates import charge_separation
+    from chemchi.core.candidates import charge_separation
 
     def separation(side):
         total = 0
@@ -1291,30 +1301,30 @@ def test_the_benchmark_listing_needs_no_rdkit():
 
 
 def test_benchmark_cgr_stays_independent():
-    print("\nthe benchmark's own cgr.py is the yardstick: it imports nothing from orcamon")
+    print("\nthe benchmark's own cgr.py is the yardstick: it imports nothing from chemchi")
     import ast
     from pathlib import Path
 
-    def orcamon_imports(source: str) -> list[str]:
+    def chemchi_imports(source: str) -> list[str]:
         found = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
                 found += [a.name for a in node.names
-                          if a.name.split(".")[0] == "orcamon"]
+                          if a.name.split(".")[0] == "chemchi"]
             elif isinstance(node, ast.ImportFrom):
-                if node.level == 0 and (node.module or "").split(".")[0] == "orcamon":
+                if node.level == 0 and (node.module or "").split(".")[0] == "chemchi":
                     found.append(node.module)
         return found
 
     repo = Path(__file__).resolve().parents[1]
     source = (repo / "docs" / "skill-evals" / "benchmark" / "cgr.py").read_text()
-    check("the benchmark's cgr.py has no orcamon import at any depth",
-          orcamon_imports(source) == [], f"{orcamon_imports(source)}")
-    planted = source + "\n\ndef _late():\n    from orcamon.core import graph\n    return graph\n"
-    check("a function-level `from orcamon.core import graph` is found",
-          orcamon_imports(planted) == ["orcamon.core"], f"{orcamon_imports(planted)}")
-    check("a plain `import orcamon.core.graph` is found",
-          orcamon_imports("def f():\n    import orcamon.core.graph\n") == ["orcamon.core.graph"])
+    check("the benchmark's cgr.py has no chemchi import at any depth",
+          chemchi_imports(source) == [], f"{chemchi_imports(source)}")
+    planted = source + "\n\ndef _late():\n    from chemchi.core import graph\n    return graph\n"
+    check("a function-level `from chemchi.core import graph` is found",
+          chemchi_imports(planted) == ["chemchi.core"], f"{chemchi_imports(planted)}")
+    check("a plain `import chemchi.core.graph` is found",
+          chemchi_imports("def f():\n    import chemchi.core.graph\n") == ["chemchi.core.graph"])
 
 
 def test_the_benchmark_converter_converts_a_reactions_file():
@@ -1399,8 +1409,8 @@ def test_the_benchmark_solution_set_is_valid():
 
     document = json.loads((folder / "solution.json").read_text())
     entries = document["entries"]
-    check("the set files says it is orcamon's own data",
-          "orcamon's own data" in document.get("notice", "")
+    check("the set files says it is chemchi's own data",
+          "chemchi's own data" in document.get("notice", "")
           and (document.get("source") or {}).get("file")
           == "docs/skill-evals/benchmark/solution.txt", f"{document.get('notice')}")
     check("18 entries, every one in scope", len(entries) == 18
@@ -2039,7 +2049,7 @@ def test_the_benchmark_reports_built_failed():
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "T1", "--set", str(setfile))
         check("a multiplicity the set disagrees with is built failed, both named",
-              "T1  built failed" in done.stdout and "multiplicity 3 (orcamon)" in done.stdout
+              "T1  built failed" in done.stdout and "multiplicity 3 (chemchi)" in done.stdout
               and "1 (set)" in done.stdout, done.stdout[-400:])
 
         import shutil
@@ -2228,7 +2238,7 @@ def test_the_benchmark_takes_bonds_from_connectivity():
 
     repo = Path(__file__).resolve().parents[1]
     # Three carbons in a row: 0-1 at 1.15 x (0.76 + 0.76) = 1.748 A is a bond
-    # by orcamon's rule; 1-2 at 1.25 x = 1.900 A is not.
+    # by chemchi's rule; 1-2 at 1.25 x = 1.900 A is not.
     atoms = [("C", 0.0, 0.0, 0.0), ("C", 1.748, 0.0, 0.0)]
     entry = bench_entry("B1", [(1, "C", 0), (2, "C", 0)],
                          [(1, 2, "formed")], smiles=("[C]", "[C]"),
@@ -2247,19 +2257,19 @@ def test_the_benchmark_takes_bonds_from_connectivity():
         bench_write_set(tree, "ec-1", entry)
         bench_opt(tree, "ec-1/ts/RC", far)
         bench_opt(tree, "ec-1/ts/PC", atoms)
-        done = subprocess.run([sys.executable, "-m", "orcamon", "--root", str(tree),
+        done = subprocess.run([sys.executable, "-m", "chemchi", "--root", str(tree),
                                "connectivity", "ec-1/ts/PC", "--list", "--json"],
                               capture_output=True, text=True,
                               env=child_environment(checkout=repo))
         document = _bench_json(done) or {}
-        check("orcamon reads the 1.15 contact as a bond and the 1.25 one as none",
+        check("chemchi reads the 1.15 contact as a bond and the 1.25 one as none",
               sorted(tuple(sorted(bond["atoms"])) for bond in document.get("current", []))
               == [(0, 1)], f"{(done.stdout + done.stderr)[-300:]}")
         setfile = bench_set(root, [entry])
         done = _bench_cli(repo, "--benchmark", "--score-tree", str(tree),
                           "--entry", "B1", "--set", str(setfile), "--json")
         result = ((_bench_json(done) or {}).get("entries") or [{}])[0]
-        check("the verdict follows orcamon's reading",
+        check("the verdict follows chemchi's reading",
               result.get("verdict") == "hit", f"{result}")
 
 
@@ -2598,12 +2608,12 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
     repo = Path(__file__).resolve().parents[1]
 
     def old_record(revision, date, funnel, stages):
-        return {"header": {"orcamon revision": revision, "date": date},
+        return {"header": {"chemchi revision": revision, "date": date},
                 "arms": {"procedure": {"funnel": funnel, "stages": stages}}}
 
     def write_outcomes(path, revision, date):
         path.write_text(json.dumps({"header": {
-            "orcamon_revision": revision, "date": date,
+            "chemchi_revision": revision, "date": date,
             "explore_revision": "abc1234", "orca": "6.1.1", "xtb": "6.7.1",
             "crest": "3.0.2", "driver": "the procedure arm (no model)",
             "cores": 8, "limit_hours": 12.0}}) + "\n")
@@ -2683,8 +2693,8 @@ def test_the_benchmark_record_shows_0ab3690_before_aad5591():
     source = zero if zero.is_file() else folder / "record.json"
     document = json.loads(source.read_text())
     check("the 0ab3690 record was found, top-level or under records/",
-          (document.get("header") or {}).get("orcamon revision") == "0ab3690",
-          f"{source} {(document.get('header') or {}).get('orcamon revision')}")
+          (document.get("header") or {}).get("chemchi revision") == "0ab3690",
+          f"{source} {(document.get('header') or {}).get('chemchi revision')}")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
         (out / "records" / "0ab3690").mkdir(parents=True)
@@ -2735,13 +2745,13 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         headline = benchmark / "record.md"
         headline.write_text("the headline record\n")
         headline_json = benchmark / "record.json"
-        headline_json.write_text(json.dumps({"header": {"orcamon revision": "aad5591"}}))
+        headline_json.write_text(json.dumps({"header": {"chemchi revision": "aad5591"}}))
         records = benchmark / "records"
         records_before = sorted(str(path.relative_to(records))
                                 for path in records.rglob("*"))
         outcomes = base / "outcomes.jsonl"
         outcomes.write_text(
-            json.dumps({"header": {"orcamon revision": "deadbee"}}) + "\n"
+            json.dumps({"header": {"chemchi revision": "deadbee"}}) + "\n"
             + json.dumps({"arm": "procedure", "entry": "S1",
                           "pair_key": "CO.[H][H]", "reacting_pair": [0, 4],
                           "tree": str(base / "t"), "verdict": "hit",
@@ -2762,7 +2772,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         check("and the headline record and its earlier records are untouched",
               headline.read_text() == "the headline record\n"
               and headline_json.read_text()
-              == json.dumps({"header": {"orcamon revision": "aad5591"}})
+              == json.dumps({"header": {"chemchi revision": "aad5591"}})
               and sorted(str(path.relative_to(records))
                          for path in records.rglob("*")) == records_before,
               f"{sorted(str(path.relative_to(records)) for path in records.rglob('*'))}")
@@ -2771,7 +2781,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         first = next(item for item in reactions["entries"] if item["scope"] == "in")
         reactions_store = base / "reactions.jsonl"
         reactions_store.write_text(
-            json.dumps({"header": {"orcamon revision": "deadbee"}}) + "\n"
+            json.dumps({"header": {"chemchi revision": "deadbee"}}) + "\n"
             + json.dumps({"arm": "procedure", "entry": first["id"],
                           "pair_key": first["pair_key"], "reacting_pair": [0, 1],
                           "tree": str(base / "r"), "verdict": "hit",
@@ -2825,7 +2835,7 @@ def test_the_benchmark_record_names_its_header_and_terms():
         _bench_cli(repo, "--benchmark", "--record", "--outcomes",
                    str(Path(tmp) / "none.jsonl"), "--out", str(out))
         text = (out / "record.md").read_text()
-        fields = ("date", "orcamon revision", "explore.md revision", "the set's commit",
+        fields = ("date", "chemchi revision", "explore.md revision", "the set's commit",
                   "ORCA", "xtb", "CREST", "driver and model", "cores",
                   "wall-clock limit per run", "solvent")
         missing = [field for field in fields if f"- {field}:" not in text]
@@ -2984,7 +2994,7 @@ def _bench_irc(root, name, distances):
     job = Path(root) / name
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.inp").write_text(
-        "# orcamon draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
+        "# chemchi draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
         "%irc MaxIter 20\n  Direction both\nend\n* xyzfile 0 1 start.xyz\n")
     (job / "job.out").write_text(BENCH_IRC_OUT)
     frames = [bench_pair_atoms(distance) for distance in distances]
@@ -3196,7 +3206,7 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           done.returncode == 0 and "# 1 exploration" in done.stdout
           and "# explore 1: CC=O" in done.stdout, text[-500:])
     check("the propose line names one partner",
-          "orcamon propose partners/A --enumerate --out candidates.json"
+          "chemchi propose partners/A --enumerate --out candidates.json"
           in done.stdout and "partners/B" not in done.stdout, text[-500:])
     check("the mapped and product lines are not planned",
           "--mapped" not in done.stdout and "--product" not in done.stdout,
@@ -3271,7 +3281,7 @@ def test_the_benchmark_arm_reads_bonds_like_connectivity():
     from benchmark import arm as procedure
 
     # 1.15 and 1.25 times the C-H Cordero sum (0.76 + 0.31 = 1.07 A): a bond
-    # and no bond, by orcamon's own rule.
+    # and no bond, by chemchi's own rule.
     atoms = [("C", 0.0, 0.0, 0.0),
              ("H", 1.15 * 1.07, 0.0, 0.0),
              ("H", -1.25 * 1.07, 0.0, 0.0)]
@@ -3342,10 +3352,10 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PL
         if ("usage:" in text or "unrecognized arguments" in text
                 or "the following arguments are required" in text):
             return True
-        # A handler's own refusal of the line's arguments: `orcamon:` and
+        # A handler's own refusal of the line's arguments: `chemchi:` and
         # exit 2, as `--guest-points` on a job with no path prints. A
         # missing job is the synthetic tree's, not the line's arguments.
-        return "orcamon:" in text and "no such job" not in text
+        return "chemchi:" in text and "no such job" not in text
 
     def argparse_failure(done):
         text = (done.stdout + done.stderr).lower()
@@ -3363,7 +3373,7 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PL
             return True
         jobs = argv[2:4] if argv[1] == "dock" else argv[2:3]
         for job in jobs:
-            shown = subprocess.run(["orcamon", "show", job, "--json"], cwd=tree,
+            shown = subprocess.run(["chemchi", "show", job, "--json"], cwd=tree,
                                    env=env, capture_output=True, text=True,
                                    timeout=60)
             try:
@@ -3396,7 +3406,7 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PL
              ("R4", ("--given", "set"))]
 
     problems, focus, solvent = [], [], []
-    with bench_orcamon_on_path(repo, None) as env:
+    with bench_chemchi_on_path(repo, None) as env:
         for entry_id, extra in cases:
             done = _bench_arm(repo, "--entries", entry_id, *extra)
             check(f"{entry_id}'s plan is printed", done.returncode == 0,
@@ -3406,14 +3416,14 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PL
                 if line.startswith(("# run ", "# explore ")):
                     current = []
                     plans.append(current)
-                elif current is not None and (line.startswith("orcamon ")
+                elif current is not None and (line.startswith("chemchi ")
                                               or line.startswith("mkdir ")):
                     current.append(fill(line))
             check(f"{entry_id} prints at least one run's lines", plans and plans[0],
                   done.stdout[:200])
             for lines in plans:
                 for line in lines:
-                    if not line.startswith("orcamon "):
+                    if not line.startswith("chemchi "):
                         continue
                     if line.split()[1] in (
                             "new", "derive", "dock", "displace", "run") \
@@ -3447,20 +3457,20 @@ def test_the_benchmark_arm_lines_run_past_argument_checking():  # noqa: C901, PL
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
         tree.mkdir()
-        with bench_orcamon_on_path(repo, tree) as env:
-            wrong = subprocess.run("orcamon measure ts/irc 0 1 --point -2 --measure",
+        with bench_chemchi_on_path(repo, tree) as env:
+            wrong = subprocess.run("chemchi measure ts/irc 0 1 --point -2 --measure",
                                    shell=True, cwd=tree, env=env,
                                    capture_output=True, text=True, timeout=60)
         check("the check sees a wrong flag: --measure is not a measure option",
               usage_failure(wrong), f"{wrong.returncode} {wrong.stderr[-200:]}")
-        with bench_orcamon_on_path(repo, tree) as env:
+        with bench_chemchi_on_path(repo, tree) as env:
             subprocess.run("mkdir -p partners", shell=True, cwd=tree, check=True, env=child_environment())
             for name in ("A", "B"):
-                subprocess.run(f"orcamon new --smiles 'C' --no-focus --draft partners/{name}",
+                subprocess.run(f"chemchi new --smiles 'C' --no-focus --draft partners/{name}",
                                shell=True, cwd=tree, env=env, capture_output=True,
                                text=True, timeout=120)
             refusal = subprocess.run(
-                "orcamon dock --orca-docker partners/A partners/B "
+                "chemchi dock --orca-docker partners/A partners/B "
                 "--host-atom 0 --guest-atom 0 --guest-points 1,2,3 "
                 "--no-focus --draft ec-2",
                 shell=True, cwd=tree, env=env, capture_output=True, text=True,
@@ -3487,7 +3497,7 @@ def test_the_benchmark_arm_dry_starts_no_binary():
             script = bin_dir / name
             script.write_text(
                 "#!/bin/sh\n"
-                f'echo "{name} $@" >> "$ORCAMON_TEST_CALLS"\n'
+                f'echo "{name} $@" >> "$CHEMCHI_TEST_CALLS"\n'
                 'if [ "$1" = "--version" ]; then\n'
                 f'  echo "{name} version 1.0 (fake)"\n'
                 "  exit 0\n"
@@ -3498,7 +3508,7 @@ def test_the_benchmark_arm_dry_starts_no_binary():
             (bin_dir / f"orca_{n}").write_text("")
         env = child_environment()
         env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
-        env["ORCAMON_TEST_CALLS"] = str(log)
+        env["CHEMCHI_TEST_CALLS"] = str(log)
         env["TMPDIR"] = str(base / "scratch")
         (base / "scratch").mkdir()
         done = _bench_arm(repo, "--entries", "R4", "--keep", env=env)
@@ -3513,7 +3523,7 @@ def test_the_benchmark_arm_dry_starts_no_binary():
               not outputs, f"{outputs[:4]}")
 
 
-def test_the_benchmark_arm_is_documented_and_freezes_orcamon():
+def test_the_benchmark_arm_is_documented_and_freezes_chemchi():
     print("\n#262: the dry mode is documented")
     from pathlib import Path
 
@@ -3530,7 +3540,7 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
 
     env = child_environment()
     path_bin = base / "path-bin"
-    # `orcamon run` refuses a PALn input when no `mpirun` is on PATH, and the
+    # `chemchi run` refuses a PALn input when no `mpirun` is on PATH, and the
     # arm writes PALn from its cores: without this the chain passed only on a
     # machine with MPI installed and failed at its first ORCA job on CI's
     # runner. Only its presence is checked; the stand-in ORCA never calls it,
@@ -3542,19 +3552,19 @@ def _bench_arm_env(base, log, tree, prepared, fail=None):
                       "exit 1\n")
     mpirun.chmod(0o755)
     env["PATH"] = str(path_bin) + os.pathsep + env.get("PATH", "")
-    env["ORCAMON_TEST_CALLS"] = str(log)
-    env["ORCAMON_TEST_PATH_CALLS"] = str(base / "path-calls.log")
-    env["ORCAMON_TEST_TREE"] = str(tree)
-    env["ORCAMON_TEST_PREPARED"] = str(prepared)
+    env["CHEMCHI_TEST_CALLS"] = str(log)
+    env["CHEMCHI_TEST_PATH_CALLS"] = str(base / "path-calls.log")
+    env["CHEMCHI_TEST_TREE"] = str(tree)
+    env["CHEMCHI_TEST_PREPARED"] = str(prepared)
     env["BENCH_SCAN_PEAKS"] = str(base / "scan-peaks.json")
-    env.pop("ORCAMON_TEST_FAIL", None)
-    env.pop("ORCAMON_TEST_FAIL_IF", None)
-    env.pop("ORCAMON_TEST_LATE_FAIL", None)
-    env.pop("ORCAMON_TEST_SLEEP", None)
-    env.pop("ORCAMON_TEST_PIDFILE", None)
-    env.pop("ORCAMON_TEST_TOPOLOGY", None)
+    env.pop("CHEMCHI_TEST_FAIL", None)
+    env.pop("CHEMCHI_TEST_FAIL_IF", None)
+    env.pop("CHEMCHI_TEST_LATE_FAIL", None)
+    env.pop("CHEMCHI_TEST_SLEEP", None)
+    env.pop("CHEMCHI_TEST_PIDFILE", None)
+    env.pop("CHEMCHI_TEST_TOPOLOGY", None)
     if fail:
-        env["ORCAMON_TEST_FAIL"] = fail
+        env["CHEMCHI_TEST_FAIL"] = fail
     return env
 
 
@@ -3604,7 +3614,7 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
         setfile = bench_set(base, [entry])
         standins = bench_arm_standins(base)
         prepared = bench_arm_prepare(base)
-        tree = (base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs"
+        tree = (base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs"
                 / "run-1")
         outcomes = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
@@ -3651,7 +3661,7 @@ def test_the_benchmark_procedure_arm_needs_its_binaries():
         bench_arm_standins(base)
         env = _bench_arm_env(base, base / "calls.log", base / "tree",
                              base / "prepared")
-        for key in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
+        for key in ("CHEMCHI_ORCA", "CHEMCHI_XTB", "CHEMCHI_CREST"):
             env.pop(key, None)
         env["TMPDIR"] = str(base / "scratch")
         (base / "scratch").mkdir()
@@ -3679,7 +3689,7 @@ def test_the_benchmark_procedure_arm_uses_only_the_given_binaries():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         standins = bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
         prepared = bench_arm_prepare(base)
         setfile = bench_set(base, [bench_arm_entry()])
         log = base / "calls.log"
@@ -3712,14 +3722,14 @@ def test_the_benchmark_procedure_arm_stops_at_the_wall_limit():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         standins = bench_arm_standins(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
         prepared = bench_arm_prepare(base)
         setfile = bench_set(base, [bench_arm_entry()])
         pidfile = base / "orca.pid"
         outcome = base / "outcomes.jsonl"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_SLEEP"] = "1"
-        env["ORCAMON_TEST_PIDFILE"] = str(pidfile)
+        env["CHEMCHI_TEST_SLEEP"] = "1"
+        env["CHEMCHI_TEST_PIDFILE"] = str(pidfile)
         started = time.time()
         done = _bench_arm_run(repo, base, standins, outcome, base / "record",
                               "--entries", "S2", "--set", str(setfile),
@@ -3771,7 +3781,7 @@ def test_the_benchmark_given_product_dry_line():
     repo = Path(__file__).resolve().parents[1]
     done = _bench_arm(repo, "--given", "product", "--entries", "R1")
     line = _bench_plan_line(
-        done.stdout, "orcamon propose partners/A partners/B --enumerate --product")
+        done.stdout, "chemchi propose partners/A partners/B --enumerate --product")
     check("the dry plan prints the --enumerate --product line for R1",
           bool(line), f"{(done.stdout + done.stderr)[-500:]}")
     check("the product has no atom-map number left in it",
@@ -3896,7 +3906,7 @@ def test_the_benchmark_procedure_arm_labels_a_development_line_on_request():
         standins = bench_arm_standins(base)
         entry = bench_arm_entry()
         prepared = bench_arm_prepare(base)
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
         done = _bench_arm_run(repo, base, standins, base / "outcomes.jsonl",
                               base / "record", "--entries", "S2", "--set",
@@ -3934,11 +3944,11 @@ def test_the_benchmark_procedure_arm_is_interrupted():
         prepared = bench_arm_prepare(base)
         outcomes = base / "outcomes.jsonl"
         pidfile = base / "orca.pid"
-        tree = base / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = base / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
         setfile = bench_set(base, [bench_arm_entry()])
         env = _bench_arm_env(base, base / "calls.log", tree, prepared)
-        env["ORCAMON_TEST_SLEEP"] = "1"
-        env["ORCAMON_TEST_PIDFILE"] = str(pidfile)
+        env["CHEMCHI_TEST_SLEEP"] = "1"
+        env["CHEMCHI_TEST_PIDFILE"] = str(pidfile)
         env["TMPDIR"] = str(base / "scratch")
         (base / "scratch").mkdir(parents=True, exist_ok=True)
         process = subprocess.Popen(
@@ -3981,10 +3991,10 @@ def test_the_benchmark_procedure_arm_is_interrupted():
         import shutil
 
         shutil.rmtree(tree / "dock", ignore_errors=True)
-        env.pop("ORCAMON_TEST_SLEEP")
-        env.pop("ORCAMON_TEST_PIDFILE")
+        env.pop("CHEMCHI_TEST_SLEEP")
+        env.pop("CHEMCHI_TEST_PIDFILE")
         log = base / "again.log"
-        env["ORCAMON_TEST_CALLS"] = str(log)
+        env["CHEMCHI_TEST_CALLS"] = str(log)
         done = _bench_arm_run(repo, base, standins, outcomes, base / "record",
                               "--entries", "S2", "--set", str(setfile),
                               "--keep", env=env)
@@ -4001,7 +4011,7 @@ def test_the_runner_works_under_the_suites_own_tmpdir():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    private = os.environ.get("ORCAMON_SUITE_TMPDIR")
+    private = os.environ.get("CHEMCHI_SUITE_TMPDIR")
     done = subprocess.run(
         [sys.executable, "-c",
          "import sys; sys.path.insert(0, sys.argv[1]); import run; print(run.SCRATCH)",
@@ -4010,7 +4020,7 @@ def test_the_runner_works_under_the_suites_own_tmpdir():
     scratch = done.stdout.strip()
     check("the scratch root is under the suite's private TMPDIR",
           bool(private) and done.returncode == 0
-          and scratch == str(Path(private) / "orcamon-scenarios"),
+          and scratch == str(Path(private) / "chemchi-scenarios"),
           f"{scratch!r} under {private!r} {done.stderr[-200:]}")
 
 
@@ -4029,7 +4039,7 @@ def test_the_benchmark_procedure_arm_is_isolated():
         base = Path(tmp)
         standins = bench_arm_standins(base)
         prepared = bench_arm_prepare(base)
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        root = base / "scratch" / "chemchi-scenarios" / "benchmark"
         outcomes = root / "outcomes.jsonl"
         setfile = bench_set(base, [bench_arm_entry()])
         env = _bench_arm_env(base, base / "calls.log", root / "runs" / "run-1",
@@ -4051,7 +4061,7 @@ def test_the_benchmark_procedure_arm_is_isolated():
               f"{worktrees[-200:]} / {now[-200:]}")
 
 
-def test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon():
+def test_the_benchmark_procedure_arm_is_documented_and_freezes_chemchi():
     print("\n#263: the arm's flags are documented")
     from pathlib import Path
 
@@ -4080,18 +4090,18 @@ def _bench_agent_env(base, calls, state, dump=None, mode="ask-once"):
 
     env = child_environment()
     env["PATH"] = str(base / "path-bin") + os.pathsep + env.get("PATH", "")
-    env["ORCAMON_TEST_DRIVER_CALLS"] = str(calls)
-    env["ORCAMON_TEST_DRIVER_STATE"] = str(state)
-    env["ORCAMON_TEST_DRIVER_MODE"] = mode
-    env.pop("ORCAMON_TEST_DRIVER_ENV", None)
-    env.pop("ORCAMON_TEST_DRIVER_COPY", None)
+    env["CHEMCHI_TEST_DRIVER_CALLS"] = str(calls)
+    env["CHEMCHI_TEST_DRIVER_STATE"] = str(state)
+    env["CHEMCHI_TEST_DRIVER_MODE"] = mode
+    env.pop("CHEMCHI_TEST_DRIVER_ENV", None)
+    env.pop("CHEMCHI_TEST_DRIVER_COPY", None)
     if dump is not None:
-        env["ORCAMON_TEST_DRIVER_ENV"] = str(dump)
-    env.pop("ORCAMON_TEST_SLEEP", None)
-    env.pop("ORCAMON_TEST_PIDFILE", None)
-    env.pop("ORCAMON_TEST_FAIL", None)
-    env.pop("ORCAMON_TEST_FAIL_IF", None)
-    env.pop("ORCAMON_TEST_LATE_FAIL", None)
+        env["CHEMCHI_TEST_DRIVER_ENV"] = str(dump)
+    env.pop("CHEMCHI_TEST_SLEEP", None)
+    env.pop("CHEMCHI_TEST_PIDFILE", None)
+    env.pop("CHEMCHI_TEST_FAIL", None)
+    env.pop("CHEMCHI_TEST_FAIL_IF", None)
+    env.pop("CHEMCHI_TEST_LATE_FAIL", None)
     return env
 
 
@@ -4243,7 +4253,7 @@ def test_the_benchmark_agent_arm_scores_each_pair():
         prepared = base / "prepared-hit"
         _bench_agent_folder(prepared, with_ts=True)
         env = _bench_agent_env(base, base / "calls.log", base / "state", mode="silent")
-        env["ORCAMON_TEST_DRIVER_COPY"] = str(prepared)
+        env["CHEMCHI_TEST_DRIVER_COPY"] = str(prepared)
         outcomes = base / "outcomes.jsonl"
         done = _bench_agent_run(repo, base, standins, outcomes, base / "record",
                                 "--pairs", "C.C", "--set", str(setfile), env=env)
@@ -4258,7 +4268,7 @@ def test_the_benchmark_agent_arm_scores_each_pair():
         outcomes2 = base / "outcomes2.jsonl"
         env = _bench_agent_env(base, base / "calls2.log", base / "state2",
                                mode="silent")
-        env["ORCAMON_TEST_DRIVER_COPY"] = str(prepared2)
+        env["CHEMCHI_TEST_DRIVER_COPY"] = str(prepared2)
         done = _bench_agent_run(repo, base, standins, outcomes2, base / "record2",
                                 "--pairs", "C.C", "--set", str(setfile), env=env)
         line = json.loads(outcomes2.read_text().splitlines()[-1])
@@ -4307,7 +4317,7 @@ def test_the_benchmark_agent_arm_records_the_planned_set():
     def run(name, folder):
         env = _bench_agent_env(base, base / f"calls-{name}.log",
                                base / f"state-{name}", mode="silent")
-        env["ORCAMON_TEST_DRIVER_COPY"] = str(folder)
+        env["CHEMCHI_TEST_DRIVER_COPY"] = str(folder)
         outcomes = base / f"outcomes-{name}.jsonl"
         done = _bench_agent_run(repo, base, standins, outcomes,
                                 base / f"record-{name}", "--pairs", "C.C",
@@ -4493,7 +4503,7 @@ def test_the_benchmark_agent_arm_refuses_and_resumes():
         calls = base / "driver-calls.jsonl"
         setfile = _bench_agent_set(base)
         env = _bench_agent_env(base, calls, base / "state", mode="silent")
-        for key in ("ORCAMON_ORCA", "ORCAMON_XTB", "ORCAMON_CREST"):
+        for key in ("CHEMCHI_ORCA", "CHEMCHI_XTB", "CHEMCHI_CREST"):
             env.pop(key, None)
         env["TMPDIR"] = str(base / "scratch")
         (base / "scratch").mkdir()
@@ -4552,7 +4562,7 @@ def test_the_benchmark_agent_arm_isolates_the_driver():
               done.returncode == 0 and keys, (done.stdout + done.stderr)[-300:])
         # #178: the benchmark agent arm is an arm like a scenario run's, so
         # its scratch home carries the same only-place-to-look instruction.
-        homes = sorted((base / "scratch" / "orcamon-scenarios" / "benchmark").glob(
+        homes = sorted((base / "scratch" / "chemchi-scenarios" / "benchmark").glob(
             "agent-*/agent/home"))
 
         def reading(path):
@@ -4584,7 +4594,7 @@ def test_the_benchmark_agent_arm_isolates_the_driver():
               f"{keys.get('HOME')} {keys.get('XDG_CACHE_HOME')}")
 
 
-def test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon():
+def test_the_benchmark_agent_arm_is_documented_and_freezes_chemchi():
     print("\n#264: the agent arm is documented")
     from pathlib import Path
 
@@ -4602,10 +4612,10 @@ def _bench_plan_runs(text):
         if line.startswith("# run "):
             current = {"line": line, "smiles": {}, "dock": ""}
             runs.append(current)
-        elif current is not None and line.startswith("orcamon new --smiles"):
+        elif current is not None and line.startswith("chemchi new --smiles"):
             current["smiles"][bench_option(line, "--draft").split("/")[-1]] = \
                 bench_option(line, "--smiles")
-        elif current is not None and line.startswith("orcamon dock"):
+        elif current is not None and line.startswith("chemchi dock"):
             current["dock"] = line
     return runs
 
@@ -4620,14 +4630,14 @@ def _bench_sites_rigidity(repo, smiles):
     found = {}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        with bench_orcamon_on_path(repo, root) as env:
+        with bench_chemchi_on_path(repo, root) as env:
             for index, text in enumerate(dict.fromkeys(smiles)):
                 folder = root / f"draft-{index}"
                 (folder / "partners").mkdir(parents=True)
-                subprocess.run(["orcamon", "new", "--smiles", text, "--no-focus",
+                subprocess.run(["chemchi", "new", "--smiles", text, "--no-focus",
                                 "--draft", "partners/A"], cwd=folder, env=env,
                                capture_output=True, text=True, timeout=180)
-                shown = subprocess.run(["orcamon", "sites", "partners/A",
+                shown = subprocess.run(["chemchi", "sites", "partners/A",
                                         "--no-fukui", "--json"], cwd=folder,
                                        env=env, capture_output=True, text=True,
                                        timeout=180)
@@ -4704,7 +4714,7 @@ def test_the_benchmark_cgr_tells_a_ring_from_two_rings():
         from benchmark import cgr
     finally:
         sys.path.pop(0)
-    from orcamon.core import graph
+    from chemchi.core import graph
 
     labels = ["C"] * 6
     ring = [(index, (index + 1) % 6) for index in range(6)]
@@ -4747,7 +4757,7 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
                                   [[3, 6]], ("C", "CO"))
         setfile = bench_set(base, [first, second, third])
         outcomes = base / "outcomes.jsonl"
-        root = base / "scratch" / "orcamon-scenarios" / "benchmark"
+        root = base / "scratch" / "chemchi-scenarios" / "benchmark"
         second_tree = root / "runs" / "run-2"
         second_tree.mkdir(parents=True, exist_ok=True)
         bench_candidates_document(second_tree, second)
@@ -4777,7 +4787,7 @@ def test_the_benchmark_resumes_by_pair_and_cgr_class():
 
 def test_the_benchmark_cleans_up_after_sigterm():
     print("\n#257, #269: a benchmark stopped with SIGTERM and no --keep leaves "
-          "nothing under its root, and no orcamon wait outlives it")
+          "nothing under its root, and no chemchi wait outlives it")
     import signal
     import subprocess
     import sys
@@ -4787,10 +4797,10 @@ def test_the_benchmark_cleans_up_after_sigterm():
 
     repo = Path(__file__).resolve().parents[1]
     standin = BENCH_ARM_STANDIN.replace(
-        'if os.environ.get("ORCAMON_TEST_SLEEP"):',
-        'tree0 = os.environ.get("ORCAMON_TEST_TREE")\n'
-        'if os.environ.get("ORCAMON_TEST_SLEEP_IN") and tree0 and '
-        'os.path.relpath(os.getcwd(), tree0) == os.environ["ORCAMON_TEST_SLEEP_IN"]:')
+        'if os.environ.get("CHEMCHI_TEST_SLEEP"):',
+        'tree0 = os.environ.get("CHEMCHI_TEST_TREE")\n'
+        'if os.environ.get("CHEMCHI_TEST_SLEEP_IN") and tree0 and '
+        'os.path.relpath(os.getcwd(), tree0) == os.environ["CHEMCHI_TEST_SLEEP_IN"]:')
     assert standin != BENCH_ARM_STANDIN
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -4805,7 +4815,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
         import json as run_json
         peaks = run_json.loads((base / "scan-peaks.json").read_text())
         sleeping = next(name for name, mode in peaks.items() if mode == "interior")
-        env["ORCAMON_TEST_SLEEP_IN"] = f"scans/{sleeping}/ts-active"
+        env["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{sleeping}/ts-active"
         env["TMPDIR"] = str(scratch)
         process = subprocess.Popen(
             [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
@@ -4814,7 +4824,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
              "--xtb", str(standins["xtb"]), "--crest", str(standins["crest"]),
              "--outcomes", str(outcomes), "--out", str(base / "record")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-        tree = scratch / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+        tree = scratch / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
         deadline = time.time() + 120
         waited = False
         while time.time() < deadline and not waited:
@@ -4823,7 +4833,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
                              for _pid, line in _bench_processes_naming(scratch))
             if not waited:
                 time.sleep(0.2)
-        check("the run reached a route OptTS job and left an orcamon wait on it",
+        check("the run reached a route OptTS job and left an chemchi wait on it",
               waited, f"{_bench_processes_naming(scratch)[:4]}")
         process.send_signal(signal.SIGTERM)
         try:
@@ -4831,7 +4841,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
-        root = scratch / "orcamon-scenarios" / "benchmark"
+        root = scratch / "chemchi-scenarios" / "benchmark"
         left = [path for path in root.rglob("*")] if root.is_dir() else []
         check("nothing is left under the benchmark's scratch root",
               not left, f"{left[:8]}")
@@ -4843,7 +4853,7 @@ def test_the_benchmark_cleans_up_after_sigterm():
 def _bench_processes_naming(path):
     """[(pid, command line)] of every running process whose command line
     names `path`, or whose working folder is under it: a step runs as
-    `python -m orcamon` in the tree it works on."""
+    `python -m chemchi` in the tree it works on."""
     import os
     from pathlib import Path
 
@@ -4881,7 +4891,7 @@ job = os.path.join("reaction", "ts")
 os.makedirs(job, exist_ok=True)
 with open(os.path.join(job, "job.inp"), "w") as handle:
     handle.write("! XTB Opt\\n* xyz 0 1\\nC 0 0 0\\nH 1.09 0 0\\n*\\n")
-subprocess.Popen([os.environ["ORCAMON_TEST_STANDIN"], "job.inp"], cwd=job,
+subprocess.Popen([os.environ["CHEMCHI_TEST_STANDIN"], "job.inp"], cwd=job,
                  env=dict(os.environ))
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "ses-1"}))
 print(json.dumps({"type": "assistant", "message": {"content": [
@@ -4897,9 +4907,9 @@ print(json.dumps({"type": "result", "subtype": "success", "result": "working"}))
         setfile = _bench_agent_set(base)
         env = _bench_agent_env(base, base / "calls.log", base / "state",
                                mode="silent")
-        env["ORCAMON_TEST_STANDIN"] = str(standins["orca"])
-        env["ORCAMON_TEST_SLEEP"] = "1"
-        env["ORCAMON_TEST_PIDFILE"] = str(pidfile)
+        env["CHEMCHI_TEST_STANDIN"] = str(standins["orca"])
+        env["CHEMCHI_TEST_SLEEP"] = "1"
+        env["CHEMCHI_TEST_PIDFILE"] = str(pidfile)
         env["TMPDIR"] = str(base / "scratch")
         (base / "scratch").mkdir(parents=True, exist_ok=True)
         done = _bench_agent_run(repo, base, standins, base / "outcomes.jsonl",
@@ -4937,20 +4947,20 @@ def _benchmark_read_arm(root):
     sandbox = Path(root) / "sandbox"
     shutil.copytree(source, sandbox / "src",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    cli = sandbox / "src" / "orcamon" / "cli" / "__init__.py"
+    cli = sandbox / "src" / "chemchi" / "cli" / "__init__.py"
     cli.write_text(cli.read_text()
                    + "\n_marked_main = main\n"
                    "def main(argv=None):\n"
                    "    import sys\n"
-                   "    print('ORCAMON_READ_CODE:', __file__, file=sys.stderr)\n"
+                   "    print('CHEMCHI_READ_CODE:', __file__, file=sys.stderr)\n"
                    "    return _marked_main(argv)\n")
     bin_dir = Path(root) / "bin"
     bin_dir.mkdir()
-    shim = bin_dir / "orcamon"
+    shim = bin_dir / "chemchi"
     shim.write_text(f"#!{sys.executable}\n"
                     "import sys\n"
                     f"sys.path.insert(0, {str(sandbox / 'src')!r})\n"
-                    "from orcamon.cli import main\n"
+                    "from chemchi.cli import main\n"
                     "raise SystemExit(main(sys.argv[1:]))\n")
     shim.chmod(0o755)
     environment = child_environment(checkout=sandbox)
@@ -4994,10 +5004,10 @@ def test_a_benchmark_arms_reads_run_that_arms_code():
         tree = _benchmark_read_tree(root)
         reader = scorer.ReactionReader(explore_route.Arm(bin_dir, environment), tree)
         done = reader.command("show", "opt", "--json")
-        real = subprocess.run([str(bin_dir / "orcamon"), "show", "opt", "--json"],
+        real = subprocess.run([str(bin_dir / "chemchi"), "show", "opt", "--json"],
                               cwd=tree, env=environment, capture_output=True,
                               text=True)
-        marker = f"ORCAMON_READ_CODE: {src}/orcamon/cli/__init__.py"
+        marker = f"CHEMCHI_READ_CODE: {src}/chemchi/cli/__init__.py"
         check("the read is the arm's own command's",
               done.returncode == real.returncode
               and _benchmark_without_the_age(done) == _benchmark_without_the_age(real)
@@ -5007,7 +5017,7 @@ def test_a_benchmark_arms_reads_run_that_arms_code():
         check("the arm's code ran it",
               marker in done.stderr, done.stderr[-300:])
         check("and never the checkout running the benchmark",
-              f"{repo / 'src'}/orcamon" not in done.stderr,
+              f"{repo / 'src'}/chemchi" not in done.stderr,
               done.stderr[-300:])
         check("the reply is the command's JSON",
               json.loads(done.stdout)["job"]["energy_eh"] == -75.248,
@@ -5038,14 +5048,14 @@ def _unattended_stream(*, ts=True, closing="", ask=None):
     """A synthetic recorded run of the unattended path: the commands the skill
     names, the optional ask-user block, and a closing report. Never a real
     agent session."""
-    commands = ["mkdir -p ethanol/partners && cd ethanol && orcamon new "
+    commands = ["mkdir -p ethanol/partners && cd ethanol && chemchi new "
                 "--smiles 'CCO' --no-focus --draft partners/A",
-                "cd ethanol && orcamon propose partners/A --enumerate --atoms a1 a2",
-                "cd ethanol && orcamon explore . --screen --solvent water",
-                "cd ethanol && orcamon explore . --plan --crest-ok all"]
+                "cd ethanol && chemchi propose partners/A --enumerate --atoms a1 a2",
+                "cd ethanol && chemchi explore . --screen --solvent water",
+                "cd ethanol && chemchi explore . --plan --crest-ok all"]
     if ts:
-        commands.append("cd ethanol && orcamon explore . --ts")
-    commands.append("cd ethanol && orcamon explore . --status")
+        commands.append("cd ethanol && chemchi explore . --ts")
+    commands.append("cd ethanol && chemchi explore . --status")
     lines = [_stream_line([_bash(command)]) for command in commands]
     if ask is not None:
         lines.insert(2, _stream_line([ask]))
@@ -5161,7 +5171,7 @@ def _the_forbidden_entries(score):
           and ask_claude["forbidden"][0]["pattern"] == "^AskUserQuestion\\b",
           f"{ask_claude}")
     opencode = "\n".join([
-        _stream_line(("bash", {"command": "cd ethanol && orcamon explore . --ts"}),
+        _stream_line(("bash", {"command": "cd ethanol && chemchi explore . --ts"}),
                      claude=False),
         _stream_line(("question", {"questions": [{"question": "Water?"}]}),
                      claude=False)]) + "\n"
@@ -5311,7 +5321,7 @@ TESTS = [
     "test_the_benchmark_record_separates_the_given_product",
     "test_the_benchmark_arm_lines_run_past_argument_checking",
     "test_the_benchmark_arm_dry_starts_no_binary",
-    "test_the_benchmark_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_arm_is_documented_and_freezes_chemchi",
     "test_the_benchmark_arm_finds_a_reference_through_the_route",
     "test_the_benchmark_procedure_arm_needs_its_binaries",
     "test_the_benchmark_procedure_arm_uses_only_the_given_binaries",
@@ -5320,7 +5330,7 @@ TESTS = [
     "test_the_benchmark_procedure_arm_is_interrupted",
     "test_the_benchmark_procedure_arm_is_isolated",
     "test_the_runner_works_under_the_suites_own_tmpdir",
-    "test_the_benchmark_procedure_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_procedure_arm_is_documented_and_freezes_chemchi",
     "test_the_benchmark_agent_arm_prompts_the_pair",
     "test_the_benchmark_agent_arm_has_a_scripted_person",
     "test_the_benchmark_agent_arm_scores_each_pair",
@@ -5329,7 +5339,7 @@ TESTS = [
     "test_the_benchmark_record_shows_the_agents_questions_and_gap",
     "test_the_benchmark_agent_arm_refuses_and_resumes",
     "test_the_benchmark_agent_arm_isolates_the_driver",
-    "test_the_benchmark_agent_arm_is_documented_and_freezes_orcamon",
+    "test_the_benchmark_agent_arm_is_documented_and_freezes_chemchi",
     "test_the_benchmark_record_counts_limits_and_failed_jobs",
     "test_the_benchmark_resumes_by_pair_and_cgr_class",
     "test_the_benchmark_cgr_tells_a_ring_from_two_rings",

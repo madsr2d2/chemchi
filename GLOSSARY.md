@@ -1,4 +1,4 @@
-# orcamon
+# chemchi
 
 The vocabulary of watching and querying ORCA, xtb and CREST jobs: how the
 monitor names a job, where it stands, and what about it needs attention.
@@ -33,13 +33,13 @@ _Avoid_: output, filename
 **Needs a look**:
 A job that is not at rest: status running, quiet, queued, failed or
 stopped. In the Jobs list it is the status alone, so a folder row counts only
-these; `orcamon ls` also counts attention flags.
+these; `chemchi ls` also counts attention flags.
 _Avoid_: interesting, flagged
 
 **Attention flag**:
 One finding about a job a person should look at, independent of its status;
 a finished job may carry any number of them. The Jobs list shows flags for the
-opened Job only, in its summary; `orcamon ls` lists them for every job.
+opened Job only, in its summary; `chemchi ls` lists them for every job.
 _Avoid_: warning, error
 
 **Phase**:
@@ -50,10 +50,10 @@ omit it when no banner can be read.
 _Avoid_: stage, step
 
 **Level**:
-The method a job's input runs at -- what `orcamon ls --levels` groups jobs by
+The method a job's input runs at -- what `chemchi ls --levels` groups jobs by
 and `show` prints: a functional and basis, a GFN method, or a level that calls
 ORCA, with its solvent. It is not the program: `! XTB` is a level ORCA runs,
-and `xtb` is also a program orcamon can start, so "the xtb level" is the ORCA
+and `xtb` is also a program chemchi can start, so "the xtb level" is the ORCA
 job `! XTB` (GFN2-xTB) and not a standalone run. Report a level in full
 (`GFN2-xTB`, `B97-3c`), whatever a directory happens to be called. A
 multilayer job's level reads as its layers, e.g. `QM/XTB B97-3c`.
@@ -66,12 +66,12 @@ _Avoid_: production level
 
 **Note**:
 The leading comment lines of a job's input that say what the job is for; what
-`orcamon notes` shows, together with the job's Provenance lines. A draft does
+`chemchi notes` shows, together with the job's Provenance lines. A draft does
 not inherit its source's note, and its own is what `--note TEXT` gives.
 _Avoid_: comment, header
 
 **Provenance line**:
-A leading `# orcamon` line -- `draft:`, `new:` (of a structure file, or
+A leading `# chemchi` line -- `draft:`, `new:` (of a structure file, or
 `new: smiles …` of a SMILES), `replace:` in an ORCA input, `crest job:` in a
 job file -- that names the job a new job was made from by its
 Label, followed by the geometry it used: the point (`· cycle N`,
@@ -100,13 +100,13 @@ _Avoid_: level, folder, group
 
 **Layer**:
 One method region of a multilayer job -- QM1, QM2 or the solvent -- which a
-project's `TREE.md` records in its Levels table beside the level orcamon
+project's `TREE.md` records in its Levels table beside the level chemchi
 reports. A single-level job has one level and no separate layers.
 _Avoid_: level, region
 
 **QM region**:
 The atoms a multilayer job computes at its high level, ORCA's `%qmmm QMAtoms`
-set, which `orcamon input JOB` reports as a region. A tier carries a default
+set, which `chemchi input JOB` reports as a region. A tier carries a default
 QM region and a role may override it; the role's effective region is its own,
 else its tier's. It is not `%qmmm ActiveAtoms`, which names the atoms the
 optimiser may move, nor the TS-active atoms.
@@ -148,10 +148,10 @@ _Avoid_: settled result, confirmed job
 
 **Tidy pass**:
 One run of the procedure that reads `TREE.md`, inventories the root with
-`orcamon`, writes a move plan, moves only after the person's explicit yes,
+`chemchi`, writes a move plan, moves only after the person's explicit yes,
 rewrites Provenance lines and relative references, verifies the keepers and
 ends with the role map and a dated Record entry. It archives, never deletes, and
-is not `orcamon clean`.
+is not `chemchi clean`.
 _Avoid_: cleanup, cleanup pass, canonicalisation
 
 **Role map**:
@@ -166,7 +166,7 @@ The directory beside the tiers where a pass puts the jobs no role needs --
 failed or superseded attempts, throwaway checks, finished scratch scans and old
 keepers -- under the name the project's `TREE.md` declares, `_explore/` by
 default. A name starting with `.` is refused because discovery hides it. Its
-jobs stay visible to orcamon and are never deleted by a pass.
+jobs stay visible to chemchi and are never deleted by a pass.
 _Avoid_: trash, bin, cleaned tree
 
 ## The jobs list
@@ -282,7 +282,7 @@ imaginary when below.
 _Avoid_: frequency, vibration
 
 **Displacement**:
-The per-atom Cartesian motion a normal mode describes and `orcamon displace`
+The per-atom Cartesian motion a normal mode describes and `chemchi displace`
 applies: ORCA's printed vector with the mass weighting undone (`D/sqrt(m)`),
 scaled to a chosen amplitude, in a chosen direction.
 _Avoid_: mode vector, eigenvector
@@ -298,18 +298,18 @@ printed vector, chosen by `--direction`.
 _Avoid_: sign, orientation
 
 **Displaced geometry**:
-A geometry with a mode's displacement applied -- what `orcamon displace` writes
+A geometry with a mode's displacement applied -- what `chemchi displace` writes
 and a draft optimizes from.
 _Avoid_: distorted geometry
 
 **RMSD**:
 The root-mean-square Cartesian displacement (Å) between two geometries of the
-same atoms, with no alignment -- the one number `orcamon compare` reports.
+same atoms, with no alignment -- the one number `chemchi compare` reports.
 _Avoid_: drift, deviation
 
 **Mover**:
 An atom, by ORCA's number, whose per-atom displacement between two geometries
-is among the largest; `orcamon compare` lists the top movers.
+is among the largest; `chemchi compare` lists the top movers.
 _Avoid_: change, delta
 
 ## CREST runs

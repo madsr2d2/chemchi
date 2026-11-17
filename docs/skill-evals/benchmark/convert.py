@@ -4,7 +4,7 @@
     <venv>/bin/python docs/skill-evals/benchmark/convert.py data/reactions_am.txt
     ... --out docs/skill-evals/benchmark/reactions.json
 
-With `--solution` it converts orcamon's own solution-phase file instead:
+With `--solution` it converts chemchi's own solution-phase file instead:
 
     <venv>/bin/python docs/skill-evals/benchmark/convert.py --solution \
         docs/skill-evals/benchmark/solution.txt
@@ -72,13 +72,13 @@ SOURCE = {
 
 REASON_NO_FORMING_BOND = "no intermolecular forming bond"
 
-# The solution-phase set is orcamon's own data (#282): no TS-tools notice, no
+# The solution-phase set is chemchi's own data (#282): no TS-tools notice, no
 # TS-tools commit, and its entries carry their solvent and barrierless flag.
-SOLUTION_NOTICE = ("orcamon's own data: the solution-phase set of bimolecular "
+SOLUTION_NOTICE = ("chemchi's own data: the solution-phase set of bimolecular "
                    "steps that form one bond between the partners (#282). It is "
                    "not TS-tools' file and carries no TS-tools data.")
 SOLUTION_SOURCE = {
-    "repository": "orcamon",
+    "repository": "chemchi",
     "file": "docs/skill-evals/benchmark/solution.txt",
 }
 
@@ -261,7 +261,7 @@ def _solution_lines(text: str):
 
 
 def convert_solution_text(text: str) -> list:
-    """Every entry of orcamon's solution-phase file: the converted reaction
+    """Every entry of chemchi's solution-phase file: the converted reaction
     plus its solvent and barrierless flag."""
     entries = []
     for reaction_id, reaction, solvent, barrierless in _solution_lines(text):
@@ -283,7 +283,7 @@ def convert_solution(path: Path) -> dict:
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
-        description="convert TS-tools' reactions_am.txt, or orcamon's own "
+        description="convert TS-tools' reactions_am.txt, or chemchi's own "
                     "solution-phase file with --solution, into the benchmark's set")
     parser.add_argument("reactions", metavar="FILE",
                         help="the downloaded data/reactions_am.txt, or the "
@@ -292,7 +292,7 @@ def main(argv: list) -> int:
                         help="where to write the set (default: reactions.json, or "
                              "solution.json with --solution, beside this script)")
     parser.add_argument("--solution", action="store_true",
-                        help="read orcamon's own file: ID, reaction, solvent and "
+                        help="read chemchi's own file: ID, reaction, solvent and "
                              "barrierless per line")
     args = parser.parse_args(argv)
     default = Path(__file__).with_name(

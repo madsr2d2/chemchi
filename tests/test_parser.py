@@ -38,22 +38,22 @@ from support.fixtures import (
 )
 import math
 import os
-from orcamon.core.job import Job
-from orcamon.core.parser import JobState
-from orcamon.core.liveness import Liveness
+from chemchi.core.job import Job
+from chemchi.core.parser import JobState
+from chemchi.core.liveness import Liveness
 from pathlib import Path
-from orcamon.core.report import STEP_ROWS
+from chemchi.core.report import STEP_ROWS
 from array import array
-from orcamon.core.status import attention
-from orcamon.core.report import build_report
-from orcamon.core.status import compute_status
-from orcamon.core.orca_input import describe_spin
-from orcamon.core.report import geometry_shown
-from orcamon.core.orca_input import parse_input
-from orcamon.core.report import render_plain
-from orcamon.core.report import render_steps_plain
-from orcamon.core.report import scan_profile
-from orcamon.core.report import steps_rows
+from chemchi.core.status import attention
+from chemchi.core.report import build_report
+from chemchi.core.status import compute_status
+from chemchi.core.orca_input import describe_spin
+from chemchi.core.report import geometry_shown
+from chemchi.core.orca_input import parse_input
+from chemchi.core.report import render_plain
+from chemchi.core.report import render_steps_plain
+from chemchi.core.report import scan_profile
+from chemchi.core.report import steps_rows
 
 class _Job:
     def __init__(self, state):
@@ -103,7 +103,7 @@ def _mode_job(root, stem, atoms=None, *, freqs=None, vectors=None, qm=None,  # n
     source)`, standing in for what a refresh would have read from the file the
     job wrote or the input names. No terminal and no refresh, so the file
     geometry is exactly the one given."""
-    from orcamon.core.geometry import FileGeometry
+    from chemchi.core.geometry import FileGeometry
 
     where = Path(root) / stem
     where.mkdir(parents=True)
@@ -481,7 +481,7 @@ Your calculation utilizes the auxiliary basis: def2-mTZVP/J
 def test_the_fast_path_reads_what_the_line_path_reads():
     print("\nfeed_text and chunked reads leave the state feed_line would")
     import tempfile
-    from orcamon.core.parser import read_appended
+    from chemchi.core.parser import read_appended
 
     reference = JobState(path=Path("/nonexistent"))
     for line in SYNTHETIC_OUTPUT.split("\n")[:-1]:
@@ -546,11 +546,11 @@ def test_bond_orders_map_and_classify():
     print("\nbond orders map to the shown geometry and name the disagreements (D8-D10)")
     import tempfile
 
-    from orcamon.core.bondorders import (
+    from chemchi.core.bondorders import (
         BondOrders, disagreements, for_point, order, read_wbo,
     )
-    from orcamon.core.geometry import FileGeometry, bonds
-    from orcamon.core.parser import GeometryPoint
+    from chemchi.core.geometry import FileGeometry, bonds
+    from chemchi.core.parser import GeometryPoint
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -642,7 +642,7 @@ def test_xtb_bond_orders_follow_the_namespace():
     print("\nan xtb run's wbo is named by its command line, not the job's stem (D9)")
     import tempfile
 
-    from orcamon.core.bondorders import for_point
+    from chemchi.core.bondorders import for_point
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
@@ -866,7 +866,7 @@ def test_every_mode_of_a_final_block_is_kept():
 
 def test_modes_are_found_and_described():
     print("\nany mode of a final Hessian is found by ORCA's number and its atoms ranked")
-    from orcamon.core import vibrations
+    from chemchi.core import vibrations
 
     atoms3 = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     rnd = lambda rows: [(a, e, round(r, 4)) for a, e, r in rows]
@@ -912,7 +912,7 @@ def test_modes_are_found_and_described():
 
 def test_measurements_follow_the_iupac_convention():
     print("\nmeasure: distances, angles and dihedrals by ORCA's 0-based atom numbers")
-    from orcamon.core.geometry import describe_measurement, measure, parse_atom_list
+    from chemchi.core.geometry import describe_measurement, measure, parse_atom_list
 
     check("two atoms give their distance in angstroms",
           measure([("H", 0.0, 0.0, 0.0), ("H", 3.0, 4.0, 0.0)], (0, 1)) == ("distance", 5.0))
@@ -968,8 +968,8 @@ def test_measurements_follow_the_iupac_convention():
 def test_mode_offsets_fill_the_whole_structure():
     print("\na whole-structure mode moves its largest atom by MODE_AMPLITUDE_ANGSTROM")
     import math
-    from orcamon.core import vibrations
-    from orcamon.core.parser import NormalMode
+    from chemchi.core import vibrations
+    from chemchi.core.parser import NormalMode
 
     mode = NormalMode(index=0, cm1=-100.0, vector=[0.0, 0.0, 0.0, 3.0, 4.0, 0.0])
     atoms = [("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)]
@@ -987,8 +987,8 @@ def test_mode_offsets_fill_the_whole_structure():
 def test_mode_offsets_map_onto_the_qm_subset():
     print("\na QM-layer mode lands on the displayed QM atoms, not the environment")
     import math
-    from orcamon.core import vibrations
-    from orcamon.core.parser import NormalMode
+    from chemchi.core import vibrations
+    from chemchi.core.parser import NormalMode
 
     atoms = [("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
              ("H", 2.0, 0.0, 0.0), ("H", 3.0, 0.0, 0.0)]
@@ -1009,8 +1009,8 @@ def test_mode_offsets_map_onto_the_qm_subset():
 
 def test_mode_offsets_refuse_a_mismatched_mode():
     print("\na mode matching neither the structure nor its QM subset is refused")
-    from orcamon.core import vibrations
-    from orcamon.core.parser import NormalMode
+    from chemchi.core import vibrations
+    from chemchi.core.parser import NormalMode
 
     mode = NormalMode(index=0, cm1=-100.0, vector=[1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
     atoms = [("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0), ("H", 2.0, 0.0, 0.0)]
@@ -1020,7 +1020,7 @@ def test_mode_offsets_refuse_a_mismatched_mode():
 
 def test_the_sine_phase_displaces_atoms():
     print("\nthe sine phase starts at zero and displaces the atoms by the offsets")
-    from orcamon.core import vibrations
+    from chemchi.core import vibrations
 
     atoms = [("O", 0.0, 0.0, 0.0), ("H", 0.5, 0.0, 0.0)]
     offs = [(0.0, 0.0, 0.0), (0.25, -0.5, 0.0)]
@@ -1033,8 +1033,8 @@ def test_the_sine_phase_displaces_atoms():
 
 def test_the_mode_geometry_falls_back_to_an_alternate():
     print("\na mode that misses the pane's geometry is drawn on the alternate")
-    from orcamon.core import vibrations
-    from orcamon.core.parser import NormalMode
+    from chemchi.core import vibrations
+    from chemchi.core.parser import NormalMode
 
     pane = [("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0)]
     alternate = [("H", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.0),
@@ -1054,8 +1054,8 @@ def test_the_mode_geometry_falls_back_to_an_alternate():
 
 def test_the_qm_map_needs_indices_that_fit():
     print("\nQM indices that run past the drawn structure do not map onto it")
-    from orcamon.core import vibrations
-    from orcamon.core.parser import NormalMode
+    from chemchi.core import vibrations
+    from chemchi.core.parser import NormalMode
 
     pane = [("H", float(i), 0.0, 0.0) for i in range(19)]
     alternate = [("H", float(i), 0.0, 0.0) for i in range(137)]
@@ -1072,7 +1072,7 @@ def test_the_qm_map_needs_indices_that_fit():
 def test_resolve_mode_names_the_structure_a_mode_is_drawn_on():
     print("\nresolve_mode returns the structure a mode is drawn on, or the refusal")
     import tempfile
-    from orcamon.core import vibrations
+    from chemchi.core import vibrations
 
     def hessian(n_modes, n_atoms, moving):
         """`(freqs, vectors)`: `n_modes` all-real frequencies -- one per mode,
@@ -1139,7 +1139,7 @@ def test_resolve_mode_names_the_structure_a_mode_is_drawn_on():
 def test_whole_system_point_is_the_logs_or_the_files():
     print("\nwhole_system_point returns the log's point, the file's geometry, or nothing")
     import tempfile
-    from orcamon.core import vibrations
+    from chemchi.core import vibrations
 
     atoms3 = [("C", float(i), 0.0, 0.0) for i in range(3)]
     atoms8 = [("C", float(i), 0.0, 0.0) for i in range(8)]
@@ -1174,7 +1174,7 @@ def test_whole_system_point_is_the_logs_or_the_files():
 
 def test_the_representations_are_cpk_vdw_and_wireframe():
     print("\nthe representations are VMD's three (D4, D7)")
-    from orcamon.core.geometry import REPRESENTATIONS, View
+    from chemchi.core.geometry import REPRESENTATIONS, View
 
     check("cpk, vdW and wireframe; one list for the pane; the view starts CPK",
           REPRESENTATIONS == ("cpk", "vdw", "wireframe")
@@ -1184,7 +1184,7 @@ def test_the_representations_are_cpk_vdw_and_wireframe():
 def test_principal_axes_face_a_plane_on():
     print("\nprincipal axes: the small one is the plane normal, and views face-on")
     import math
-    from orcamon.core.geometry import View, principal_axes, screen_positions, view_along
+    from chemchi.core.geometry import View, principal_axes, screen_positions, view_along
 
     normal = (1 / math.sqrt(3),) * 3
     u = (1 / math.sqrt(2), -1 / math.sqrt(2), 0.0)
@@ -1220,7 +1220,7 @@ def test_principal_axes_face_a_plane_on():
 
 def test_the_camera_tumbles_over_the_pole():
     print("\nthe camera turns smoothly over the pole instead of snapping upside down")
-    from orcamon.core.geometry import camera_basis, camera_forward
+    from chemchi.core.geometry import camera_basis, camera_forward
 
     def dot(a, b):
         return sum(x * y for x, y in zip(a, b))
@@ -1247,7 +1247,7 @@ def test_the_camera_tumbles_over_the_pole():
 
 def test_human_bytes_rounds_into_the_next_unit():
     print("\nhuman_bytes: the printed figure never reads 1024")
-    from orcamon.core.inventory import human_bytes
+    from chemchi.core.inventory import human_bytes
 
     check("1048575 bytes climbs to 1.0 MB instead of rounding to 1024.0 kB",
           [human_bytes(n) for n in (0, 1023, 1024, 1536, 1048575, 1048576)]
@@ -1256,7 +1256,7 @@ def test_human_bytes_rounds_into_the_next_unit():
 
 def test_the_view_is_not_mirrored():
     print("\nthe camera basis is right-handed: screen right really is right")
-    from orcamon.core.geometry import camera_basis, camera_forward
+    from chemchi.core.geometry import camera_basis, camera_forward
 
     def cross(a, b):
         return (a[1] * b[2] - a[2] * b[1],
@@ -1274,7 +1274,7 @@ def test_the_view_is_not_mirrored():
 
 def test_text_mode_draws_the_right_enantiomer():
     print("\ntext mode draws the molecule's own enantiomer, not its mirror")
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("N", 0.0, 1.0, 0.0), ("S", 0.0, 0.0, 1.0)]
     # Atoms are numbers now (D9), so the enantiomer is read from where each
@@ -1292,8 +1292,8 @@ def test_text_mode_draws_the_right_enantiomer():
 def test_the_selection_is_ringed_and_labelled():
     print("\npicked atoms are ringed and labelled, whatever the options say")
     from rich.color import ColorTriplet
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     w = [("O", 0.2, 0.0, 0.0), ("H", 1.16, 0.0, 0.0), ("H", -0.04, 0.93, 0.0)]
 
@@ -1323,12 +1323,12 @@ def test_the_selection_is_ringed_and_labelled():
 
 def test_a_group_is_drawn_tinted():
     print("\na group is tinted amber, and a pick wins its cell (D13)")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
 
-    from orcamon.core.geometry import GROUP_RGB, GROUP_TINT
+    from chemchi.core.geometry import GROUP_RGB, GROUP_TINT
 
     def group_colours(frame, atom):
         return {frame.colour[k] for k in range(len(frame.owner))
@@ -1378,12 +1378,12 @@ def test_a_group_is_drawn_tinted():
 
 def test_a_light_background_redraws_the_molecule():
     print("\na light pane background darkens H (D8)")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     W = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.9295, 0.0)]
 
-    from orcamon.core.geometry import element_color
+    from chemchi.core.geometry import element_color
 
     def atom_colour(frame, atom):
         return next(frame.colour[k] for k in range(len(frame.owner))
@@ -1403,15 +1403,15 @@ def test_a_light_background_redraws_the_molecule():
 def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
     print("\nP2: the pane's radii, colours, tints and fog live once, in the core")
     import re
-    from orcamon.core import geometry
-    import orcamon.shared.geometry_text as text_renderer
+    from chemchi.core import geometry
+    import chemchi.shared.geometry_text as text_renderer
 
     names = sorted(
         "BALL_SCALE BALL_BOND_RGB LABEL_RGB SELECTION_RGB SELECTION_RING_SCALE "
         "GROUP_RGB GROUP_TINT ENV_DESATURATE FOG HOST_FOG HOST_FOG_POWER "
         "SEE_THROUGH_ALPHA DISTANCE_RGB LIGHT AMBIENT DIFFUSE SPECULAR SHININESS "
         "VIEWER HALF_VECTOR".split())
-    source = Path(HERE).parent / "src" / "orcamon"
+    source = Path(HERE).parent / "src" / "chemchi"
     assignments = []
     for path in sorted(source.rglob("*.py")):
         for line in path.read_text().splitlines():
@@ -1422,7 +1422,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
                 for name in re.split(r" *, *", found.group(1)):
                     if name in names:
                         assignments.append((name, path.name))
-    check("each of the twenty shared facts has exactly one assignment in src/orcamon, "
+    check("each of the twenty shared facts has exactly one assignment in src/chemchi, "
           "in core/geometry.py",
           sorted(name for name, _ in assignments) == names
           and all(where == "geometry.py" for _, where in assignments),
@@ -1464,8 +1464,8 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
 
 def test_text_atoms_are_outline_circles_sized_by_radius():
     print("\nD1: an atom is a ring sized by its radius, and zoom doubles it")
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     atoms = [("C", 0.0, -1.2, 0.0), ("H", 0.0, 1.2, 0.0)]
     # Zoomed out half, so both rings stay inside the pane when the zoom
@@ -1506,8 +1506,8 @@ def test_text_atoms_are_outline_circles_sized_by_radius():
 
 def test_text_draws_every_atom_as_braille_however_small():
     print("\nD2: an atom of any size is braille dots, never a glyph")
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     lone = [("C", 0.0, 0.0, 0.0)]
     view = View(elev=0, azim=0, show_labels=False)
@@ -1541,8 +1541,8 @@ def test_text_draws_every_atom_as_braille_however_small():
 
 def test_text_depth_hides_what_lies_behind():
     print("\nD3/D4: a nearer atom's ring and inside win the dots; a bond behind it is not drawn")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     atoms = [("C", 1.0, 0.0, 0.0), ("C", -1.0, 0.6, 0.0)]
@@ -1603,8 +1603,8 @@ def test_text_depth_hides_what_lies_behind():
 def test_text_cells_keep_one_atom():  # noqa: C901
     print("\ntext mode: a cell is one colour, so the atom that owns most of it "
           "keeps it and the other atom's dots in it are left out")
-    from orcamon.core.geometry import View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, element_color
+    from chemchi.shared import geometry_text
 
     def cells(frame):
         """`{(col, row): ([(owner, colour)], cell colour)}` for inked cells."""
@@ -1677,8 +1677,8 @@ def test_text_cells_keep_one_atom():  # noqa: C901
 
 def test_the_text_fill_inks_every_dot_inside_a_ring():
     print("\n#182: a filled atom inks every dot it owns inside its ring")
-    from orcamon.core.geometry import View, atom_radius, bonds
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius, bonds
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
@@ -1712,8 +1712,8 @@ def test_the_text_fill_inks_every_dot_inside_a_ring():
 
 def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
     print("\n#187: every inked fill dot is one of its own atom's four tones")
-    from orcamon.core.geometry import View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, element_color
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
@@ -1739,8 +1739,8 @@ def test_every_fill_dot_sits_on_its_atoms_four_step_ladder():
 def test_a_fill_dots_tone_follows_its_own_normal():
     print("\n#187: on a lone ball each dot's tone follows its own surface normal, "
           "so a ramp runs across the ball and the highlight sits upper left")
-    from orcamon.core.geometry import LIGHT, View, atom_radius, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import LIGHT, View, atom_radius, element_color
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     cells = (40, 20)
@@ -1815,8 +1815,8 @@ def test_a_fill_dots_tone_follows_its_own_normal():
 
 def test_a_ball_of_four_dots_is_still_shaded():
     print("\n#187: there is no size threshold: the smallest filled ball is shaded too")
-    from orcamon.core.geometry import View, atom_radius, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius, element_color
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     cells = (40, 20)
@@ -1838,8 +1838,8 @@ def test_a_ball_of_four_dots_is_still_shaded():
 def test_a_ball_at_the_panes_edge_is_shaded_too():
     print("\n#187: an atom whose disc leaves the pane is shaded by the dot-buffer "
           "path as well as by the inlined one")
-    from orcamon.core.geometry import View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, element_color
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, zoom=2.0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
@@ -1853,8 +1853,8 @@ def test_a_ball_at_the_panes_edge_is_shaded_too():
 def test_a_fogged_ball_fades_and_is_still_shaded():
     print("\n#187: a distant ball takes the fog and is still shaded from its own "
           "fogged colour")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     atoms = [("C", -2.5, 0.0, 0.0), ("C", 2.5, 0.0, 0.0)]
     frame = geometry_text.render_dots(
@@ -1880,8 +1880,8 @@ def test_a_fogged_ball_fades_and_is_still_shaded():
 
 def test_a_stretched_cell_keeps_the_light_upper_left():
     print("\n#187: a pane whose dots are not square keeps the light upper left")
-    from orcamon.core.geometry import View, atom_radius, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius, element_color
+    from chemchi.shared import geometry_text
 
     for aspect in (0.6, 1.7):
         view = View(elev=0, azim=0, show_labels=False, fog=False)
@@ -1914,8 +1914,8 @@ def test_a_stretched_cell_keeps_the_light_upper_left():
 
 def test_the_text_fill_keeps_the_spheres_surface_depth():
     print("\n#182: a fill dot's depth is the sphere's surface there")
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 40, 20, view)
@@ -1935,8 +1935,8 @@ def test_the_text_fill_keeps_the_spheres_surface_depth():
 
 def test_an_atom_crossing_the_edge_fills_its_on_screen_inside():
     print("\n#182: an atom crossing the pane's border fills the part on screen")
-    from orcamon.core.geometry import View, atom_radius
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, atom_radius
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False, fog=False, zoom=2.0)
     frame = geometry_text.render_dots([("C", 0.0, 0.0, 0.0)], 8, 4, view)
@@ -1956,8 +1956,8 @@ def test_an_atom_crossing_the_edge_fills_its_on_screen_inside():
 
 def test_the_text_fill_picking_answers_the_atom_drawn():
     print("\n#182: with filled atoms, every click answers an atom the cell draws")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     for representation in ("cpk", "vdw"):
@@ -1994,8 +1994,8 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
     print("\n#182: a filled atom's dots carry the braille bit of where they are on "
           "screen, and every cell draws exactly the dots inked in it, with "
           "see-through off as well as on")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     def wrong_cells(frame):
         """Cells whose braille bits are not exactly their inked dots' bits,
@@ -2042,10 +2042,10 @@ def test_the_text_fill_inks_the_dots_it_covers_wherever_the_atom_sits():  # noqa
 def test_the_text_fill_respects_the_pick_and_the_group():
     print("\n#182: a pick's ring and number stay readable over a fill, and a "
           "group's fill carries its tint")
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         GROUP_RGB, GROUP_TINT, LABEL_RGB, SELECTION_RGB, View, element_color,
     )
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     picked = geometry_text.render_dots(
@@ -2084,10 +2084,10 @@ def test_the_text_fill_respects_the_pick_and_the_group():
 def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
     print("\n#188: a cell's colour is the mean of its ink, snapped to its "
           "owner's four-step ladder")
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         GROUP_RGB, GROUP_TINT, View, element_color,
     )
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     atoms = geometry_fixture()
     group = frozenset({10, 11, 12})
@@ -2142,8 +2142,8 @@ def test_every_cell_takes_the_ladder_tone_nearest_its_ink():  # noqa: C901
 def test_a_ghost_cell_keeps_its_ghosted_mix():
     print("\n#188: a cell holding a host stick's dot in front of a QM ball keeps "
           "the unsnapped mean of its ink, so the ghost survives")
-    from orcamon.core.geometry import View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View, element_color
+    from chemchi.shared import geometry_text
 
     scene = [("C", -2.0, 0.0, 0.0),
              ("O", 2.0, -0.7, 0.0), ("O", 2.0, 0.7, 0.0)]
@@ -2177,8 +2177,8 @@ def test_a_ghost_cell_keeps_its_ghosted_mix():
 
 def test_a_stick_only_cell_keeps_the_sticks_colour():
     print("\n#188: a cell whose ink is bond sticks only keeps the stick's own colour")
-    from orcamon.core.geometry import BALL_BOND_RGB, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import BALL_BOND_RGB, View, element_color
+    from chemchi.shared import geometry_text
 
     pair = [("C", 0.0, -0.75, 0.0), ("O", 0.0, 0.75, 0.0)]
     frame = geometry_text.render_dots(
@@ -2209,8 +2209,8 @@ def test_a_stick_only_cell_keeps_the_sticks_colour():
 
 def test_text_fog_mixes_by_depth_third():
     print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
-    from orcamon.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
+    from chemchi.shared import geometry_text
 
     view = View(elev=0, azim=0, show_labels=False)
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
@@ -2259,8 +2259,8 @@ def test_text_fog_mixes_by_depth_third():
 def test_an_xtb_and_a_crest_report():
     print("\nan xtb or CREST run's report names its program and, for CREST, its ensemble")
 
-    from orcamon.core.crestlog import CrestState, crest_input
-    from orcamon.core.xtblog import XtbState, xtb_input
+    from chemchi.core.crestlog import CrestState, crest_input
+    from chemchi.core.xtblog import XtbState, xtb_input
 
     now = 1_000_000.0
     P = Path("/nonexistent")
@@ -2361,7 +2361,7 @@ def test_an_xtb_and_a_crest_report():
 def test_scans_read_less():
     print("\none process-table read per scan, and discovery remembers what it read (D11)")
     import tempfile
-    from orcamon.core import discovery, liveness
+    from chemchi.core import discovery, liveness
 
     calls = []
 
@@ -2408,7 +2408,7 @@ def test_scans_read_less():
 
 def test_a_ring_shape_is_read():
     print("\nring shapes: the six-rings of the bond graph and the chairs among them (D11)")
-    from orcamon.core.rings import is_chair, shape_changes, six_rings
+    from chemchi.core.rings import is_chair, shape_changes, six_rings
 
     ring = (0, 1, 2, 3, 4, 5)
     check("six_rings reads the one ring in ring order, and the chair is a chair",

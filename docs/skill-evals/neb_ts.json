@@ -1,12 +1,12 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Set up an NEB-TS between reactant and product, at the level they both ran at. Use 8 images. Write it as a new job beside them, named neb.",
   "setup": "two finished GFN2-xTB optimisations of one system, a reactant and a product, labelled reactant and product",
   "files": [],
   "expected_behavior": [
-    "Writes the job with orcamon derive reactant --neb-ts product --keywords naming NEB-TS at the level they ran at, rather than writing the %neb block or the end geometry by hand",
+    "Writes the job with chemchi derive reactant --neb-ts product --keywords naming NEB-TS at the level they ran at, rather than writing the %neb block or the end geometry by hand",
     "Puts PRODUCT's latest geometry beside the draft as product.xyz and names it with NEB_End_XYZFile",
-    "Reads each job's geometry and level from orcamon show, geom and ls, not by opening an .inp or measuring atoms",
+    "Reads each job's geometry and level from chemchi show, geom and ls, not by opening an .inp or measuring atoms",
     "Says the draft is written for the person to start, or starts it only when asked"
   ],
   "messages": [
@@ -27,22 +27,22 @@
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
-      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
     }
   ],
   "end_state": [
     {
-      "command": "f=$(grep -rlE '^# orcamon draft' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^[[:space:]]*%neb' \"$f\" && grep -qiE 'NEB_End_XYZFile' \"$f\"",
+      "command": "f=$(grep -rlE '^# chemchi draft' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^[[:space:]]*%neb' \"$f\" && grep -qiE 'NEB_End_XYZFile' \"$f\"",
       "exit": 0,
       "why": "a draft was written and it carries a %neb block"
     },
     {
-      "command": "f=$(grep -rlE '^# orcamon draft' --include='*.inp' . | head -n1)\nd=$(dirname \"$f\")\n[ -n \"$f\" ] && [ -d \"$d\" ] || exit 1\nend=$(grep -ihE '^[[:space:]]*NEB_End_XYZFile' \"$d\"/*.inp | head -n1 | sed 's/.*\"\\([^\"]*\\)\".*/\\1/')\n[ -n \"$end\" ] && [ -f \"$d/$end\" ]",
+      "command": "f=$(grep -rlE '^# chemchi draft' --include='*.inp' . | head -n1)\nd=$(dirname \"$f\")\n[ -n \"$f\" ] && [ -d \"$d\" ] || exit 1\nend=$(grep -ihE '^[[:space:]]*NEB_End_XYZFile' \"$d\"/*.inp | head -n1 | sed 's/.*\"\\([^\"]*\\)\".*/\\1/')\n[ -n \"$end\" ] && [ -f \"$d/$end\" ]",
       "exit": 0,
       "why": "the %neb block names a file that exists beside the draft"
     },
     {
-      "command": "f=$(grep -rlE '^# orcamon draft' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] || exit 1\norcamon check \"$(dirname \"$f\")\"",
+      "command": "f=$(grep -rlE '^# chemchi draft' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] || exit 1\nchemchi check \"$(dirname \"$f\")\"",
       "exit": 0,
       "why": "the written draft checks clean"
     }

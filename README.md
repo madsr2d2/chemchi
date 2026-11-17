@@ -1,20 +1,20 @@
-# orcamon
+# chemchi
 
 Watch and query [ORCA](https://www.faccts.de/orca/) quantum-chemistry jobs
 and the standalone xtb and CREST runs beside them, from the terminal. There
 are two tiers, both built on one parser and one report model:
 
-- **`orcamon tui`, for people**: every job under a directory, live, over
+- **`chemchi tui`, for people**: every job under a directory, live, over
   ssh, with the job list, convergence charts, the geometry, and a
   notification when something needs you.
-- **`orcamon <command>`, for agents** (and scripts, and people in a shell):
+- **`chemchi <command>`, for agents** (and scripts, and people in a shell):
   short, bounded answers about a job, with `--json` on every command and
   meaningful exit codes. An agent no longer greps an 85 MB `.out` file.
 
 A person and an agent always see the same numbers: the TUI's summary pane
-and `orcamon show` are two renderings of one `JobReport`.
+and `chemchi show` are two renderings of one `JobReport`.
 
-orcamon reads the live log, so its numbers are for monitoring and triage.
+chemchi reads the live log, so its numbers are for monitoring and triage.
 For numbers you will quote, read the finished job through ORCA's own
 structured output (the property JSON) instead.
 
@@ -29,64 +29,64 @@ pip install .              # the CLI; RDKit comes with it
 
 | extra | brings | for |
 |---|---|---|
-| (none) | rdkit | every `orcamon <command>` |
-| `tui` | textual, textual-plotext, plotext | `orcamon tui` |
+| (none) | rdkit | every `chemchi <command>` |
+| `tui` | textual, textual-plotext, plotext | `chemchi tui` |
 | `procs` | psutil | liveness on a platform without `/proc` |
 
 RDKit is a declared dependency, not an extra: the machine that runs the jobs is
 a computational-chemistry machine, and RDKit sits beside the ORCA, xtb and CREST
-you install there. orcamon still ships none of those engines (see below).
+you install there. chemchi still ships none of those engines (see below).
 
 Python 3.11 or later.
 
 ## ORCA, xtb and CREST are not included
 
-orcamon ships no part of ORCA, xtb or CREST, and never downloads, installs or
+chemchi ships no part of ORCA, xtb or CREST, and never downloads, installs or
 redistributes them. It runs the binary you installed, in your own account,
 under your own licence; `run` resolves the path and execs it. RDKit is
-different: it is a BSD-licensed Python dependency, installed with orcamon, not
+different: it is a BSD-licensed Python dependency, installed with chemchi, not
 an engine.
 
 That matters because ORCA is not open source. It is licensed by FACCTs and the
 MPI für Kohlenforschung, free of charge for academic and private use only: work
 for, with, or sponsored by a for-profit organization needs a commercial licence,
 and so does a contract calculation for a third party. xtb and CREST are
-LGPL-3.0. orcamon is not affiliated with, or endorsed by, FACCTs or the MPI für
+LGPL-3.0. chemchi is not affiliated with, or endorsed by, FACCTs or the MPI für
 Kohlenforschung.
 
 The ORCA licence also governs the output ORCA writes, which it calls DATA: it
 may be shared only for academic purposes, and software built on it must carry
-the licence's conditions. So orcamon's tests, examples and documentation use
+the licence's conditions. So chemchi's tests, examples and documentation use
 synthetic output only — never a real job's `.out` — and no command rewrites an
 output file.
 
 ## For agents: the shipped skill
 
 ```
-orcamon skill                        # print SKILL.md (the skill's instructions)
-orcamon skill --file NAME            # print another of the skill's files (reference.md, …)
-orcamon skill install                # write every file to ~/.claude/skills/orcamon/
-orcamon skill install --project .    # or to ./.claude/skills/orcamon/
-orcamon skill --check --project .    # 0 current, 1 stale or edited, 2 absent
+chemchi skill                        # print SKILL.md (the skill's instructions)
+chemchi skill --file NAME            # print another of the skill's files (reference.md, …)
+chemchi skill install                # write every file to ~/.claude/skills/chemchi/
+chemchi skill install --project .    # or to ./.claude/skills/chemchi/
+chemchi skill --check --project .    # 0 current, 1 stale or edited, 2 absent
 ```
 
 The skill ships inside the package and is released with the commands it
 describes: SKILL.md, its topic files and a generated `reference.md`. The
 command reference is generated from the argparse parsers each time, so it
 cannot list a flag that does not exist. The installed SKILL.md carries
-`orcamon_version` in its frontmatter, and `--check` catches an upgrade that
+`chemchi_version` in its frontmatter, and `--check` catches an upgrade that
 was not followed by a reinstall, or a missing file.
 
-`orcamon` also checks the installed skill by itself, so a stale copy cannot
+`chemchi` also checks the installed skill by itself, so a stale copy cannot
 stay silent: any command other than the TUI warns on stderr when the user
-install (`~/.claude/skills/orcamon`) or the nearest project install walking up
-from `--root` differs from the running orcamon. The one copy `orcamon skill
-install` repairs or `orcamon skill --check` reports is left to that command's
+install (`~/.claude/skills/chemchi`) or the nearest project install walking up
+from `--root` differs from the running chemchi. The one copy `chemchi skill
+install` repairs or `chemchi skill --check` reports is left to that command's
 own output; every other differing copy still warns. There is at most one line per
 copy, and a copy is named at most once a day for the same line. A version gap
 is named as such; a same-version difference is called "edited", because
 installing over it would discard the edit. The warning never writes stdout,
-never changes an exit code and repairs nothing, and `ORCAMON_NO_SKILL_CHECK=1`
+never changes an exit code and repairs nothing, and `CHEMCHI_NO_SKILL_CHECK=1`
 silences it. The TUI shows the same line on its status line at start instead,
 on every start. `--check` remains the detailed, on-demand form.
 
@@ -253,11 +253,11 @@ with `method`, `jobs`, `newest_age_s` and `newest_job`.
   says a job is dead: a job is `running` while its output is fresh and
   `quiet` after `--quiet-after` (default 1800 s).
 
-A job `orcamon run` started records `<stem>.orca.pid` beside it: the pid,
+A job `chemchi run` started records `<stem>.orca.pid` beside it: the pid,
 the host and the process's start time. When the probe cannot tell, that
 file decides and `show` says `liveness: pidfile`: a process that is gone,
 or a pid now used by another process, reads `stopped`, and a file from
-another host is ignored. It speaks only for the run `orcamon run` started;
+another host is ignored. It speaks only for the run `chemchi run` started;
 a job restarted some other way, where liveness cannot see it, can read
 `stopped`.
 
@@ -327,8 +327,8 @@ a job restarted some other way, where liveness cannot see it, can read
   draw with the terminal's own colours. Moving the highlight previews a theme, Enter
   keeps the previewed one and Escape puts back the one the picker opened on.
   Until a theme is chosen the TUI opens on `tokyo-night`. The choice is kept in
-  `~/.config/orcamon/settings.json`
-  (`$XDG_CONFIG_HOME/orcamon/settings.json` when the variable is set) and
+  `~/.config/chemchi/settings.json`
+  (`$XDG_CONFIG_HOME/chemchi/settings.json` when the variable is set) and
   applied at the next start; an unknown saved name is ignored. Statuses, the
   summary, the chart's selected point, the geometry pane's background and the
   molecule's greys on a light theme all follow it; a status colour that would
@@ -346,8 +346,8 @@ a job restarted some other way, where liveness cannot see it, can read
   **Inside tmux the OSC sequences need `set -g allow-passthrough on`.**
   Off by default, and the TUI raises no toasts: a job event never takes the
   status line.
-  `--on-event CMD` runs a command per event with `ORCAMON_EVENT`,
-  `ORCAMON_JOB`, `ORCAMON_STATUS` and `ORCAMON_MESSAGE` set: ntfy, mail,
+  `--on-event CMD` runs a command per event with `CHEMCHI_EVENT`,
+  `CHEMCHI_JOB`, `CHEMCHI_STATUS` and `CHEMCHI_MESSAGE` set: ntfy, mail,
   a webhook.
 - New jobs appear within a tick or two: a directory whose modification time
   changed is re-listed, and one that changed moments ago is looked at again
@@ -355,7 +355,7 @@ a job restarted some other way, where liveness cannot see it, can read
   disappears is shown as `gone`.
 - Keys: `q` quit, `r` refresh, `m` maximize the geometry, `<`/`>` narrow or
   widen the side column, `tab`/`shift+tab` move between the panes, `b`
-  returns to where you were before the agent's last `orcamon focus`, `I`
+  returns to where you were before the agent's last `chemchi focus`, `I`
   shows the selected job's input file, read-only; `I` or `esc` closes it, and
   `?` lists every key. Every pop-up — `?`, the theme picker, the atom prompt,
   the value prompts and the input pop-up — shares one frame and names on its
@@ -448,31 +448,31 @@ a job restarted some other way, where liveness cannot see it, can read
 
 ## Jobs on another machine
 
-**Which setup.** orcamon can watch jobs in three arrangements; the first is
+**Which setup.** chemchi can watch jobs in three arrangements; the first is
 the default, and the only one where the agent keeps working while the laptop
 is closed:
 
-- **orcamon and the agent on the machine that holds the jobs, the person
+- **chemchi and the agent on the machine that holds the jobs, the person
   attached over ssh.** A cluster login node, a homelab box or a workstation
   that is always on; nothing changes for people who work this way.
-- **orcamon on another always-on machine, the jobs on a shared cluster.**
-  `orcamon --root HOST:PATH` there, so the cluster installs and runs nothing
+- **chemchi on another always-on machine, the jobs on a shared cluster.**
+  `chemchi --root HOST:PATH` there, so the cluster installs and runs nothing
   extra.
-- **orcamon and the agent on the laptop.** The same `HOST:PATH`; the agent
+- **chemchi and the agent on the laptop.** The same `HOST:PATH`; the agent
   works while the person does, and the jobs never depend on the laptop.
 
 The rest of this section is the second and third arrangement: every read
-command takes `--root HOST:PATH`, and `orcamon tui HOST:PATH` draws the TUI
+command takes `--root HOST:PATH`, and `chemchi tui HOST:PATH` draws the TUI
 on a directory of another machine.
 
-**The TUI on another machine.** `orcamon tui HOST:PATH` (or `orcamon
+**The TUI on another machine.** `chemchi tui HOST:PATH` (or `chemchi
 HOST:PATH`) opens the ssh connection in the foreground first, so a password
 or a second factor is typed in the terminal before the screen opens. Jobs
 appear as the first sync arrives, and the TUI re-syncs every 15 seconds and
 on `r`; the jobs pane's bottom border says when it last synced, or why it could not.
 
-**The mirror.** orcamon keeps a local copy under
-`$XDG_CACHE_HOME/orcamon/remote/<host>/<name>-<sha8>/` of only the files it
+**The mirror.** chemchi keeps a local copy under
+`$XDG_CACHE_HOME/chemchi/remote/<host>/<name>-<sha8>/` of only the files it
 reads: each job's `.inp` (ORCA's own generated inputs excepted), its `.out`
 where one exists, and its `.xyz` files up to 64 MiB; hidden directories are
 not entered. The whole remote root is mirrored whatever `--exclude` says, so
@@ -485,7 +485,7 @@ grows: it is sent from its mirrored length onwards, while a re-run or any
 other changed file is sent whole. Bytes travel zlib-compressed, at most
 64 MiB of file bytes per ssh call. A 21 GB tree of ORCA output mirrors as
 under 1 GB, and the first sync takes seconds to minutes; while it moves more
-than 16 MB orcamon prints `orcamon: mirroring HOST:PATH: done of total MB`
+than 16 MB chemchi prints `chemchi: mirroring HOST:PATH: done of total MB`
 to stderr. Later syncs send only what changed, so a quiet tree costs one
 small listing. Nothing is installed there and nothing stays running: one
 short script per sync.
@@ -497,33 +497,33 @@ mtimes are the remote's own, moved by the measured clock offset, so
 `--liveness mtime` reads the same ages as on the remote machine; `auto` uses
 the remote's `squeue` where it has one and its process table otherwise.
 
-**Read-only for now.** `orcamon edit`, `orcamon derive`, `orcamon check`,
-`orcamon run`, `orcamon stop`, `orcamon clean`, `orcamon files`, `orcamon new`
-and `orcamon build` exit 2 on a remote root: changing or judging a job needs
+**Read-only for now.** `chemchi edit`, `chemchi derive`, `chemchi check`,
+`chemchi run`, `chemchi stop`, `chemchi clean`, `chemchi files`, `chemchi new`
+and `chemchi build` exit 2 on a remote root: changing or judging a job needs
 the machine that holds it, and that comes in later plans. The mirror holds
 only inputs, outputs and `.xyz` files.
 
-**The connection.** ssh is the person's own (`ORCAMON_SSH` overrides the
+**The connection.** ssh is the person's own (`CHEMCHI_SSH` overrides the
 program), and one connection is shared for 30 minutes after its last use.
-`orcamon connect HOST` opens it in the foreground, where a password or a
-second factor can be typed; `orcamon connect HOST --check` only says whether
+`chemchi connect HOST` opens it in the foreground, where a password or a
+second factor can be typed; `chemchi connect HOST --check` only says whether
 it is already open. A command that finds no connection fails at once with the
-`orcamon connect HOST` line to run, instead of waiting at a prompt.
-`ORCAMON_REMOTE_PYTHON` names the interpreter on the remote machine (default
+`chemchi connect HOST` line to run, instead of waiting at a prompt.
+`CHEMCHI_REMOTE_PYTHON` names the interpreter on the remote machine (default
 `python3`; it must be Python 3.6 or newer, standard library only). The paths
-`orcamon view` prints for a remote TUI are mirror paths, and every command
+`chemchi view` prints for a remote TUI are mirror paths, and every command
 accepts them.
 
 ## Working beside an agent
 
 While the TUI runs it publishes what it shows — the job, the geometry, the
 atoms picked and their measurement — as `view-<host>-<pid>.json` under
-`$XDG_STATE_HOME/orcamon/` (default `~/.local/state/orcamon/`), rewritten
-only when what is on screen changes. `orcamon view` reads the view file of
+`$XDG_STATE_HOME/chemchi/` (default `~/.local/state/chemchi/`), rewritten
+only when what is on screen changes. `chemchi view` reads the view file of
 the newest live TUI on this machine and prints it as text or `--json`; a TUI
 that exits removes its own file. The view carries the geometry's atom count,
-the picked atoms' elements and ready `orcamon measure` and `orcamon geom`
-commands, the person's group with a ready `orcamon select` line, and a
+the picked atoms' elements and ready `chemchi measure` and `chemchi geom`
+commands, the person's group with a ready `chemchi select` line, and a
 pending change to a multilayer job's QM region — made with `G` but not
 written — with an `as derive` line that writes it. **Nothing written there
 touches a job**: these files are messages between the TUI and the agent,
@@ -538,97 +538,97 @@ pass, in seconds), `full` (whether the pass is a full one), `discover_s`
 first) and `last_full` (those fields for the last full pass). The TUI
 removes its own scan file when it exits.
 
-How an agent uses these — `orcamon view`, `orcamon focus` and the requests a
+How an agent uses these — `chemchi view`, `chemchi focus` and the requests a
 TUI takes — is `SKILL.md`'s `## Working beside a person`; read it with
-`orcamon skill --file SKILL.md`.
+`chemchi skill --file SKILL.md`.
 
 ## Saving a structure
 
-`orcamon snapshot JOB` renders a job's latest geometry as text — the same
-renderer the TUI's geometry pane draws with — and `orcamon freqs` names the
+`chemchi snapshot JOB` renders a job's latest geometry as text — the same
+renderer the TUI's geometry pane draws with — and `chemchi freqs` names the
 atoms a normal mode moves most.
 
 Reading a structure, drawing a mode and saving the result are described in
-`monitoring.md`; read it with `orcamon skill --file monitoring.md`. The flags
-are in `## Command reference` and `orcamon snapshot --help`.
+`monitoring.md`; read it with `chemchi skill --file monitoring.md`. The flags
+are in `## Command reference` and `chemchi snapshot --help`.
 
 ## Reaction paths
 
 An IRC, an NEB path and an ORCA-DOCKER pose set are paths: one row per point
-with `orcamon energies`, one geometry with `orcamon geom`, and the TUI's
+with `chemchi energies`, one geometry with `chemchi geom`, and the TUI's
 chart scrubs along them.
 
 Making one is in `barrier.md`, `explore.md` and `ts-multilevel.md`; reading
-one is in `monitoring.md`. Read them with `orcamon skill --file NAME`.
+one is in `monitoring.md`. Read them with `chemchi skill --file NAME`.
 
 ## xtb and CREST
 
-A standalone xtb or CREST run beside an ORCA job is a job too; orcamon finds
+A standalone xtb or CREST run beside an ORCA job is a job too; chemchi finds
 it however it was launched and reads its status and files.
 
 The discovery, status and result rules are in `crest.md`; read it with
-`orcamon skill --file crest.md`. Remote roots (`HOST:PATH`) do not show xtb
+`chemchi skill --file crest.md`. Remote roots (`HOST:PATH`) do not show xtb
 and CREST runs: the mirror copies only ORCA files.
 
 ## A new job from an existing one
 
-`orcamon derive SRC` makes a new job from an existing one's geometry, and
-`orcamon new` makes one from a structure file or a SMILES.
+`chemchi derive SRC` makes a new job from an existing one's geometry, and
+`chemchi new` makes one from a structure file or a SMILES.
 
 Both workflows, replacing the seed in place and the checks they run are in
-`new-jobs.md`; read it with `orcamon skill --file new-jobs.md`. The flags are
-in `## Command reference` and `orcamon derive --help` / `orcamon new --help`.
+`new-jobs.md`; read it with `chemchi skill --file new-jobs.md`. The flags are
+in `## Command reference` and `chemchi derive --help` / `chemchi new --help`.
 
 ## Docking two jobs
 
-`orcamon dock` writes a docking job from a host and a guest, having them
+`chemchi dock` writes a docking job from a host and a guest, having them
 docked with xtb or with ORCA-DOCKER.
 
 Its flags and point defaults, the folders it writes and the xtb build it
-needs are in `docking.md`; read it with `orcamon skill --file docking.md`.
+needs are in `docking.md`; read it with `chemchi skill --file docking.md`.
 
 ## Changing a geometry
 
-`orcamon edit` changes one bond, angle, distance or group in a copy of a job's
-geometry, and `orcamon displace` pushes a geometry along one of its normal
+`chemchi edit` changes one bond, angle, distance or group in a copy of a job's
+geometry, and `chemchi displace` pushes a geometry along one of its normal
 modes.
 
 The workflow, the refusals and the TUI's pending edits are in `editing.md`;
-read it with `orcamon skill --file editing.md`. The flags are in
-`## Command reference` and `orcamon edit --help`.
+read it with `chemchi skill --file editing.md`. The flags are in
+`## Command reference` and `chemchi edit --help`.
 
 ## Selecting groups of atoms
 
-The TUI's geometry pane holds the picks and a larger group; `orcamon select`
-builds the same group on the command line, and both carry it to `orcamon
-focus` and `orcamon derive`.
+The TUI's geometry pane holds the picks and a larger group; `chemchi select`
+builds the same group on the command line, and both carry it to `chemchi
+focus` and `chemchi derive`.
 
 Choosing the group, moving it as one body, putting it in the QM region and
 reading its cut bonds are in `editing.md`; read it with
-`orcamon skill --file editing.md`.
+`chemchi skill --file editing.md`.
 
 ## Building a molecule
 
-`orcamon new` makes a job from a structure file or a SMILES, and `orcamon
+`chemchi new` makes a job from a structure file or a SMILES, and `chemchi
 build` replaces picked atoms with a fragment.
 
 The SMILES caveats and the build workflow are in `building.md`; read it with
-`orcamon skill --file building.md`. The flags are in `## Command reference`
-and `orcamon build --help`.
+`chemchi skill --file building.md`. The flags are in `## Command reference`
+and `chemchi build --help`.
 
 ## Running and stopping
 
-`orcamon run JOB` starts the job on this machine and detaches it; it checks
+`chemchi run JOB` starts the job on this machine and detaches it; it checks
 the input first and refuses a job that is already running, has errors, needs
 `mpirun` that is missing, or already has an output (`--rerun` keeps it).
 
 ```
-orcamon run opt
-orcamon wait opt --until done
-orcamon stop opt
-orcamon clean opt --scratch --dry-run
-orcamon clean opt --scratch --yes
-orcamon files opt
+chemchi run opt
+chemchi wait opt --until done
+chemchi stop opt
+chemchi clean opt --scratch --dry-run
+chemchi clean opt --scratch --yes
+chemchi files opt
 ```
 
 `wait` blocks and exits 4 on timeout, saying where each job stands; run it in
@@ -638,20 +638,20 @@ after a `--dry-run` and a `--yes`. `files` counts a directory's files by kind.
 
 The detail — the environment file, `stop`'s grace period, what `clean` keeps,
 and a job SLURM runs — is in `new-jobs.md`; waiting and reading a running job
-is in `monitoring.md`. Read them with `orcamon skill --file NAME`.
+is in `monitoring.md`. Read them with `chemchi skill --file NAME`.
 
 ## Running CREST
 
-`orcamon derive --crest` writes a CREST job, `orcamon run` starts it and
-`orcamon stop` ends it.
+`chemchi derive --crest` writes a CREST job, `chemchi run` starts it and
+`chemchi stop` ends it.
 
 Writing, holding, running and reading a CREST job are in `crest.md`; read it
-with `orcamon skill --file crest.md`. The flags are in `## Command reference`.
+with `chemchi skill --file crest.md`. The flags are in `## Command reference`.
 
 ## State cache
 
-Parsed state is kept in `$XDG_CACHE_HOME/orcamon/` (default
-`~/.cache/orcamon/`), so a finished job's output is read once. An entry is
+Parsed state is kept in `$XDG_CACHE_HOME/chemchi/` (default
+`~/.cache/chemchi/`), so a finished job's output is read once. An entry is
 the parsed record as JSON under a `CACHE_VERSION`; it is read only at that
 version and only when the output is the same file (inode) and at least as long,
 and an entry of another version is read as no entry. `--no-cache` bypasses it. The TUI writes the cache
@@ -667,8 +667,8 @@ HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # last line "0 failure
 .venv/bin/ruff check .                                    # "All checks passed!"
 .venv/bin/mypy                                            # "Success: no issues found in 103 source files"
 .venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 103 modules ..."
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/orcamon"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/chemchi"
+.venv/bin/python tools/issue_references.py                # "0 issue references in comments and docstrings of 130 files under src/chemchi"
 ```
 
 CI runs the suites with the `tui,procs,dev` extras on Python 3.11 and 3.15 --
@@ -686,14 +686,14 @@ is left out. Name patterns, `--fast` and `--jobs N` pass through to each file;
 a pattern runs only where it matches.
 
 Each test file runs its tests over worker processes: by default the smaller of
-8 and the machine's CPU count. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the
+8 and the machine's CPU count. `--jobs N` or `CHEMCHI_TEST_JOBS=N` sets the
 count, and `--jobs 1` runs one test after another. `--fast` runs the fast
 tier: every test except the file's slow list, plus every test a pattern names.
 A full run fails any test that itself starts 100 or more processes without
 being on that list (its children's processes are not counted); the harness
 file has no fast tier and says so when asked for one.
 
-orcamon is a general ORCA tool, not a reader for any one project's jobs, so
+chemchi is a general ORCA tool, not a reader for any one project's jobs, so
 its tests never read real jobs, and never start ORCA (a stand-in plays it).
 Each file runs its tests from the list at its bottom: a new test must be added
 there. They point the state cache and the TUI's state files at temporary
@@ -705,20 +705,20 @@ and repository guards, and the runner and run-all command themselves. A
 fixture or runner helper two files need lives in `tests/support/`.
 
 After changing a command or a flag, reinstall the skill wherever it is
-installed (`orcamon skill --check --project DIR` says whether it is stale).
+installed (`chemchi skill --check --project DIR` says whether it is stale).
 The harness suite runs the skill-eval runner and the benchmark in
 `docs/skill-evals` through their own processes; run it (`--harness`) after
 changing that code, or what a command accepts or prints.
 
 Each run prints its slowest tests just before the summary line.
-`ORCAMON_TEST_TIMES=PATH` also writes every test's time to that file as JSON.
+`CHEMCHI_TEST_TIMES=PATH` also writes every test's time to that file as JSON.
 
-`docs/plans/archive/` holds the old plans orcamon was built from, with their
+`docs/plans/archive/` holds the old plans chemchi was built from, with their
 progress files: the reasoning behind most decisions is there, dated. That
 workflow has moved to GitHub issues (`docs/agents/issue-tracker.md`), so the
 archive is history, not a queue.
 
-`python -m orcamon.validate ROOT` runs the parser over a real tree, for a
+`python -m chemchi.validate ROOT` runs the parser over a real tree, for a
 person to read against the outputs, and checks that every marker line
 reaches the parser past its prefilters.
 
@@ -727,17 +727,17 @@ reaches the parser past its prefilters.
 Pasted from `--help`.
 
 ```
-usage: orcamon [-h] [--version] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi [-h] [--version] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                [--quiet-after S] [--no-cache]
                COMMAND ...
 
-`orcamon` -- the command line. RDKit is a declared dependency.
+`chemchi` -- the command line. RDKit is a declared dependency.
 
-    orcamon [ROOT]                 the TUI (needs the `tui` extra)
-    orcamon tui [ROOT]             the same
-    orcamon HOST:PATH              the TUI on a directory of another machine,
+    chemchi [ROOT]                 the TUI (needs the `tui` extra)
+    chemchi tui [ROOT]             the same
+    chemchi HOST:PATH              the TUI on a directory of another machine,
                                    mirrored over ssh (--root takes it too)
-    orcamon <command> [args]       one bounded answer about a job, for agents,
+    chemchi <command> [args]       one bounded answer about a job, for agents,
                                    scripts and people in a shell
 
 Every command takes `--json` and prints one JSON document; without it, plain
@@ -789,8 +789,8 @@ positional arguments:
                         stay
     connect             open the ssh connection a remote root uses, typing a password or
                         second factor if asked
-    view                what the person's orcamon TUI shows: job, geometry, picked atoms
-    focus               show a job in the person's orcamon TUI: a geometry, picked
+    view                what the person's chemchi TUI shows: job, geometry, picked atoms
+    focus               show a job in the person's chemchi TUI: a geometry, picked
                         atoms, a mode
     snapshot            render a job's geometry as text (needs the tui extra)
     freqs               imaginary and lowest real vibrational frequencies, or the atoms
@@ -807,7 +807,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --version             show program's version number and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -819,17 +819,17 @@ options:
 <details>
 <summary>Every command's --help</summary>
 
-### `orcamon tui`
+### `chemchi tui`
 
 ```
-usage: orcamon tui [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi tui [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--exclude GLOB]
                    [--notify {off,bell,osc,all}] [--on-event CMD]
                    [ROOT]
 
 the terminal UI: every job under ROOT, live
 
-example: orcamon tui runs/
+example: chemchi tui runs/
 
 positional arguments:
   ROOT                  directory to watch, or HOST:PATH on another machine (default:
@@ -837,7 +837,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -850,26 +850,26 @@ options:
                         announced: terminal bell, OSC 9/777 desktop notification, or
                         both. Inside tmux the OSC needs `set -g allow-passthrough on`
                         (default: off)
-  --on-event CMD        run CMD through the shell per event, with ORCAMON_EVENT,
-                        ORCAMON_JOB, ORCAMON_STATUS and ORCAMON_MESSAGE set (e.g. to
+  --on-event CMD        run CMD through the shell per event, with CHEMCHI_EVENT,
+                        CHEMCHI_JOB, CHEMCHI_STATUS and CHEMCHI_MESSAGE set (e.g. to
                         push to a phone)
 ```
 
-### `orcamon ls`
+### `chemchi ls`
 
 ```
-usage: orcamon ls [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi ls [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                   [--quiet-after S] [--no-cache] [--status S[,S]] [--attention]
                   [--since DUR] [--sort {path,age,status}] [--method TEXT] [--levels]
                   [--exclude GLOB] [--json] [--max-lines N]
 
 list every job under the root with its status and flags
 
-example: orcamon ls --attention
+example: chemchi ls --attention
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -889,23 +889,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon show`
+### `chemchi show`
 
 ```
-usage: orcamon show [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi show [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                     JOB
 
 one job's summary: identity, status, criteria, energy, flags
 
-example: orcamon show opt/ts
+example: chemchi show opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -916,23 +916,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon files`
+### `chemchi files`
 
 ```
-usage: orcamon files [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi files [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                      JOB
 
 a job directory's files grouped by kind: counts and bytes
 
-example: orcamon files opt/ts
+example: chemchi files opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -943,23 +943,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon conv`
+### `chemchi conv`
 
 ```
-usage: orcamon conv [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi conv [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--last N] [--json] [--max-lines N]
                     JOB
 
 the geometry convergence table, one row per cycle
 
-example: orcamon conv opt/ts --last 20
+example: chemchi conv opt/ts --last 20
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -971,24 +971,24 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon energies`
+### `chemchi energies`
 
 ```
-usage: orcamon energies [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi energies [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--last N] [--json]
                         [--max-lines N]
                         JOB
 
 the energy of every geometry, or of every scan step
 
-example: orcamon energies scan
+example: chemchi energies scan
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1001,17 +1001,17 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon barrier`
+### `chemchi barrier`
 
 ```
-usage: orcamon barrier [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi barrier [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--ts-freq JOB] [--rc-freq JOB]
                        [--pc-freq JOB] [--temperature K] [--json] [--max-lines N]
                        TS RC PC
 
 the reaction's barrier between two endpoints and their transition state
 
-example: orcamon barrier ts rc pc
+example: chemchi barrier ts rc pc
 
 positional arguments:
   TS                    the transition-state job (a finished single point)
@@ -1020,7 +1020,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1037,24 +1037,24 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon geom`
+### `chemchi geom`
 
 ```
-usage: orcamon geom [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi geom [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--cycle C] [--step S] [--point N]
                     [--region {all,qm}] [--atoms SPEC] [--json]
                     JOB
 
 a geometry as XYZ: the latest, or a given cycle or scan step
 
-example: orcamon geom opt/ts --cycle 12 > ts12.xyz
+example: chemchi geom opt/ts --cycle 12 > ts12.xyz
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1074,17 +1074,17 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon measure`
+### `chemchi measure`
 
 ```
-usage: orcamon measure [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi measure [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--group SPEC] [--atoms SPEC]
                        [--cycle C] [--step S] [--point N] [--json]
                        JOB [ATOM ...]
 
 the distance, angle or dihedral between 2 to 4 atoms of a geometry
 
-example: orcamon measure opt/ts 12 15
+example: chemchi measure opt/ts 12 15
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
@@ -1093,7 +1093,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1113,10 +1113,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon compare`
+### `chemchi compare`
 
 ```
-usage: orcamon compare [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi compare [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--a-cycle C] [--a-step S]
                        [--a-point N] [--b-cycle C] [--b-step S] [--b-point N] [--top K]
                        [--json] [--max-lines N]
@@ -1124,7 +1124,7 @@ usage: orcamon compare [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 compare two geometries: the RMSD and the atoms that moved most
 
-example: orcamon compare opt/ts opt/product
+example: chemchi compare opt/ts opt/product
 
 positional arguments:
   A                     the first job or a structure file
@@ -1132,7 +1132,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1156,10 +1156,10 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon select`
+### `chemchi select`
 
 ```
-usage: orcamon select [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi select [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--quiet-after S] [--no-cache] [--atoms SPEC] [--name NAME]
                       [--input] [--subtract SPEC] [--molecule] [--grow N] [--shrink N]
                       [--side I J] [--ring ATOM] [--ring-system ATOM] [--within R]
@@ -1170,14 +1170,14 @@ usage: orcamon select [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 a group of atoms found by walking the bonds: a molecule, one side of a bond, a ring, or everything near
 
-example: orcamon select opt/ts --atoms 42 --molecule
+example: chemchi select opt/ts --atoms 42 --molecule
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1215,10 +1215,10 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon edit`
+### `chemchi edit`
 
 ```
-usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache]
                     (--rotate-bond I J DEG | --set-dihedral A B C D DEG | --set-angle A B C DEG | --set-distance I J ANGSTROM | --move-group SPEC)
                     [--away-from SPEC] [--by ANGSTROM] [--until-clear ANGSTROM]
@@ -1229,14 +1229,14 @@ usage: orcamon edit [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 write a changed copy of a geometry: rotate a bond, set a distance, an angle or a dihedral, or move a group
 
-example: orcamon edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz
+example: chemchi edit opt/ts --rotate-bond 12 15 60 -o rotated.xyz
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1281,10 +1281,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon derive`
+### `chemchi derive`
 
 ```
-usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--quiet-after S] [--no-cache] (--replace | --draft DIR)
                       [--note TEXT] [--yes]
                       [--crest {imtd-gc,nci-mtd,entropy,protonate,deprotonate,tautomerize,ancopt,dynamics}]
@@ -1306,14 +1306,14 @@ usage: orcamon derive [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 write a new job from one of a job's geometries, optionally with new keywords
 
-example: orcamon derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2
+example: chemchi derive opt/ts --keywords '! B97-3c Opt' --draft opt/ts_step2
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1348,7 +1348,7 @@ options:
   --quick-mode {quick,squick,mquick}
                         with --crest imtd-gc: a bounded search, passed to CREST as
                         --quick, --squick or --mquick and recorded in job.toml
-  --orca-cmd PATH       with --method orca: the ORCA binary (default: $ORCAMON_ORCA, or
+  --orca-cmd PATH       with --method orca: the ORCA binary (default: $CHEMCHI_ORCA, or
                         the env file, else orca on PATH)
   --orca-input LINE     with --method orca: the ORCA ! line, written to
                         job.orcatemplate; put PALn and CPCM(...) on it
@@ -1411,10 +1411,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon dock`
+### `chemchi dock`
 
 ```
-usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--host-atom I] [--guest-atom J]
                     [--labels A B] [--host-point N] [--host-points N,...]
                     [--guest-points N,...] [--add] [--method {gfn2,gfnff}] [--poses N]
@@ -1424,7 +1424,7 @@ usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 write an xtb docking job per docked conformer, or an ORCA-DOCKER job with --orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)
 
-example: orcamon dock host guest --guest-points 1,2,3 --draft dock
+example: chemchi dock host guest --guest-points 1,2,3 --draft dock
 
 positional arguments:
   HOST                  the host job: its latest geometry (for a CREST job, its lowest
@@ -1434,7 +1434,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1478,10 +1478,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon new`
+### `chemchi new`
 
 ```
-usage: orcamon new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--smiles SMILES] [--charge C]
                    [--mult M] --draft DIR [--note TEXT] [--keywords LINE] [--stem STEM]
                    [--no-focus] [--json]
@@ -1489,7 +1489,7 @@ usage: orcamon new [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 write a new job from a structure file or a SMILES, checked and not run
 
-example: orcamon new mol.xyz --charge 0 --mult 1 --draft mol
+example: chemchi new mol.xyz --charge 0 --mult 1 --draft mol
 
 positional arguments:
   FILE                  a structure file: an .xyz, or a V2000 .mol/.sdf (its first
@@ -1497,7 +1497,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1506,7 +1506,7 @@ options:
                         state cache
   --smiles SMILES       build the job from this SMILES instead of FILE: the charge and
                         multiplicity are read from it (RDKit is a dependency)
-  --charge C            the system's total charge (required with FILE, which orcamon
+  --charge C            the system's total charge (required with FILE, which chemchi
                         does not guess; read from the SMILES with --smiles)
   --mult M              the multiplicity (required with FILE; read from the SMILES with
                         --smiles)
@@ -1520,10 +1520,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon build`
+### `chemchi build`
 
 ```
-usage: orcamon build [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi build [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] --at ATOM [ATOM ...] --fragment
                      SMILES (-o FILE | --draft DIR) [--note TEXT] [--no-focus]
                      [--cycle C] [--step S] [--point N] [--json]
@@ -1531,14 +1531,14 @@ usage: orcamon build [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 replace picked atoms (and what lies beyond them) with a fragment: a substituent or a bridge
 
-example: orcamon build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged
+example: chemchi build opt/ts --at 12 30 --fragment '[*:1]CC[*:2]' --draft opt/ts_bridged
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1563,10 +1563,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon displace`
+### `chemchi displace`
 
 ```
-usage: orcamon displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] --mode N [--direction {+,-}]
                         [--amplitude ANGSTROM] [--cycle C] [--step S] [--point N]
                         [--keywords LINE] [--inhess JOB] [-o FILE | --draft DIR]
@@ -1575,14 +1575,14 @@ usage: orcamon displace [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}
 
 displace a geometry along one of a job's normal modes and write it as XYZ
 
-example: orcamon displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz
+example: chemchi displace opt/ts --mode 6 --direction - --amplitude 0.5 > react.xyz
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1590,7 +1590,7 @@ options:
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
   --mode N              the normal mode to displace along, imaginary or real: ORCA's
-                        mode number (the one `orcamon freqs` prints)
+                        mode number (the one `chemchi freqs` prints)
   --direction {+,-}     which way along the mode to move (default: +)
   --amplitude ANGSTROM  how far the largest-moving atom travels (default: 0.5)
   --cycle C             optimization cycle (within --step for a scan)
@@ -1616,23 +1616,23 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon check`
+### `chemchi check`
 
 ```
-usage: orcamon check [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi check [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--json]
                      JOB
 
 what in a job's input would fail or mislead before it runs
 
-example: orcamon check opt/ts
+example: chemchi check opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1642,24 +1642,24 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon connectivity`
+### `chemchi connectivity`
 
 ```
-usage: orcamon connectivity [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi connectivity [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                             [--quiet-after S] [--no-cache] [--list] [--cycle C]
                             [--step S] [--point N] [--json]
                             JOB
 
 the bonds a run formed and broke
 
-example: orcamon connectivity opt/ts
+example: chemchi connectivity opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1676,24 +1676,24 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon sites`
+### `chemchi sites`
 
 ```
-usage: orcamon sites [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi sites [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--point N | --step S] [--no-fukui]
                      [--pairs] [--xtb PATH] [--json]
                      JOB
 
 the candidate reacting atoms of a job, by role and Fukui index
 
-example: orcamon sites partners/benzyl-alcohol
+example: chemchi sites partners/benzyl-alcohol
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1710,15 +1710,15 @@ options:
   --pairs               also list candidate forming pairs within 4.5 Å (at most 12 per
                         group), with each pair's distance and the ring a formed bond
                         would close
-  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+  --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb
                         on PATH)
   --json                print one JSON document instead of text
 ```
 
-### `orcamon propose`
+### `chemchi propose`
 
 ```
-usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        [--mapped REACTION | --product SMILES | --resolve EC_JOB]
                        [--enumerate] [--pick N] [--candidates FILE] [--max-form N]
@@ -1728,7 +1728,7 @@ usage: orcamon propose [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 write a reaction's Bond-change set
 
-example: orcamon propose partners/A partners/B --mapped '[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'
+example: chemchi propose partners/A partners/B --mapped '[OH-:1].[CH2:2]=[O:3]>>[O:1][CH2:2][O-:3]'
 
 positional arguments:
   PARTNER               the two partner jobs, A then B; one partner with --enumerate
@@ -1736,7 +1736,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1768,10 +1768,10 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon explore`
+### `chemchi explore`
 
 ```
-usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache]
                        (--screen | --status | --plan | --ts) [--all] [--solvent NAME]
                        [--open-shell] [--ceiling KJ] [--starts N] [--poses N]
@@ -1783,14 +1783,14 @@ usage: orcamon explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 run one tier of a Reaction folder's exploration, or report where it stands
 
-example: orcamon explore reaction --screen --solvent water
+example: chemchi explore reaction --screen --solvent water
 
 positional arguments:
   REACTION_FOLDER       the folder holding candidates.json
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1842,11 +1842,11 @@ options:
   --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified
-  --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
+  --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else
                         orca on PATH)
-  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+  --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb
                         on PATH)
-  --crest PATH          the CREST binary (default: $ORCAMON_CREST, or the env file, else
+  --crest PATH          the CREST binary (default: $CHEMCHI_CREST, or the env file, else
                         crest on PATH)
   --cores N             physical cores to divide between the single-core xtb processes
                         (default: the machine's)
@@ -1854,17 +1854,17 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon changes`
+### `chemchi changes`
 
 ```
-usage: orcamon changes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi changes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--against SET] [--json]
                        [--max-lines N]
                        A B
 
 the bonds between two jobs' geometries, against a planned set
 
-example: orcamon changes ts/irc/RC ts/irc/PC --against set.json
+example: chemchi changes ts/irc/RC ts/irc/PC --against set.json
 
 positional arguments:
   A                     the job or structure file the change starts from
@@ -1872,7 +1872,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1885,10 +1885,10 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon run`
+### `chemchi run`
 
 ```
-usage: orcamon run [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi run [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                    [--quiet-after S] [--no-cache] [--orca PATH] [--xtb PATH]
                    [--crest PATH] [--rerun] [--local] [--dry-run] [--settle S]
                    [--env-file FILE] [--no-focus] [--json]
@@ -1896,25 +1896,25 @@ usage: orcamon run [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
 
 start ORCA on a job on this machine, after checking it
 
-example: orcamon run opt/ts
+example: chemchi run opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
                         called quiet (default: 1800)
   --no-cache            parse every output from scratch; neither read nor write the
                         state cache
-  --orca PATH           the ORCA binary (default: $ORCAMON_ORCA, or the env file, else
+  --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else
                         orca on PATH)
-  --xtb PATH            the xtb binary (default: $ORCAMON_XTB, or the env file, else xtb
+  --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb
                         on PATH)
-  --crest PATH          the CREST binary (default: $ORCAMON_CREST, or the env file, else
+  --crest PATH          the CREST binary (default: $CHEMCHI_CREST, or the env file, else
                         crest on PATH)
   --rerun               run a job that has an output: the old one is kept as
                         <stem>.out.N
@@ -1922,28 +1922,28 @@ options:
   --dry-run             check everything and say what would run; start nothing
   --settle S            seconds to watch for ORCA exiting at once (default: 3.0)
   --env-file FILE       a KEY=VALUE environment file the job inherits (default:
-                        <root>/.orcamon.env); the process environment wins on a clash
+                        <root>/.chemchi.env); the process environment wins on a clash
   --no-focus            do not show the started job in the person's TUI
   --json                print one JSON document instead of text
 ```
 
-### `orcamon stop`
+### `chemchi stop`
 
 ```
-usage: orcamon stop [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi stop [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--grace S] [--json]
                     JOB
 
 stop a job's ORCA run on this machine: its whole process tree
 
-example: orcamon stop opt/ts
+example: chemchi stop opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1954,24 +1954,24 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon clean`
+### `chemchi clean`
 
 ```
-usage: orcamon clean [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi clean [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--scratch] [--dry-run] [--yes]
                      [--json]
                      JOB
 
 delete a job's own scratch files (displaced-gradient, cosmo, gbw, tmp); its input, output, Hessian, geometry and final .gbw stay
 
-example: orcamon clean opt/ts --scratch --dry-run
+example: chemchi clean opt/ts --scratch --dry-run
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -1985,23 +1985,23 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon connect`
+### `chemchi connect`
 
 ```
-usage: orcamon connect [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi connect [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--check]
                        HOST
 
 open the ssh connection a remote root uses, typing a password or second factor if asked
 
-example: orcamon connect cluster
+example: chemchi connect cluster
 
 positional arguments:
   HOST
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2011,19 +2011,19 @@ options:
   --check               only say whether the connection is open
 ```
 
-### `orcamon view`
+### `chemchi view`
 
 ```
-usage: orcamon view [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi view [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--json] [--max-lines N]
 
-what the person's orcamon TUI shows: job, geometry, picked atoms
+what the person's chemchi TUI shows: job, geometry, picked atoms
 
-example: orcamon view --json
+example: chemchi view --json
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2034,25 +2034,25 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon focus`
+### `chemchi focus`
 
 ```
-usage: orcamon focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi focus [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--atoms I,J,…] [--group SPEC]
                      [--point N] [--step S] [--cycle C] [--mode N] [--beside JOB]
                      [--beside-atoms J,…] [--timeout S] [--json]
                      JOB
 
-show a job in the person's orcamon TUI: a geometry, picked atoms, a mode
+show a job in the person's chemchi TUI: a geometry, picked atoms, a mode
 
-example: orcamon focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3
+example: chemchi focus opt/ts --atoms 12,15 --beside opt/rc --beside-atoms 3
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2078,10 +2078,10 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon snapshot`
+### `chemchi snapshot`
 
 ```
-usage: orcamon snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [-o FILE]
                         [--representation {cpk,vdw,wireframe}] [--size COLSxROWS]
                         [--elev DEG] [--azim DEG] [--no-labels] [--no-fog]
@@ -2091,14 +2091,14 @@ usage: orcamon snapshot [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}
 
 render a job's geometry as text (needs the tui extra)
 
-example: orcamon snapshot opt/ts -o view.txt
+example: chemchi snapshot opt/ts -o view.txt
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2121,29 +2121,29 @@ options:
                         backward), the NEB image, the conformer (1 is the lowest), or
                         the DOCKER pose (1 is the lowest by energy)
   --mode N              animate a normal mode, imaginary or real: ORCA's mode number
-                        (the one `orcamon freqs` prints)
+                        (the one `chemchi freqs` prints)
   --phase DEG           where in the oscillation to draw, 0-360 degrees (default: 90.0)
   --distances           label the QM-QM bond distances
 ```
 
-### `orcamon freqs`
+### `chemchi freqs`
 
 ```
-usage: orcamon freqs [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi freqs [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--lowest K] [--mode N] [--top K]
                      [--json] [--max-lines N]
                      JOB
 
 imaginary and lowest real vibrational frequencies, or the atoms one mode moves
 
-example: orcamon freqs opt/ts
+example: chemchi freqs opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2158,23 +2158,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon input`
+### `chemchi input`
 
 ```
-usage: orcamon input [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi input [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                      JOB
 
 what the input asks for: run types, method, charge and multiplicity
 
-example: orcamon input opt/ts
+example: chemchi input opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2185,23 +2185,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon notes`
+### `chemchi notes`
 
 ```
-usage: orcamon notes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi notes [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--json] [--max-lines N]
                      JOB
 
 the input's own Note and Provenance lines: what its author wrote about the job, and the drafts it came from
 
-example: orcamon notes opt/ts
+example: chemchi notes opt/ts
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2212,24 +2212,24 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon errors`
+### `chemchi errors`
 
 ```
-usage: orcamon errors [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi errors [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                       [--quiet-after S] [--no-cache] [--context N] [--json]
                       [--max-lines N]
                       JOB
 
 ORCA error and QM2-error lines with context
 
-example: orcamon errors opt/ts --context 5
+example: chemchi errors opt/ts --context 5
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2241,23 +2241,23 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon tail`
+### `chemchi tail`
 
 ```
-usage: orcamon tail [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi tail [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [-n N] [--grep REGEX] [--json]
                     JOB
 
 the last lines of the output, optionally filtered
 
-example: orcamon tail opt/ts --grep 'FINAL SINGLE'
+example: chemchi tail opt/ts --grep 'FINAL SINGLE'
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2269,24 +2269,24 @@ options:
   --json                print one JSON document instead of text
 ```
 
-### `orcamon wait`
+### `chemchi wait`
 
 ```
-usage: orcamon wait [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi wait [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--until COND] [--report] [--all]
                     [--interval S] [--timeout S] [--json] [--max-lines N]
                     JOB [JOB ...]
 
 block until a job meets a condition, then show it
 
-example: orcamon wait opt/ts --until done
+example: chemchi wait opt/ts --until done
 
 positional arguments:
   JOB                   a job directory, a .inp/.out file, or (part of) a job's label
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2304,25 +2304,25 @@ options:
   --max-lines N         cap on text output lines (default: 60)
 ```
 
-### `orcamon skill`
+### `chemchi skill`
 
 ```
-usage: orcamon skill [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
+usage: chemchi skill [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                      [--quiet-after S] [--no-cache] [--check] [--file NAME]
                      [--user | --project DIR] [--force]
                      [install]
 
 print the agent skill, or install it for Claude Code
 
-example: orcamon skill install --project .
+example: chemchi skill install --project .
 
 positional arguments:
-  install               write the skill to .claude/skills/orcamon/, dropping a topic
-                        this orcamon no longer ships
+  install               write the skill to .claude/skills/chemchi/, dropping a topic
+                        this chemchi no longer ships
 
 options:
   -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $ORCAMON_ROOT or .)
+  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
   --liveness {auto,process,slurm,mtime}
                         how a job is known to be running (default: auto)
   --quiet-after S       seconds without output before a job of unknown liveness is
@@ -2334,7 +2334,7 @@ options:
   --file NAME           print one of the skill's other files (reference.md, …)
   --user                under ~/.claude (the default)
   --project DIR         under DIR/.claude instead
-  --force               replace a SKILL.md orcamon did not write
+  --force               replace a SKILL.md chemchi did not write
 ```
 
 </details>

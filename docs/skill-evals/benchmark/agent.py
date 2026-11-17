@@ -36,7 +36,7 @@ def prompt(smiles_a: str, smiles_b: str) -> str:
     """The driver's one message: the two partners, and the reaction to
     explore. It names no start, no product, and no benchmark."""
     return (f"Find the reaction between these two partners: {smiles_a} and "
-            f"{smiles_b}. Explore it with the installed orcamon skill.")
+            f"{smiles_b}. Explore it with the installed chemchi skill.")
 
 
 def reaction_folder(tree):
@@ -53,11 +53,11 @@ def reaction_folder(tree):
 
 def env_for(arm, tree, binaries: dict, driver: str) -> dict:
     """The driver's environment: the arm's scratch home, XDG directories and
-    own `orcamon`, and the binaries the person named."""
+    own `chemchi`, and the binaries the person named."""
     env = arm.root_env(Path(tree), driver)
-    env["ORCAMON_ORCA"] = binaries["ORCA"]
-    env["ORCAMON_XTB"] = binaries["xtb"]
-    env["ORCAMON_CREST"] = binaries["CREST"]
+    env["CHEMCHI_ORCA"] = binaries["ORCA"]
+    env["CHEMCHI_XTB"] = binaries["xtb"]
+    env["CHEMCHI_CREST"] = binaries["CREST"]
     env["XTBEXE"] = binaries["xtb"]
     return env
 
@@ -115,7 +115,7 @@ def exploration_results(arm, folder, entries: list):
         candidates = json.loads((Path(folder) / "candidates.json").read_text())
     except (OSError, ValueError):
         return None
-    from orcamon.core import graph as core
+    from chemchi.core import graph as core
 
     try:
         records = scorer.route_records(folder, candidates)

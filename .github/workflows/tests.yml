@@ -28,7 +28,7 @@ jobs:
         # Before pip: a misspelling fails here, naming the component, rather
         # than in pip's warning text after a partial install.
         run: python3 tools/check_extras.py "$EXTRAS"
-      - name: Install orcamon with the extras the suites and the gates need
+      - name: Install chemchi with the extras the suites and the gates need
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip

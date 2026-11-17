@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from support.runner import FAILURES, check, run_script, suite_tmpdir
-from support.fixtures import DONE, _CYCLE, run_json, run_orcamon
+from support.fixtures import DONE, _CYCLE, run_json, run_chemchi
 
 # A C-H bond at 1.09 Å, two hydrogens 0.9 Å apart 3 Å from it, and a lone
 # hydrogen: 10 electrons, so multiplicity 1 holds for the whole system.
@@ -97,7 +97,7 @@ def test_sites_agrees_a_smiles_with_an_h_h_bond():
         root = Path(tmp)
         (root / "h2").mkdir()
         (root / "h2" / "job.inp").write_text(
-            "# orcamon new: smiles [H][H] · canonical [H][H]\n"
+            "# chemchi new: smiles [H][H] · canonical [H][H]\n"
             "! B97-3c\n* xyz 0 1\nH 0 0 0\nH 0.9 0 0\n*\n")
         code, doc, err = run_json([*_argv(root), "sites", "h2", "--no-fukui"])
         check("the SMILES's one bond is the geometry's, so the bonds come from the SMILES",
@@ -111,7 +111,7 @@ def test_an_irc_end_reads_an_h_h_pair_as_bonded():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore_species as exspecies
+    from chemchi.core import explore_species as exspecies
 
     # The reactant end holds H2 at 0.9 Å beside a lone C-H; the product end
     # has pulled the pair to 1.4 Å. The step breaks one H-H bond.
@@ -143,7 +143,7 @@ def test_the_pane_and_snapshot_draw_an_h_h_bond():
     import tempfile
     from pathlib import Path
 
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     pair = [("H", 0.0, 0.0, 0.0), ("H", 0.9, 0.0, 0.0)]
     bonded = geometry_text.render(pair, 40, 10, bond_list=[(0, 1)]).plain
@@ -156,7 +156,7 @@ def test_the_pane_and_snapshot_draw_an_h_h_bond():
         root = Path(tmp)
         (root / "h2").mkdir()
         (root / "h2" / "job.inp").write_text("! B97-3c\n* xyz 0 1\nH 0 0 0\nH 0.9 0 0\n*\n")
-        code, out, err = run_orcamon([*_argv(root), "snapshot", "h2", "--size", "40x10"])
+        code, out, err = run_chemchi([*_argv(root), "snapshot", "h2", "--size", "40x10"])
         check("`snapshot` draws the bonded pair",
               code == 0 and out == bonded + "\n", f"{code} {out!r} {err!r}")
 
@@ -166,7 +166,7 @@ def test_the_conformer_pool_drops_a_member_whose_h_h_bond_formed():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore_pools as expools
+    from chemchi.core import explore_pools as expools
 
     with tempfile.TemporaryDirectory() as tmp:
         conf = Path(tmp) / "conf"
@@ -208,7 +208,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

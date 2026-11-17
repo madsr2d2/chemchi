@@ -46,22 +46,22 @@ from support.fixtures import (
 )
 import os
 import sys
-from orcamon.core.job import InputText
-from orcamon.core.job import Job
-from orcamon.core.report import JobReport
-from orcamon.core.parser import JobState
-from orcamon.core.liveness import Liveness
+from chemchi.core.job import InputText
+from chemchi.core.job import Job
+from chemchi.core.report import JobReport
+from chemchi.core.parser import JobState
+from chemchi.core.liveness import Liveness
 from pathlib import Path
-from orcamon.core.report import REPORT_SCHEMA
-from orcamon.core.status import Status
-from orcamon.core.status import attention
-from orcamon.core.report import build_report
-from orcamon.core.status import compute_status
-from orcamon.core.report import geometry_shown
-from orcamon.core.report import render_plain
-from orcamon.core.report import render_summary_markup
-from orcamon.core.report import status_style
-from orcamon.core.report import summary_lines
+from chemchi.core.report import REPORT_SCHEMA
+from chemchi.core.status import Status
+from chemchi.core.status import attention
+from chemchi.core.report import build_report
+from chemchi.core.status import compute_status
+from chemchi.core.report import geometry_shown
+from chemchi.core.report import render_plain
+from chemchi.core.report import render_summary_markup
+from chemchi.core.report import status_style
+from chemchi.core.report import summary_lines
 
 CREST_SEGV_LOG = CREST_HEAD + '''
  ======================================
@@ -246,7 +246,7 @@ def test_a_finished_freq_job_with_no_result_is_flagged():
     check("a failed Freq job says only that it failed",
           _codes(failed, opt_freq, gone) == ["failed"], f"{_codes(failed, opt_freq, gone)}")
 
-    from orcamon.core.dispatch import new_parser
+    from chemchi.core.dispatch import new_parser
     for program in ("xtb", "crest"):
         other = new_parser(Path("/nonexistent"), "x", program=program).state
         other.has_out, other.normal_completion = True, True
@@ -517,7 +517,7 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
     print("\na job that prints no coordinates shows the file it wrote, or its input, and says which")
     import os
     import tempfile
-    from orcamon.core.report import describe_point
+    from chemchi.core.report import describe_point
 
     def xyz(path, atoms):
         path.write_text(f"{len(atoms)}\ncomment\n" + "".join(f"{e} {x} 0.0 0.0\n" for e, x in atoms))
@@ -568,7 +568,7 @@ def test_a_job_that_prints_no_geometry_shows_the_one_it_wrote():
 def test_a_subsystem_geometry_is_shown_as_the_whole_system():
     print("\na multilayer log's subsystem geometry is shown as the whole system")
     import tempfile
-    from orcamon.core.report import describe_point
+    from chemchi.core.report import describe_point
 
     gone = Liveness(False, "process")
     with tempfile.TemporaryDirectory() as tmp:
@@ -609,7 +609,7 @@ def test_a_subsystem_geometry_is_shown_as_the_whole_system():
 def test_the_summary_counts_the_whole_system():
     print("\nthe summary counts the whole system, not only the block the log printed")
     import tempfile
-    from orcamon.core.geometry import xyz_atom_count
+    from chemchi.core.geometry import xyz_atom_count
 
     def xyz(path, n):
         path.write_text(f"{n}\nc\n" + "".join(f"C {i * 1.5} 0.0 0.0\n" for i in range(n)))
@@ -723,7 +723,7 @@ def test_the_summary_shows_the_input():
 
 def test_a_crest_run_says_its_progress_once():
     print("\na live CREST run says its stage once, not in both the path and progress rows")
-    from orcamon.core.crestlog import CrestState, crest_input
+    from chemchi.core.crestlog import CrestState, crest_input
 
     P = Path("/nonexistent")
     state = CrestState(path=P, stem="crest")
@@ -750,10 +750,10 @@ def test_the_steer_files_name_one_live_tui():
     print("\nthe steer files name the one live TUI on this host")
     import subprocess
     import tempfile
-    from orcamon.core import steer
-    from orcamon.core.geometry import FileGeometry
-    from orcamon.core.parser import GeometryPoint
-    from orcamon.core.paths import PathPoint
+    from chemchi.core import steer
+    from chemchi.core.geometry import FileGeometry
+    from chemchi.core.parser import GeometryPoint
+    from chemchi.core.paths import PathPoint
 
     saved = {name: os.environ.get(name) for name in ("XDG_STATE_HOME", "HOME")}
     try:
@@ -763,11 +763,11 @@ def test_the_steer_files_name_one_live_tui():
         me, parent = os.getpid(), os.getppid()
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as home:
             os.environ["XDG_STATE_HOME"] = tmp
-            under_xdg = steer.state_dir() == Path(tmp) / "orcamon"
+            under_xdg = steer.state_dir() == Path(tmp) / "chemchi"
             os.environ["XDG_STATE_HOME"] = ""
             os.environ["HOME"] = home
             check("the state directory follows XDG_STATE_HOME, falling back to ~/.local/state",
-                  under_xdg and steer.state_dir() == Path(home) / ".local" / "state" / "orcamon",
+                  under_xdg and steer.state_dir() == Path(home) / ".local" / "state" / "chemchi",
                   f"{under_xdg} {steer.state_dir()}")
 
             os.environ["XDG_STATE_HOME"] = tmp
@@ -834,7 +834,7 @@ def test_the_steer_files_name_one_live_tui():
 def test_steering_writes_a_focus_request():
     print("\nthe steering module writes a focus request beside the code that takes one")
     import tempfile
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     try:
@@ -867,7 +867,7 @@ def test_steering_writes_a_focus_request():
 
 def test_a_check_result_renders_itself():
     print("\na check result renders its document form and its text lines once")
-    from orcamon.core.inputcheck import Finding, InputCheck
+    from chemchi.core.inputcheck import Finding, InputCheck
 
     result = InputCheck(
         atoms=5, electrons=22, charge=0, mult=1,
@@ -912,8 +912,8 @@ def test_a_check_result_renders_itself():
 def test_finishing_a_written_draft():  # noqa: PLR0915
     print("\na written draft is loaded, checked and queued for a live TUI in one call")
     import tempfile
-    from orcamon.core import steer
-    from orcamon.core.draft import (
+    from chemchi.core import steer
+    from chemchi.core.draft import (
         FocusIntent, finish_draft, load_written, write_draft, write_replace,
     )
 
@@ -1017,10 +1017,10 @@ def test_finishing_a_written_draft():  # noqa: PLR0915
 
 def test_a_followed_path_point_is_addressed():
     print("\na path point the pane follows is still addressed by its own flag")
-    from orcamon.core import steer
-    from orcamon.core.geometry import FileGeometry
-    from orcamon.core.parser import GeometryPoint
-    from orcamon.core.paths import PathPoint
+    from chemchi.core import steer
+    from chemchi.core.geometry import FileGeometry
+    from chemchi.core.parser import GeometryPoint
+    from chemchi.core.paths import PathPoint
 
     check("following a path still names the point the pane draws",
           steer.geometry_address(
@@ -1041,8 +1041,8 @@ def test_supplied_bond_mol_adapter_preserves_its_contract():  # noqa: PLR0915
     from rdkit import Chem
     from rdkit.Chem import rdDetermineBonds
 
-    from orcamon.build import BuildError
-    from orcamon.build.molecule import supplied_bond_mol
+    from chemchi.build import BuildError
+    from chemchi.build.molecule import supplied_bond_mol
 
     with tempfile.TemporaryFile() as captured:
         saved_stderr = os.dup(2)
@@ -1156,8 +1156,8 @@ def test_formula_uses_atom_inventory_and_hill_order():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core.selection import formula
-    from support.fixtures import partner_drafts, propose_product, run_json, run_orcamon
+    from chemchi.core.selection import formula
+    from support.fixtures import partner_drafts, propose_product, run_json, run_chemchi
 
     def inventory(*symbols):
         return [(symbol, 0.0, 0.0, 0.0) for symbol in symbols]
@@ -1194,7 +1194,7 @@ def test_formula_uses_atom_inventory_and_hill_order():
         code, doc, err = run_json([*argv, "select", "hbr", "--atoms", "0,1"])
         check("select --json names a no-carbon pick BrH",
               code == 0 and doc is not None and doc["formula"] == "BrH", f"{code} {doc} {err!r}")
-        code, out, err = run_orcamon([*argv, "select", "hbr", "--atoms", "0,1"])
+        code, out, err = run_chemchi([*argv, "select", "hbr", "--atoms", "0,1"])
         check("select's text line names it BrH too",
               code == 0 and out.splitlines()[0].startswith("2 atoms BrH \u00b7 "),
               f"{code} {out[:200]!r} {err!r}")
@@ -1223,10 +1223,10 @@ def test_ring_migration_preserves_all_cycle_contracts():  # noqa: C901, PLR0915
     from rdkit import Chem
     from rdkit.Chem import AllChem
 
-    from orcamon.build.molecule import supplied_bond_mol
-    from orcamon.core.geometry import bonds
-    from orcamon.core.rings import six_rings
-    from orcamon.core.selection import (SelectionError, adjacency, ring_bonds, ring_system,
+    from chemchi.build.molecule import supplied_bond_mol
+    from chemchi.core.geometry import bonds
+    from chemchi.core.rings import six_rings
+    from chemchi.core.selection import (SelectionError, adjacency, ring_bonds, ring_system,
                                         small_ring, smallest_ring)
 
     def embedded(count, pairs):
@@ -1368,7 +1368,7 @@ def test_ring_migration_preserves_all_cycle_contracts():  # noqa: C901, PLR0915
 
 def test_the_covalent_bond_rule():
     print("\nbonds come from the two covalent radii, and only from them (D2)")
-    from orcamon.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
+    from chemchi.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -1427,7 +1427,7 @@ def _bond_search_against_the_oracle():
     boundary; `test_the_covalent_bond_rule` runs it."""
     import random
 
-    from orcamon.core.geometry import bonds
+    from chemchi.core.geometry import bonds
 
     def pair(a, b, d, along=(1.0, 0.0, 0.0), at=(0.0, 0.0, 0.0)):
         return [(a, *at), (b, *(at[k] + d * along[k] for k in range(3)))]
@@ -1477,7 +1477,7 @@ def _bond_search_against_the_oracle():
 
 def test_atom_ranges_read_and_write():
     print("\nthe selection core reads and writes ORCA's atom ranges")
-    from orcamon.core.selection import (SelectionError, cli_ranges, format_ranges,
+    from chemchi.core.selection import (SelectionError, cli_ranges, format_ranges,
                                         orca_ranges, parse_ranges)
 
     def message(call):
@@ -1510,8 +1510,8 @@ def test_atom_ranges_read_and_write():
 
 def test_selection_walks_the_bond_graph():
     print("\nthe selection core walks the bond graph in both directions")
-    from orcamon.core.geometry import bonds
-    from orcamon.core.selection import (SelectionError, adjacency, grow, hydrogens,
+    from chemchi.core.geometry import bonds
+    from chemchi.core.selection import (SelectionError, adjacency, grow, hydrogens,
                                         invert, molecule, shrink, side, within,
                                         within_molecules)
 
@@ -1563,8 +1563,8 @@ def test_selection_walks_the_bond_graph():
 
 def test_selection_rings_and_cuts():
     print("\nthe selection core names rings, cut bonds and what a group holds (D8, D9)")
-    from orcamon.core.geometry import bonds
-    from orcamon.core.selection import (NON_METALS, SelectionError, adjacency,
+    from chemchi.core.geometry import bonds
+    from chemchi.core.selection import (NON_METALS, SelectionError, adjacency,
                                         clean_cuts, cuts, electrons, formula,
                                         is_metal, pieces, ring_bonds, ring_system,
                                         smallest_ring)
@@ -1656,8 +1656,8 @@ def test_a_macrocycle_bond_is_not_a_ring_cut():
     print("\na cut is a ring cut only when the ring through it is small (D2)")
     import math
 
-    from orcamon.core.geometry import bonds
-    from orcamon.core.selection import (SMALL_RING, adjacency, clean_cuts, cuts,
+    from chemchi.core.geometry import bonds
+    from chemchi.core.selection import (SMALL_RING, adjacency, clean_cuts, cuts,
                                         small_ring)
 
     def ngon(n):
@@ -1704,7 +1704,7 @@ def test_a_macrocycle_bond_is_not_a_ring_cut():
 def test_named_selections_are_kept_per_job():
     print("\nnamed selections live under the state directory, per job (D4)")
     import tempfile
-    from orcamon.core import named
+    from chemchi.core import named
 
     saved = os.environ.get("XDG_STATE_HOME")
     try:
@@ -1722,8 +1722,8 @@ def test_named_selections_are_kept_per_job():
             check("a selection round-trips with its atoms ascending and its geometry's shape",
                   guest is not None and guest.atoms == (7, 8, 9) and guest.n_atoms == 10
                   and guest.fingerprint == named.fingerprint(SELECT_ATOMS))
-            check("the store is one file under $XDG_STATE_HOME/orcamon/selections",
-                  path.parent == Path(tmp) / "orcamon" / "selections"
+            check("the store is one file under $XDG_STATE_HOME/chemchi/selections",
+                  path.parent == Path(tmp) / "chemchi" / "selections"
                   and path.suffix == ".json" and path.exists(), f"{path}")
             check("nothing is written into the job the key names",
                   os.listdir(job_dir) == [], f"{os.listdir(job_dir)}")
@@ -1776,9 +1776,9 @@ def test_named_selections_are_kept_per_job():
 
 def test_edits_move_one_side_and_report_contacts():
     print("\nan edit moves one side rigidly and reports the contacts it makes")
-    from orcamon.core.edit import (EditError, bond_changes, rotate_bond,
+    from chemchi.core.edit import (EditError, bond_changes, rotate_bond,
                                    set_dihedral, set_distance)
-    from orcamon.core.geometry import measure
+    from chemchi.core.geometry import measure
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -1981,7 +1981,7 @@ def _graph_mappings_match_the_oracle(graph, graphs):
 def test_graph_migration_preserves_mappings_and_orbits():
     print("\nthe graph module keeps its orbits, its mappings and their order: "
           "RDKit replaces none of them")
-    from orcamon.core import graph
+    from chemchi.core import graph
 
     graphs = _literal_graphs()
     check("orbits equal the brute-force automorphism orbits, named by the smallest node, on "
@@ -2051,7 +2051,7 @@ def test_graph_migration_preserves_mappings_and_orbits():
 def _the_edits_turn_in_closed_form(close, atoms):
     import math
 
-    from orcamon.core.edit import EditError, rotate_bond, set_angle, set_dihedral
+    from chemchi.core.edit import EditError, rotate_bond, set_angle, set_dihedral
 
     # The seams: the same turn through the three edits, in closed form.
     phi = math.radians(-170.0)
@@ -2095,7 +2095,7 @@ def test_rotation_migration_preserves_subset_and_sign():
     print("\nthe turn of an edit keeps its subset, its handedness and its coordinates")
     import copy
 
-    from orcamon.core.edit import _turn
+    from chemchi.core.edit import _turn
 
     # Atom 0 is the origin; no other atom is on the z axis or on the x axis.
     ATOMS = [("C", 0.0, 0.0, 0.0), ("H", 1.0, 0.0, 0.5), ("N", 0.0, 2.0, -1.0),
@@ -2160,9 +2160,9 @@ def test_rotation_migration_preserves_subset_and_sign():
 
 def test_set_angle_turns_one_arm():
     print("\nset_angle turns one arm about the vertex and keeps every bond length")
-    from orcamon.core.edit import (EditError, selection_problem, set_angle, set_dihedral,
+    from chemchi.core.edit import (EditError, selection_problem, set_angle, set_dihedral,
                                    set_distance, set_text, set_value)
-    from orcamon.core.geometry import measure
+    from chemchi.core.geometry import measure
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2277,7 +2277,7 @@ def test_an_angle_edit_reports_near_misses():
     print("\nan angle edit reports near misses beyond the pairs it already holds (D11)")
     import math
 
-    from orcamon.core.edit import rotate_bond, set_angle
+    from chemchi.core.edit import rotate_bond, set_angle
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2309,8 +2309,8 @@ def test_an_angle_edit_reports_near_misses():
 def test_an_edit_reuses_the_bonds_it_starts_from():
     print("\nan edit asks once for the bonds of the geometry it starts from (D12)")
 
-    from orcamon.core import edit
-    from orcamon.core.edit import set_value
+    from chemchi.core import edit
+    from chemchi.core.edit import set_value
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2340,7 +2340,7 @@ def test_a_group_moves_rigidly():
     print("\na group moves rigidly away from the reference atoms (D1-D3)")
     import math
 
-    from orcamon.core.edit import move_group, move_text
+    from chemchi.core.edit import move_group, move_text
 
     def coord(atoms, index):
         element, x, y, z = atoms[index]
@@ -2430,10 +2430,10 @@ def test_a_draft_is_a_new_job_beside_the_old():
     print("\na draft is a new job directory beside the source, and never in it")
     import tempfile
 
-    from orcamon.core.draft import (Draft, DraftError, default_draft_dir, write_draft,
+    from chemchi.core.draft import (Draft, DraftError, default_draft_dir, write_draft,
                                     xyz_text)
-    from orcamon.core.edit import set_angle
-    from orcamon.core.geometry import read_xyz
+    from chemchi.core.edit import set_angle
+    from chemchi.core.geometry import read_xyz
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2464,7 +2464,7 @@ def test_a_draft_is_a_new_job_beside_the_old():
 
         check("the draft input is the source with a note line and an xyzfile line",
               draft.input.read_text()
-              == f"# orcamon draft: {note}\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n",
+              == f"# chemchi draft: {note}\n! B97-3c Opt\n* xyzfile 0 1 job.xyz\n",
               repr(draft.input.read_text()))
 
         xyz = read_xyz(draft.geometry)
@@ -2485,7 +2485,7 @@ def test_a_draft_is_a_new_job_beside_the_old():
         written_s = write_draft(job_s, F, root / "s_edit1", "n")
         check("a * xyzfile source keeps everything but its geometry line, and names the file left behind",
               written_s.input.read_text()
-              == "# orcamon draft: n\n! B97-3c OptTS Freq\n%moinp \"guess.gbw\"\n"
+              == "# chemchi draft: n\n! B97-3c OptTS Freq\n%moinp \"guess.gbw\"\n"
                  "* xyzfile -1 2 job.xyz\n"
               and written_s.warnings == ["the input names guess.gbw, which is beside "
                                          "the source input and not in the draft"],
@@ -2541,7 +2541,7 @@ def test_a_draft_takes_new_keywords():
     print("\na draft's keywords replace the source's, with a warning for a block they drop (D7)")
     import tempfile
 
-    from orcamon.core.draft import DraftError, keyword_line, write_draft
+    from chemchi.core.draft import DraftError, keyword_line, write_draft
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2568,7 +2568,7 @@ def test_a_draft_takes_new_keywords():
         written = write_draft(job, F, root / "k1", "n", keywords="! B97-3c OptTS Freq")
         check("the new keywords line takes the source's ! line's place, no warning",
               written.input.read_text()
-              == "# orcamon draft: n\n! B97-3c OptTS Freq\n* xyzfile 0 1 job.xyz\n"
+              == "# chemchi draft: n\n! B97-3c OptTS Freq\n* xyzfile 0 1 job.xyz\n"
               and written.warnings == [],
               f"{written.input.read_text()!r} {written.warnings}")
 
@@ -2606,7 +2606,7 @@ def test_a_replace_refuses_a_partial_geometry():
     print("\na replace refuses a geometry smaller than the system before it writes")
     import tempfile
 
-    from orcamon.core.draft import DraftError, write_replace, xyz_text
+    from chemchi.core.draft import DraftError, write_replace, xyz_text
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2643,7 +2643,7 @@ def test_a_replace_with_inhess_does_not_warn_about_the_old_hessian():
     print("\na replace with --inhess does not warn about the Hessian it replaced")
     import tempfile
 
-    from orcamon.core.draft import write_replace, xyz_text
+    from chemchi.core.draft import write_replace, xyz_text
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
          ("O", 2.0, 1.0, 0.0), ("H", 2.0, 1.0, 1.0)]
@@ -2676,7 +2676,7 @@ def test_qm_atoms_are_rewritten():
     print("\nQMAtoms is rewritten in a written input (D5)")
     import tempfile
 
-    from orcamon.core.draft import (DraftError, with_qm_atoms, write_draft,
+    from chemchi.core.draft import (DraftError, with_qm_atoms, write_draft,
                                     write_replace)
 
     def message(call):
@@ -2735,7 +2735,7 @@ def test_qm_atoms_are_rewritten():
 
 def test_a_draft_header_keeps_only_provenance():
     print("\na draft's header keeps its Provenance lines, never the source's Note (D5)")
-    from orcamon.core.draft import _with_note, _with_provenance, _without_header
+    from chemchi.core.draft import _with_note, _with_provenance, _without_header
 
     check("leading comments and blank lines go, later comments stay",
           _without_header("# a\n\n  # b\n! B97-3c\n# kept\n* xyz 0 1\n*\n")
@@ -2743,22 +2743,22 @@ def test_a_draft_header_keeps_only_provenance():
     check("an input with no header is unchanged",
           _without_header("! XTB\n") == "! XTB\n")
     check("a kept header keeps its Provenance lines in order and drops the Note",
-          _with_provenance("# the source's note\n# orcamon draft: a\n  # orcamon new: b\n"
+          _with_provenance("# the source's note\n# chemchi draft: a\n  # chemchi new: b\n"
                            "! XTB\n")
-          == "# orcamon draft: a\n  # orcamon new: b\n! XTB\n"
+          == "# chemchi draft: a\n  # chemchi new: b\n! XTB\n"
           and _with_provenance("! XTB\n") == "! XTB\n")
     check("the new job's own Note goes after the Provenance lines, one line each",
-          _with_note("# orcamon draft: a\n! XTB\n", "why\nand what for")
-          == "# orcamon draft: a\n# why\n# and what for\n! XTB\n"
+          _with_note("# chemchi draft: a\n! XTB\n", "why\nand what for")
+          == "# chemchi draft: a\n# why\n# and what for\n! XTB\n"
           and _with_note("! XTB\n", None) == "! XTB\n"
           and _with_note("! XTB\n", "why\n") == "# why\n! XTB\n")
 
 
 def test_with_scan_writes_the_block():
     print("\na %geom Scan block is written and the optimisation Hessian lines go (D2)")
-    from orcamon.core.draft import (DraftError, _scan_number, opt_hessian_lines,
+    from chemchi.core.draft import (DraftError, _scan_number, opt_hessian_lines,
                                     with_scan)
-    from orcamon.core.orca_input import OPTIMIZER_RUN_TYPES
+    from chemchi.core.orca_input import OPTIMIZER_RUN_TYPES
 
     def message(call):
         try:
@@ -2813,7 +2813,7 @@ def test_a_draft_carries_a_scan():
     print("\na draft writes the Scan block it was given (D2)")
     import tempfile
 
-    from orcamon.core.draft import write_draft, xyz_text
+    from chemchi.core.draft import write_draft, xyz_text
 
     A = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0),
          ("O", 1.2, 0.0, 0.0)]
@@ -2831,7 +2831,7 @@ def test_a_draft_carries_a_scan():
                         scan=("B", [0, 1], 0.96, 2.0, 5))
         check("write_draft writes the scan and drops the source's Calc_Hess",
               d.input.read_text()
-              == "# orcamon draft: n\n! B97-3c Opt\n%geom\n  Scan\n"
+              == "# chemchi draft: n\n! B97-3c Opt\n%geom\n  Scan\n"
                  "    B 0 1 = 0.96, 2, 5\n  end\n  MaxIter 400\nend\n"
                  "* xyzfile 0 1 job.xyz\n",
               repr(d.input.read_text()))
@@ -2843,7 +2843,7 @@ def test_a_draft_carries_a_scan():
 
 def test_the_input_names_every_atom_it_uses():
     print("\nthe atom numbers an input uses are read from every syntax")
-    from orcamon.core.orca_input import atom_references, qm_atoms
+    from chemchi.core.orca_input import atom_references, qm_atoms
 
     text = "! QM/XTB B97-3c OptTS\n# {99} in a comment\n%qmmm\n  QMATOMS\n    {0:2 5}\n  END\n  ActiveAtoms {0:9} end\nend\n%geom\n  TS_Mode {B 4 5} end\n  Constraints\n    { C 0:3 C }\n    { B 1 2 1.5 C }\n    { D 0 1 2 3 180 C }\n  end\n  Scan\n    B 1 2 = 1.0, 2.0, 5\n  end\nend\n* xyzfile 0 1 x.xyz\n"
     check("every brace group and Scan line names its atoms, comments dropped",
@@ -2888,9 +2888,9 @@ def test_the_log_is_named_by_the_state():
     print("\na job's log is named by its program and its log_name")
     import tempfile
 
-    from orcamon.core.dispatch import new_parser
+    from chemchi.core.dispatch import new_parser
 
-    from orcamon.core.parser import update_job
+    from chemchi.core.parser import update_job
 
     with tempfile.TemporaryDirectory() as tmp:
         P = Path(tmp)
@@ -2936,11 +2936,11 @@ def test_a_job_names_the_file_it_is_read_from():
     print("\nthe job list names the file each job is read from (D9)")
     import tempfile
 
-    from orcamon.core.discovery import JobRef, discover
+    from chemchi.core.discovery import JobRef, discover
 
     gone = Liveness(None, "mtime")
     toml = (
-        "# orcamon crest job: test\n"
+        "# chemchi crest job: test\n"
         'input = "job.xyz"\n'
         'runtype = "ancopt"\n'
         "threads = 2\n"
@@ -3000,7 +3000,7 @@ def test_a_renamed_run_reads_its_job_file():
     print("\na run discovery renamed reads, and keeps reading, the file that commands it")
     import tempfile
 
-    from orcamon.core.discovery import refs_in
+    from chemchi.core.discovery import refs_in
 
     xtb_line = "xtb opt.xyz --opt --chrg 0 --uhf 0\n"
     crest_line = "crest opt.xyz --gfn2\n"
@@ -3040,8 +3040,8 @@ def test_an_xtb_log_is_read():
     print("\nan xtb log's own markers fill the same state fields")
     import pickle
 
-    from orcamon.core.dispatch import new_parser
-    from orcamon.core.xtblog import XtbState
+    from chemchi.core.dispatch import new_parser
+    from chemchi.core.xtblog import XtbState
 
     P = Path("/nonexistent")
 
@@ -3131,8 +3131,8 @@ def test_a_crest_log_is_read():
     print("\na CREST log's own markers fill the same state fields")
     import pickle
 
-    from orcamon.core.crestlog import CrestState, crest_progress
-    from orcamon.core.dispatch import new_parser
+    from chemchi.core.crestlog import CrestState, crest_progress
+    from chemchi.core.dispatch import new_parser
 
     P = Path("/nonexistent")
 
@@ -3213,9 +3213,9 @@ def test_parser_primitives_preserve_program_grammars():
     print("\n#501: the shared option lookup and line feed keep each program's grammar")
     import tempfile
 
-    from orcamon.core.crestlog import CrestState, crest_input
-    from orcamon.core.runner import start_program
-    from orcamon.core.xtblog import XtbState, xtb_input
+    from chemchi.core.crestlog import CrestState, crest_input
+    from chemchi.core.runner import start_program
+    from chemchi.core.xtblog import XtbState, xtb_input
 
     def read_xtb_text(text, files=()):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3376,7 +3376,7 @@ def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
     import tempfile
     import time
 
-    from orcamon.core.paths import live_path, reaction_path
+    from chemchi.core.paths import live_path, reaction_path
 
     live = Liveness(True, "process")
     gone = Liveness(False, "process")
@@ -3505,7 +3505,7 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():  # noqa: PLR0915
     print("\na running CREST search's conformers so far are read at its checkpoints")
     import tempfile
 
-    from orcamon.core.paths import live_path, reaction_path
+    from chemchi.core.paths import live_path, reaction_path
 
     live = Liveness(True, "process")
     gone = Liveness(False, "process")
@@ -3621,7 +3621,7 @@ def test_a_running_crest_search_grows_its_ensemble_so_far():  # noqa: PLR0915
 
 def test_a_crest_toml_is_read():
     print("\na CREST job's TOML input file gives the identity its log would")
-    from orcamon.core import cresttoml
+    from chemchi.core import cresttoml
 
     text = (
         'input = "job.xyz"\n'
@@ -3669,7 +3669,7 @@ def test_a_crest_input_is_parsed_once():
     print("\na CREST job.toml is parsed once until it changes (D2)")
     import tempfile
 
-    from orcamon.core import cresttoml
+    from chemchi.core import cresttoml
 
     toml = (
         "# t\n"
@@ -3703,8 +3703,8 @@ def test_a_toml_crest_run_is_read():
     print("\na TOML-driven CREST run's echo, cycles and result files are read")
     import tempfile
 
-    from orcamon.core.crestlog import CrestState, crest_input
-    from orcamon.core.paths import reaction_path
+    from chemchi.core.crestlog import CrestState, crest_input
+    from chemchi.core.paths import reaction_path
 
     P = Path("/nonexistent")
     state = CrestState(path=P, stem="crest")
@@ -3786,7 +3786,7 @@ def test_a_crest_optimization_has_its_frames():
     print("\na CREST ancopt's cycles get the frames of its crestopt.log (D10)")
     import tempfile
 
-    from orcamon.core.discovery import discover
+    from chemchi.core.discovery import discover
 
     water_h = WATER_XYZ.splitlines()[3:]
     frames = "".join(
@@ -3813,7 +3813,7 @@ def test_a_crest_job_shows_its_threads():
     print("\na not-run CREST job's summary shows the threads its job.toml asked for")
     import tempfile
 
-    from orcamon.core.discovery import discover
+    from chemchi.core.discovery import discover
 
     xyz = WATER_XYZ.splitlines()
     xyz[1] = "src · input geometry, job.xyz"
@@ -3850,7 +3850,7 @@ def test_a_crest_job_shows_its_threads():
 
 def test_a_screen_keeps_its_asked_charge():
     print("\na protonation or deprotonation screen keeps the charge it was asked for (D1, D2)")
-    from orcamon.core.crestlog import CrestState, crest_input
+    from chemchi.core.crestlog import CrestState, crest_input
 
     P = Path("/nonexistent")
 
@@ -3901,8 +3901,8 @@ def test_a_screen_keeps_its_asked_charge():
 
 def test_a_screen_counts_its_structures():
     print("\na finished screen counts its last table's structures (D5)")
-    from orcamon.core.crestlog import CrestState
-    from orcamon.core.paths import path_summary
+    from chemchi.core.crestlog import CrestState
+    from chemchi.core.paths import path_summary
 
     P = Path("/nonexistent")
 
@@ -3947,8 +3947,8 @@ def test_a_screen_counts_its_structures():
 
 def test_a_count_of_one_is_singular():
     print("\na count of one reads singular (D1)")
-    from orcamon.core.crestlog import CrestState
-    from orcamon.core.paths import path_summary
+    from chemchi.core.crestlog import CrestState
+    from chemchi.core.paths import path_summary
 
     P = Path("/nonexistent")
 
@@ -3976,8 +3976,8 @@ def test_a_command_line_says_what_a_run_is():
     print("\nan xtb or CREST run's command line says what the run is")
     import tempfile
 
-    from orcamon.core.crestlog import CrestState, crest_input
-    from orcamon.core.xtblog import XtbState, xtb_input
+    from chemchi.core.crestlog import CrestState, crest_input
+    from chemchi.core.xtblog import XtbState, xtb_input
 
     P = Path("/nonexistent")
 
@@ -4058,11 +4058,11 @@ def test_a_command_line_says_what_a_run_is():
 
 
 def test_an_environment_file_parses_and_refuses_a_bad_line():
-    print("\n.orcamon.env parses KEY=VALUE lines and refuses a malformed one by line")
+    print("\n.chemchi.env parses KEY=VALUE lines and refuses a malformed one by line")
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import envfile
+    from chemchi.core import envfile
 
     values = envfile.parse(
         "# a comment\n"
@@ -4357,8 +4357,8 @@ def test_an_unreadable_input_is_an_error_not_a_raise():
 def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
     print("\nthe pair state is one value: the two jobs' atoms in one list, and a "
           "total map from every drawn atom to its own job and number (#243)")
-    from orcamon.core.report import geometry_shown
-    from orcamon.tui.editsession import EditSession
+    from chemchi.core.report import geometry_shown
+    from chemchi.tui.editsession import EditSession
 
     first = _session_job(cycles=1)
     second = _session_job(stem="other", cycles=1)
@@ -4408,7 +4408,7 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
     # pins the order in `show_pair`: the old state clears before the one
     # `PairState` is assigned, the way `show` orders a new job.
     source = (Path(__file__).resolve().parents[1]
-              / "src" / "orcamon" / "tui" / "editsession.py").read_text()
+              / "src" / "chemchi" / "tui" / "editsession.py").read_text()
     body = source[source.index("    def show_pair("):source.index("    def clear_pair(")]
     check("show_pair clears the old picks and group before it assigns the pair",
           body.index("self.picks = ()") < body.index("self.pair = PairState(")
@@ -4435,8 +4435,8 @@ def test_the_pair_session_keeps_one_map_from_drawn_atom_to_job():
 def test_the_pair_session_refuses_every_write_with_one_notice():
     print("\nthe pair view refuses every edit, group action, QM-region change and "
           "w with the one picks-only outcome (#243)")
-    from orcamon.core import edit as geometry_edit
-    from orcamon.tui.editsession import EditSession, PendingEdit
+    from chemchi.core import edit as geometry_edit
+    from chemchi.tui.editsession import EditSession, PendingEdit
 
     expected = "picks only: the pair view is read-only apart from the picks"
     first = _session_job(atoms=[("C", 0.0, 0.0, 0.0), ("C", 3.0, 0.0, 0.0)],

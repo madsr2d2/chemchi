@@ -1,7 +1,7 @@
 # The benchmark record
 
 - date: 2026-10-26
-- orcamon revision: aad5591
+- chemchi revision: aad5591
 - reaction.md revision: a876080
 - the set's commit: c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc
 - ORCA: 6.1.1

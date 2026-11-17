@@ -1,7 +1,7 @@
 # The benchmark record
 
 - date: 2026-10-30
-- orcamon revision: 1d6c1da
+- chemchi revision: 1d6c1da
 - reaction.md revision: 7c8caf9
 - the set's commit: unknown
 - ORCA: 6.1.1
@@ -206,6 +206,6 @@ the agent arm was not run, so there is no gap to show
 
 ## Terms
 
-The procedure arm is given each entry's Bond-change set (`propose --mapped`), and the agent arm neither that nor the product. This set is orcamon's own solution-phase data, run under ALPB(water) and scored by bond changes alone: no reference energies and no TS-tools figure.
+The procedure arm is given each entry's Bond-change set (`propose --mapped`), and the agent arm neither that nor the product. This set is chemchi's own solution-phase data, run under ALPB(water) and scored by bond changes alone: no reference energies and no TS-tools figure.
 
 The record holds outcomes, stages, counts, bond-change signatures and wall times only: no energy, geometry, frequency or ORCA output text.

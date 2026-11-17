@@ -1,7 +1,7 @@
 # Working in this repository
 
-orcamon watches and queries ORCA jobs, and the standalone xtb and CREST runs
-beside them: a Textual TUI for a person and `orcamon <command>` for agents,
+chemchi watches and queries ORCA jobs, and the standalone xtb and CREST runs
+beside them: a Textual TUI for a person and `chemchi <command>` for agents,
 built on one parser (`core/parser.py`) and one report model
 (`core/report.py`). `README.md` describes it; this file has the rules.
 `docs/plans/archive/` holds the old plans it was built from and why; the
@@ -13,10 +13,10 @@ workflow that wrote them is retired, and work is tracked as GitHub issues
 ```bash
 HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last line "0 failure(s)"
 .venv/bin/ruff check .                                    # lint and the function-size ratchet: "All checks passed!"
-.venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 103 source files"
-.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 103 modules under src/orcamon/core and src/orcamon/cli"
-.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 130 modules under src/orcamon"
-.venv/bin/python tools/issue_references.py                # "0 issue or ADR references in comments and docstrings of 133 files under src/orcamon"
+.venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 106 source files"
+.venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 106 modules under src/chemchi/core and src/chemchi/cli"
+.venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 134 modules under src/chemchi"
+.venv/bin/python tools/issue_references.py                # "0 issue or ADR references in comments and docstrings of 134 files under src/chemchi"
 ```
 
 `mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
@@ -45,7 +45,7 @@ tree as a shared fixture.
 
 Each test file runs its tests over worker processes by default: the smaller of
 8 and the machine's CPU count, each worker with its own cache, state, config
-and temporary folders. `--jobs N` or `ORCAMON_TEST_JOBS=N` sets the count:
+and temporary folders. `--jobs N` or `CHEMCHI_TEST_JOBS=N` sets the count:
 lower it while a real ORCA job needs the cores, and use `--jobs 1` to rule
 parallelism in or out. A failed test is never retried, and a dead worker fails
 its test by name.
@@ -61,17 +61,17 @@ child goes on the slow list by hand.
 reason; `tests/run_all.py --fast --harness` refuses the same way.
 
 Three test conditions are environment variables the package reads, so they
-reach a child process as they reach this one. `ORCAMON_MACHINE_CPUS` and
-`ORCAMON_MACHINE_MEMORY_MB` replace the machine the input check detects (an
+reach a child process as they reach this one. `CHEMCHI_MACHINE_CPUS` and
+`CHEMCHI_MACHINE_MEMORY_MB` replace the machine the input check detects (an
 unset or unparseable value detects as it does without them).
-`ORCAMON_TEST_LIVENESS` names a JSON file holding `{"alive": [directory, ...],
+`CHEMCHI_TEST_LIVENESS` names a JSON file holding `{"alive": [directory, ...],
 "starts": {directory: epoch_seconds_or_null}}`; while it is set, that file is
 the `test` liveness probe, and with it unset there is no `test` mode. Tests
 use them through `declared_machine()` and `liveness_file()` in
 `tests/support/fixtures.py`; nothing patches the package to set them.
 
 `tests/test_harness.py` is not run for every change. Run it before landing a
-change to `docs/skill-evals/`, or to `src/orcamon/cli/` (what a command
+change to `docs/skill-evals/`, or to `src/chemchi/cli/` (what a command
 accepts or prints, which the harness drives). The other files run for every
 change.
 
@@ -82,11 +82,11 @@ package from its source in a child process, is internal. Each
 file declares `BLACK_BOX_TESTS` beside `TESTS`, holding its black-box tests;
 every other listed test is internal. `tests/run_all.py --conformance` (passed
 through to each file) runs only those tests, against the executable
-`ORCAMON_TEST_EXECUTABLE` names, and refuses to start without that variable.
+`CHEMCHI_TEST_EXECUTABLE` names, and refuses to start without that variable.
 In that mode the runner fails a black-box test in which any frame under
-`src/orcamon` executes in the test process, naming the test and the package
-function, and fails one that starts `-m orcamon`, `orcamon.cli` or an
-`import orcamon` itself instead of the executable; the 100-process check does
+`src/chemchi` executes in the test process, naming the test and the package
+function, and fails one that starts `-m chemchi`, `chemchi.cli` or an
+`import chemchi` itself instead of the executable; the 100-process check does
 not apply. Neither check sees a read of a package constant, so the list is
 kept to tests that read none. A test that only qualifies
 because a module constant is patched around its command stays internal.
@@ -126,7 +126,7 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   terminal-free row builder), the scan's decisions -- which job is read in full
   and in what order, which gets the cheap status, which is released, when the
   cache is saved, a discovery's new-and-gone diff, the opening facts and the
-  scan-cost document -- are `tui/scan.py`, an agent's `orcamon focus` request
+  scan-cost document -- are `tui/scan.py`, an agent's `chemchi focus` request
   (its check, the wait and rediscovery, the picks and the answer) is
   `tui/focus.py`, the view document the TUI publishes is `tui/viewdoc.py`, the
   geometry pane's edit session is `tui/editsession.py` (the shown geometry,
@@ -135,10 +135,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   layout is `tui/pairview.py` (the two molecules' turn and their 4 Å shift).
   Every one of these but the application imports no Textual, so each is tested
   with no terminal. The terminal-free geometry renderer is in
-  `orcamon.shared` (`geometry_text`), where the command tier and the TUI both
+  `chemchi.shared` (`geometry_text`), where the command tier and the TUI both
   reach it. The panes render the snapshot a scan thread publishes for a job
   (`Job.publish`, ADR 0055), never the job while a scan holds it.
-- **orcamon is a general ORCA tool.** No project's paths, job names or
+- **chemchi is a general ORCA tool.** No project's paths, job names or
   chemistry go into the package or the shipped skill
   (`test_the_skill_is_general`), and every imaginary frequency is shown.
 - **Tests never read real jobs and never start ORCA**; they build synthetic
@@ -146,15 +146,15 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   `HERDR_ENV=0`, or it draws over the pane it runs in. Manual runs set
   `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
   directories, so they never read the person's cache or settings, or steer
-  the person's TUI. A test or manual run that invokes `orcamon skill install`
-  or `orcamon skill --check` also sets `HOME` to a scratch directory, or
+  the person's TUI. A test or manual run that invokes `chemchi skill install`
+  or `chemchi skill --check` also sets `HOME` to a scratch directory, or
   passes `--project <temp>`: the installed skill's default target is under
   `HOME`, which the XDG directories do not cover, and `skill install` prunes
   the `*.md` files the package does not ship.
 - **No part of ORCA, xtb or CREST ships, and nothing fetches one.** No binary,
   no vendored module, no downloader, in the package, the tests, a container
   recipe or an install helper: the ORCA licence (§3a) forbids making the
-  software available to third parties, and orcamon stays clean by execing the
+  software available to third parties, and chemchi stays clean by execing the
   copy the person installed.
 - **A real ORCA output never enters the repository.** No fixture, example,
   README sample, skill file or committed dataset taken from a real job: the
@@ -164,14 +164,14 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   stays private.
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
-- **The skill is package data** (`src/orcamon/skill/`): every file in it is
-  package data, `reference.md` is generated from argparse. An `orcamon …`
+- **The skill is package data** (`src/chemchi/skill/`): every file in it is
+  package data, `reference.md` is generated from argparse. An `chemchi …`
   command there is run by one of three tests: `test_the_skill_examples_run`
   runs every line in a fenced block with the exit code it states,
   `test_every_inline_skill_command_passes_argument_checking` runs every
   backticked inline span past argument checking, and
   `test_the_skill_sequences_play_in_order` plays every fenced block whose info
-  string is `sh sequence` (`mkdir`, `cd` and `orcamon …` lines, `# exit N` for
+  string is `sh sequence` (`mkdir`, `cd` and `chemchi …` lines, `# exit N` for
   a stated refusal) line by line in an empty folder. A command sequence whose
   order matters is written as such a block, not as separate spans. An
   illustrative span either writes its placeholders, which `_SKILL_PLACEHOLDERS`
@@ -203,6 +203,12 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   code, tests, skill text or README text it deletes or replaces; "nothing" is a
   permitted answer and is stated. A removal considered and declined is part of
   the ticket, not left implicit.
+- **The old name lives in one module.** `core/legacy.py` holds the name that job
+  folders written before the rename carry in their provenance headers and CREST
+  flags line, and every reader of those accepts it; every writer writes the
+  current name. `tests/test_legacy_names.py` is the one test file that spells
+  it. Nothing else falls back to it: not an environment variable, an `.env`
+  file, an XDG directory or an installed skill.
 - **A comment gives the present reason and cites neither a ticket nor an
   ADR.** A comment or docstring explains why the code is the way it is now; it
   does not narrate what the code used to do, name the issue that changed it or
@@ -225,7 +231,7 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
 
 ## Adding a command
 
-A command is one module in `src/orcamon/cli/commands/`, named after the
+A command is one module in `src/chemchi/cli/commands/`, named after the
 command. It holds its name, help line and example; a function that adds its
 arguments; its handler; and two declared facts — whether it takes a JOB and
 whether it is refused on a remote root. Its handler reads its flags in one
@@ -236,7 +242,7 @@ lines and the exit code); the shared emitter prints it, so no handler tests
 entry belongs. Add its entry to the matrix in `tests/compare_trees.py`, so the
 base-versus-branch comparison runs it and the freshness test keeps the table
 equal to `COMMANDS`. Name the command in the skill's prose
-(`src/orcamon/skill/`), and paste its `--help` block into the README at
+(`src/chemchi/skill/`), and paste its `--help` block into the README at
 `COLUMNS=90`.
 
 ## Agent skills

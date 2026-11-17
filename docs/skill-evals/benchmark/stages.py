@@ -1,6 +1,6 @@
 """The replaced chain's encounter-complex stages, for the benchmark's scorer.
 
-`orcamon explore` no longer reads a Reaction folder the replaced chain made,
+`chemchi explore` no longer reads a Reaction folder the replaced chain made,
 so the stage rules that decide a benchmark entry's verdict live here, beside
 the scorer that asks them, and not in the package.
 
@@ -14,8 +14,8 @@ import json
 import re
 from pathlib import Path
 
-from orcamon.core import bondset, chain
-from orcamon.core import graph as cgr
+from chemchi.core import bondset, chain
+from chemchi.core import graph as cgr
 
 # Past its covalent sum + 2.0 A, a forming pair has drifted apart.
 DRIFT_LIMIT = 2.0

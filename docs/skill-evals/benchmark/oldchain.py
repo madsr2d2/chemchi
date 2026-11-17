@@ -1,7 +1,7 @@
 """The replaced chain's own drafts, for the benchmark's arm.
 
 The package's exploration no longer writes drafts the replaced chain ran: its
-`Drafts` cache reads what `orcamon new`, `input` and `sites` wrote, and only
+`Drafts` cache reads what `chemchi new`, `input` and `sites` wrote, and only
 the benchmark's arm still builds partners that way. `Draft` and the
 bond rule (`geometry.bonds`) stay in the package, where `sites` and the
 xtb-scan route read them.
@@ -13,8 +13,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from orcamon.core.chain import Draft
-from orcamon.core.geometry import bonds
+from chemchi.core.chain import Draft
+from chemchi.core.geometry import bonds
 
 
 class ArmError(Exception):
@@ -43,7 +43,7 @@ def parse_xyz(text: str) -> list:
 
 
 class Drafts:
-    """The arm's drafts, written with its own `orcamon` and cached by SMILES,
+    """The arm's drafts, written with its own `chemchi` and cached by SMILES,
     so runs that share a partner write it once."""
 
     def __init__(self, arm, scratch: Path):
@@ -52,7 +52,7 @@ class Drafts:
         self._cache = {}
 
     def _run(self, tree: Path, *argv):
-        return subprocess.run([str(self.arm.bin / "orcamon"), *argv], cwd=tree,
+        return subprocess.run([str(self.arm.bin / "chemchi"), *argv], cwd=tree,
                               env=self.arm.check_env(tree), capture_output=True,
                               text=True, timeout=180)
 
@@ -120,11 +120,11 @@ class Drafts:
 
 def run_env(arm, tree, binaries: dict) -> dict:
     """The environment a step runs in: the arm's scratch home, XDG
-    directories and own `orcamon`, with the binaries the person named."""
+    directories and own `chemchi`, with the binaries the person named."""
     env = arm.root_env(Path(tree), "procedure")
-    env["ORCAMON_ORCA"] = binaries["ORCA"]
-    env["ORCAMON_XTB"] = binaries["xtb"]
-    env["ORCAMON_CREST"] = binaries["CREST"]
+    env["CHEMCHI_ORCA"] = binaries["ORCA"]
+    env["CHEMCHI_XTB"] = binaries["xtb"]
+    env["CHEMCHI_CREST"] = binaries["CREST"]
     env["XTBEXE"] = binaries["xtb"]
     return env
 

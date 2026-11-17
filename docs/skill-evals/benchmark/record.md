@@ -1,7 +1,7 @@
 # The benchmark record
 
 - date: 2026-10-30
-- orcamon revision: 1d6c1da
+- chemchi revision: 1d6c1da
 - explore.md revision: 7c8caf9
 - the set's commit: c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc
 - ORCA: 6.1.1
@@ -82,7 +82,7 @@ The one-molecule entries, not applicable to the procedure and given-product arms
 
 ## The exploration line
 
-the exploration line: `propose --enumerate` and `orcamon explore`, no Search region, bounds 2/2/5, ceiling +250 and K = 10 per docking
+the exploration line: `propose --enumerate` and `chemchi explore`, no Search region, bounds 2/2/5, ceiling +250 and K = 10 per docking
 
 | funnel | count |
 | --- | --- |

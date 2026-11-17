@@ -3,15 +3,25 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "orcamon"
+name = "chemchi"
 dynamic = ["version"]
-description = "Watch and query ORCA quantum-chemistry jobs from the terminal: a TUI for people, short commands for agents."
+description = "Computational chemistry from the terminal: run, watch and explore ORCA, xtb and CREST — a TUI for people, short commands for agents."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
 # RDKit is a declared dependency: the machine that runs the chemistry is a
 # chemistry-workflow machine, and RDKit sits beside ORCA, xtb and CREST there.
-# It is not an extra, and it is not an engine: orcamon still ships none of
+# It is not an extra, and it is not an engine: chemchi still ships none of
 # ORCA, xtb or CREST. Textual is the only optional tier.
 dependencies = ["rdkit>=2024.3"]
 
@@ -21,17 +31,22 @@ procs = ["psutil>=5"]
 dev = ["ruff>=0.6", "pre-commit>=3", "build>=1", "setuptools>=64",
        "mypy==2.4.1"]
 
+[project.urls]
+Homepage = "https://github.com/madsr2d2/chemchi"
+Repository = "https://github.com/madsr2d2/chemchi"
+Issues = "https://github.com/madsr2d2/chemchi/issues"
+
 [project.scripts]
-orcamon = "orcamon.cli:main"
+chemchi = "chemchi.cli:main"
 
 [tool.setuptools.dynamic]
-version = { attr = "orcamon.__version__" }
+version = { attr = "chemchi.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-orcamon = ["skill/*.md"]
+chemchi = ["skill/*.md"]
 
 # The development lint gate: pyflakes (unused and undefined names), syntax
 # errors, and the function-size ratchet -- complexity, branches, arguments and
@@ -56,7 +71,7 @@ select = ["F", "E9", "C901", "PLR0912", "PLR0913", "PLR0915", "RUF100"]
 # `mypy_path` is `src` so the command resolves the checkout it runs in, not
 # whichever editable install site-packages happens to hold.
 [tool.mypy]
-files = ["src/orcamon/core", "src/orcamon/cli"]
+files = ["src/chemchi/core", "src/chemchi/cli"]
 mypy_path = "src"
 python_version = "3.11"
 check_untyped_defs = true

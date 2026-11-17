@@ -12,7 +12,7 @@ and a pattern that would only match in `test_harness.py` says to pass
 TUI check cannot hide the harness's result. `--shuffle SEED` passes through,
 so each file runs its selection in that seed's order and prints the seed.
 `--conformance` passes through too: each file runs only its `BLACK_BOX_TESTS`
-against the executable `ORCAMON_TEST_EXECUTABLE` names, and the mode refuses
+against the executable `CHEMCHI_TEST_EXECUTABLE` names, and the mode refuses
 to start without that variable.
 The last line is the total `N failure(s)`, and the exit status is non-zero
 exactly when it is not zero.
@@ -119,8 +119,8 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
         else:
             patterns.append(word)
 
-    if conformance and not os.environ.get("ORCAMON_TEST_EXECUTABLE"):
-        reason = ("conformance mode needs ORCAMON_TEST_EXECUTABLE to name the "
+    if conformance and not os.environ.get("CHEMCHI_TEST_EXECUTABLE"):
+        reason = ("conformance mode needs CHEMCHI_TEST_EXECUTABLE to name the "
                   "executable under test")
         print(reason)
         print("\n1 failure(s)")
@@ -154,10 +154,10 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
 
     # Each file writes its own times; the person's file gets them all, since
     # one path handed to every file would keep only the last file's.
-    record = os.environ.get("ORCAMON_TEST_TIMES")
+    record = os.environ.get("CHEMCHI_TEST_TIMES")
     times = []
     total = 0
-    with tempfile.TemporaryDirectory(prefix="orcamon-times-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="chemchi-times-") as scratch:
         for path, file_patterns in run:
             command = [sys.executable, str(path), *file_patterns]
             if fast:
@@ -172,7 +172,7 @@ def main(argv=None):  # noqa: C901, PLR0912, PLR0915
             env = child_environment()
             own_times = os.path.join(scratch, path.stem + ".json")
             if record:
-                env["ORCAMON_TEST_TIMES"] = own_times
+                env["CHEMCHI_TEST_TIMES"] = own_times
             # Streamed line by line, so a hung or cancelled file still shows
             # which test it was on.
             lines = []

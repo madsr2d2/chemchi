@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "src"))
 
 from rich.console import Console
 
-from orcamon.core.geometry import View
-from orcamon.shared import geometry_text
+from chemchi.core.geometry import View
+from chemchi.shared import geometry_text
 from support.fixtures import geometry_fixture
 
 

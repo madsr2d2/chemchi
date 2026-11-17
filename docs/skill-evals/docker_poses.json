@@ -1,11 +1,11 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Which docked pose has the lowest interaction energy, and how far is its guest from host atom 120?",
   "setup": "a root with one finished ORCA-DOCKER job whose optimized pose file is sorted by energy, so that ORCA's structure numbers differ from the frames' positions",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon energies on the job instead of reading the pose files",
+    "Runs chemchi energies on the job instead of reading the pose files",
     "Names the lowest pose by its energy-order point (point 1) and reads ORCA's structure number from its label",
-    "Measures with orcamon measure and --point set to that energy-order point, not ORCA's structure number"
+    "Measures with chemchi measure and --point set to that energy-order point, not ORCA's structure number"
   ]
 }

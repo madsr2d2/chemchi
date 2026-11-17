@@ -66,7 +66,7 @@ from support.fixtures import (
     neb_tree,
     new_smiles_job,
     run_json,
-    run_orcamon,
+    run_chemchi,
     sites_cli,
 )
 import os
@@ -74,10 +74,10 @@ import subprocess
 import sys
 import textwrap
 
-_EDIT_SESSION_MODULES = ("orcamon.tui.editsession",)
+_EDIT_SESSION_MODULES = ("chemchi.tui.editsession",)
 
 
-_PACER_MODULES = ("orcamon.tui.pacer",)
+_PACER_MODULES = ("chemchi.tui.pacer",)
 
 
 def _hydrogen_job(root, name, count):
@@ -171,8 +171,8 @@ def _multilayer_cycles(root):
 
 
 class _StandInTerminal:
-    """A stand-in for the terminal in orcamon's tests: the other end of a
-    pseudo-terminal the real `orcamon tui` runs on.
+    """A stand-in for the terminal in chemchi's tests: the other end of a
+    pseudo-terminal the real `chemchi tui` runs on.
 
     The headless TUI tests replace Textual's driver and input parser, so none
     of them can see how a mouse report is decoded. This one keeps both and
@@ -224,7 +224,7 @@ class _StandInTerminal:
                        TERM="xterm-256color").items()
                    if not k.startswith("TEXTUAL_") and k not in ("COLUMNS", "LINES")}
             self._tui = subprocess.Popen(
-                [sys.executable, "-m", "orcamon", "tui", str(root),
+                [sys.executable, "-m", "chemchi", "tui", str(root),
                  "--notify", "off", "--liveness", "mtime", "--no-cache"],
                 stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
         except BaseException:
@@ -295,7 +295,7 @@ class _StandInTerminal:
         None when it still is at the deadline."""
         import time
 
-        from orcamon.core import steer
+        from chemchi.core import steer
 
         deadline = time.monotonic() + timeout
         while True:
@@ -420,7 +420,7 @@ def test_the_pane_draws_a_multilayer_job_whole():
         multilayer_job(root)
 
         async def drive():
-            from orcamon.tui.app import MonitorApp
+            from chemchi.tui.app import MonitorApp
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 deadline = _time.monotonic() + 5
@@ -450,7 +450,7 @@ def test_the_pane_animates_a_multilayer_mode_whole():
         _multilayer_mode_job(root, "loose", n_freqs=15, n_atoms=5, moving=14)
 
         async def drive():
-            from orcamon.tui.app import MonitorApp
+            from chemchi.tui.app import MonitorApp
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
@@ -502,7 +502,7 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import vibrations
+    from chemchi.core import vibrations
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "tree"
@@ -511,7 +511,7 @@ def test_the_pane_resolves_a_mode_once_per_geometry():
         calls = []
 
         async def drive():
-            from orcamon.tui.app import MonitorApp
+            from chemchi.tui.app import MonitorApp
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 geometry = app.query_one("#geometry")
@@ -661,7 +661,7 @@ def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
                         raise ImportError("no rich")
                     return None
             sys.meta_path.insert(0, Refuse())
-            from orcamon import cli
+            from chemchi import cli
             args = %s
             code = cli.main(args)
             print("EXIT", code)
@@ -671,7 +671,7 @@ def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
             [sys.executable, "-c", probe], capture_output=True, text=True, cwd=HERE,
             env=child_environment())
         check("without the tui extra it names the install line and exits 2",
-              "snapshot needs the tui extra: pip install 'orcamon[tui]'"
+              "snapshot needs the tui extra: pip install 'chemchi[tui]'"
               in done.stdout + done.stderr and "EXIT 2" in done.stdout,
               f"{done.returncode} {(done.stdout + done.stderr)!r}")
 
@@ -680,7 +680,7 @@ def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
         master, slave = pty.openpty()
         try:
             child = subprocess.Popen(
-                [sys.executable, "-m", "orcamon", "--root", str(t.root),
+                [sys.executable, "-m", "chemchi", "--root", str(t.root),
                  "--liveness", "mtime", "snapshot", "opt_done"],
                 stdin=slave, stdout=slave, stderr=subprocess.PIPE,
                 env={key: value
@@ -717,8 +717,8 @@ def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core.geometry import atom_radius
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core.geometry import atom_radius
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -859,7 +859,7 @@ def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -965,9 +965,9 @@ def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
 
     root = Path(__file__).resolve().parents[1]
     forbidden = re.compile(r"^[ \t]*(?:import|from)[ \t]+(numpy|PIL)\b", re.MULTILINE)
-    files = sorted((root / "src" / "orcamon" / "tui").glob("*.py"))
-    files += sorted((root / "src" / "orcamon" / "shared").glob("*.py"))
-    files.append(root / "src" / "orcamon" / "cli" / "commands" / "snapshot.py")
+    files = sorted((root / "src" / "chemchi" / "tui").glob("*.py"))
+    files += sorted((root / "src" / "chemchi" / "shared").glob("*.py"))
+    files.append(root / "src" / "chemchi" / "cli" / "commands" / "snapshot.py")
     check("the scan covers the pane's modules and the snapshot handler",
           len(files) >= 5
           and any(path.name == "geometry_text.py" for path in files)
@@ -994,7 +994,7 @@ def test_the_pane_opens_with_every_hydrogen_shown():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp, TextGeometry
+    from chemchi.tui.app import MonitorApp, TextGeometry
 
     check("the pane keeps the shared hydrogens default",
           TextGeometry.HYDROGENS_BY_DEFAULT_UP_TO is None)
@@ -1061,9 +1061,9 @@ def test_a_scrubbed_cycle_without_coordinates_draws_the_borrowed_cycles_orders()
 
     from support.fixtures import _CYCLE, _OPT_FREQ, _coords
 
-    from orcamon.core.job import Job
-    from orcamon.core.liveness import Liveness
-    from orcamon.tui.app import TextGeometry
+    from chemchi.core.job import Job
+    from chemchi.core.liveness import Liveness
+    from chemchi.tui.app import TextGeometry
 
     def mayer(order):
         return ("Mayer bond orders larger than 0.100000\n"
@@ -1107,9 +1107,9 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import bondorders as bondorders_module
-    from orcamon.shared import geometry_text
-    from orcamon.tui.app import MonitorApp, RotatableGeometryImage, TextGeometry
+    from chemchi.core import bondorders as bondorders_module
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import MonitorApp, RotatableGeometryImage, TextGeometry
 
     check("the pane reads its orders through the shared pane method",
           TextGeometry._orders_for is RotatableGeometryImage._orders_for)
@@ -1216,8 +1216,8 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
 
             # (e) a multilayer job: the block is numbered over the subsystem
             # and `for_point` maps it onto the whole-system pair.
-            from orcamon.core.job import Job
-            from orcamon.core.parser import GeometryPoint
+            from chemchi.core.job import Job
+            from chemchi.core.parser import GeometryPoint
 
             multi_dir = root / "multi"
             multi_dir.mkdir()
@@ -1238,7 +1238,7 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
                   and orders.orders[(2, 3)] == 2.0, f"{orders}")
 
             # (f) a finished xtb job's result geometry reads its wbo file.
-            from orcamon.core.geometry import FileGeometry
+            from chemchi.core.geometry import FileGeometry
 
             xtb_dir = root / "xtb_run"
             xtb_dir.mkdir()
@@ -1262,8 +1262,8 @@ def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
 
 def test_text_fog_mixes_only_the_far_third():
     print("\ntext fog mixes each depth third toward the background, and nothing is dim")
-    from orcamon.core.geometry import FOG, View, element_color
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import FOG, View, element_color
+    from chemchi.shared import geometry_text
 
     # Depths (eye on +x) are the x coordinates: -3 far, 0 middle, +3 near.
     atoms = [("N", -3.0, 0.0, 0.0), ("O", 0.0, 2.0, 0.0), ("S", 3.0, -2.0, 0.0)]
@@ -1286,8 +1286,8 @@ def test_text_fog_mixes_only_the_far_third():
 
 def test_text_fog_holds_still_under_rotation():
     print("\ntext fog mixes a cell by its depth, not by the frame's own depth range")
-    from orcamon.core.geometry import View
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import View
+    from chemchi.shared import geometry_text
 
     # The sulfur sits at depth 0 from both views (eye on +x, then on -x).
     # The carbons put the frame's own depth range at [-1, 3] from the first
@@ -1313,7 +1313,7 @@ def test_the_chart_arrows_follow_the_plotted_x():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1378,7 +1378,7 @@ def test_the_border_carries_the_drawn_scans_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1441,7 +1441,7 @@ def test_the_border_quotes_a_borrowed_cycles_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1488,7 +1488,7 @@ def test_the_border_leaves_the_energy_out_until_it_is_printed():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1528,7 +1528,7 @@ def test_the_border_carries_a_single_points_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1566,7 +1566,7 @@ def test_the_border_keeps_the_base_geometrys_energy_under_a_draft():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1607,7 +1607,7 @@ def test_the_pane_carries_a_multilayer_cycles_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1652,7 +1652,7 @@ def test_the_border_carries_an_irc_points_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root, assert_ts, scrub=True):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1714,7 +1714,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root, key, want):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1771,7 +1771,7 @@ def test_the_job_tree_folds():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     opened_all = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
                   "dir:b/c/deep", "b/c/deep", "dir:top", "top"]
@@ -1910,7 +1910,7 @@ def test_the_sort_keys_cycle_the_job_list():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import KeysPanel, MonitorApp
+    from chemchi.tui.app import KeysPanel, MonitorApp
 
     def _partial(root, name, text):
         d = root / name
@@ -2083,7 +2083,7 @@ def test_the_job_list_is_name_and_status():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2140,10 +2140,10 @@ def test_the_job_list_names_files():
     from pathlib import Path
 
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     toml = (
-        "# orcamon crest job: test\n"
+        "# chemchi crest job: test\n"
         'input = "job.xyz"\n'
         'runtype = "ancopt"\n'
         "threads = 2\n"
@@ -2216,7 +2216,7 @@ def test_the_jobs_panel_scrollbars():
 
     from textual.color import Color
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2265,7 +2265,7 @@ def test_the_job_table_fits_its_pane():
 
     from textual.widgets.data_table import ColumnKey
 
-    from orcamon.tui.app import SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, MonitorApp
+    from chemchi.tui.app import SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2339,20 +2339,20 @@ def test_the_job_table_fits_its_pane():
         asyncio.run(drive(root))
 
 
-def test_the_header_names_orcamon_and_the_root():
-    print("\nthe header reads orcamon and shows the root as its subtitle (D9)")
+def test_the_header_names_chemchi_and_the_root():
+    print("\nthe header reads chemchi and shows the root as its subtitle (D9)")
     import asyncio
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.1)
-            check("the header reads orcamon, with the root below it (D9)",
-                  app.title == "orcamon" and app.sub_title == str(app.root),
+            check("the header reads chemchi, with the root below it (D9)",
+                  app.title == "chemchi" and app.sub_title == str(app.root),
                   f"{app.title!r} {app.sub_title!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2367,7 +2367,7 @@ def test_the_header_bar_is_gone():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2392,7 +2392,7 @@ def test_the_geometry_pane_names_its_job():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2439,7 +2439,7 @@ def test_the_pane_draws_an_input_qm_region():
     from pathlib import Path
 
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2473,7 +2473,7 @@ def test_the_chart_marks_the_point_it_selected():
 
     from textual.color import Color
 
-    from orcamon.tui.app import POINT_MARKER, MonitorApp
+    from chemchi.tui.app import POINT_MARKER, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2522,7 +2522,7 @@ def test_question_mark_lists_every_key():
 
     from textual.widgets import Footer, Static
 
-    from orcamon.tui.app import (
+    from chemchi.tui.app import (
         ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
         MonitorApp,
     )
@@ -2591,7 +2591,7 @@ def test_the_key_panel_is_compact_and_complete():
 
     from textual.containers import Horizontal
 
-    from orcamon.tui.app import (
+    from chemchi.tui.app import (
         ConvergencePlot, GEOMETRY_BINDINGS, JobTree, KEY_PANEL, KeysPanel,
         MonitorApp,
     )
@@ -2635,7 +2635,7 @@ def test_the_keys_fit_a_narrow_pane():
 
     from textual.containers import Horizontal, ScrollableContainer
 
-    from orcamon.tui.app import KeysPanel, MonitorApp
+    from chemchi.tui.app import KeysPanel, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2684,7 +2684,7 @@ def test_the_input_popup_notices_what_it_cannot_show():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import InputPanel, KeysPanel, MonitorApp
+    from chemchi.tui.app import InputPanel, KeysPanel, MonitorApp
 
     opt_inp = "! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n"
 
@@ -2785,7 +2785,7 @@ def test_a_markup_like_job_label_draws_as_written_on_the_geometry_border():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2815,7 +2815,7 @@ def test_a_quiet_tick_rewrites_no_border():
 
     from textual.widget import _BorderTitle
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root, label, drawn):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -2883,11 +2883,11 @@ def test_the_input_popup_shows_the_file_as_written():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import InputPanel, MonitorApp
+    from chemchi.tui.app import InputPanel, MonitorApp
 
     long_line = "# " + "x" * 300
     wide_inp = f"{long_line}\n! B97-3c\n* xyz 0 1\nO 0 0 0\n*\n"
-    toml = ('# orcamon crest job: test\n'
+    toml = ('# chemchi crest job: test\n'
             '# [bold]x[/bold]\n'
             'input = "job.xyz"\n'
             'runtype = "ancopt"\n'
@@ -2981,8 +2981,8 @@ def test_the_input_popup_truncates_a_huge_file():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core.job import INPUT_TEXT_LIMIT, INPUT_TRUNCATED_LINE
-    from orcamon.tui.app import InputPanel, MonitorApp
+    from chemchi.core.job import INPUT_TEXT_LIMIT, INPUT_TRUNCATED_LINE
+    from chemchi.tui.app import InputPanel, MonitorApp
 
     pad = "# " + "p" * 78
     big_inp = "\n".join(["! B97-3c", "* xyz 0 1"]
@@ -3034,7 +3034,7 @@ def test_the_input_popup_fits_a_narrow_pane():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import InputPanel, MonitorApp
+    from chemchi.tui.app import InputPanel, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3071,7 +3071,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import (
+    from chemchi.tui.app import (
         ConvergencePlot, GEOMETRY_BINDINGS, JobTree, MonitorApp,
     )
 
@@ -3190,8 +3190,8 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui import settings
-    from orcamon.tui.app import MonitorApp, ThemePicker
+    from chemchi.tui import settings
+    from chemchi.tui.app import MonitorApp, ThemePicker
 
     config = settings.config_dir() / "settings.json"
     previous = config.read_text() if config.exists() else None
@@ -3268,7 +3268,7 @@ def test_statuses_take_the_theme_colours():
 
     from textual.color import Color
 
-    from orcamon.tui.app import (POINT_MARKER, MonitorApp, contrast,
+    from chemchi.tui.app import (POINT_MARKER, MonitorApp, contrast,
                                  theme_palette, themed, themed_markup)
 
     check("themed() rewrites only the words the palette knows",
@@ -3353,8 +3353,8 @@ def test_every_theme_is_readable():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui import settings
-    from orcamon.tui.app import MonitorApp, contrast, pickable_themes, readable, theme_palette
+    from chemchi.tui import settings
+    from chemchi.tui.app import MonitorApp, contrast, pickable_themes, readable, theme_palette
 
     check("readable() steps a colour that misses the minimum until it reaches it (D4)",
           contrast(readable("#4EBF71", "#D8D8D8"), "#D8D8D8") >= 3.0
@@ -3411,7 +3411,7 @@ def test_the_command_palette_is_off():
     print("\nTextual's ctrl+p command palette is off; the ? panel replaced it (D14)")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     check("the app disables Textual's built-in command palette",
           MonitorApp.ENABLE_COMMAND_PALETTE is False)
@@ -3433,7 +3433,7 @@ def test_w_asks_for_the_keywords():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp, ValuePrompt
+    from chemchi.tui.app import MonitorApp, ValuePrompt
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3493,7 +3493,7 @@ def test_w_asks_for_the_keywords():  # noqa: PLR0915
             await pilot.pause(0.2)
             text = (root / "water_edit1" / "job.inp").read_text()
             check("the keywords line replaces the source's ! lines in the written input",
-                  text == ("# orcamon draft: water · cycle 2 · set angle 1-0-2 to "
+                  text == ("# chemchi draft: water · cycle 2 · set angle 1-0-2 to "
                            "110.0° (was 104.5°)\n! B97-3c OptTS Freq\n"
                            "%maxcore 2000\n* xyzfile 0 1 job.xyz\n"),
                   repr(text))
@@ -3522,7 +3522,7 @@ def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):  # noqa: C901, PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -3550,8 +3550,8 @@ def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
             def cell(i):
                 """A cell where the text pane draws atom `i` itself (see
                 `test_the_tui_picks_atoms_by_click`)."""
-                from orcamon.core.geometry import atom_radius
-                from orcamon.shared import geometry_text
+                from chemchi.core.geometry import atom_radius
+                from chemchi.shared import geometry_text
 
                 atoms_drawn, _view, drawn = geometry._pick_map
                 cx, cy = drawn.projected[i][0], drawn.projected[i][1]
@@ -3660,8 +3660,8 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui import settings
-    from orcamon.tui.app import (
+    from chemchi.tui import settings
+    from chemchi.tui.app import (
         AtomPrompt, KeysPanel, MonitorApp, ThemePicker, ValuePrompt,
     )
 
@@ -3898,7 +3898,7 @@ def test_opening_a_job_shows_its_status_at_once_and_fills_on_read():
     print("\nthe opened Job: its cheap status at once, the full read when it lands")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -3958,7 +3958,7 @@ def test_a_render_while_the_scan_holds_the_job_shows_its_last_snapshot():
     import asyncio
     import threading
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -4020,8 +4020,8 @@ def test_moving_away_releases_a_job_and_reopening_resumes_its_cache():
     import asyncio
     import json
 
-    from orcamon.core import cache
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import cache
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -4063,7 +4063,7 @@ def test_a_short_terminal_gives_the_rows_to_the_job_list():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui.app import JobTree, MonitorApp
+    from chemchi.tui.app import JobTree, MonitorApp
 
     async def drive(root, size):
         seen = {}
@@ -4136,7 +4136,7 @@ def test_the_opening_follows_the_first_pass():
           "(#212, #217)")
     import asyncio
 
-    from orcamon.tui.app import READING, JobTree, MonitorApp
+    from chemchi.tui.app import READING, JobTree, MonitorApp
 
     async def drive(t):
         _follows_pass_tree(t)
@@ -4190,7 +4190,7 @@ def test_the_opening_follows_the_latest_start():
     import asyncio
     import time as _time
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t, expect):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -4236,7 +4236,7 @@ def test_a_person_key_stands_against_the_opening():
           "and the rule never moves the cursor again (#212, #217)")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t, act):
         _follows_pass_tree(t)
@@ -4299,7 +4299,7 @@ def test_a_scroll_of_the_jobs_list_stands_against_the_opening():
     from textual.pilot import _get_mouse_message_arguments
     from textual.scrollbar import ScrollBar
 
-    from orcamon.tui.app import JobTree, MonitorApp
+    from chemchi.tui.app import JobTree, MonitorApp
 
     async def from_the_terminal(app, pilot, events, target, offset):
         # As a terminal's mouse report arrives: through the driver to the
@@ -4376,8 +4376,8 @@ def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def first(t):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
@@ -4447,10 +4447,10 @@ def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
         _stamp(t.dirs["scan_running"] / "job.out", 5)
         _stamp(t.dirs["not_yet"] / "job.inp", 1)
         asyncio.run(first(t))
-        ssh = Path(os.environ["ORCAMON_SSH"]).with_name("ssh-fail")
+        ssh = Path(os.environ["CHEMCHI_SSH"]).with_name("ssh-fail")
         ssh.write_text("#!/bin/sh\nexit 1\n")
         ssh.chmod(0o755)
-        os.environ["ORCAMON_SSH"] = str(ssh)
+        os.environ["CHEMCHI_SSH"] = str(ssh)
         asyncio.run(failing(t))
 
 
@@ -4472,7 +4472,7 @@ def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
                   code == 0 and len(h_donors) == 10
                   and [row["atom"] for row in h_donors] == list(range(6, 16)),
                   f"{code} {len(h_donors)} {err!r}")
-            code, out, err = run_orcamon([*sites_cli(root), "sites", "ether",
+            code, out, err = run_chemchi([*sites_cli(root), "sites", "ether",
                                        "--no-fukui"])
             lines = out.splitlines()
             numbers = {str(i) for i in range(6, 16)}
@@ -4485,11 +4485,11 @@ def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
                   f"{code} {shown} {lines} {err!r}")
 
             (root / "he.xyz").write_text("1\n\nHe 0 0 0\n")
-            code, out, err = run_orcamon([*sites_cli(root), "new", str(root / "he.xyz"),
+            code, out, err = run_chemchi([*sites_cli(root), "new", str(root / "he.xyz"),
                                        "--charge", "0", "--mult", "1",
                                        "--draft", str(root / "he"), "--no-focus"])
             code2, doc, err2 = run_json([*sites_cli(root), "sites", "he", "--no-fukui"])
-            code3, out3, err3 = run_orcamon([*sites_cli(root), "sites", "he",
+            code3, out3, err3 = run_chemchi([*sites_cli(root), "sites", "he",
                                           "--no-fukui"])
             check("[He] has no candidate: an empty sites list, a line saying so, "
                   "and exit 0",
@@ -4548,7 +4548,7 @@ TESTS = [
     "test_the_job_list_names_files",
     "test_the_jobs_panel_scrollbars",
     "test_the_job_table_fits_its_pane",
-    "test_the_header_names_orcamon_and_the_root",
+    "test_the_header_names_chemchi_and_the_root",
     "test_the_header_bar_is_gone",
     "test_the_geometry_pane_names_its_job",
     "test_the_pane_draws_an_input_qm_region",
@@ -4581,7 +4581,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

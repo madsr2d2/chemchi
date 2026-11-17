@@ -1,4 +1,4 @@
-# orcamon's own data: the solution-phase set (#282), not TS-tools' file.
+# chemchi's own data: the solution-phase set (#282), not TS-tools' file.
 # One entry per line: ID MAPPED_REACTION SOLVENT BARRIERLESS.
 # Every atom is mapped, hydrogens are explicit, and the reactant side is the
 # two partners in that order.

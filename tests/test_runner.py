@@ -68,7 +68,7 @@ def _standin_env(folder, **extra):
     """The environment of a stand-in run started as a person starts one: not
     nested, with no process count set."""
     env = {**child_environment(), "STANDIN": str(folder),
-           "TMPDIR": str(folder), "ORCAMON_SUITE_TMPDIR": str(folder), **extra}
+           "TMPDIR": str(folder), "CHEMCHI_SUITE_TMPDIR": str(folder), **extra}
     if NESTED_SUITE not in extra:
         env.pop(NESTED_SUITE, None)
     if _JOBS_VARIABLE not in extra:
@@ -142,7 +142,7 @@ def test_the_test_scripts_import_their_own_checkout():
         return
     scripts = ("test_parser.py", "test_commands_read.py", "test_harness.py")
     checkout = Path(HERE).resolve().parent
-    with tempfile.TemporaryDirectory(prefix="orcamon_checkout_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi_checkout_") as tmp:
         sandbox = Path(tmp)
         shutil.copytree(checkout / "src", sandbox / "src",
                         ignore=shutil.ignore_patterns("__pycache__"))
@@ -151,22 +151,22 @@ def test_the_test_scripts_import_their_own_checkout():
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name in scripts:
             shutil.copy2(Path(HERE) / name, sandbox / "tests" / name)
-        # Make the copy's orcamon say which checkout it is, so a run that
+        # Make the copy's chemchi say which checkout it is, so a run that
         # imported the installed checkout instead is visible in its output.
-        init = sandbox / "src" / "orcamon" / "__init__.py"
+        init = sandbox / "src" / "chemchi" / "__init__.py"
         init.write_text(init.read_text()
-                        + '\nprint("ORCAMON_CHECKOUT:", __file__)\n')
-        own = f"{sandbox}/src/orcamon/__init__.py"
+                        + '\nprint("CHEMCHI_CHECKOUT:", __file__)\n')
+        own = f"{sandbox}/src/chemchi/__init__.py"
 
         # Executing a script's body (its sys.path setup, not its tests) then
-        # importing orcamon names the checkout that script chose. This proves
+        # importing chemchi names the checkout that script chose. This proves
         # the CLI script too, whose full suite would take minutes to run.
         probe = ("import runpy, subprocess, sys\n"
                  "runpy.run_path(sys.argv[1], run_name='probe')\n"
-                 "import orcamon\n"
-                 "print('PROBE_IMPORTED:', orcamon.__file__)\n"
+                 "import chemchi\n"
+                 "print('PROBE_IMPORTED:', chemchi.__file__)\n"
                  "child = subprocess.run([sys.executable, '-c',\n"
-                 "                        'import orcamon; print(orcamon.__file__)'],\n"
+                 "                        'import chemchi; print(chemchi.__file__)'],\n"
                  "                       capture_output=True, text=True)\n"
                  "print('CHILD_IMPORTED:', child.stdout.strip().splitlines()[-1])\n")
         for name in scripts:
@@ -194,7 +194,7 @@ def test_the_test_scripts_import_their_own_checkout():
         check("a full run from a copy is green on the copy's code",
               done.returncode == 0
               and out.rstrip().splitlines()[-1] == "0 failure(s)"
-              and f"ORCAMON_CHECKOUT: {own}" in out,
+              and f"CHEMCHI_CHECKOUT: {own}" in out,
               (out[-600:] + done.stderr[-300:]))
 
 
@@ -341,16 +341,16 @@ def test_the_run_times_each_test():
     original = subprocess.Popen.__init__
     with tempfile.TemporaryDirectory() as tmp:
         record = os.path.join(tmp, "times.json")
-        saved = os.environ.get("ORCAMON_TEST_TIMES")
-        os.environ["ORCAMON_TEST_TIMES"] = record
+        saved = os.environ.get("CHEMCHI_TEST_TIMES")
+        os.environ["CHEMCHI_TEST_TIMES"] = record
         try:
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 code = run_tests(names, [], namespace, [])
         finally:
             if saved is None:
-                os.environ.pop("ORCAMON_TEST_TIMES", None)
+                os.environ.pop("CHEMCHI_TEST_TIMES", None)
             else:
-                os.environ["ORCAMON_TEST_TIMES"] = saved
+                os.environ["CHEMCHI_TEST_TIMES"] = saved
         lines = out.getvalue().rstrip().splitlines()
         check("the run is green and the summary is still the last line",
               code == 0 and lines[-1] == "0 failure(s)", f"{lines[-3:]}")
@@ -366,7 +366,7 @@ def test_the_run_times_each_test():
         check("the process share counts both tests that started one",
               "start a process: 2 tests" in text, text[-600:])
         times = {row["test"]: row for row in json.load(open(record))}
-        check("ORCAMON_TEST_TIMES writes every test's time, processes and kind",
+        check("CHEMCHI_TEST_TIMES writes every test's time, processes and kind",
               set(times) == set(names)
               and times["test_slow"]["seconds"] >= 0.3
               and times["test_starts_a_process"]["processes"] == 1
@@ -554,7 +554,7 @@ def test_each_selected_test_runs_once_and_its_output_stays_together():
     with tempfile.TemporaryDirectory() as tmp:
         path = _standin_suite(tmp, body, names)
         record = Path(tmp) / "times.json"
-        code, out = _run_standin(path, "--jobs", "3", ORCAMON_TEST_TIMES=str(record))
+        code, out = _run_standin(path, "--jobs", "3", CHEMCHI_TEST_TIMES=str(record))
         lines = out.splitlines()
         _quiet_check("the run is green and the summary is the last line",
               code == 0 and lines[-1] == "0 failure(s)", out[-500:])
@@ -628,7 +628,7 @@ def test_a_dead_worker_fails_its_test_and_the_others_still_run():
         _quiet_check("the dead test's own output and traceback are printed",
               "about to exit" in out and "ValueError: a broken test" in out, out[-700:])
         _quiet_check("nothing is left in the temporary folder",
-              not list(Path(tmp).glob("orcamon-workers-*")), f"{list(Path(tmp).iterdir())}")
+              not list(Path(tmp).glob("chemchi-workers-*")), f"{list(Path(tmp).iterdir())}")
 
 
 def test_a_worker_that_cannot_start_loses_no_test():
@@ -637,7 +637,7 @@ def test_a_worker_that_cannot_start_loses_no_test():
         return
     with tempfile.TemporaryDirectory() as tmp:
         path = _standin_suite(
-            tmp, "if 'ORCAMON_TEST_WORKER_CHANNEL' in os.environ:\n    os._exit(7)\n"
+            tmp, "if 'CHEMCHI_TEST_WORKER_CHANNEL' in os.environ:\n    os._exit(7)\n"
                  "def test_a():\n    print('a ran')\n"
                  "def test_b():\n    print('b ran')\n"
                  "def test_c():\n    print('c ran')\n",
@@ -686,7 +686,7 @@ def test_stopping_the_run_stops_its_workers_and_their_children():
                   f"{[(pid, _process_is_gone(pid)) for pid in pids]}")
             if tidy:
                 _quiet_check(f"{name} leaves the workers' folders removed",
-                      not list(folder.glob("orcamon-workers-*")),
+                      not list(folder.glob("chemchi-workers-*")),
                       f"{list(folder.iterdir())}")
 
 
@@ -741,22 +741,22 @@ def test_the_suites_share_only_the_runner_scaffolding():
 def test_a_child_from_a_copied_checkout_imports_the_copys_src():
     print("\nthe child-environment helper names the checkout it was copied with")
     checkout = Path(HERE).resolve().parent
-    with tempfile.TemporaryDirectory(prefix="orcamon_checkout_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi_checkout_") as tmp:
         sandbox = Path(tmp)
         shutil.copytree(checkout / "src", sandbox / "src",
                         ignore=shutil.ignore_patterns("__pycache__"))
         (sandbox / "tests").mkdir()
         shutil.copytree(Path(HERE) / "support", sandbox / "tests" / "support",
                         ignore=shutil.ignore_patterns("__pycache__"))
-        init = sandbox / "src" / "orcamon" / "__init__.py"
+        init = sandbox / "src" / "chemchi" / "__init__.py"
         init.write_text(init.read_text()
-                        + '\nprint("ORCAMON_CHECKOUT:", __file__)\n')
-        own = f"{sandbox}/src/orcamon/__init__.py"
+                        + '\nprint("CHEMCHI_CHECKOUT:", __file__)\n')
+        own = f"{sandbox}/src/chemchi/__init__.py"
         probe = ("import subprocess, sys\n"
                  "sys.path.insert(0, sys.argv[1])\n"
                  "from support.runner import child_environment\n"
                  "child = subprocess.run([sys.executable, '-c',\n"
-                 "                        'import orcamon; print(orcamon.__file__)'],\n"
+                 "                        'import chemchi; print(chemchi.__file__)'],\n"
                  "                       capture_output=True, text=True,\n"
                  "                       env=child_environment())\n"
                  "print('CHILD_IMPORTED:', child.stdout.strip().splitlines()[-1])\n")
@@ -771,7 +771,7 @@ def test_a_child_from_a_copied_checkout_imports_the_copys_src():
 
 def test_the_environment_setup_replaces_a_callers_directories():
     print("\nthe shared environment setup gives every run its own scratch folders")
-    sentinel = tempfile.mkdtemp(prefix="orcamon-sentinel-")
+    sentinel = tempfile.mkdtemp(prefix="chemchi-sentinel-")
     try:
         env = child_environment()
         env.pop("HERDR_ENV", None)

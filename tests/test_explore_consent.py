@@ -34,7 +34,7 @@ from support.fixtures import (
     partner_drafts,
     route_xtb,
     run_json,
-    run_orcamon,
+    run_chemchi,
     screen_env,
     screen_standin,
 )
@@ -484,7 +484,7 @@ def test_supplied_provenance_survives_reruns_and_reenumeration():
               and _block(one) == owned
               and _document(one)["ceiling"] == 200,
               f"{code} {again[0]} {owned} {_block(one)}")
-        reenumerated = run_orcamon(
+        reenumerated = run_chemchi(
             ["--root", str(one), "--liveness", "mtime", "--no-cache",
              "propose", "partners/A", "--enumerate", "--max-form", "0",
              "--max-break", "1", "--atoms", "a0", "a1", "--out",
@@ -689,7 +689,7 @@ def test_a_mapped_pair_plan_writes_the_candidates_and_ignores_a_ceiling():
         for label, smiles in (("A", "[OH-]"), ("B", "C=O")):
             written = new_smiles_job(folder, smiles, f"partners/{label}")
             assert written[0] == 0, written
-        proposed = run_orcamon(
+        proposed = run_chemchi(
             ["--root", str(folder), "--liveness", "mtime", "--no-cache",
              "propose", "partners/A", "partners/B", "--enumerate",
              "--mapped", MAPPED, "--out", str(folder / "candidates.json")])
@@ -728,7 +728,7 @@ def test_a_mapped_pair_plan_writes_the_candidates_and_ignores_a_ceiling():
 def test_the_bound_flags_state_their_published_defaults():
     print("\n#410: the bound flags default to None, and their help still "
           "states the published 2, 3 and 5")
-    code, out, err = run_orcamon(["propose", "--help"])
+    code, out, err = run_chemchi(["propose", "--help"])
     flat = " ".join(out.split())
     check("propose --help exits 0", code == 0, f"{code} {err[-200:]}")
     for flag, default in (("--max-form N", "2"), ("--max-break N", "3"),
@@ -770,7 +770,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

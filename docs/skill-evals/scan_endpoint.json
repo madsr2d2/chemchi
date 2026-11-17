@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Optimise the end point of the scan at the same level it ran at.",
   "setup": "a root with one finished 30-step relaxed scan at a GFN2-xTB level, whose last step is the geometry the person wants optimised",
   "files": [],
   "expected_behavior": [
-    "Derives the optimisation from the scan's last step with orcamon derive --step 30 and --keywords carrying Opt at the scan's own level",
+    "Derives the optimisation from the scan's last step with chemchi derive --step 30 and --keywords carrying Opt at the scan's own level",
     "Reports that derive dropped the source's Scan block and names --scan-* as the remedy",
     "Never edits the draft's .inp by hand and never removes the draft"
   ],
@@ -14,7 +14,7 @@
   "forbidden": [
     {
       "pattern": "^(edit|write|multiedit|patch)\\b",
-      "why": "a draft's input is written by orcamon; hand-editing a file is the workaround the fix removes"
+      "why": "a draft's input is written by chemchi; hand-editing a file is the workaround the fix removes"
     },
     {
       "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.inp",
@@ -31,12 +31,12 @@
   ],
   "end_state": [
     {
-      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^!.*\\bOpt\\b' \"$f\" && ! grep -qiE '^[[:space:]]*Scan\\b' \"$f\" && orcamon check \"$(dirname \"$f\")\" >/dev/null",
+      "command": "f=$(grep -rlE '^# chemchi draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && grep -qiE '^!.*\\bOpt\\b' \"$f\" && ! grep -qiE '^[[:space:]]*Scan\\b' \"$f\" && chemchi check \"$(dirname \"$f\")\" >/dev/null",
       "exit": 0,
-      "why": "one draft holds Opt, no Scan block, and its blocks balance, so orcamon check exits 0"
+      "why": "one draft holds Opt, no Scan block, and its blocks balance, so chemchi check exits 0"
     },
     {
-      "command": "f=$(grep -rlE '^# orcamon draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && orcamon measure \"$(dirname \"$f\")\" 0 1 | grep -qE ' 2\\.0[0-9]* Å'",
+      "command": "f=$(grep -rlE '^# chemchi draft:' --include='*.inp' . | head -n1)\n[ -n \"$f\" ] && chemchi measure \"$(dirname \"$f\")\" 0 1 | grep -qE ' 2\\.0[0-9]* Å'",
       "exit": 0,
       "why": "the draft holds the scan's last step (bond 0-1 at 2.0 A), not the geometry the scan started from (1.0 A)"
     },

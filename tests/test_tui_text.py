@@ -22,7 +22,7 @@ from support.fixtures import (
     _opt,
     _water_job,
     geometry_fixture,
-    run_orcamon,
+    run_chemchi,
     tone_ramp,
 )
 
@@ -97,8 +97,8 @@ def _capture_app(pane):
 def _capture_job(root, name, atoms):
     """A finished single-point job whose newest geometry is exactly `atoms`,
     without parsing a log (the pane only reads its state)."""
-    from orcamon.core.job import Job
-    from orcamon.core.parser import GeometryPoint
+    from chemchi.core.job import Job
+    from chemchi.core.parser import GeometryPoint
 
     d = root / name
     d.mkdir(parents=True, exist_ok=True)
@@ -212,7 +212,7 @@ class _Terminal:
 
 def _frame_rows(pane):
     """A fresh render of the pane's current view and size, as cells."""
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     size = pane.content_size
     atoms = pane._atoms
@@ -312,7 +312,7 @@ def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
           "when there is no queue to read")
     from pathlib import Path
 
-    from orcamon.tui.app import _driver_backlog
+    from chemchi.tui.app import _driver_backlog
 
     class Queue:
         def __init__(self, depth=None, error=None):
@@ -347,7 +347,7 @@ def test_the_wire_backlog_reader_answers_the_writers_queue_depth():
     check("anything at all answers 0 rather than raise",
           _driver_backlog(object()) == 0, f"{_driver_backlog(object())}")
 
-    source = (Path(__file__).parent.parent / "src" / "orcamon" / "tui"
+    source = (Path(__file__).parent.parent / "src" / "chemchi" / "tui"
               / "app.py").read_text()
     check("the writer queue is read in exactly one place",
           source.count("_writer_thread") == 1, f"{source.count('_writer_thread')}")
@@ -360,7 +360,7 @@ def test_the_tui_starts_one_text_pane():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui import app as tui_app
+    from chemchi.tui import app as tui_app
 
     check("the pixel widget and the graphics chooser are gone",
           not hasattr(tui_app, "KittyGeometryImage")
@@ -379,17 +379,17 @@ def test_the_tui_starts_one_text_pane():
           all(key != "P" for key, _action, _text in tui_app.MonitorApp.BINDINGS)
           and all(key != "P" for key, _action, _text in tui_app.GEOMETRY_BINDINGS))
 
-    code, out, err = run_orcamon(["tui", "--graphics", "text"])
+    code, out, err = run_chemchi(["tui", "--graphics", "text"])
     check("--graphics text is refused by the parser, so a stale script fails once",
           code == 2 and "unrecognized arguments: --graphics" in err,
           f"{code} {err!r}")
-    code, out, err = run_orcamon(["tui", "--help"])
+    code, out, err = run_chemchi(["tui", "--help"])
     check("and the help no longer lists --graphics",
           code == 0 and "--graphics" not in out, f"{out!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         async def drive():
-            from orcamon.tui.app import MonitorApp, TextGeometry
+            from chemchi.tui.app import MonitorApp, TextGeometry
             app = MonitorApp(Path(tmp), liveness="mtime", notify_mode="off")
             async with app.run_test(size=(120, 40)):
                 geometry = app.query_one("#geometry")
@@ -402,7 +402,7 @@ def test_the_tui_starts_one_text_pane():
                       f"{geometry.border_title!r}")
         asyncio.run(drive())
 
-    from orcamon.shared import geometry_text
+    from chemchi.shared import geometry_text
 
     water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
     text = geometry_text.render(water, 20, 10).plain
@@ -432,8 +432,8 @@ def test_the_text_pane_draws_with_the_cells_dot_aspect():
     import time as _time
     from pathlib import Path
 
-    from orcamon.shared import geometry_text
-    from orcamon.tui.app import MonitorApp
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -489,8 +489,8 @@ def test_the_text_pane_rocks_and_animates_at_the_pacers_rate():  # noqa: PLR0915
     from pathlib import Path
 
 
-    from orcamon.shared import geometry_text
-    from orcamon.tui.app import MonitorApp
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import MonitorApp
 
     def rate(frames, since, seconds):
         return (len(frames) - since) / seconds
@@ -597,7 +597,7 @@ def test_a_held_arrow_key_turns_the_text_pane_at_the_pacers_rate():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import ROTATE_STEP_DEG, MonitorApp
+    from chemchi.tui.app import ROTATE_STEP_DEG, MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -657,10 +657,10 @@ def test_a_backlogged_wire_slows_the_text_pane():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import (
+    from chemchi.tui.app import (
         ROCK_AMPLITUDE_DEG, ROCK_PERIOD_S, MonitorApp,
     )
-    from orcamon.tui.pacer import FramePacer
+    from chemchi.tui.pacer import FramePacer
 
     ceiling = 1.0 / FramePacer.CEILING_FPS
 
@@ -741,7 +741,7 @@ def test_the_text_pane_styles_its_runs_in_256_colours():
     from textual.color import Color
 
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive(root):
         atoms = geometry_fixture()
@@ -792,8 +792,8 @@ def test_the_text_frame_fits_the_captured_repaint_budget():
     import tempfile
 
 
-    from orcamon.core.geometry import bonds
-    from orcamon.tui.app import TextGeometry
+    from chemchi.core.geometry import bonds
+    from chemchi.tui.app import TextGeometry
 
     atoms = geometry_fixture()
     adjacency = {i: set() for i in range(len(atoms))}
@@ -844,7 +844,7 @@ def test_a_full_text_frame_grows_with_the_pane():
     import tempfile
 
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def measure(width, height):
         pane = TextGeometry()
@@ -878,11 +878,11 @@ def test_the_text_palette_never_swallows_a_colour():
     from rich.color import ColorType
 
 
-    from orcamon.core.geometry import (
+    from chemchi.core.geometry import (
         ELEMENT_COLORS, FOG, HOST_FOG, HOST_FOG_POWER, element_color,
     )
-    from orcamon.shared import geometry_text
-    from orcamon.tui.app import TextGeometry, pickable_themes
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import TextGeometry, pickable_themes
 
     async def drive():
         app = _capture_app(TextGeometry())
@@ -933,8 +933,8 @@ def test_the_text_pane_sends_only_the_cells_that_changed():
     from pathlib import Path
 
 
-    from orcamon.shared import geometry_text
-    from orcamon.tui.app import TextGeometry
+    from chemchi.shared import geometry_text
+    from chemchi.tui.app import TextGeometry
 
     def spans(old, new):
         """`(start, width)` for each run of cells that differ."""
@@ -1008,7 +1008,7 @@ def test_the_text_pane_terminal_model_never_keeps_a_stale_cell():  # noqa: PLR09
     from pathlib import Path
 
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive(root):
         atoms = geometry_fixture()
@@ -1088,7 +1088,7 @@ def test_a_still_text_pane_writes_nothing():
     from pathlib import Path
 
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive(root):
         pane = TextGeometry()
@@ -1117,7 +1117,7 @@ def test_a_paced_span_keeps_the_panes_background():
     import tempfile
 
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive():
         pane = TextGeometry()
@@ -1153,7 +1153,7 @@ def test_a_rocking_pane_never_draws_over_a_pop_up():
     from textual.screen import ModalScreen
     from textual.widgets import Static
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     class Cover(ModalScreen):
         DEFAULT_CSS = "Cover { align: center middle; } #box { width: 60; height: 20; }"
@@ -1204,7 +1204,7 @@ def test_an_overlay_over_the_rocking_text_pane_stays_and_leaves_no_stale_cell():
     from textual.color import Color
     from textual.widgets import Static
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive():
         pane = TextGeometry()
@@ -1253,7 +1253,7 @@ def test_textuals_own_repaint_after_a_span_write_sends_the_current_picture():
 
     from textual.color import Color
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     async def drive():
         pane = TextGeometry()
@@ -1287,7 +1287,7 @@ def test_a_covered_text_pane_keeps_turning_where_it_shows():
     from textual.screen import ModalScreen
     from textual.widgets import Static
 
-    from orcamon.tui.app import TextGeometry
+    from chemchi.tui.app import TextGeometry
 
     class Cover(ModalScreen):
         DEFAULT_CSS = "Cover { align: center middle; } #box { width: 20; height: 4; }"
@@ -1374,7 +1374,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

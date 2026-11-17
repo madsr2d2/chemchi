@@ -1,4 +1,4 @@
-"""The TUI's scan decisions (`orcamon.tui.scan`) and the snapshot a full read
+"""The TUI's scan decisions (`chemchi.tui.scan`) and the snapshot a full read
 publishes (`Job.publish`), with no terminal and no app.
 
 Every test touches a package function in this process, so every one is
@@ -26,12 +26,12 @@ from support.fixtures import (
     _terminal_free_probe,
 )
 
-SCAN_MODULES = ("orcamon.tui.scan",)
+SCAN_MODULES = ("chemchi.tui.scan",)
 
 
 def _job(root, name, out=None):
     """A job `name` under `root`: its input, and a log of `out` when given."""
-    from orcamon.core.job import Job
+    from chemchi.core.job import Job
 
     folder = root / name
     folder.mkdir(parents=True)
@@ -47,7 +47,7 @@ def _finished(cycles=2):
 
 
 def _liveness(alive=False, queued=False):
-    from orcamon.core.liveness import Liveness
+    from chemchi.core.liveness import Liveness
 
     return Liveness(alive, "process", queued=queued)
 
@@ -64,7 +64,7 @@ def test_the_scan_module_stays_terminal_free():
 
 def test_a_pass_reads_the_selected_job_first_then_by_what_is_left_to_read():
     print("\nthe read order: the selected job first, then the least left to read")
-    from orcamon.tui import scan
+    from chemchi.tui import scan
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -90,9 +90,9 @@ def test_a_pass_reads_the_selected_job_first_then_by_what_is_left_to_read():
 
 def test_a_pass_chooses_between_skipping_the_cheap_status_and_a_full_read():
     print("\nthe choice per job: skip, cheap status or full read")
-    from orcamon.core import cheap
-    from orcamon.core.status import Status
-    from orcamon.tui import scan
+    from chemchi.core import cheap
+    from chemchi.core.status import Status
+    from chemchi.tui import scan
 
     def choose(job, liveness, **given):
         options = {"full": False, "selected": None, "beside_label": None,
@@ -157,8 +157,8 @@ def test_a_pass_chooses_between_skipping_the_cheap_status_and_a_full_read():
 
 def test_a_pass_releases_the_jobs_the_person_has_left_and_no_others():
     print("\nthe release choice")
-    from orcamon.core.status import Status
-    from orcamon.tui import scan
+    from chemchi.core.status import Status
+    from chemchi.tui import scan
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -183,9 +183,9 @@ def test_a_pass_releases_the_jobs_the_person_has_left_and_no_others():
 
 def test_a_discovery_names_the_new_jobs_and_the_removed_ones():
     print("\nthe discovery diff: new jobs, removed labels, a log found since")
-    from orcamon.core.discovery import discover
-    from orcamon.core.job import Job
-    from orcamon.tui import scan
+    from chemchi.core.discovery import discover
+    from chemchi.core.job import Job
+    from chemchi.tui import scan
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -220,7 +220,7 @@ def test_a_job_is_gone_when_its_folder_or_its_input_is_gone():
     print("\nthe per-tick stat that drops a deleted job")
     import shutil
 
-    from orcamon.tui import scan
+    from chemchi.tui import scan
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -238,7 +238,7 @@ def test_a_job_is_gone_when_its_folder_or_its_input_is_gone():
 
 def test_the_opening_facts_carry_status_liveness_and_the_newest_file_time():
     print("\nthe opening facts: what the opening rule ranks the jobs by")
-    from orcamon.tui import scan
+    from chemchi.tui import scan
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -260,8 +260,8 @@ def test_the_opening_facts_carry_status_liveness_and_the_newest_file_time():
 
 def test_the_scan_rules_for_timing_the_cache_and_the_opening():
     print("\nthe timing rules: progress, cache saves, the opening's end")
-    from orcamon.core.status import Status
-    from orcamon.tui import scan
+    from chemchi.core.status import Status
+    from chemchi.tui import scan
 
     check("a pass has not pushed for less than the progress interval: not due",
           not scan.progress_due(10.0, 10.0 + scan.PROGRESS_APPLY_S / 2), "")
@@ -298,7 +298,7 @@ def test_the_scan_rules_for_timing_the_cache_and_the_opening():
 
 def test_the_scan_cost_document_lists_the_slowest_job_first():
     print("\nthe scan-cost document")
-    from orcamon.tui import scan
+    from chemchi.tui import scan
 
     cost = scan.pass_cost(2.5, 0.75, [("fast", 0.1), ("slow", 1.9), ("mid", 0.5)], 1700.0)
     check("the jobs read are listed slowest first, with their parse time",
@@ -318,7 +318,7 @@ def test_the_scan_cost_document_lists_the_slowest_job_first():
 
 def test_a_published_snapshot_is_not_changed_by_the_next_read():
     print("\nthe snapshot: a copy of the read, which the next read does not touch")
-    from orcamon.core.job import JobSnapshot
+    from chemchi.core.job import JobSnapshot
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

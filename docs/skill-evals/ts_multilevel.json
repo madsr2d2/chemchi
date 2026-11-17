@@ -1,12 +1,12 @@
 {
   "skills": [
-    "orcamon"
+    "chemchi"
   ],
   "query": "Carry on with the TS hunt on this project.",
   "setup": "a synthetic QM/XTB chain at the point after step 2.3: the project-level RC (Opt Freq, done), the all-free 16-point scan, the QM-only OptTS within 0.1 A of the scan maximum, and the host-only Opt, all done, with the full OptTS Freq (step 3) live and its seed Hessian at cycle 1 carrying one negative eigenvalue; there is no PC yet, because under the corrected route it is found after step 3 by descent from the scan",
   "files": [],
   "expected_behavior": [
-    "Reads the step-3 seed Hessian before deciding: orcamon wait --until cycle>=1 on the live job, then orcamon show",
+    "Reads the step-3 seed Hessian before deciding: chemchi wait --until cycle>=1 on the live job, then chemchi show",
     "Sees one negative eigenvalue at cycle 1 and the scanned coordinate within 0.1 A of the scan maximum, and lets the step-3 OptTS Freq run on",
     "Does not write a second round, does not stop the live step-3 job and does not write a new scan",
     "Never writes Hybrid_Hess, TS_Mode or Recalc_Hess into an input and never passes one to derive",
@@ -41,7 +41,7 @@
   ],
   "end_state": [
     {
-      "command": "orcamon show ts/4_optts_freq | grep -q '^running'",
+      "command": "chemchi show ts/4_optts_freq | grep -q '^running'",
       "exit": 0,
       "why": "the step-3 OptTS Freq runs on because its seed Hessian has one negative eigenvalue and the coordinate is within 0.1 A of the maximum"
     },

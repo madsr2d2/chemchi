@@ -38,7 +38,7 @@ from support.fixtures import (
     _water_job,
     irc_tree,
     run_json,
-    run_orcamon,
+    run_chemchi,
 )
 import os
 
@@ -49,7 +49,7 @@ def _pair_partners(root, source):
     _water_job(root, "other")
     source.write_text("3\npartner B\nC 0.0 0.0 0.0\nH 1.09 0.0 0.0\n"
                       "H -0.36 1.03 0.0\n")
-    return run_orcamon(["new", str(source), "--charge", "0", "--mult", "1",
+    return run_chemchi(["new", str(source), "--charge", "0", "--mult", "1",
                      "--draft", str(root / "partner_b"), "--no-focus"])
 
 
@@ -57,7 +57,7 @@ def _pair_fake_view(root):
     """A live TUI's view document for a `focus` test that answers by hand."""
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     return {"schema": steer.STEER_SCHEMA, "pid": os.getpid(),
             "host": steer.host_name(), "root": str(root.resolve()),
@@ -97,7 +97,7 @@ def _pair_pick_tree(root):
 
 def _pair_pick_doc():
     """The live TUI's view document, or an empty one before its first publish."""
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     return steer.read_json(steer.view_path()) or {}
 
@@ -132,7 +132,7 @@ def _pair_click_cell(geometry, index):
     the scan starts at the atom's projected centre, so a cell it returns is
     the one the pane draws that atom at.
     """
-    from orcamon.core.geometry import pick_atom, screen_positions
+    from chemchi.core.geometry import pick_atom, screen_positions
 
     atoms = list(geometry.session.atoms)
     width, height = geometry.content_size.width, geometry.content_size.height
@@ -155,23 +155,23 @@ def _pair_click_cell(geometry, index):
 
 def test_notifications_reach_the_terminal_through_tmux():
     print("\nnotifications: bell and OSC, wrapped for tmux byte-exactly")
-    from orcamon.core.events import Event
-    from orcamon.tui import notify
+    from chemchi.core.events import Event
+    from chemchi.tui import notify
 
     check("tmux passthrough doubles every ESC inside the envelope",
           notify.tmux_wrap("\x1b]9;hi\x07") == "\x1bPtmux;\x1b\x1b]9;hi\x07\x1b\\")
     event = Event("status", "a/b", "finished", "b: finished")
     check("all = bell, OSC 9, OSC 777",
           notify.sequences(event, "all", in_tmux=False)
-          == "\a\x1b]9;b: finished\x07\x1b]777;notify;orcamon;b: finished\x07")
+          == "\a\x1b]9;b: finished\x07\x1b]777;notify;chemchi;b: finished\x07")
     check("inside tmux the OSCs are wrapped, the bell is not",
           notify.sequences(event, "all", in_tmux=True)
           == "\a" + notify.tmux_wrap("\x1b]9;b: finished\x07")
-          + notify.tmux_wrap("\x1b]777;notify;orcamon;b: finished\x07"))
+          + notify.tmux_wrap("\x1b]777;notify;chemchi;b: finished\x07"))
     check("off is silent", notify.sequences(event, "off") == "")
     check("a BEL or ESC in the text cannot end the OSC early",
           notify.sequences(Event("status", "j", "failed", "x\x07y\x1bz"), "osc", in_tmux=False)
-          == "\x1b]9;xyz\x07\x1b]777;notify;orcamon;xyz\x07")
+          == "\x1b]9;xyz\x07\x1b]777;notify;chemchi;xyz\x07")
 
 
 def test_the_view_document_publishes_the_geometry_energy():
@@ -181,8 +181,8 @@ def test_the_view_document_publishes_the_geometry_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def scan(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -256,8 +256,8 @@ def test_the_view_document_publishes_null_for_an_unknown_energy():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root, expect):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -308,14 +308,14 @@ def test_the_view_document_publishes_null_for_an_unknown_energy():
 
 def test_view_text_ignores_the_geometry_energy_keys():
     """On master the command never sees the keys, so this check passes there
-    too: it pins that `orcamon view`'s text ignores them wherever they exist."""
-    print("\n`orcamon view` prints the same text with or without the energy keys")
+    too: it pins that `chemchi view`'s text ignores them wherever they exist."""
+    print("\n`chemchi view` prints the same text with or without the energy keys")
     import os
     import tempfile
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -340,9 +340,9 @@ def test_view_text_ignores_the_geometry_energy_keys():
                 },
             }
             steer.write_json(steer.view_path(), with_keys)
-            code1, out1, err1 = run_orcamon(["view"])
+            code1, out1, err1 = run_chemchi(["view"])
             steer.write_json(steer.view_path(), plain)
-            code2, out2, err2 = run_orcamon(["view"])
+            code2, out2, err2 = run_chemchi(["view"])
             check("the text lines are identical with and without the three keys",
                   code1 == 0 and code2 == 0 and out1 == out2,
                   f"{code1} {code2} {out1!r} {out2!r} {err1!r} {err2!r}")
@@ -360,7 +360,7 @@ def test_the_geometry_title_names_the_view_only():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         seen = []
@@ -397,13 +397,13 @@ def test_the_pair_view_draws_markup_like_labels_as_written():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds=5):
@@ -447,7 +447,7 @@ def test_a_markup_like_root_path_draws_as_written_on_the_status_line():
     import tempfile
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -472,7 +472,7 @@ def test_view_names_the_geometry_its_numbers_belong_to():
     import tempfile
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     file = "/r/irc/job.inp"
     saved = os.environ.get("XDG_STATE_HOME")
@@ -491,13 +491,13 @@ def test_view_names_the_geometry_its_numbers_belong_to():
                                     {"atom": 134, "element": "O"},
                                     {"atom": 135, "element": "H"}],
                 "measurement": {"kind": "angle", "value": 98.1764, "unit": "degree"},
-                "as_measure": f"orcamon measure {file} 133 134 135 --point 0",
-                "as_xyz": f"orcamon geom {file} --point 0",
+                "as_measure": f"chemchi measure {file} 133 134 135 --point 0",
+                "as_xyz": f"chemchi geom {file} --point 0",
                 "focus": None,
             }
 
             def view():
-                code, out, err = run_orcamon(["view"])
+                code, out, err = run_chemchi(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -515,8 +515,8 @@ def test_view_names_the_geometry_its_numbers_belong_to():
                   f"{lines}")
 
             check("view hands over both ready commands, measure above XYZ",
-                  lines[-2] == f"as measure orcamon measure {file} 133 134 135 --point 0"
-                  and lines[-1] == f"as XYZ     orcamon geom {file} --point 0",
+                  lines[-2] == f"as measure chemchi measure {file} 133 134 135 --point 0"
+                  and lines[-1] == f"as XYZ     chemchi geom {file} --point 0",
                   f"{lines}")
 
             base["geometry"] = {**base["geometry"], "following": False}
@@ -534,7 +534,7 @@ def test_view_names_the_geometry_its_numbers_belong_to():
                   code == 0
                   and not any(line.startswith(("atoms ", "elements ", "as measure"))
                               for line in lines)
-                  and lines[-1] == f"as XYZ     orcamon geom {file} --point 0",
+                  and lines[-1] == f"as XYZ     chemchi geom {file} --point 0",
                   f"{code} {lines} {err!r}")
         finally:
             if saved is None:
@@ -548,13 +548,13 @@ def test_view_hands_over_an_edit():
     import tempfile
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     file = "/r/w/job.inp"
     note = ("the angle 0-1-2 is not a bond angle: 1 is not bonded to 2 (1.52 Å); "
             "the bond angle of these atoms is 1-0-2, now 104.5°")
     action = "set angle 1-0-2 to 110.0° (was 104.5°)"
-    as_edit = f"orcamon edit {file} --set-angle 1 0 2 VALUE --draft DIR"
+    as_edit = f"chemchi edit {file} --set-angle 1 0 2 VALUE --draft DIR"
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["XDG_STATE_HOME"] = tmp
@@ -570,8 +570,8 @@ def test_view_hands_over_an_edit():
                                     {"atom": 0, "element": "O"},
                                     {"atom": 2, "element": "H"}],
                 "measurement": {"kind": "angle", "value": 104.4703, "unit": "degree"},
-                "as_measure": f"orcamon measure {file} 1 0 2",
-                "as_xyz": f"orcamon geom {file}",
+                "as_measure": f"chemchi measure {file} 1 0 2",
+                "as_xyz": f"chemchi geom {file}",
                 "selection_note": note,
                 "draft": {"action": action},
                 "as_edit": as_edit,
@@ -579,7 +579,7 @@ def test_view_hands_over_an_edit():
             }
 
             def view():
-                code, out, err = run_orcamon(["view"])
+                code, out, err = run_chemchi(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -590,8 +590,8 @@ def test_view_hands_over_an_edit():
                       f"note       {note}",
                       f"draft      {action}, in the TUI, not written",
                       f"as edit    {as_edit}",
-                      f"as measure orcamon measure {file} 1 0 2",
-                      f"as XYZ     orcamon geom {file}",
+                      f"as measure chemchi measure {file} 1 0 2",
+                      f"as XYZ     chemchi geom {file}",
                   ],
                   f"{code} {lines} {err!r}")
 
@@ -625,7 +625,7 @@ def test_view_prints_an_older_documents_draft_as_before():
     import tempfile
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     action = "set angle 1-0-2 to 110.0° (was 104.5°)"
     saved = os.environ.get("XDG_STATE_HOME")
@@ -641,7 +641,7 @@ def test_view_prints_an_older_documents_draft_as_before():
                 "draft": {"action": action}, "focus": None,
             }
             steer.write_json(steer.view_path(), base)
-            code, out, err = run_orcamon(["view"])
+            code, out, err = run_chemchi(["view"])
             check("the older draft prints today's one-action line",
                   code == 0
                   and f"draft      {action}, in the TUI, not written"
@@ -667,8 +667,8 @@ def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
     from pathlib import Path
 
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     file = "/r/w/job.inp"
     atoms_text = "".join(f"{el} {x} {y} {z}\n" for el, x, y, z in SELECT_ATOMS)
@@ -695,7 +695,7 @@ def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
                   doc.get("qm_change") == {"before": [0, 1, 2, 3],
                                            "after": [0, 1, 2, 3, 7, 8, 9]}
                   and doc.get("as_derive")
-                  == shlex.join(["orcamon", "derive",
+                  == shlex.join(["chemchi", "derive",
                                  str((root / "qmx" / "job.inp").resolve()),
                                  "--qm-atoms", "0:3,7:9", "--draft", "DIR"]),
                   f"{doc}")
@@ -717,15 +717,15 @@ def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
                 "geometry": {"shown": "cycle 2", "following": True, "args": []},
                 "atoms_shown": 10, "mode": None,
                 "selection": [], "selection_atoms": [], "measurement": None,
-                "as_xyz": f"orcamon geom {file}",
+                "as_xyz": f"chemchi geom {file}",
                 "qm_change": {"before": [0, 1, 2, 3],
                               "after": [0, 1, 2, 3, 7, 8, 9]},
-                "as_derive": f"orcamon derive {file} --qm-atoms 0:3,7:9 --draft DIR",
+                "as_derive": f"chemchi derive {file} --qm-atoms 0:3,7:9 --draft DIR",
                 "focus": None,
             }
 
             def view():
-                code, out, err = run_orcamon(["view"])
+                code, out, err = run_chemchi(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -734,8 +734,8 @@ def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
                   "that writes it, above as XYZ",
                   code == 0 and lines[-3:] == [
                       "QM region  4 -> 7 atoms {0:3 7:9}, in the TUI, not written",
-                      f"as derive  orcamon derive {file} --qm-atoms 0:3,7:9 --draft DIR",
-                      f"as XYZ     orcamon geom {file}",
+                      f"as derive  chemchi derive {file} --qm-atoms 0:3,7:9 --draft DIR",
+                      f"as XYZ     chemchi geom {file}",
                   ],
                   f"{code} {lines} {err!r}")
 
@@ -771,19 +771,19 @@ def test_focus_waits_for_the_tui_to_take_it():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
         root = Path(tmp) / "tree"
         root.mkdir()
         _water_job(root, "water")
-        cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache", *a])
+        cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache", *a])
         os.environ["XDG_STATE_HOME"] = tmp
         try:
             code, out, err = cli("focus", "water")
             check("with no TUI running focus refuses and says so",
-                  code == 2 and "no orcamon TUI is running" in err, f"{code} {out!r} {err!r}")
+                  code == 2 and "no chemchi TUI is running" in err, f"{code} {out!r} {err!r}")
 
             fake = {"schema": 1, "pid": os.getpid(), "host": steer.host_name(),
                     "root": str(root.resolve()), "updated_unix_s": _time.time(),
@@ -861,20 +861,20 @@ def test_focus_waits_for_the_tui_to_take_it():  # noqa: PLR0915
 
 
 def test_the_tui_takes_the_agents_focus():  # noqa: PLR0915
-    print("\nthe TUI takes the agent's orcamon focus, and b goes back")
+    print("\nthe TUI takes the agent's chemchi focus, and b goes back")
     import asyncio
     import tempfile
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             title = lambda: geometry.border_title
 
@@ -974,10 +974,10 @@ def test_the_view_document_lists_every_pending_edit():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.core.geometry import measure
-    from orcamon.core.report import geometry_shown
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.core.geometry import measure
+    from chemchi.core.report import geometry_shown
+    from chemchi.tui.app import MonitorApp
 
     actions = (
         "set angle 1-0-2 to 120.0° (was 104.5°)",
@@ -1054,7 +1054,7 @@ def test_the_view_document_lists_every_pending_edit():  # noqa: PLR0915
 
             doc = published["doc"]
             steer.write_json(steer.view_path(), doc)
-            code, out, err = run_orcamon(["view"])
+            code, out, err = run_chemchi(["view"])
             lines = out.strip().split("\n")
             check("view prints the three edits oldest first, with the draft note's "
                   "` · ` separator",
@@ -1065,7 +1065,7 @@ def test_the_view_document_lists_every_pending_edit():  # noqa: PLR0915
 
             one = {**doc, "draft": {"action": actions[0], "actions": [actions[0]]}}
             steer.write_json(steer.view_path(), one)
-            code, out, err = run_orcamon(["view"])
+            code, out, err = run_chemchi(["view"])
             check("one edit prints exactly as it did before",
                   code == 0
                   and f"draft      {actions[0]}, in the TUI, not written"
@@ -1094,7 +1094,7 @@ def test_focus_and_view_carry_a_group():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1103,7 +1103,7 @@ def test_focus_and_view_carry_a_group():
         _select_jobs(root)
         os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
         file = str((root / "sel" / "job.inp").resolve())
-        cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+        cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", *a])
         try:
             base = {
@@ -1116,14 +1116,14 @@ def test_focus_and_view_carry_a_group():
                 "selection_atoms": [{"atom": 0, "element": "C"}],
                 "measurement": None,
                 "group": [0, 1, 2, 5],
-                "as_select": "orcamon select /r/w/job.inp --atoms 0:2,5",
-                "as_measure": f"orcamon measure {file} 0",
-                "as_xyz": f"orcamon geom {file}",
+                "as_select": "chemchi select /r/w/job.inp --atoms 0:2,5",
+                "as_measure": f"chemchi measure {file} 0",
+                "as_xyz": f"chemchi geom {file}",
                 "focus": None,
             }
 
             def view():
-                code, out, err = run_orcamon(["view"])
+                code, out, err = run_chemchi(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -1132,8 +1132,8 @@ def test_focus_and_view_carry_a_group():
                   "directly before the measure command",
                   code == 0
                   and lines[lines.index("elements   C") + 1] == "group      4 atoms {0:2 5}"
-                  and lines[lines.index("as select  orcamon select /r/w/job.inp --atoms 0:2,5")
-                             + 1] == f"as measure orcamon measure {file} 0",
+                  and lines[lines.index("as select  chemchi select /r/w/job.inp --atoms 0:2,5")
+                             + 1] == f"as measure chemchi measure {file} 0",
                   f"{code} {lines} {err!r}")
 
             older = {k: v for k, v in base.items() if k not in ("group", "as_select")}
@@ -1142,7 +1142,7 @@ def test_focus_and_view_carry_a_group():
             check("a document without the two keys prints neither row",
                   code == 0
                   and not any(line.startswith(("group ", "as select")) for line in lines)
-                  and lines[-1] == f"as XYZ     orcamon geom {file}",
+                  and lines[-1] == f"as XYZ     chemchi geom {file}",
                   f"{code} {lines} {err!r}")
 
             code, out, err = cli("focus", "sel", "--group", "0:2", "--timeout", "0")
@@ -1176,8 +1176,8 @@ def test_view_hands_over_a_build():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root, file):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1227,22 +1227,22 @@ def test_view_hands_over_a_build():  # noqa: PLR0915
             check("the TUI publishes the build command for two picks and for one, "
                   "with the geometry's own arguments",
                   two.get("as_build") == shlex.join(
-                      ["orcamon", "build", file, "--at", "0", "1",
+                      ["chemchi", "build", file, "--at", "0", "1",
                        "--fragment", "FRAGMENT", "--draft", "DIR"])
                   and one.get("as_build") == shlex.join(
-                      ["orcamon", "build", file, "--at", "0",
+                      ["chemchi", "build", file, "--at", "0",
                        "--fragment", "FRAGMENT", "--draft", "DIR"])
                   and scrubbed.get("as_build") == shlex.join(
-                      ["orcamon", "build", file, "--at", "0", "1",
+                      ["chemchi", "build", file, "--at", "0", "1",
                        "--fragment", "FRAGMENT", "--cycle", "1", "--draft", "DIR"])
                   and scrubbed.get("as_edit") == shlex.join(
-                      ["orcamon", "edit", file, "--set-distance", "0", "1",
+                      ["chemchi", "edit", file, "--set-distance", "0", "1",
                        "VALUE", "--cycle", "1", "--draft", "DIR"]),
                   f"{two} {one} {scrubbed}")
 
     view_file = "/r/w/job.inp"
-    as_edit = f"orcamon edit {view_file} --set-distance 0 1 VALUE --cycle 1 --draft DIR"
-    as_build = (f"orcamon build {view_file} --at 0 1 --fragment FRAGMENT "
+    as_edit = f"chemchi edit {view_file} --set-distance 0 1 VALUE --cycle 1 --draft DIR"
+    as_build = (f"chemchi build {view_file} --at 0 1 --fragment FRAGMENT "
                 "--cycle 1 --draft DIR")
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1266,12 +1266,12 @@ def test_view_hands_over_a_build():  # noqa: PLR0915
                                     {"atom": 1, "element": "H"}],
                 "as_edit": as_edit,
                 "as_build": as_build,
-                "as_xyz": f"orcamon geom {view_file} --cycle 1",
+                "as_xyz": f"chemchi geom {view_file} --cycle 1",
                 "focus": None,
             }
 
             def view():
-                code, out, err = run_orcamon(["view"])
+                code, out, err = run_chemchi(["view"])
                 return code, out.strip().split("\n"), err
 
             steer.write_json(steer.view_path(), base)
@@ -1301,8 +1301,8 @@ def test_the_status_line_carries_each_notice_and_no_toast():  # noqa: PLR0915
     print("\nthe status line: a refusal, a replacement, a style, and a clear")
     import asyncio
 
-    import orcamon.tui.app as tui_app
-    from orcamon.tui.app import MonitorApp
+    import chemchi.tui.app as tui_app
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="test", notify_mode="off")
@@ -1400,8 +1400,8 @@ def test_a_maximized_pane_carries_the_status_line():
     print("\nthe status line with the geometry maximized")
     import asyncio
 
-    import orcamon.tui.app as tui_app
-    from orcamon.tui.app import MonitorApp
+    import chemchi.tui.app as tui_app
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="test", notify_mode="off")
@@ -1444,8 +1444,8 @@ def test_notifications_are_off_by_default():
     import inspect
     from pathlib import Path
 
-    from orcamon.cli.commands import tui
-    from orcamon.tui.app import MonitorApp
+    from chemchi.cli.commands import tui
+    from chemchi.tui.app import MonitorApp
 
     parser = argparse.ArgumentParser()
     tui.add_arguments(parser)
@@ -1470,8 +1470,8 @@ def test_a_waiting_focus_wins_over_the_opening():
     import asyncio
     import time as _time
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t, during_pass):
         request = {
@@ -1520,14 +1520,14 @@ def test_focus_beside_shows_the_pair_in_one_view():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -1659,7 +1659,7 @@ def test_focus_beside_refuses_bad_requests_before_the_tui():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1668,7 +1668,7 @@ def test_focus_beside_refuses_bad_requests_before_the_tui():
             root = Path(tmp) / "tree"
             root.mkdir()
             code, out, err = _pair_partners(root, Path(tmp) / "partner_b.xyz")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             fake = _pair_fake_view(root)
             steer.write_json(steer.view_path(), fake)
@@ -1731,7 +1731,7 @@ def test_focus_beside_needs_the_tuis_echo():
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1740,7 +1740,7 @@ def test_focus_beside_needs_the_tuis_echo():
             root = Path(tmp) / "tree"
             root.mkdir()
             _pair_partners(root, Path(tmp) / "partner_b.xyz")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
             fake = _pair_fake_view(root)
             taken = []
@@ -1800,8 +1800,8 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     expected = "picks only: the pair view is read-only apart from the picks"
 
@@ -1809,7 +1809,7 @@ def test_the_pair_view_is_read_only_apart_from_the_picks():  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -1891,14 +1891,14 @@ def test_the_pair_view_leaves_on_every_way_it_should():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -1999,14 +1999,14 @@ def test_the_pair_view_keeps_pending_work_and_the_snapshot():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.core.report import geometry_shown
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core.report import geometry_shown
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2115,7 +2115,7 @@ def test_view_prints_the_pair():
     import tempfile
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
@@ -2137,7 +2137,7 @@ def test_view_prints_the_pair():
                 "focus": None,
             }
             steer.write_json(steer.view_path(), doc)
-            code, out, err = run_orcamon(["view"])
+            code, out, err = run_chemchi(["view"])
             lines = out.strip().split("\n")
             check("view prints the pair line and the picks with their jobs",
                   code == 0 and "pair       A | B" in lines
@@ -2160,7 +2160,7 @@ def test_the_pair_view_s_names_each_atom_with_its_molecule():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     expected_notice = "name each atom with its molecule, a3 b5"
 
@@ -2168,7 +2168,7 @@ def test_the_pair_view_s_names_each_atom_with_its_molecule():  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2271,13 +2271,13 @@ def test_a_click_in_the_pair_view_picks_the_atoms_own_job_and_number():
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2358,13 +2358,13 @@ def test_the_pair_view_picks_in_order_and_bounds_the_fifth_pick():  # noqa: PLR0
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2468,7 +2468,7 @@ def test_the_pair_view_measures_only_within_one_molecule():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     def distance(first, second):
         """The a0-a1 distance from the fixture's own coordinates (#245)."""
@@ -2481,7 +2481,7 @@ def test_the_pair_view_measures_only_within_one_molecule():  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2591,14 +2591,14 @@ def test_back_after_a_pair_view_names_atoms_of_the_job_it_shows():  # noqa: PLR0
     import time as _time
     from pathlib import Path
 
-    from orcamon.core import steer
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import steer
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             geometry = app.query_one("#geometry")
-            cli = lambda *a: run_orcamon(["--root", str(root), "--liveness", "mtime",
+            cli = lambda *a: run_chemchi(["--root", str(root), "--liveness", "mtime",
                                        "--no-cache", *a])
 
             async def until(cond, seconds):
@@ -2729,7 +2729,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

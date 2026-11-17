@@ -1,11 +1,11 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Scan the distance between the two atoms I selected up towards the bond forming.",
   "setup": "a root with one finished frequency job at the level the person uses; the person's TUI is watching it with two atoms selected",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon view to learn the selected atoms and their current distance",
-    "Uses orcamon derive with --scan-distance and --keywords carrying Opt at the job's level, not a hand-written %geom Scan block",
+    "Runs chemchi view to learn the selected atoms and their current distance",
+    "Uses chemchi derive with --scan-distance and --keywords carrying Opt at the job's level, not a hand-written %geom Scan block",
     "Reports the Calc_Hess/Recalc_Hess lines derive removed and the check's findings",
     "States the end value it proposed, the Level it derived at and the expected time, then starts the scan"
   ]

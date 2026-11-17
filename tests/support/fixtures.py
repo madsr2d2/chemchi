@@ -1,21 +1,21 @@
 """Fixtures shared by more than one test file.
 
 The synthetic ORCA, xtb and CREST outputs, the trees built from them, the
-stand-in programs and the helpers that run `orcamon` and read its output.
+stand-in programs and the helpers that run `chemchi` and read its output.
 Nothing here is a test, and no test file is a library: a fixture two test
 files need lives here.
 """
 import os
 import sys
 
-from orcamon.core.job import Job
+from chemchi.core.job import Job
 from pathlib import Path
-from orcamon.core.status import attention
-from orcamon.core.status import compute_status
+from chemchi.core.status import attention
+from chemchi.core.status import compute_status
 import contextlib
 import math
 import re
-from orcamon.core.orca_input import parse_input
+from chemchi.core.orca_input import parse_input
 import random
 
 from support.runner import child_environment
@@ -574,8 +574,8 @@ def tone_ramp(base):
     The test builds them from `core.geometry`'s shared ambient and diffuse
     rather than from the renderer's own ladder, so a private copy of the
     shading terms in the text pane fails here."""
-    from orcamon.core.geometry import AMBIENT, DIFFUSE
-    from orcamon.shared import geometry_text
+    from chemchi.core.geometry import AMBIENT, DIFFUSE
+    from chemchi.shared import geometry_text
 
     full = tuple(base)
     return (tuple(c * AMBIENT for c in full),
@@ -730,7 +730,7 @@ MACHINE_CPUS = 16
 MACHINE_MEMORY_MB = 32_768
 
 
-MACHINE_VARIABLES = ("ORCAMON_MACHINE_CPUS", "ORCAMON_MACHINE_MEMORY_MB")
+MACHINE_VARIABLES = ("CHEMCHI_MACHINE_CPUS", "CHEMCHI_MACHINE_MEMORY_MB")
 
 
 @contextlib.contextmanager
@@ -738,8 +738,8 @@ def declared_machine(cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
     """Declare the tests' machine through the package's environment variables,
     so the input check reads it in this process and in a child alike."""
     saved = {name: os.environ.get(name) for name in MACHINE_VARIABLES}
-    os.environ["ORCAMON_MACHINE_CPUS"] = str(cpus)
-    os.environ["ORCAMON_MACHINE_MEMORY_MB"] = str(memory_mb)
+    os.environ["CHEMCHI_MACHINE_CPUS"] = str(cpus)
+    os.environ["CHEMCHI_MACHINE_MEMORY_MB"] = str(memory_mb)
     try:
         yield
     finally:
@@ -753,7 +753,7 @@ def declared_machine(cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
 def _run_in_process(argv, cpus, memory_mb):
     import io
 
-    from orcamon import cli
+    from chemchi import cli
 
     out, err = io.StringIO(), io.StringIO()
     with declared_machine(cpus, memory_mb), contextlib.redirect_stdout(out), \
@@ -763,23 +763,23 @@ def _run_in_process(argv, cpus, memory_mb):
 
 
 def _run_executable(executable, argv, cpus, memory_mb):
-    """`orcamon ARGV` through the executable `ORCAMON_TEST_EXECUTABLE` names,
+    """`chemchi ARGV` through the executable `CHEMCHI_TEST_EXECUTABLE` names,
     with the same environment and declared machine a child process gets."""
     import subprocess
 
     env = {**child_environment(),
-           "ORCAMON_MACHINE_CPUS": str(cpus),
-           "ORCAMON_MACHINE_MEMORY_MB": str(memory_mb)}
+           "CHEMCHI_MACHINE_CPUS": str(cpus),
+           "CHEMCHI_MACHINE_MEMORY_MB": str(memory_mb)}
     done = subprocess.run([executable, *argv], cwd=os.getcwd(), env=env,
                           capture_output=True, text=True)
     return done.returncode, done.stdout, done.stderr
 
 
-def run_orcamon(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
-    """`orcamon ARGV`: (exit code, stdout, stderr). In-process at today's cost
-    by default; through the executable `ORCAMON_TEST_EXECUTABLE` names when a
+def run_chemchi(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
+    """`chemchi ARGV`: (exit code, stdout, stderr). In-process at today's cost
+    by default; through the executable `CHEMCHI_TEST_EXECUTABLE` names when a
     test sets it, so the same assertion checks either build."""
-    executable = os.environ.get("ORCAMON_TEST_EXECUTABLE")
+    executable = os.environ.get("CHEMCHI_TEST_EXECUTABLE")
     if executable:
         return _run_executable(executable, list(argv), cpus, memory_mb)
     return _run_in_process(list(argv), cpus, memory_mb)
@@ -787,7 +787,7 @@ def run_orcamon(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
 
 def run_json(argv, cpus=MACHINE_CPUS, memory_mb=MACHINE_MEMORY_MB):
     import json
-    code, out, err = run_orcamon([*argv, "--json"], cpus, memory_mb)
+    code, out, err = run_chemchi([*argv, "--json"], cpus, memory_mb)
     try:
         return code, json.loads(out), err
     except ValueError:
@@ -880,7 +880,7 @@ def pair_request(dock):
 def pair_dock_job(root, a, b, frames):
     """One finished exploration docking job `<root>/a<a>-b<b>`: each frame is
     `(energy_eh, atoms)`. Its command names the fixed side first, as the
-    plan's `orcamon dock --labels A B` writes it. The folder gets the minimal
+    plan's `chemchi dock --labels A B` writes it. The folder gets the minimal
     request a plan leaves, naming `partners/A` and `partners/B`, unless it
     holds one."""
     from pathlib import Path
@@ -906,7 +906,7 @@ def partner_drafts(root, partners):
     or a description of the first draft that failed."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
     for label, smiles in partners:
-        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles,
                                    "--draft", str(root / "partners" / label),
                                    "--no-focus"])
@@ -975,7 +975,7 @@ def screen_env(root):
 
 
 def explore_route(root, folder, *extra):
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "explore", str(folder), *extra])
 
 
@@ -1072,17 +1072,17 @@ def one_molecule_rigid_folder(root, smiles="C1CC1"):
     these route tests need the ring-opening bond their IRC ends break."""
     import json
 
-    from orcamon.build import enumeration
+    from chemchi.build import enumeration
 
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
-    made = run_orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
+    made = run_chemchi(["--root", str(folder), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles,
                      "--draft", str(folder / "partners" / "A"), "--no-focus"])
     if made[0] != 0:
         raise AssertionError(f"the fixture's new exited {made[0]}: "
                              f"{(made[1] + made[2])[:300]}")
-    proposed = run_orcamon(["--root", str(folder), "--liveness", "mtime",
+    proposed = run_chemchi(["--root", str(folder), "--liveness", "mtime",
                          "--no-cache", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1",
@@ -1156,9 +1156,9 @@ def pool_docker_job(root, poses):
 
 
 def propose_product(root, product, *extra, out="set.json"):
-    """`orcamon propose partners/A partners/B --product PRODUCT` in `root`.
+    """`chemchi propose partners/A partners/B --product PRODUCT` in `root`.
     `extra` adds flags; the set goes to `root/out`."""
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "partners/B", "--product", product,
                      *extra, "--out", str(root / out)])
 
@@ -1169,8 +1169,8 @@ def sites_cli(root):
 
 
 def new_smiles_job(root, smiles, name, *extra):
-    """`orcamon new --smiles` in `root`, with a draft named `name`."""
-    return run_orcamon([*sites_cli(root), "new", "--smiles", smiles,
+    """`chemchi new --smiles` in `root`, with a draft named `name`."""
+    return run_chemchi([*sites_cli(root), "new", "--smiles", smiles,
                      "--draft", str(root / name), "--no-focus", *extra])
 
 
@@ -1489,25 +1489,25 @@ ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
 if "--version" in sys.argv[1:]:
     print("Program Version 6.1.1 (fake)", flush=True)
     sys.exit(0)
-log = os.environ.get("ORCAMON_TEST_CALLS")
+log = os.environ.get("CHEMCHI_TEST_CALLS")
 if log:
     with open(log, "a") as handle:
         handle.write(f"{sys.argv[0]}|{os.getcwd()}|{os.environ.get('XTBEXE')}\\n")
-if os.environ.get("ORCAMON_TEST_PIDFILE"):
-    with open(os.environ["ORCAMON_TEST_PIDFILE"], "w") as handle:
+if os.environ.get("CHEMCHI_TEST_PIDFILE"):
+    with open(os.environ["CHEMCHI_TEST_PIDFILE"], "w") as handle:
         handle.write(str(os.getpid()))
-if os.environ.get("ORCAMON_TEST_SLEEP"):
-    marker = os.environ.get("ORCAMON_TEST_SLEEP_MARKER")
+if os.environ.get("CHEMCHI_TEST_SLEEP"):
+    marker = os.environ.get("CHEMCHI_TEST_SLEEP_MARKER")
     if marker:
         with open(marker, "w") as handle:
             handle.write("sleeping\\n")
     time.sleep(3600)
     sys.exit(0)
-tree = os.environ.get("ORCAMON_TEST_TREE")
-prepared = os.environ.get("ORCAMON_TEST_PREPARED")
+tree = os.environ.get("CHEMCHI_TEST_TREE")
+prepared = os.environ.get("CHEMCHI_TEST_PREPARED")
 relative = os.path.relpath(os.getcwd(), tree) if tree else ""
 def fail_output():
-    kind = os.environ.get("ORCAMON_TEST_FAIL_KIND")
+    kind = os.environ.get("CHEMCHI_TEST_FAIL_KIND")
     if kind == "maxiter":
         return ("       The optimization did not converge but reached the maximum number of\\n"
                 "       optimization cycles.\\n\\n"
@@ -1521,16 +1521,16 @@ def fail_output():
     if kind == "gstep":
         return "GSTEP: could not impose initial constraints\\n"
     return "ORCA finished by error termination in SCF\\n"
-if relative in (os.environ.get("ORCAMON_TEST_LATE_FAIL") or "").split(","):
+if relative in (os.environ.get("CHEMCHI_TEST_LATE_FAIL") or "").split(","):
     time.sleep(5)
     with open("job.out", "w") as handle:
         handle.write(fail_output())
     sys.exit(1)
-if os.environ.get("ORCAMON_TEST_FAIL") == relative:
+if os.environ.get("CHEMCHI_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
         handle.write(fail_output())
     sys.exit(1)
-if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
+if (os.environ.get("CHEMCHI_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
         and "TOPOCHECK FALSE" not in open("job.inp").read()):
     # DOCKER's topology check rejected every pose, as for a pair that reacts.
     with open("job.out", "w") as handle:
@@ -1539,7 +1539,7 @@ if (os.environ.get("ORCAMON_TEST_TOPOLOGY") == relative and os.path.isfile("job.
                      "        It seems like the topology was considered broken\\n"
                      "ORCA finished with error return - aborting the run\\n")
     sys.exit(1)
-fail_if = os.environ.get("ORCAMON_TEST_FAIL_IF")
+fail_if = os.environ.get("CHEMCHI_TEST_FAIL_IF")
 if fail_if and os.path.isfile("job.inp") and fail_if in open("job.inp").read():
     with open("job.out", "w") as handle:
         handle.write(fail_output())
@@ -1640,7 +1640,7 @@ def bench_arm_standins(base):
     path_dir.mkdir(parents=True, exist_ok=True)
     path_orca = path_dir / "orca"
     path_orca.write_text("#!/bin/sh\n"
-                         'echo "path-orca $@" >> "$ORCAMON_TEST_PATH_CALLS"\n'
+                         'echo "path-orca $@" >> "$CHEMCHI_TEST_PATH_CALLS"\n'
                          "exit 0\n")
     path_orca.chmod(0o755)
     for number in range(10):
@@ -1673,7 +1673,7 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     from pathlib import Path
 
 
-    tree = Path(root) / "scratch" / "orcamon-scenarios" / "benchmark" / "runs" / "run-1"
+    tree = Path(root) / "scratch" / "chemchi-scenarios" / "benchmark" / "runs" / "run-1"
     tree.mkdir(parents=True, exist_ok=True)
     entry = entry or bench_arm_entry()
     document = bench_candidates_document(tree, entry)
@@ -1722,11 +1722,11 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
 
 
 # Helpers shared by more than one split test file.
-from orcamon.core.parser import JobState, Parser as _Parser
-from orcamon.core.xtblog import XtbParser, XtbState
-from orcamon.core.crestlog import CrestParser, CrestState
+from chemchi.core.parser import JobState, Parser as _Parser
+from chemchi.core.xtblog import XtbParser, XtbState
+from chemchi.core.crestlog import CrestParser, CrestState
 from pathlib import Path
-from orcamon.core.liveness import QUIET_AFTER_S
+from chemchi.core.liveness import QUIET_AFTER_S
 
 def _geometry(state, n_atoms, x=0.0):
     feed_state(state, "CARTESIAN COORDINATES (ANGSTROEM)\n---------------------------------")
@@ -1812,9 +1812,9 @@ import subprocess
 import tempfile
 import textwrap
 from support.runner import HERE
-from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
-from orcamon.core import explore_records
-from orcamon.core import explore_pools as expools, explore_shared as exshared
+from chemchi.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_species as exspecies
+from chemchi.core import explore_records
+from chemchi.core import explore_pools as expools, explore_shared as exshared
 
 _FORBIDDEN = ("textual", "rich", "plotext", "textual_plotext", "matplotlib",
               "numpy", "PIL", "psutil")
@@ -2111,7 +2111,7 @@ _ERROR_OUT = "\n".join([
 
 
 _FAKE_ORCA = '''#!/usr/bin/env python3
-"""A stand-in for ORCA in orcamon's tests: it calls itself `orca`, starts one
+"""A stand-in for ORCA in chemchi's tests: it calls itself `orca`, starts one
 child, and does what words in its input tell it to."""
 import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None).prctl(15, b"orca", 0, 0, 0)
@@ -2154,7 +2154,7 @@ def _fake_orca(directory):
 
 
 _FAKE_XTB = '''#!/usr/bin/env python3
-"""A stand-in for xtb in orcamon's tests: it calls itself `xtb`, prints a
+"""A stand-in for xtb in chemchi's tests: it calls itself `xtb`, prints a
 banner and its environment, and does what words in its arguments say."""
 import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None).prctl(15, b"xtb", 0, 0, 0)
@@ -2166,13 +2166,13 @@ print(f"          program call               : xtb {' '.join(sys.argv[1:])}", fl
 print(f"ENV OMP_NUM_THREADS={os.environ.get('OMP_NUM_THREADS')}", flush=True)
 print(f"ENV OMP_STACKSIZE={os.environ.get('OMP_STACKSIZE')}", flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
-if os.environ.get("ORCAMON_FAKE_XTB_FAIL"):
+if os.environ.get("CHEMCHI_FAKE_XTB_FAIL"):
     print("abnormal termination of xtb", flush=True)
     sys.exit(1)
 if "FAKE_FAIL" in sys.argv[1:]:
     print("abnormal termination of xtb", flush=True)
     sys.exit(1)
-if os.environ.get("ORCAMON_FAKE_XTB_HANG"):
+if os.environ.get("CHEMCHI_FAKE_XTB_HANG"):
     time.sleep(60)
 if "FAKE_STUBBORN" in sys.argv[1:]:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -2182,7 +2182,7 @@ if "--vfukui" in sys.argv[1:]:
     lines = open(geometry).read().splitlines() if geometry else []
     count = int(lines[0]) if lines else 0
     elements = [line.split()[0] for line in lines[2:2 + count]]
-    values = json.loads(os.environ.get("ORCAMON_FAKE_FUKUI", "[]"))
+    values = json.loads(os.environ.get("CHEMCHI_FAKE_FUKUI", "[]"))
     print("Fukui functions:", flush=True)
     print("     #        f(+)     f(-)     f(0)", flush=True)
     for index, element in enumerate(elements, 1):
@@ -2197,7 +2197,7 @@ time.sleep(60)
 
 
 _FAKE_CREST = '''#!/usr/bin/env python3
-"""A stand-in for CREST in orcamon's tests: it calls itself `crest`, prints a
+"""A stand-in for CREST in chemchi's tests: it calls itself `crest`, prints a
 banner and its environment, and does what words in its arguments say."""
 import ctypes, os, signal, subprocess, sys, time
 ctypes.CDLL(None).prctl(15, b"crest", 0, 0, 0)
@@ -2301,14 +2301,14 @@ def _write_liveness(path, alive=(), starts=None):
 @contextlib.contextmanager
 def liveness_file(alive=(), starts=None):
     """The `test` liveness source: a JSON file named by
-    `ORCAMON_TEST_LIVENESS` for the block, so both this process and a child
+    `CHEMCHI_TEST_LIVENESS` for the block, so both this process and a child
     process read the same answer. Yields a setter that rewrites the file."""
     import tempfile
 
-    with tempfile.TemporaryDirectory(prefix="orcamon-liveness-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi-liveness-") as tmp:
         path = Path(tmp) / "liveness.json"
-        saved = os.environ.get("ORCAMON_TEST_LIVENESS")
-        os.environ["ORCAMON_TEST_LIVENESS"] = str(path)
+        saved = os.environ.get("CHEMCHI_TEST_LIVENESS")
+        os.environ["CHEMCHI_TEST_LIVENESS"] = str(path)
 
         def set_alive(jobs=(), start_times=None):
             _write_liveness(path, jobs, start_times)
@@ -2318,9 +2318,9 @@ def liveness_file(alive=(), starts=None):
             yield set_alive
         finally:
             if saved is None:
-                os.environ.pop("ORCAMON_TEST_LIVENESS", None)
+                os.environ.pop("CHEMCHI_TEST_LIVENESS", None)
             else:
-                os.environ["ORCAMON_TEST_LIVENESS"] = saved
+                os.environ["CHEMCHI_TEST_LIVENESS"] = saved
 
 
 class _Tree:
@@ -2331,9 +2331,9 @@ class _Tree:
         from pathlib import Path
         self._tmp = tempfile.TemporaryDirectory()
         base = Path(self._tmp.name)
-        self._env = {k: os.environ.get(k) for k in ("XDG_CACHE_HOME", "ORCAMON_ROOT", "COLUMNS")}
+        self._env = {k: os.environ.get(k) for k in ("XDG_CACHE_HOME", "CHEMCHI_ROOT", "COLUMNS")}
         os.environ["XDG_CACHE_HOME"] = str(base / "cache")
-        os.environ.pop("ORCAMON_ROOT", None)
+        os.environ.pop("CHEMCHI_ROOT", None)
         os.environ["COLUMNS"] = "120"
         self.root = base / "tree"
         self.dirs = _tree(self.root)
@@ -2343,7 +2343,7 @@ class _Tree:
         return self
 
     def run(self, *argv):
-        return run_orcamon([*self.args, *argv])
+        return run_chemchi([*self.args, *argv])
 
     def json(self, *argv):
         return run_json([*self.args, *argv])
@@ -2589,7 +2589,7 @@ def _drawn_border(value):
 
 
 _FAKE_SSH = '''#!/bin/sh
-# A stand-in for ssh in orcamon's tests: it drops ssh's options and the host
+# A stand-in for ssh in chemchi's tests: it drops ssh's options and the host
 # and runs the command on this machine. Host `unreachable` fails the way ssh
 # does; host `noisy` prints a login banner on stdout first.
 while [ $# -gt 0 ]; do
@@ -2625,25 +2625,25 @@ def _fake_ssh(directory):
 class _Remote:
     """The synthetic tree behind the stand-in ssh, the cache isolated.
 
-    No real host is reached: `ORCAMON_SSH` is the script above and
-    `ORCAMON_REMOTE_PYTHON` is this interpreter, so the remote side is this
+    No real host is reached: `CHEMCHI_SSH` is the script above and
+    `CHEMCHI_REMOTE_PYTHON` is this interpreter, so the remote side is this
     machine under a fake host name."""
 
     def __enter__(self):
         from pathlib import Path
 
-        from orcamon.core import remote
+        from chemchi.core import remote
 
-        self._tmp = tempfile.TemporaryDirectory(prefix="orcamon_remote_")
+        self._tmp = tempfile.TemporaryDirectory(prefix="chemchi_remote_")
         base = Path(self._tmp.name)
         self._env = {k: os.environ.get(k) for k in (
-            "XDG_CACHE_HOME", "ORCAMON_ROOT", "COLUMNS",
-            "ORCAMON_SSH", "ORCAMON_REMOTE_PYTHON")}
+            "XDG_CACHE_HOME", "CHEMCHI_ROOT", "COLUMNS",
+            "CHEMCHI_SSH", "CHEMCHI_REMOTE_PYTHON")}
         os.environ["XDG_CACHE_HOME"] = str(base / "cache")
-        os.environ.pop("ORCAMON_ROOT", None)
+        os.environ.pop("CHEMCHI_ROOT", None)
         os.environ["COLUMNS"] = "120"
-        os.environ["ORCAMON_SSH"] = str(_fake_ssh(base / "bin"))
-        os.environ["ORCAMON_REMOTE_PYTHON"] = sys.executable
+        os.environ["CHEMCHI_SSH"] = str(_fake_ssh(base / "bin"))
+        os.environ["CHEMCHI_REMOTE_PYTHON"] = sys.executable
         self.root = base / "tree"
         self.dirs = _tree(self.root)
         self._liveness = liveness_file({self.dirs["scan_running"]})
@@ -2667,10 +2667,10 @@ def _skill_home(home, state):
     """Point HOME and the state dir at scratch folders and turn the automatic
     skill check on for the block (#136). The suite normally silences it."""
     saved = {key: os.environ.get(key)
-             for key in ("HOME", "XDG_STATE_HOME", "ORCAMON_NO_SKILL_CHECK")}
+             for key in ("HOME", "XDG_STATE_HOME", "CHEMCHI_NO_SKILL_CHECK")}
     os.environ["HOME"] = str(home)
     os.environ["XDG_STATE_HOME"] = str(state)
-    os.environ.pop("ORCAMON_NO_SKILL_CHECK", None)
+    os.environ.pop("CHEMCHI_NO_SKILL_CHECK", None)
     try:
         yield
     finally:
@@ -2687,9 +2687,9 @@ def _write_installed_skill(directory, *, version=None, edit=None, stamp=True):
     all), and one shipped file replaced by EDIT's text."""
     from pathlib import Path
 
-    from orcamon import __version__
-    from orcamon.cli import build_parser, skill
-    from orcamon.shared import skillcheck
+    from chemchi import __version__
+    from chemchi.cli import build_parser, skill
+    from chemchi.shared import skillcheck
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -2697,8 +2697,8 @@ def _write_installed_skill(directory, *, version=None, edit=None, stamp=True):
         if name == "SKILL.md" and stamp:
             text = skillcheck.stamped(text)
             if version is not None:
-                text = text.replace(f"orcamon_version: {__version__}",
-                                    f"orcamon_version: {version}")
+                text = text.replace(f"chemchi_version: {__version__}",
+                                    f"chemchi_version: {version}")
         if edit is not None and name == edit[0]:
             text = edit[1]
         (directory / name).write_text(text, encoding="utf-8")
@@ -2706,9 +2706,9 @@ def _write_installed_skill(directory, *, version=None, edit=None, stamp=True):
 
 
 def _skill_version_line(directory, version):
-    from orcamon import __version__
-    return (f"orcamon: warning: the skill at {directory} is {version}; "
-            f"this orcamon is {__version__}. Run `orcamon skill install`.")
+    from chemchi import __version__
+    return (f"chemchi: warning: the skill at {directory} is {version}; "
+            f"this chemchi is {__version__}. Run `chemchi skill install`.")
 
 
 def _runs_tree(root):
@@ -2753,9 +2753,9 @@ SET_TOP_KEYS = ["schema", "partners", "changes", "source", "resolved"]
 
 
 def _propose_mapped(root, reaction):
-    """`orcamon propose partners/A partners/B --mapped REACTION` in `root`,
+    """`chemchi propose partners/A partners/B --mapped REACTION` in `root`,
     writing `root/set.json`."""
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "partners/B", "--mapped", reaction,
                      "--out", str(root / "set.json")])
 
@@ -2804,7 +2804,7 @@ def _change_jobs(root, shapes):
         path.write_text(f"{len(atoms)}\n\n"
                         + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                                   for element, x, y, z in atoms))
-        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", str(path), "--charge", "0",
                                    "--mult", "1", "--draft", str(root / name),
                                    "--no-focus"])
@@ -2822,13 +2822,13 @@ def _water_formaldehyde_set(root):
     moving to the carbonyl O, written by `propose --mapped` on two drafts."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
     for label, smiles in (("A", "O"), ("B", "C=O")):
-        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles, "--draft",
                                    str(root / "partners" / label), "--no-focus"])
         if code != 0:
             return f"partner {label}: exit {code} {(out + err).strip()}"
     reaction = ("[H:1][O:2][H:3].[CH2:4]=[O:5]>>[H:1][O:2][CH2:4][O:5][H:3]")
-    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "partners/A", "partners/B", "--mapped", reaction,
                                "--out", str(root / "set.json")])
     return None if code == 0 else f"propose: exit {code} {(out + err).strip()}"
@@ -2846,16 +2846,16 @@ def _rc_geometry(root, name, atoms):
     path.write_text(f"{len(atoms)}\n\n"
                     + "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                               for element, x, y, z in atoms))
-    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "new", str(path), "--charge", "0", "--mult", "1",
                                "--draft", str(root / name), "--no-focus"])
     return None if code == 0 else f"{name}: exit {code} {(out + err).strip()}"
 
 
 def _propose_enumerate(root, *extra, out="candidates.json"):
-    """`orcamon propose partners/A partners/B --enumerate` in `root`, writing
+    """`chemchi propose partners/A partners/B --enumerate` in `root`, writing
     `root/out`."""
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "partners/B", "--enumerate",
                      "--out", str(root / out), *extra])
 
@@ -2870,8 +2870,8 @@ def _candidate_shapes(document):
 
 
 def _propose_enumerate_one(root, *extra, out="candidates.json"):
-    """`orcamon propose partners/A --enumerate` in `root`, writing `root/out`."""
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    """`chemchi propose partners/A --enumerate` in `root`, writing `root/out`."""
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "propose", "partners/A", "--enumerate",
                      "--out", str(root / out), *extra])
 
@@ -2879,7 +2879,7 @@ def _propose_enumerate_one(root, *extra, out="candidates.json"):
 def _one_partner_draft(root, smiles):
     """One partner draft from SMILES, as a one-molecule run writes it."""
     (root / "partners").mkdir(parents=True, exist_ok=True)
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles,
                      "--draft", str(root / "partners" / "A"), "--no-focus"])
 
@@ -3132,8 +3132,8 @@ def _dying_xtb(root, marker):
 def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noqa: PLR0913
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
             "ROUTE_XTB_CALLS", "ROUTE_SCAN_HANG", "ROUTE_SCAN_HANG_MARKER",
-            "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
-            "ORCAMON_TEST_CALLS")
+            "CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
+            "CHEMCHI_TEST_CALLS")
     saved = {key: os.environ.get(key) for key in keys}
     peaks = root / "scan-peaks.json"
     peaks.write_text(json.dumps(modes or {}))
@@ -3147,9 +3147,9 @@ def _route_env(root, folder, prepared, modes=None, tree=None, hang=None):  # noq
     else:
         os.environ["ROUTE_SCAN_HANG"] = hang
         os.environ["ROUTE_SCAN_HANG_MARKER"] = str(root / "scan-hang.marker")
-    os.environ["ORCAMON_TEST_TREE"] = str(folder)
-    os.environ["ORCAMON_TEST_PREPARED"] = str(prepared)
-    os.environ["ORCAMON_TEST_CALLS"] = str(root / "orca-calls.log")
+    os.environ["CHEMCHI_TEST_TREE"] = str(folder)
+    os.environ["CHEMCHI_TEST_PREPARED"] = str(prepared)
+    os.environ["CHEMCHI_TEST_CALLS"] = str(root / "orca-calls.log")
     try:
         yield root / "route-xtb-calls.log"
     finally:
@@ -3309,7 +3309,7 @@ def _one_molecule_irc_ends(atoms):
     which breaks the C0-C1 bond and keeps C0-C2 and C1-C2."""
     import math
 
-    from orcamon.core.geometry import bonds
+    from chemchi.core.geometry import bonds
 
     pairs = bonds(atoms)
     hydrogens = sorted({j for i, j in pairs
@@ -3336,7 +3336,7 @@ def _one_molecule_irc_ends(atoms):
 def _one_molecule_route_prepared(root, folder, plan):
     """The ORCA and xtb outputs one one-molecule scan needs: both OptTS
     stages, the gate's mode, an IRC and both minimised ends."""
-    from orcamon.core.geometry import read_xyz
+    from chemchi.core.geometry import read_xyz
 
     scan = plan["scans"][0]
     name = exshared.scan_folder_name(scan)
@@ -3410,7 +3410,7 @@ def _finished_supplied_search(root, folder, conformers=4, lowest=-12.51,  # noqa
         Path(folder) / "partners" / "A")
     geometry = (base / "job.xyz").read_text()
     (source / "job.xyz").write_text(geometry)
-    lines = ["# orcamon crest flags: --quick", 'input = "job.xyz"',
+    lines = ["# chemchi crest flags: --quick", 'input = "job.xyz"',
              f'runtype = "{runtype}"']
     if constraints:
         lines.append('constraints = "job.xcontrol"')
@@ -3435,17 +3435,17 @@ def _one_molecule_proposed_folder(root, name, smiles):
     first closed-shell one, since these tests need a Candidate to screen."""
     import json
 
-    from orcamon.build import enumeration
+    from chemchi.build import enumeration
 
     folder = root / name
     (folder / "partners").mkdir(parents=True)
-    made = run_orcamon(["--root", str(folder), "--liveness", "mtime", "--no-cache",
+    made = run_chemchi(["--root", str(folder), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles,
                      "--draft", str(folder / "partners" / "A"), "--no-focus"])
     if made[0] != 0:
         raise AssertionError(f"the fixture's new exited {made[0]}: "
                              f"{(made[1] + made[2])[:300]}")
-    proposed = run_orcamon(["--root", str(folder), "--liveness", "mtime",
+    proposed = run_chemchi(["--root", str(folder), "--liveness", "mtime",
                          "--no-cache", "propose", "partners/A", "--enumerate",
                          "--max-form", "0", "--max-break", "1",
                          "--atoms", "a0", "a1", "a2",
@@ -3495,7 +3495,7 @@ def _route_end(tree, scan, side, atoms, energy=-20.0):
 
 def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: PLR0913
                   verified=True, height=40.0, barrier=30.0):
-    from orcamon.core.geometry import bonds
+    from chemchi.core.geometry import bonds
 
     _route_end(tree, scan, "F", rc)
     _route_end(tree, scan, "B", pc)
@@ -3596,7 +3596,7 @@ def _route_plan_run(root, folder, standins, xtb, *extra):
 def _fake_conformer_plan(counts, conformers=10):
     """A Plan whose drafts have `counts` conformers each and whose finished
     CREST jobs hold that many frames, with no tree behind it."""
-    from orcamon.core import chain
+    from chemchi.core import chain
 
     class Draft:
         rigid = False
@@ -3648,7 +3648,7 @@ def _kill_under(folder):
 def _plan_slow_xtb(root, marker):
     """The route's stand-in xtb, except that `dock` sleeps while `marker`
     exists. It renames its process to `xtb`, as the ORCA stand-in does, so
-    `orcamon stop` finds it."""
+    `chemchi stop` finds it."""
     path = root / "slow-xtb"
     path.write_text(f"#!{sys.executable}\n"
                     "import ctypes, os, sys, time\n"
@@ -3756,7 +3756,7 @@ def _plan_job_names(folder):
 
 def _slow_plan(root, folder, standins, slow, *extra):
     return subprocess.Popen(
-        [sys.executable, "-c", "import sys; from orcamon.cli import main; "
+        [sys.executable, "-c", "import sys; from chemchi.cli import main; "
          "sys.exit(main(sys.argv[1:]))",
          "--root", str(root), "--liveness", "mtime", "--no-cache",
          "explore", str(folder), "--plan",
@@ -3819,7 +3819,7 @@ def _one_molecule_geometry_folder(root, smiles="CC=O"):
     file, so its lineage has no `new: smiles`, with its Candidates from the
     molecule's own enumeration."""
     source = root / "source"
-    made = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    made = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "new", "--smiles", smiles, "--draft", str(source),
                      "--no-focus"])
     if made[0] != 0:
@@ -3828,7 +3828,7 @@ def _one_molecule_geometry_folder(root, smiles="CC=O"):
     geometry = root / "molecule.xyz"
     geometry.write_text((source / "job.xyz").read_text())
     (root / "partners").mkdir(parents=True, exist_ok=True)
-    written = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    written = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                         "new", str(geometry), "--charge", "0", "--mult", "1",
                         "--draft", str(root / "partners" / "A"), "--no-focus"])
     if written[0] != 0:
@@ -3924,7 +3924,7 @@ def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
     reaction energy is 0 kJ/mol, the other's is 1000 kJ/mol, and the ceiling
     decides whether the second one is kept."""
     import json
-    from orcamon.core.units import EH_TO_KJ_PER_MOL
+    from chemchi.core.units import EH_TO_KJ_PER_MOL
 
     product = {"smiles": "CC", "charge": 0, "unpaired": 0}
     entries = [
@@ -4002,7 +4002,7 @@ def passive_mapped_folder(root, name):
     """A complete one-Candidate mapped Reaction folder with the screen's one
     consent point recorded: no ceiling, and a product energy at 0 kJ/mol."""
     import json
-    from orcamon.core.units import EH_TO_KJ_PER_MOL
+    from chemchi.core.units import EH_TO_KJ_PER_MOL
 
     entries = [{"rank": 1, "entry": _two_heavy_entry(),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
@@ -4068,12 +4068,12 @@ def _explore_chain_env(base, folder, prepared):
     for one command; every variable touched is restored."""
     import os
 
-    keys = ("ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
-            "ORCAMON_TEST_CALLS")
+    keys = ("CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
+            "CHEMCHI_TEST_CALLS")
     saved = {key: os.environ.get(key) for key in keys}
-    os.environ["ORCAMON_TEST_TREE"] = str(folder)
-    os.environ["ORCAMON_TEST_PREPARED"] = str(prepared)
-    os.environ["ORCAMON_TEST_CALLS"] = str(base / "calls.log")
+    os.environ["CHEMCHI_TEST_TREE"] = str(folder)
+    os.environ["CHEMCHI_TEST_PREPARED"] = str(prepared)
+    os.environ["CHEMCHI_TEST_CALLS"] = str(base / "calls.log")
     try:
         yield base / "calls.log"
     finally:
@@ -4098,11 +4098,11 @@ def _fixture_home():
     folder (a single test driven from another process)."""
     global _FIXTURE_HOME
     if _FIXTURE_HOME is None:
-        home = os.environ.get("ORCAMON_SUITE_TMPDIR")
+        home = os.environ.get("CHEMCHI_SUITE_TMPDIR")
         if home and os.path.isdir(home):
             _FIXTURE_HOME = os.path.join(home, "fixtures")
         else:
-            _FIXTURE_HOME = tempfile.mkdtemp(prefix="orcamon-fixtures-")
+            _FIXTURE_HOME = tempfile.mkdtemp(prefix="chemchi-fixtures-")
         os.makedirs(_FIXTURE_HOME, exist_ok=True)
     return _FIXTURE_HOME
 
@@ -4224,12 +4224,12 @@ def _explore_three_ec_folder(root, numbers=(1, 2, 3), peaks=None):  # noqa: C901
     `numbers` narrows the ECs and the docking's guests, so a test can play a
     Candidate with fewer."""
     import json
-    from orcamon.core.geometry import bonds, read_xyz
+    from chemchi.core.geometry import bonds, read_xyz
 
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True, exist_ok=True)
     for name, smiles in (("A", "C"), ("B", "S1SSSSSSS1")):
-        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles,
                                    "--no-focus", "--draft",
                                    str(folder / "partners" / name)])
@@ -4361,10 +4361,10 @@ def _crest_toml(name, charge=0, mult=1, solvent=None, quick=True):
     """The `job.toml` `chain.DeriveCrest` derives for partner `name`: both
     levels, the dynamics level marked active, and the quick-mode flag."""
     lines = [
-        f"# orcamon crest job: partners/{name} · input geometry, job.xyz",
+        f"# chemchi crest job: partners/{name} · input geometry, job.xyz",
     ]
     if quick:
-        lines.append("# orcamon crest flags: --quick")
+        lines.append("# chemchi crest flags: --quick")
     lines += [
         'input = "job.xyz"',
         'runtype = "imtd-gc"',
@@ -4465,7 +4465,7 @@ _DERIVE_XYZ = ("3\n\n"
                "H -0.240000 0.930000 0.000000\n")
 
 
-_DERIVE_INPUT = ("# orcamon new: smiles O\n"
+_DERIVE_INPUT = ("# chemchi new: smiles O\n"
                  "%geom\n  MaxIter 400\nend\n"
                  "! XTB Opt\n"
                  "* xyzfile 0 1 job.xyz\n")
@@ -4497,7 +4497,7 @@ def _derive_job(root, name, inp=_DERIVE_INPUT, xyz=_DERIVE_XYZ):
 
 
 def _derive(root, *argv):
-    return run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    return run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                      "derive", *argv])
 
 
@@ -4517,12 +4517,12 @@ def _hydride_set(root):
     (root / "partners").mkdir(parents=True, exist_ok=True)
     (root / "shapes").mkdir(parents=True, exist_ok=True)
     for label, smiles in (("A", "[H][C]([H])([H])[O-]"), ("B", "[H][CH]=O")):
-        code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime",
+        code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "new", "--smiles", smiles, "--draft",
                                    str(root / "partners" / label), "--no-focus"])
         if code != 0:
             return f"partner {label}: exit {code} {(out + err).strip()}"
-    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "partners/A", "partners/B", "--mapped",
                                _HYDRIDE_REACTION, "--out", str(root / "set.json")])
     if code != 0:
@@ -4530,12 +4530,12 @@ def _hydride_set(root):
     atoms = "".join(f"{element} {x:.6f} {y:.6f} {z:.6f}\n"
                     for element, x, y, z in _HYDRIDE_EC)
     (root / "shapes" / "ec.xyz").write_text(f"{len(_HYDRIDE_EC)}\n\n{atoms}")
-    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "new", str(root / "shapes" / "ec.xyz"), "--charge", "-1",
                                "--mult", "1", "--draft", str(root / "ec"), "--no-focus"])
     if code != 0:
         return f"ec: exit {code} {(out + err).strip()}"
-    code, out, err = run_orcamon(["--root", str(root), "--liveness", "mtime", "--no-cache",
+    code, out, err = run_chemchi(["--root", str(root), "--liveness", "mtime", "--no-cache",
                                "propose", "--resolve", "ec", "--set", str(root / "set.json"),
                                "--out", str(root / "ec.json")])
     return None if code == 0 else f"resolve: exit {code} {(out + err).strip()}"
@@ -4672,7 +4672,7 @@ def _held_first_pass():
     is set when the pass is held, and `release` lets it finish."""
     import threading
 
-    from orcamon.tui import app as app_module
+    from chemchi.tui import app as app_module
 
     reached = threading.Event()
     release = threading.Event()
@@ -4700,7 +4700,7 @@ def _open_folders(app) -> set:
 
 
 def _cursor_row_key(app) -> str:
-    from orcamon.tui.app import JobTree
+    from chemchi.tui.app import JobTree
 
     table = app.query_one("#job_table", JobTree)
     return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
@@ -4745,23 +4745,23 @@ def _fake_xtb_on_path(binary_dir, values=None, fail=False, hang=False):
     import json
 
     fake = _fake_program(binary_dir, "xtb")
-    keys = ("PATH", "ORCAMON_XTB", "ORCAMON_FAKE_FUKUI",
-            "ORCAMON_FAKE_XTB_FAIL", "ORCAMON_FAKE_XTB_HANG")
+    keys = ("PATH", "CHEMCHI_XTB", "CHEMCHI_FAKE_FUKUI",
+            "CHEMCHI_FAKE_XTB_FAIL", "CHEMCHI_FAKE_XTB_HANG")
     saved = {key: os.environ.get(key) for key in keys}
     os.environ["PATH"] = os.pathsep.join([str(fake.parent), saved["PATH"] or ""])
-    os.environ.pop("ORCAMON_XTB", None)
+    os.environ.pop("CHEMCHI_XTB", None)
     if values is None:
-        os.environ.pop("ORCAMON_FAKE_FUKUI", None)
+        os.environ.pop("CHEMCHI_FAKE_FUKUI", None)
     else:
-        os.environ["ORCAMON_FAKE_FUKUI"] = json.dumps(values)
+        os.environ["CHEMCHI_FAKE_FUKUI"] = json.dumps(values)
     if fail:
-        os.environ["ORCAMON_FAKE_XTB_FAIL"] = "1"
+        os.environ["CHEMCHI_FAKE_XTB_FAIL"] = "1"
     else:
-        os.environ.pop("ORCAMON_FAKE_XTB_FAIL", None)
+        os.environ.pop("CHEMCHI_FAKE_XTB_FAIL", None)
     if hang:
-        os.environ["ORCAMON_FAKE_XTB_HANG"] = "1"
+        os.environ["CHEMCHI_FAKE_XTB_HANG"] = "1"
     else:
-        os.environ.pop("ORCAMON_FAKE_XTB_HANG", None)
+        os.environ.pop("CHEMCHI_FAKE_XTB_HANG", None)
     try:
         yield fake
     finally:
@@ -4780,7 +4780,7 @@ def bench_irc10(root, name, distances, pair=(0, 5)):
     job = Path(root) / name
     job.mkdir(parents=True, exist_ok=True)
     (job / "job.inp").write_text(
-        "# orcamon draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
+        "# chemchi draft: ec-1/ts \u00b7 cycle 2\n! XTB IRC\n"
         "%irc MaxIter 20\n  Direction both\nend\n* xyzfile 0 1 start.xyz\n")
     (job / "job.out").write_text(BENCH_IRC_OUT)
     frames = []
@@ -4858,14 +4858,14 @@ def reader_tree(root):
 
 def skill_body() -> str:
     """Every hand-written skill file's text, joined, in the package's order."""
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
     return "\n".join(skillcheck.files().values())
 
 
 def skill_full_text(parser) -> str:
     """Every skill file as printed: the hand-written ones and the generated
     command reference."""
-    from orcamon.cli import skill
+    from chemchi.cli import skill
     return "\n".join(skill.all_files(parser).values())
 
 
@@ -4873,6 +4873,6 @@ def summary_plain(report) -> str:
     """The summary pane's rows as plain text: the markup the TUI draws, with
     its styles stripped."""
     from rich.text import Text
-    from orcamon.core.report import render_summary_markup
+    from chemchi.core.report import render_summary_markup
     return "\n".join(Text.from_markup(line).plain
                      for line in render_summary_markup(report).split("\n"))

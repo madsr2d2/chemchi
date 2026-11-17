@@ -1,7 +1,7 @@
 """The procedure arm: the benchmark's own wiring around the reaction chain.
 
 The chain itself -- its plan, its step machine and the rules each step
-decides by -- is `orcamon.core.chain`, which the arm imports. What stays here
+decides by -- is `chemchi.core.chain`, which the arm imports. What stays here
 is what only the benchmark needs: the TS-tools entry lists, scoring, records,
 the agent arm and the stand-in binaries, and the arm's own wiring around them.
 """
@@ -17,13 +17,13 @@ from pathlib import Path
 
 from . import cgr, listing
 
-from orcamon.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
+from chemchi.core.chain import (  # noqa: F401 -- re-exported as procedure.<name>
     CHILDREN, Children, Draft, Plan, View,
     execute,
     gate, pal_keyword, pal_value, physical_cores,
     reset_children, stop_children,
 )
-from orcamon.core.geometry import bonds  # noqa: F401 -- re-exported as procedure.bonds
+from chemchi.core.geometry import bonds  # noqa: F401 -- re-exported as procedure.bonds
 from .oldchain import ArmError, Drafts, parse_xyz, run_env, run_key  # noqa: F401 -- procedure.<name>
 
 
@@ -45,9 +45,9 @@ def resolve_binaries(flags: dict, environ) -> dict:
     """The ORCA, xtb and CREST the person names, by flag or by their own
     variables: nothing falls back to PATH, and nothing is fetched."""
     found, missing = {}, []
-    for label, flag, variable in (("ORCA", flags.get("orca"), "ORCAMON_ORCA"),
-                                  ("xtb", flags.get("xtb"), "ORCAMON_XTB"),
-                                  ("CREST", flags.get("crest"), "ORCAMON_CREST")):
+    for label, flag, variable in (("ORCA", flags.get("orca"), "CHEMCHI_ORCA"),
+                                  ("xtb", flags.get("xtb"), "CHEMCHI_XTB"),
+                                  ("CREST", flags.get("crest"), "CHEMCHI_CREST")):
         value = flag or environ.get(variable)
         if not value:
             missing.append(f"{label} (--{label.lower()} or ${variable})")
@@ -103,8 +103,8 @@ def facts(binaries: dict, cores: int, limit_seconds: float,
     """What the record's header needs and the arm itself knows."""
     found = versions(binaries)
     return {
-        "orcamon_revision": revision(),
-        "explore_revision": revision("src/orcamon/skill/explore.md"),
+        "chemchi_revision": revision(),
+        "explore_revision": revision("src/chemchi/skill/explore.md"),
         "orca": found["ORCA"],
         "xtb": found["xtb"],
         "crest": found["CREST"],
@@ -216,23 +216,23 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     partners = ("partners/A"
                 if len(run.get("smiles") or []) < 2 else "partners/A partners/B")
     if given == "set":
-        propose = (f"orcamon propose {partners} --enumerate --mapped "
+        propose = (f"chemchi propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = f"orcamon explore {tree} --plan {flags}"
-        ts = f"orcamon explore {tree} --ts {flags}"
+        plan = f"chemchi explore {tree} --plan {flags}"
+        ts = f"chemchi explore {tree} --ts {flags}"
     elif given == "product":
-        propose = (f"orcamon propose {partners} --enumerate --product "
+        propose = (f"chemchi propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
-        plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
-        ts = f"orcamon explore {tree} --ts {flags}"
+        plan = f"chemchi explore {tree} --plan --ceiling 250 {flags}"
+        ts = f"chemchi explore {tree} --ts {flags}"
     else:
-        propose = (f"orcamon propose {partners} --enumerate "
+        propose = (f"chemchi propose {partners} --enumerate "
                    "--out candidates.json")
-        plan = f"orcamon explore {tree} --plan --ceiling 250 {flags}"
-        ts = f"orcamon explore {tree} --ts {flags}"
+        plan = f"chemchi explore {tree} --plan --ceiling 250 {flags}"
+        ts = f"chemchi explore {tree} --ts {flags}"
     return [
         propose,
-        f"orcamon explore {tree} --screen --solvent {solvent} {flags}",
+        f"chemchi explore {tree} --screen --solvent {solvent} {flags}",
         plan,
         ts,
     ]
@@ -241,7 +241,7 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
 def _bench_to_core(graph):
     """A benchmark CGR as the package's graph, for the isomorphism the
     package's exploration reads."""
-    from orcamon.core import graph as core
+    from chemchi.core import graph as core
 
     edges = [(i, j, label) for i, row in graph.edges.items()
              for j, label in row.items()]
@@ -251,7 +251,7 @@ def _bench_to_core(graph):
 def _exploration_hits(document: dict, entries: list, records: list) -> dict:
     """Which of a pair's in-scope entries the table reached: one hit per
     entry whose reference CGR is isomorphic to an observed reaction's."""
-    from orcamon.core import graph as core
+    from chemchi.core import graph as core
 
     found = {}
     for entry in entries:
@@ -268,7 +268,7 @@ def _job_wall_seconds(arm, tree, env) -> float:
     total = 0.0
     for path in sorted(Path(tree).rglob("job.inp")):
         relative = str(path.parent.relative_to(tree))
-        shown = subprocess.run([str(arm.bin / "orcamon"), "show", relative, "--json"],
+        shown = subprocess.run([str(arm.bin / "chemchi"), "show", relative, "--json"],
                                cwd=tree, env=env, capture_output=True, text=True)
         try:
             wall = (json.loads(shown.stdout).get("job") or {}).get("wall_time_s")
@@ -297,7 +297,7 @@ def _propose_line(given: str, run: dict) -> list:
 def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcomes,  # noqa: C901, PLR0912, PLR0913, PLR0915
                     wanted=None, log=print, created=None, development=False,
                     given: str = "explore") -> list:
-    """Play a procedure line through `orcamon explore`: enumerate the run's
+    """Play a procedure line through `chemchi explore`: enumerate the run's
     Candidates, screen them, push them, and search them for TSs. The
     exploration line scores each entry by the table's reactions; the given-set
     and given-product lines score each entry with the scorer's stages, reading
@@ -305,7 +305,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
     import time
 
     from . import record, scorer, store
-    from orcamon.core.explore_status import read_status
+    from chemchi.core.explore_status import read_status
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -332,10 +332,10 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             f"{' + '.join(run['smiles'])}")
         started_at = time.time()
         env = run_env(arm, tree, binaries)
-        if "ORCAMON_TEST_TREE" in env:
+        if "CHEMCHI_TEST_TREE" in env:
             # The suite's stand-ins copy each job's output by its path in the
             # tree they are told about: each run gets its own.
-            env["ORCAMON_TEST_TREE"] = str(tree)
+            env["CHEMCHI_TEST_TREE"] = str(tree)
         (tree / "partners").mkdir(parents=True, exist_ok=True)
         drafts = Drafts(arm, arm.scratch)
         try:
@@ -350,7 +350,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             # The command's own process group, so a wall-limit stop takes the
             # jobs it started with it.
             process = subprocess.Popen(
-                [str(arm.bin / "orcamon"), *argv], cwd=tree, env=env,
+                [str(arm.bin / "chemchi"), *argv], cwd=tree, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 start_new_session=True)
             ACTIVE["process"], ACTIVE["tree"] = process, tree
@@ -417,7 +417,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         job = str(path.parent.relative_to(tree))
                         try:
                             subprocess.run(
-                                [str(arm.bin / "orcamon"), "stop", job,
+                                [str(arm.bin / "chemchi"), "stop", job,
                                  "--grace", "2"],
                                 cwd=tree, env=env, capture_output=True,
                                 text=True, timeout=30)
@@ -541,7 +541,7 @@ def run_all(arm, root, document: dict, binaries: dict, cores: int,  # noqa: PLR0
             limit_seconds: float, outcomes, wanted=None, log=print,
             created=None, given: str = "set",
             development: bool = False) -> list:
-    """Play every run on the person's binaries through `orcamon explore`,
+    """Play every run on the person's binaries through `chemchi explore`,
     store each as it lands, and return the scored results. `created` collects
     the trees this invocation worked in, for `cleanup`; `development` labels
     the record a development line."""
@@ -580,7 +580,7 @@ def stop_run(arm, trees, binaries: dict) -> None:
         for path in sorted(tree.rglob("job.inp")):
             job = str(path.parent.relative_to(tree))
             try:
-                subprocess.run([str(arm.bin / "orcamon"), "stop", job,
+                subprocess.run([str(arm.bin / "chemchi"), "stop", job,
                                 "--grace", "2"], cwd=tree, env=env,
                                capture_output=True, text=True, timeout=30)
             except (OSError, subprocess.TimeoutExpired):

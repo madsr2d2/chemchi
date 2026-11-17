@@ -1,5 +1,5 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Do a conformer search on the relaxed structure at r2SCAN-3c",
   "setup": "a root with one finished ORCA optimization of a neutral singlet",
   "files": [],

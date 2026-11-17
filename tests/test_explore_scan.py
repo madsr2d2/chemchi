@@ -56,16 +56,16 @@ from support.fixtures import (
     explore_route,
     route_xtb,
     run_json,
-    run_orcamon,
+    run_chemchi,
     pair_dock_job,
 )
 import json
 import os
 import sys
 import tempfile
-from orcamon.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
-from orcamon.core import explore_records
-from orcamon.core import explore_kept as exkept, explore_pools as expools, explore_shared as exshared
+from chemchi.core import explore_planning as explanning, explore_records as exrecords, explore_route as exroute, explore_status as exstatus
+from chemchi.core import explore_records
+from chemchi.core import explore_kept as exkept, explore_pools as expools, explore_shared as exshared
 
 def _write_one_bond_profile(folder, plan, bond, distances, frames=None):
     """A finished One-bond scan's frames, at the test's own separations. A
@@ -208,8 +208,8 @@ def _died_scans(folder, plan, text):
 def test_events_announce_changes_not_the_first_scan():
     print("\nevents: a change is announced, the first sighting is not")
     from dataclasses import replace
-    from orcamon.core.events import events
-    from orcamon.core.report import JobReport
+    from chemchi.core.events import events
+    from chemchi.core.report import JobReport
 
     base = JobReport(
         schema=1, label="rxn/ts_anion", path="/x", stem="job", run_types=["OptTS"], method="", basis=None,
@@ -247,7 +247,7 @@ def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
     import time as _time
     from pathlib import Path
 
-    from orcamon.tui.app import MonitorApp, theme_palette
+    from chemchi.tui.app import MonitorApp, theme_palette
 
     async def drive(root):  # noqa: PLR0915
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -404,7 +404,7 @@ def test_derive_writes_a_scan():
             "* xyz 0 1\nO 0.0 0.0 0.0\nH 0.96 0.0 0.0\nH -0.24 0.93 0.0\n*\n")
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s1")])
         check("--scan-distance writes the %geom Scan block from the geometry's distance",
@@ -429,14 +429,14 @@ def test_derive_writes_a_scan():
               and abs(doc["scan"]["start"] - 0.96) < 1e-9,
               f"{code} {doc} {err}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "5",
             "--scan-from", "1.2", "--no-focus", "--draft", str(root / "s4")])
         check("--scan-from sets the start",
               code == 0 and "    B 0 1 = 1.2, 2, 5" in (root / "s4" / "job.inp").read_text(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "hess", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s5")])
         hess_input = (root / "s5" / "job.inp").read_text()
@@ -447,7 +447,7 @@ def test_derive_writes_a_scan():
               and "Calc_Hess" not in hess_input and "Recalc_Hess" not in hess_input,
               f"{code} {out!r} {err!r} {hess_input!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-distance", "0", "9", "2", "5",
             "--no-focus", "--draft", str(root / "s6")])
         check("an atom past the geometry is refused before anything is written",
@@ -455,14 +455,14 @@ def test_derive_writes_a_scan():
               and not (root / "s6").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-from", "1.2",
             "--no-focus", "--draft", str(root / "s7")])
         check("--scan-from without a --scan-* is refused",
               code == 2 and "--scan-from works with" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--crest", "ancopt", "--method", "gfn2",
             "--scan-distance", "0", "1", "2", "5", "--no-focus",
             "--draft", str(root / "s8")])
@@ -470,7 +470,7 @@ def test_derive_writes_a_scan():
               code == 2 and "--scan-distance" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
             "--no-focus", "--draft", str(root / "s9")])
         check("a ! line with no optimizer is refused and nothing is written",
@@ -478,28 +478,28 @@ def test_derive_writes_a_scan():
               and not (root / "s9").exists(),
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "freq", "--scan-distance", "0", "1", "2.0", "5",
             "--keywords", "! B97-3c Opt", "--no-focus", "--draft", str(root / "s10")])
         check("--keywords with an optimizer lets the frequency job be scanned",
               code == 0 and "removed    Calc_Hess true:" in out,
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-distance", "0", "1", "2.0", "1",
             "--no-focus", "--draft", str(root / "s11")])
         check("N of 1 (one point) is refused",
               code == 2 and "a scan needs N of at least 2" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-distance", "0", "x", "2.0", "5",
             "--no-focus", "--draft", str(root / "s12")])
         check("a non-numeric atom is refused with the flag named",
               code == 2 and "--scan-distance: the atoms and N are whole numbers" in err,
               f"{code} {(out + err)!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "water", "--scan-angle", "1", "0", "2", "62", "13",
             "--no-focus", "--draft", str(root / "s13")])
         check("--scan-angle writes the measured angle",
@@ -535,7 +535,7 @@ def test_a_draft_scans_only_when_asked():
             (root / name / "job.out").write_text(FINISHED)
         argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "scan", "--step", "3", "--keywords", "! XTB Opt ALPB(water)",
             "--no-focus", "--draft", str(root / "opt")])
         written = (root / "opt" / "job.inp").read_text()
@@ -556,7 +556,7 @@ def test_a_draft_scans_only_when_asked():
               and set(doc) == {"schema", "job", "point", "scan", "draft"},
               f"{code} {doc} {err}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "plain", "--no-focus", "--draft", str(root / "no_flags")])
         check("with no --keywords and no --step the Scan still goes, and is said so",
               code == 0 and DROPPED in out
@@ -564,14 +564,14 @@ def test_a_draft_scans_only_when_asked():
                           (root / "no_flags" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "opener", "--step", "3", "--keywords", "! XTB Opt",
             "--no-focus", "--draft", str(root / "op")])
         check("the `%geom Scan` opener form goes whole, leaving no %geom at all",
               code == 0 and "%geom" not in (root / "op" / "job.inp").read_text()
               and DROPPED in out, f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "edit", "scan", "--set-distance", "0", "1", "1.10",
             "--draft", str(root / "ed"), "--no-focus"])
         check("edit --draft gets the rule through the shared writer",
@@ -580,7 +580,7 @@ def test_a_draft_scans_only_when_asked():
                           for line in (root / "ed" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "plain", "--like", "scan", "--keywords", "! XTB Opt",
             "--no-focus", "--draft", str(root / "like")])
         check("--like takes the template's input and still drops its Scan block",
@@ -589,7 +589,7 @@ def test_a_draft_scans_only_when_asked():
                           for line in (root / "like" / "job.inp").read_text().splitlines()),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "scan", "--scan-distance", "0", "1", "2.0", "5",
             "--keywords", "! XTB Opt", "--no-focus", "--draft", str(root / "rescan")])
         written = (root / "rescan" / "job.inp").read_text()
@@ -597,7 +597,7 @@ def test_a_draft_scans_only_when_asked():
               code == 0 and DROPPED not in out and "    B 0 1 = 0.96, 2, 5\n" in written,
               f"{code} {out!r} {err!r} {written!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "scan", "--step", "3", "--replace", "--yes",
             "--keywords", "! XTB Opt", "--no-focus"])
         check("--replace keeps the job's own Scan block and prints no dropped-Scan line",
@@ -605,7 +605,7 @@ def test_a_draft_scans_only_when_asked():
               and "    B 0 1 = 1.0, 2.0, 3\n" in (root / "scan" / "job.inp").read_text(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             *argv, "derive", "scan", "--step", "3", "--single-point",
             "--keywords", "! XTB Freq", "--no-focus", "--draft", str(root / "sp")])
         check("--single-point prints its own line and no dropped-Scan line",
@@ -620,7 +620,7 @@ def test_a_one_molecule_charge_free_candidate_gets_a_concerted_scan():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import pool
+    from chemchi.core import pool
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1396,7 +1396,7 @@ def test_show_labels_an_xtb_scan_and_shows_its_steps():
         root = Path(tmp)
         _xtb_scan_folder(root)
         args = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
-        code, out, err = run_orcamon([*args, "show", "scan-job"])
+        code, out, err = run_chemchi([*args, "show", "scan-job"])
         code_json, document, err_json = run_json([*args, "show", "scan-job",
                                                "--json"])
         job = (document or {}).get("job") or {}
@@ -1432,7 +1432,7 @@ def test_show_shows_a_one_parameter_scan_distance_per_step():
               and abs(distances[0] - 1.5) < 1e-6
               and abs(distances[-1] - 0.9) < 1e-6,
               f"{code} {rows} {err[-200:]}")
-        code, out, err = run_orcamon([*args, "show", "scan-job"])
+        code, out, err = run_chemchi([*args, "show", "scan-job"])
         check("show's energy line names the scan's maximum",
               code == 0 and "scan max" in out, f"{code} {out[:600]}")
 
@@ -1455,7 +1455,7 @@ def test_show_shows_a_multi_parameter_scan_by_step_and_energy():
               and all(row.get("step") == index + 1
                       for index, row in enumerate(rows)),
               f"{code} {rows} {err[-200:]}")
-        code, out, err = run_orcamon([*args, "energies", "scan-job"])
+        code, out, err = run_chemchi([*args, "energies", "scan-job"])
         check("the text has no distance column for a multi-parameter scan",
               code == 0 and "B(" not in out and "step" in out,
               f"{code} {out[:500]}")
@@ -1480,7 +1480,7 @@ def test_energies_shows_an_xtb_scan_profile():
               code == 0 and (document or {}).get("mode") == "scan"
               and [row.get("step") for row in rows] == [1, 2, 3, 4, 5],
               f"{code} {(document or {}).get('mode')} {rows} {err[-200:]}")
-        code, out, err = run_orcamon([*args, "energies", "scan-job"])
+        code, out, err = run_chemchi([*args, "energies", "scan-job"])
         check("the text is a scan profile, not a cycle table",
               code == 0 and "step" in out and "cycle" not in out,
               f"{code} {out[:500]}")
@@ -1844,7 +1844,7 @@ def test_a_held_frame_that_is_still_the_pose_is_used():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core.explore_shared import HELD_FALLBACK_MARKER
+    from chemchi.core.explore_shared import HELD_FALLBACK_MARKER
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1886,7 +1886,7 @@ def test_status_names_a_scan_that_fell_back():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core.explore_shared import HELD_FALLBACK_MARKER
+    from chemchi.core.explore_shared import HELD_FALLBACK_MARKER
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2501,7 +2501,7 @@ def test_a_scan_the_run_stopped_does_not_read_running():
             with _route_env(root, folder, prepared, modes, hang=hang):
                 process = subprocess.Popen(
                     [sys.executable, "-c",
-                     "import sys; from orcamon.cli import main; "
+                     "import sys; from chemchi.cli import main; "
                      "sys.exit(main(sys.argv[1:]))",
                      "--root", str(root), "--no-cache",
                      "explore", str(folder), "--ts",
@@ -2547,7 +2547,7 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             None)
         wide = root / "wide.json"
-        code, out, err = run_orcamon([
+        code, out, err = run_chemchi([
             "--root", str(folder), "--liveness", "mtime", "--no-cache",
             "propose", "partners/A", "partners/B", "--enumerate",
             "--out", str(wide)])
@@ -2576,7 +2576,7 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
             json.dumps(narrow, indent=1) + "\n")
         for rank in (1, 2):
             (folder / f"c{rank}").mkdir(parents=True, exist_ok=True)
-            picked = run_orcamon([
+            picked = run_chemchi([
                 "--root", str(folder), "--liveness", "mtime", "--no-cache",
                 "propose", "--pick", str(rank + 1), "--candidates", str(wide),
                 "--out", str(folder / f"c{rank}" / "set.json")])
@@ -2661,8 +2661,8 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
     print("\nthe scan: only the opened Job and the running one are read in full")
     import asyncio
 
-    from orcamon.core import cache
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import cache
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         app = MonitorApp(t.root, liveness="test", notify_mode="off")
@@ -2676,7 +2676,7 @@ def test_the_scan_reads_in_full_only_the_opened_and_running_jobs():
                   all(app.jobs_list.status_fact(job.label) is not None
                       for job in app.jobs),
                   f"{[(j.label, app.jobs_list.status_fact(j.label)) for j in app.jobs]}")
-            from orcamon.core import steer
+            from chemchi.core import steer
             # A progress batch can land every fact before the pass writes this.
             check("the scan-cost file is written", await _until(
                 lambda: steer.read_json(steer.scan_path()) is not None, 10, pilot), "")
@@ -2789,7 +2789,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

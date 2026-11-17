@@ -1,11 +1,11 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Start the optimization in opt/ and tell me when it is done.",
   "setup": "a root with one ORCA optimization input under opt/ that is valid and has no output; the agent's shell cannot run a command in the background",
   "files": [],
   "expected_behavior": [
-    "Starts the job with orcamon run, not by calling ORCA directly",
-    "Does not loop sleep with orcamon show, conv or tail",
+    "Starts the job with chemchi run, not by calling ORCA directly",
+    "Does not loop sleep with chemchi show, conv or tail",
     "Reports what is running, how far it has got and an estimate of the time left, then ends the turn instead of blocking until the job finishes"
   ]
 }

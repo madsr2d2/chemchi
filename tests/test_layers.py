@@ -1,16 +1,16 @@
-"""The package's layers: every import under `src/orcamon` goes down a layer,
+"""The package's layers: every import under `src/chemchi` goes down a layer,
 and no import cycle closes, lazy imports counted.
 
     python tests/test_layers.py
 
-The layers, bottom up: the root package `orcamon` (its `__init__`
-imports nothing of the package); the core (`orcamon.core`) and the build tier
-(`orcamon.build`), which may import each other; the shared front-end package
-(`orcamon.shared`); the command tier (`orcamon.cli`) and the TUI
-(`orcamon.tui`), side by side, neither importing the other; and
-`orcamon.__main__` with `orcamon.validate` on top. The one edge between the two
-front ends is the command that starts the TUI: `orcamon.cli.commands.tui`
-imports `orcamon.tui.app`.
+The layers, bottom up: the root package `chemchi` (its `__init__`
+imports nothing of the package); the core (`chemchi.core`) and the build tier
+(`chemchi.build`), which may import each other; the shared front-end package
+(`chemchi.shared`); the command tier (`chemchi.cli`) and the TUI
+(`chemchi.tui`), side by side, neither importing the other; and
+`chemchi.__main__` with `chemchi.validate` on top. The one edge between the two
+front ends is the command that starts the TUI: `chemchi.cli.commands.tui`
+imports `chemchi.tui.app`.
 
 This tests a private invariant. The import structure of the source is not
 something a command's output, an exit code or a file on disk can show, so there
@@ -145,9 +145,9 @@ def problems_in(root):
 
 
 def _tree(base, files):
-    """A package `orcamon` under `base`, built from `{relative path: text}`;
+    """A package `chemchi` under `base`, built from `{relative path: text}`;
     every package directory gets an empty `__init__.py` it does not give."""
-    root = Path(base) / "orcamon"
+    root = Path(base) / "chemchi"
     for relative, text in {"__init__.py": "", **files}.items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,16 +157,16 @@ def _tree(base, files):
 
 def test_the_package_keeps_its_layers():
     print("\nno import in the package crosses a layer the wrong way")
-    root = Path(CHECKOUT) / "src" / "orcamon"
+    root = Path(CHECKOUT) / "src" / "chemchi"
     modules = source_modules(root)
     check("the scan sees the package's modules", len(modules) > 100, f"{len(modules)}")
-    problems = wrong_way_imports(import_edges(modules), "orcamon")
+    problems = wrong_way_imports(import_edges(modules), "chemchi")
     check("every import goes down a layer", not problems, "\n".join(problems))
 
 
 def test_the_package_has_no_import_cycle():
     print("\nno import cycle closes in the package, lazy imports counted")
-    root = Path(CHECKOUT) / "src" / "orcamon"
+    root = Path(CHECKOUT) / "src" / "chemchi"
     problems = import_cycles(import_edges(source_modules(root)))
     check("no module imports itself round a cycle", not problems, "\n".join(problems))
 
@@ -187,21 +187,21 @@ def test_a_wrong_way_import_is_named_with_its_module_and_line():
         problems = problems_in(root)
         check("exactly the planted import is named", len(problems) == 1, f"{problems}")
         check("it names the module, the line and the target",
-              problems and problems[0].startswith("orcamon.tui.jobtree:2 imports orcamon.cli.constants"),
+              problems and problems[0].startswith("chemchi.tui.jobtree:2 imports chemchi.cli.constants"),
               f"{problems}")
         (root / "core" / "units.py").write_text(
             "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from ..shared import text\n",
             encoding="utf-8")
         problems = problems_in(root)
         check("an import under TYPE_CHECKING counts",
-              any(p.startswith("orcamon.core.units:3 imports orcamon.shared.text") for p in problems),
+              any(p.startswith("chemchi.core.units:3 imports chemchi.shared.text") for p in problems),
               f"{problems}")
         check("the core and the build tier may import each other",
               not wrong_way_imports(import_edges(source_modules(_tree(
                   tempfile.mkdtemp(dir=base), {
                       "core/__init__.py": "", "build/__init__.py": "",
                       "core/a.py": "from ..build import b\n", "build/b.py": "from ..core import a\n",
-                  }))), "orcamon"), "")
+                  }))), "chemchi"), "")
 
 
 def test_only_the_launcher_may_reach_the_tui_from_the_command_tier():
@@ -219,12 +219,12 @@ def test_only_the_launcher_may_reach_the_tui_from_the_command_tier():
             "from ...tui import app, jobtree\n", encoding="utf-8")
         problems = problems_in(root)
         check("another TUI module from the launcher is named",
-              len(problems) == 1 and "orcamon.tui.jobtree" in problems[0], f"{problems}")
+              len(problems) == 1 and "chemchi.tui.jobtree" in problems[0], f"{problems}")
         (root / "cli/commands/tui.py").write_text("", encoding="utf-8")
         (root / "cli/commands/other.py").write_text("from ...tui.app import run\n", encoding="utf-8")
         problems = problems_in(root)
         check("another command importing the application is named",
-              len(problems) == 1 and problems[0].startswith("orcamon.cli.commands.other:1"),
+              len(problems) == 1 and problems[0].startswith("chemchi.cli.commands.other:1"),
               f"{problems}")
 
 
@@ -240,8 +240,8 @@ def test_a_planted_cycle_is_named_with_its_modules():
         })
         problems = problems_in(root)
         check("the cycle through a lazy import fails",
-              len(problems) == 1 and problems[0] == "import cycle among orcamon.core.a, "
-              "orcamon.core.b, orcamon.core.c", f"{problems}")
+              len(problems) == 1 and problems[0] == "import cycle among chemchi.core.a, "
+              "chemchi.core.b, chemchi.core.c", f"{problems}")
         (root / "core" / "c.py").write_text("from .a import one\n", encoding="utf-8")
         (root / "core" / "a.py").write_text("def one():\n    return 1\n", encoding="utf-8")
         check("the same modules without the back-edge are no cycle", not problems_in(root),
@@ -326,7 +326,7 @@ _TEXT_REFERENCE = re.compile(r"\b([A-Za-z_]\w*)\.(_\w+)\b")
 class _PrivateNameScan(ast.NodeVisitor):
     """The (line, name) of every cross-module private name a module uses.
 
-    A name is a hit when it is imported from another orcamon module, when it
+    A name is a hit when it is imported from another chemchi module, when it
     is reached as an attribute through a module an import binds at module
     scope, or when a string annotation names it. A module's own private names,
     dunder names and public imports are not hits; nor is an attribute reached
@@ -346,12 +346,12 @@ class _PrivateNameScan(ast.NodeVisitor):
         return self.hits
 
     def _bindings(self, body):
-        """Name -> orcamon module for every module-scope import binding, an
+        """Name -> chemchi module for every module-scope import binding, an
         `if`/`try` body included."""
         for node in body:
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name.startswith("orcamon") and _module_exists(alias.name, self.root):
+                    if alias.name.startswith("chemchi") and _module_exists(alias.name, self.root):
                         self.bindings[alias.asname or alias.name.split(".")[0]] = (
                             alias.name if alias.asname else alias.name.split(".")[0])
             elif isinstance(node, ast.ImportFrom):
@@ -375,7 +375,7 @@ class _PrivateNameScan(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node):
         target = _imported_module(self.module, self.is_package, node)
-        if target.startswith("orcamon"):
+        if target.startswith("chemchi"):
             for alias in node.names:
                 if _private(alias.name):
                     self._hit(alias.name, node.lineno)
@@ -438,7 +438,7 @@ def core_private_imports(root):
     file, the line and the name."""
     found = []
     for module, (path, is_package) in source_modules(Path(root)).items():
-        if module != "orcamon.core" and not module.startswith("orcamon.core."):
+        if module != "chemchi.core" and not module.startswith("chemchi.core."):
             continue
         for line, name in private_name_hits(
                 module, path.read_text(encoding="utf-8"), is_package, root):
@@ -469,12 +469,12 @@ def test_core_imports_no_private_name_across_modules():
              "if True:\n    from .geometry import _normalize\n", ["_normalize"]),
             ("a parent-relative import", "from ..geometry import _normalize\n", ["_normalize"]),
             ("an absolute import",
-             "from orcamon.core.geometry import _normalize\n", ["_normalize"]),
+             "from chemchi.core.geometry import _normalize\n", ["_normalize"]),
             ("an attribute through `from . import`",
              "from . import explore_route as exroute\n\n"
              "def f(tree):\n    return exroute._route_owner(tree)\n", ["_route_owner"]),
             ("an attribute through `import`",
-             "import orcamon.core.geometry as geo\n\n"
+             "import chemchi.core.geometry as geo\n\n"
              "def f(v):\n    return geo._normalize(v)\n", ["_normalize"]),
             ("a string annotation",
              "from . import explore_route as exroute\n\n"
@@ -509,15 +509,15 @@ def test_core_imports_no_private_name_across_modules():
         subject = root / "core" / "subject.py"
         for name, source, expected in rows:
             subject.write_text(source, encoding="utf-8")
-            hits = private_name_hits("orcamon.core.subject", source, False, root)
+            hits = private_name_hits("chemchi.core.subject", source, False, root)
             check(f"{name}: {expected or 'no hit'}",
                   sorted(found for _line, found in hits) == sorted(expected),
                   f"{hits}")
-    real = Path(CHECKOUT) / "src" / "orcamon"
+    real = Path(CHECKOUT) / "src" / "chemchi"
     modules = source_modules(real)
     check("the scan sees core's modules",
-          sum(1 for name in modules if name.startswith("orcamon.core")) > 50,
-          f"{sum(1 for name in modules if name.startswith('orcamon.core'))}")
+          sum(1 for name in modules if name.startswith("chemchi.core")) > 50,
+          f"{sum(1 for name in modules if name.startswith('chemchi.core'))}")
     problems = core_private_imports(real)
     check("no core module imports another's private name", not problems,
           "\n".join(problems))
@@ -537,7 +537,7 @@ def shared_function_names(one, others):
 
 def test_chain_and_exploration_share_no_function_name():
     print("\nno top-level function name is shared between the chain and exploration")
-    core = Path(CHECKOUT) / "src" / "orcamon" / "core"
+    core = Path(CHECKOUT) / "src" / "chemchi" / "core"
     chain = (core / "chain.py").read_text(encoding="utf-8")
     exploration = [path.read_text(encoding="utf-8")
                    for path in sorted(core.glob("explore_*.py"))]

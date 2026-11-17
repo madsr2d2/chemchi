@@ -3,7 +3,7 @@ and its scan of the real tree.
 
     python tests/test_annotations.py
 
-`tools/annotations.py` reads `src/orcamon/core` and `src/orcamon/cli` with
+`tools/annotations.py` reads `src/chemchi/core` and `src/chemchi/cli` with
 `ast` and reports every public parameter without an annotation. This pins what
 it accepts and refuses with a literal table of small sources -- one row per
 shape, receiver and visibility the rule names -- and then runs it on the
@@ -84,17 +84,17 @@ def test_the_annotation_scan_is_clean():
     last = lines[-1] if lines else ""
     check("the scan exits 0", done.returncode == 0,
           f"exit={done.returncode} {done.stderr[-400:]}")
-    scanned = sum(1 for root in ("src/orcamon/core", "src/orcamon/cli")
+    scanned = sum(1 for root in ("src/chemchi/core", "src/chemchi/cli")
                   for _path in (Path(CHECKOUT) / root).rglob("*.py"))
     check("its last line is the total over every module it scanned",
           last == f"0 unannotated public parameters in {scanned} modules "
-                  "under src/orcamon/core and src/orcamon/cli", f"{last!r} ({scanned})")
+                  "under src/chemchi/core and src/chemchi/cli", f"{last!r} ({scanned})")
     empty = subprocess.run([sys.executable, "tools/annotations.py", "--roots", "nowhere"],
                            cwd=CHECKOUT, capture_output=True, text=True)
     check("a scan that finds no module is not clean", empty.returncode == 1,
           f"exit={empty.returncode} {empty.stdout!r}")
     misspelt = subprocess.run([sys.executable, "tools/annotations.py", "--roots",
-                               "src/orcamon/core", "src/orcamon/clii"],
+                               "src/chemchi/core", "src/chemchi/clii"],
                               cwd=CHECKOUT, capture_output=True, text=True)
     check("one misspelt root among several is not clean", misspelt.returncode == 1,
           f"exit={misspelt.returncode} {misspelt.stdout[-200:]!r}")

@@ -185,7 +185,7 @@
   "date": "2026-10-30",
   "driver and model": "the procedure arm (no model)",
   "line": "a development line: the set's results were looked at before this run, so it is not a held-out measurement",
-  "orcamon revision": "1d6c1da",
+  "chemchi revision": "1d6c1da",
   "reaction.md revision": "7c8caf9",
   "solvent": "ALPB(water)",
   "the set's commit": "unknown",
@@ -550,5 +550,5 @@
    "signature": "1 formed between the partners, 0 formed within them, 0 broken between, 1 broken within; hydrogen does not move"
   }
  ],
- "terms": "The procedure arm is given each entry's Bond-change set (`propose --mapped`), and the agent arm neither that nor the product. This set is orcamon's own solution-phase data, run under ALPB(water) and scored by bond changes alone: no reference energies and no TS-tools figure."
+ "terms": "The procedure arm is given each entry's Bond-change set (`propose --mapped`), and the agent arm neither that nor the product. This set is chemchi's own solution-phase data, run under ALPB(water) and scored by bond changes alone: no reference energies and no TS-tools figure."
 }

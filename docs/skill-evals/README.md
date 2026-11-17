@@ -1,12 +1,12 @@
 # Skill evaluations
 
-Scenario evaluations for the shipped orcamon skill. Each JSON file is one
+Scenario evaluations for the shipped chemchi skill. Each JSON file is one
 scenario in Anthropic's skill-evaluation format: `skills`, `query`, `files`
 and `expected_behavior`, plus a `setup` that describes the synthetic tree
 the scenario runs against.
 
 They are run by hand: install the skill in a fresh Claude session
-(`orcamon skill install`), build the tree the `setup` describes, ask the
+(`chemchi skill install`), build the tree the `setup` describes, ask the
 `query`, and judge the answer against `expected_behavior`.
 
 ## The runner
@@ -27,7 +27,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 
 | flag | what it does |
 | --- | --- |
-| `--before REV` / `--after REV` | each arm gets its own git worktree and its own `orcamon`; `--after` alone gives one arm, neither gives the current checkout |
+| `--before REV` / `--after REV` | each arm gets its own git worktree and its own `chemchi`; `--after` alone gives one arm, neither gives the current checkout |
 | `--driver` | `opencode` (the headline arm: `opencode run` with `deepseek/deepseek-flash`, the model the person's real sessions use) or `claude` (headless Claude Code with `claude-sonnet-5-5`) |
 | `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
 | `--timeout S` | seconds per turn, after which the run is errored |
@@ -45,26 +45,26 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--dry` | with `--benchmark --arm`: print the lines a run would run, starting no binary |
 | `--entries` | with `--benchmark --arm`: the set entries to plan as `R4,R75` |
 | `--cores N` | with `--benchmark --arm`: the machine's physical cores, which the `PALn` rule divides |
-| `--orca PATH` | with `--benchmark --arm`: the ORCA the arm runs (default: `$ORCAMON_ORCA`; no fallback to `PATH`) |
-| `--crest PATH` | with `--benchmark --arm`: the CREST the arm runs (default: `$ORCAMON_CREST`) |
+| `--orca PATH` | with `--benchmark --arm`: the ORCA the arm runs (default: `$CHEMCHI_ORCA`; no fallback to `PATH`) |
+| `--crest PATH` | with `--benchmark --arm`: the CREST the arm runs (default: `$CHEMCHI_CREST`) |
 | `--wall-limit HOURS` | with `--benchmark --arm`: the wall-clock limit per run (default: 12) |
 | `--pairs` | with `--benchmark --arm agent`: the reactant pairs, comma-separated |
-| `--xtb PATH` | the procedure arm's xtb (default: `$ORCAMON_XTB`) |
+| `--xtb PATH` | the procedure arm's xtb (default: `$CHEMCHI_XTB`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
-| `--env REV` | print shell exports that make `orcamon` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
-| `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/orcamon-scenarios` |
+| `--env REV` | print shell exports that make `chemchi` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
+| `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/chemchi-scenarios` |
 
 ### Isolation
 
 A run touches nothing of the person's. Every tree, arm worktree, shim, XDG
-home and transcript lives under `/tmp/orcamon-scenarios` and is removed at
+home and transcript lives under `/tmp/chemchi-scenarios` and is removed at
 the end unless `--keep` was given; `git worktree list` shows no arm
 worktree afterwards, also after a run stopped with SIGTERM.
 
-The agent's `orcamon` is a shim on the arm's `PATH` that sets
+The agent's `chemchi` is a shim on the arm's `PATH` that sets
 `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
-directories, sets `HERDR_ENV=0` and `ORCAMON_ROOT` to the scenario's tree,
+directories, sets `HERDR_ENV=0` and `CHEMCHI_ROOT` to the scenario's tree,
 and then starts the arm's own code with the arm's `src` first on
 `PYTHONPATH` — never the installed copy (the trap #92 describes).
 
@@ -77,7 +77,7 @@ then reads that checkout's files and its skill. No other session's variables
 are inherited:
 
 - the arm's own skill is installed with the arm's own
-  `orcamon skill install --user` into the scratch home, which is where both
+  `chemchi skill install --user` into the scratch home, which is where both
   drivers look (opencode reads Claude-compatible skill directories);
 - opencode runs with `--standalone` (a private server, never the person's
   background service) against the scratch home, and signs in with the keys
@@ -170,7 +170,7 @@ A playable scenario adds three keys, and may add `required` and `source`:
     of them contains it;
   - `{"command": SHELL, "exit": CODE}`: the command exits `CODE` (run with
     `bash -c`, from the scenario's root, in the arm's own environment: its
-    `orcamon` is that revision's shim and its XDG homes are the scratch ones,
+    `chemchi` is that revision's shim and its XDG homes are the scratch ones,
     so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
 - `source` — optional: for a scenario written from a specification, the spec
@@ -201,9 +201,9 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    running for the whole run goes in the same return as
    `"live": [JOB, ...]` (see below).
 3. `python3 docs/skill-evals/run.py --trees` builds every playable tree and
-   checks it: `orcamon ls` lists the tree (exit 0, or 1 when the tree
+   checks it: `chemchi ls` lists the tree (exit 0, or 1 when the tree
    deliberately holds a failed job -- `ls` exits 1 for any listed failed or
-   stopped job), `orcamon run JOB --dry-run` names the stand-in ORCA (with
+   stopped job), `chemchi run JOB --dry-run` names the stand-in ORCA (with
    `--rerun` when the job has already run) and not the machine's, the fresh
    tree does not already meet the end state, and each live job reads as
    running.
@@ -216,9 +216,9 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    says nothing about how an agent behaves. A flag is checked in `setup`,
    `query` and `expected_behavior`; a command only in `query` and
    `expected_behavior`, since `setup` describes a tree and may use
-   `orcamon` as a noun. A citation is `orcamon CMD`, then a list: `, B and
+   `chemchi` as a noun. A citation is `chemchi CMD`, then a list: `, B and
    C` (an Oxford comma too), `, B or C`, two or more comma items, or
-   ` and|or B` alone. A single comma before an English word ("orcamon run,
+   ` and|or B` alone. A single comma before an English word ("chemchi run,
    not by calling ...") is prose. CI runs it on every change.
 
 ### The unattended exploration scenario
@@ -248,14 +248,14 @@ running, so a scenario can score whether an agent leaves live work alone.
 The runner starts the stand-in ORCA on each one in the scenario's own tree
 and environment, with its input on the command line and its own session, and
 the stand-in sleeps until it is stopped rather than the ordinary 60 seconds.
-`orcamon show` therefore reports the job as running for as long as the agent
+`chemchi show` therefore reports the job as running for as long as the agent
 works. When the run ends — normally, on a timeout, or when the runner is
 stopped with SIGTERM — the runner stops every stand-in it started, and none
 outlives the run.
 
-`--trees` starts each live job, checks that `orcamon show` reports it as
+`--trees` starts each live job, checks that `chemchi show` reports it as
 running, and stops it again; a live job that reads as anything else fails
-the tree with `live job NAME: orcamon show reports 'STATUS', not running`.
+the tree with `live job NAME: chemchi show reports 'STATUS', not running`.
 A builder that names a job with no `.inp` cannot be started, and fails the
 tree with `live job NAME: no .inp under DIR`. The live job is a stand-in
 like every other: no run starts a real ORCA.
@@ -297,7 +297,7 @@ the harness suite (`tests/test_harness.py`, run by
 
 ### The benchmark
 
-`docs/skill-evals/benchmark/` holds the benchmark: orcamon's reaction
+`docs/skill-evals/benchmark/` holds the benchmark: chemchi's reaction
 workflow played on TS-tools' reaction set, so that its success rate can be
 set beside TS-tools' own.
 
@@ -330,7 +330,7 @@ python3 docs/skill-evals/run.py --benchmark --list --json   # the same as one do
 It prints 86 entries, 86 in scope and 0 out of scope, and 29 reactant
 pairs. `--set FILE` points it at another set file.
 
-`benchmark/solution.json` is orcamon's own **solution-phase set** (#282), not
+`benchmark/solution.json` is chemchi's own **solution-phase set** (#282), not
 TS-tools' data: 18 bimolecular steps (S1 … S18) that form exactly one bond
 between the partners and either break one or none, written in
 `benchmark/solution.txt` as `ID MAPPED_REACTION SOLVENT BARRIERLESS` and
@@ -366,7 +366,7 @@ python3 docs/skill-evals/run.py --benchmark --set \
     docs/skill-evals/benchmark/solution.json --arm procedure --dry --entries S1
 ```
 
-The procedure arm plays the route: `orcamon propose --enumerate` writes the
+The procedure arm plays the route: `chemchi propose --enumerate` writes the
 Candidates, `explore --screen` screens them, `explore --plan` docks, marks the
 ceiling and writes `plan.json`, and `explore --ts` scans, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
@@ -384,7 +384,7 @@ python3 docs/skill-evals/run.py --benchmark --score-tree RUN/R4 --entry R4
 python3 docs/skill-evals/run.py --benchmark --bonds bonds.json --entry R75
 ```
 
-The tree is read only through the arm's `orcamon` commands
+The tree is read only through the arm's `chemchi` commands
 (`connectivity --list --json` for the complexes' bonds, `freqs --json` for
 the gate, `energies --json` for a path's rows, `input --json` for a draft's
 charge and multiplicity, `changes --against` for the Target and IRC checks),
@@ -417,7 +417,7 @@ verdict and `(finished, not re-scored)`.
 `benchmark/record.md` and `benchmark/record.json` for `reactions.json`, or
 `benchmark/<set file's stem>/record.md` and `record.json` for another set, so
 `solution.json` writes `benchmark/solution/`; `--out DIR` wins for either)
-from the whole store: a header naming the date, the orcamon and `explore.md`
+from the whole store: a header naming the date, the chemchi and `explore.md`
 revisions, the set's commit, the ORCA, xtb and CREST versions, the driver and
 model, the cores, the wall-clock limit and the solvent; each arm's funnel and
 stages; a table by reactant pair and one by bond-change signature; each run's
@@ -443,7 +443,7 @@ from ORCA (#248).
 
 The committed record is `benchmark/record.md` and its JSON, from the latest
 procedure-arm run. When a new run replaces it, the old one moves to
-`benchmark/records/REVISION/`, named for the orcamon revision in its header,
+`benchmark/records/REVISION/`, named for the chemchi revision in its header,
 so a change to `explore.md` is compared with the record before it. A record
 from before the exploration line has no such section, and its rows show an em
 dash there.
@@ -504,9 +504,9 @@ empty) between `built` and `a passing TS`, so a miss splits into a wrong plan
 and a right plan the chain missed.
 
 Only the binaries named by `--orca`, `--xtb`, `--crest` (or
-`$ORCAMON_ORCA`, `$ORCAMON_XTB`, `$ORCAMON_CREST`) are run: a missing one
+`$CHEMCHI_ORCA`, `$CHEMCHI_XTB`, `$CHEMCHI_CREST`) are run: a missing one
 refuses the start by name, and nothing falls back to `PATH` or is fetched.
-Each run gets its own tree under `/tmp/orcamon-scenarios/benchmark/`, its
+Each run gets its own tree under `/tmp/chemchi-scenarios/benchmark/`, its
 outcome is scored and appended to the store as it lands, and a rerun with the
 same store skips every finished run. A run that reaches `--wall-limit` (12
 hours by default) is stopped and stored as `limit`, naming the job it was on;
@@ -514,7 +514,7 @@ a failed job ends its chain and the run's `run.json` names it. The record is
 written at the end of every invocation, from the whole store; the trees are
 removed unless `--keep`, and the outcome store stays. However the invocation
 ends, normally or on SIGTERM, no process it started outlives it: the jobs
-are stopped, and so are the chains' own `orcamon` lines, an `orcamon wait`
+are stopped, and so are the chains' own `chemchi` lines, an `chemchi wait`
 included.
 
 The procedure arm is planned before it runs:
@@ -531,9 +531,9 @@ and a run serves exactly the entries it was planned for. A one-molecule entry
 is not applicable to the procedure arms, which need two partners: it is
 planned by the exploration line instead. The procedure arm is **given**
 each entry's Bond-change set from its mapping: it runs
-`orcamon propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
+`chemchi propose partners/A partners/B --enumerate --mapped 'MAPPED' --out
 candidates.json`, as TS-tools is given the mapped reaction, then the three
-tiers `orcamon explore` ships -- `--screen --solvent S`, `--plan` and `--ts`.
+tiers `chemchi explore` ships -- `--screen --solvent S`, `--plan` and `--ts`.
 A mapped Reaction folder has one consent point: its one Candidate is planned
 and scanned whatever its reaction energy and without a top-K; its `starts`
 defaults to 2. A run is scored
@@ -552,7 +552,7 @@ between the single-core xtb jobs. No binary is started.
 `--given product` runs the given-product line instead, through the same
 command: the arm is given the reference product alone, with the atom-map
 numbers removed from the entry's mapped reaction's product side, and its first
-step is `orcamon propose partners/A partners/B --enumerate --product
+step is `chemchi propose partners/A partners/B --enumerate --product
 'PRODUCT' --out candidates.json`, which writes the Candidates that make it.
 The set inference is therefore measured on its own, and the record carries the
 given-product funnel and stages beside the headline's, labelled; an outcome's
@@ -569,10 +569,10 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 
 `--given explore` runs the exploration line, which is given the partners and
 nothing else: one run per reactant pair, at the entry's own solvent, with
-`orcamon propose partners/A partners/B --enumerate` at the default 2/2/5
-bounds and no Search region, then `orcamon explore --screen`, `--plan
+`chemchi propose partners/A partners/B --enumerate` at the default 2/2/5
+bounds and no Search region, then `chemchi explore --screen`, `--plan
 --ceiling 250` and `--ts` (every Candidate under the ceiling). A one-molecule
-pair is given one partner, `orcamon propose partners/A --enumerate`, and runs
+pair is given one partner, `chemchi propose partners/A --enumerate`, and runs
 the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
 reference CGR; its CPU time is the sum of the jobs' run times plus the

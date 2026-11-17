@@ -1,7 +1,7 @@
 {
- "notice": "orcamon's own data: the solution-phase set of bimolecular steps that form one bond between the partners (#282). It is not TS-tools' file and carries no TS-tools data.",
+ "notice": "chemchi's own data: the solution-phase set of bimolecular steps that form one bond between the partners (#282). It is not TS-tools' file and carries no TS-tools data.",
  "source": {
-  "repository": "orcamon",
+  "repository": "chemchi",
   "file": "docs/skill-evals/benchmark/solution.txt"
  },
  "entries": [

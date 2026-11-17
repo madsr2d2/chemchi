@@ -1,9 +1,9 @@
-"""Compare two trees of orcamon, command by command.
+"""Compare two trees of chemchi, command by command.
 
     .venv/bin/python tests/compare_trees.py OLD [NEW]
     .venv/bin/python tests/compare_trees.py --list
 
-OLD and NEW are directories holding a checkout (each has `src/orcamon`) or a
+OLD and NEW are directories holding a checkout (each has `src/chemchi`) or a
 git ref of the checkout that holds this tool; NEW defaults to that checkout's
 working tree. Both trees are given the same synthetic job trees, the same
 paths and the same minimal environment, and each tree imports its own `src`;
@@ -58,12 +58,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parent
 # This tool's own tree answers for its fixtures and its command list, and it
-# must win over an installed copy of orcamon.
+# must win over an installed copy of chemchi.
 sys.path.insert(0, str(CHECKOUT / "src"))
 sys.path.insert(0, str(HERE))
 
-from orcamon.cli import build_parser, subcommands
-from orcamon.cli.commands import COMMANDS
+from chemchi.cli import build_parser, subcommands
+from chemchi.cli.commands import COMMANDS
 from support.fixtures import (
     BRIDGE,
     DIOL_XYZ,
@@ -195,7 +195,7 @@ MATRIX: dict[str, Entry] = {
 PARSER_HELPER = r'''
 import json
 import sys
-from orcamon.cli import build_parser, subcommands
+from chemchi.cli import build_parser, subcommands
 
 def plain(value):
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -618,7 +618,7 @@ def build_fixtures(directory: Path) -> Path:
     _job(root, "diol", "! r2SCAN-3c Opt\n* xyzfile 0 1 job.xyz\n", DIOL_XYZ)
     _job(root, "notyet", "! B97-3c Opt\n* xyz 0 1\nO 0 0 0\n*\n")
     _job(root, "noted",
-         "# orcamon new: smiles O\n# Note: a fixture note\n# Note: its second line\n"
+         "# chemchi new: smiles O\n# Note: a fixture note\n# Note: its second line\n"
          "! B97-3c SP\n* xyz 0 1\nO 0 0 0\n*\n")
     scratch = root / "scratchjob"
     scratch.mkdir()
@@ -648,9 +648,9 @@ SYSTEM_DENIED_PREFIXES = ("orca_", "otool_")
 
 def _system_directories() -> list[str]:
     """The machine's program directories a case may use, from
-    `ORCAMON_COMPARE_SYSTEM_PATH` (a test plants a poisoned program there) or
+    `CHEMCHI_COMPARE_SYSTEM_PATH` (a test plants a poisoned program there) or
     `/usr/bin:/bin`."""
-    value = os.environ.get("ORCAMON_COMPARE_SYSTEM_PATH") or "/usr/bin:/bin"
+    value = os.environ.get("CHEMCHI_COMPARE_SYSTEM_PATH") or "/usr/bin:/bin"
     return [part for part in value.split(os.pathsep) if part]
 
 
@@ -688,17 +688,17 @@ class UsageError(Exception):
 
 
 def resolve_tree(argument: str, destination: Path) -> Path:
-    """A directory holding `src/orcamon` as it is, or a git ref exported with
+    """A directory holding `src/chemchi` as it is, or a git ref exported with
     `git archive` into `destination` (never a worktree of the person's repo)."""
     candidate = Path(argument).expanduser()
-    if (candidate / "src" / "orcamon").is_dir():
+    if (candidate / "src" / "chemchi").is_dir():
         return candidate.resolve()
     resolved = subprocess.run(
         ["git", "-C", str(CHECKOUT), "rev-parse", "--verify", "--quiet",
          f"{argument}^{{commit}}"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if resolved.returncode != 0:
-        raise UsageError(f"{argument!r} is not a directory holding src/orcamon "
+        raise UsageError(f"{argument!r} is not a directory holding src/chemchi "
                          f"and not a git ref of {CHECKOUT}")
     archive = subprocess.run(
         ["git", "-C", str(CHECKOUT), "archive", "--format=tar", argument],
@@ -709,8 +709,8 @@ def resolve_tree(argument: str, destination: Path) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
         tar.extractall(destination)
-    if not (destination / "src" / "orcamon").is_dir():
-        raise UsageError(f"the ref {argument!r} has no src/orcamon")
+    if not (destination / "src" / "chemchi").is_dir():
+        raise UsageError(f"the ref {argument!r} has no src/chemchi")
     return destination
 
 
@@ -740,18 +740,18 @@ def _case_environment(tree: Path, work: Path, standins: Path) -> dict[str, str]:
         "TZ": "UTC",
         "PYTHONHASHSEED": "0",
         "HERDR_ENV": "0",
-        "ORCAMON_NO_SKILL_CHECK": "1",
+        "CHEMCHI_NO_SKILL_CHECK": "1",
         "COLUMNS": "90",
         "HOME": str(work / "home"),
         "TMPDIR": str(work / "tmp"),
         "XDG_CACHE_HOME": str(work / "cache"),
         "XDG_STATE_HOME": str(work / "state"),
         "XDG_CONFIG_HOME": str(work / "config"),
-        "ORCAMON_SSH": str(standins / "ssh"),
-        "ORCAMON_REMOTE_PYTHON": sys.executable,
-        "ORCAMON_ORCA": str(standins / "orca"),
-        "ORCAMON_XTB": str(standins / "xtb"),
-        "ORCAMON_CREST": str(standins / "crest"),
+        "CHEMCHI_SSH": str(standins / "ssh"),
+        "CHEMCHI_REMOTE_PYTHON": sys.executable,
+        "CHEMCHI_ORCA": str(standins / "orca"),
+        "CHEMCHI_XTB": str(standins / "xtb"),
+        "CHEMCHI_CREST": str(standins / "crest"),
     }
 
 
@@ -773,7 +773,7 @@ def _files_under(root: Path) -> dict[str, bytes]:
 def _write_view(work: Path, tree: Path, pid: int) -> None:
     """The view document a live TUI writes: the stand-in's pid, the fixture
     root and one job, so `view` answers as it would for a person."""
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     document = {
         "schema": steer.STEER_SCHEMA,
@@ -789,7 +789,7 @@ def _write_view(work: Path, tree: Path, pid: int) -> None:
         "picks": [0, 1],
         "measurement": {"kind": "distance", "value": 0.96},
     }
-    path = Path(work / "state") / "orcamon" / steer.view_path(pid).name
+    path = Path(work / "state") / "chemchi" / steer.view_path(pid).name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document))
 
@@ -803,7 +803,7 @@ def _run_invocation(case: Case, tree: Path, fixture: Path, work: Path,  # noqa: 
         argv = [sys.executable, "-c", PARSER_HELPER, *(selected or [])]
     else:
         root = f"fakehost:{fixture}" if case.remote else str(fixture)
-        argv = [sys.executable, "-m", "orcamon", "--root", root, *case.args]
+        argv = [sys.executable, "-m", "chemchi", "--root", root, *case.args]
     if (case.command == "view" and not case.remote and not case.parser
             and helper_pid is not None):
         _write_view(work, fixture, helper_pid)
@@ -950,7 +950,7 @@ def _block(case: Case, difference: Difference) -> str:
 
 def _usage(parser: argparse.ArgumentParser, argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("old", nargs="?", metavar="OLD",
-                        help="a directory holding src/orcamon, or a git ref")
+                        help="a directory holding src/chemchi, or a git ref")
     parser.add_argument("new", nargs="?", metavar="NEW",
                         help="the same for the new tree (default: this checkout)")
     parser.add_argument("--only", action="append", default=[], metavar="NAME",
@@ -998,7 +998,7 @@ def _list_cases(cases: list[Case]) -> str:
 def _start_helper() -> subprocess.Popen:
     # A test may name its own helper through this variable, so it can tell its
     # run's helper from a concurrently running one.
-    token = os.environ.get("ORCAMON_COMPARE_TUI_TOKEN") or TUI_HELPER_TOKEN
+    token = os.environ.get("CHEMCHI_COMPARE_TUI_TOKEN") or TUI_HELPER_TOKEN
     source = f"import time; time.sleep(3600)  # {token}"
     return subprocess.Popen([sys.executable, "-c", source],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1055,7 +1055,7 @@ class _Comparison:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="compare_trees.py",
-        description="Compare every orcamon invocation between two trees.")
+        description="Compare every chemchi invocation between two trees.")
     args = _usage(parser, argv)
     selected = set(args.only) if args.only else None
     base_cases = _matrix_cases(selected)
@@ -1066,7 +1066,7 @@ def main(argv: list[str] | None = None) -> int:
         print(_list_cases(cases))
         return 0
 
-    scratch = Path(tempfile.mkdtemp(prefix="orcamon-compare-"))
+    scratch = Path(tempfile.mkdtemp(prefix="chemchi-compare-"))
     helper = None
     try:
         old_tree = resolve_tree(args.old, scratch / "old")

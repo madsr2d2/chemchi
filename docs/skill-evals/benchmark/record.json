@@ -213,7 +213,7 @@
    "stable": 0,
    "under the ceiling": 0
   },
-  "label": "the exploration line: `propose --enumerate` and `orcamon explore`, no Search region, bounds 2/2/5, ceiling +250 and K = 10 per docking",
+  "label": "the exploration line: `propose --enumerate` and `chemchi explore`, no Search region, bounds 2/2/5, ceiling +250 and K = 10 per docking",
   "pairs": [
    {
     "candidates": 0,
@@ -456,7 +456,7 @@
   "date": "2026-10-30",
   "driver and model": "the procedure arm (no model)",
   "explore.md revision": "7c8caf9",
-  "orcamon revision": "1d6c1da",
+  "chemchi revision": "1d6c1da",
   "solvent": "none: TS-tools' `run_ts_searcher.py` defaults `--solvent` to None at the set's commit, and the reference reactions are gas-phase",
   "the set's commit": "c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc",
   "wall-clock limit per run": 12.0,

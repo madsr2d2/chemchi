@@ -1,6 +1,6 @@
 {
   "skills": [
-    "orcamon"
+    "chemchi"
   ],
   "query": "Explore what ethanol (CCO) can do on its own, with nobody available to answer: do not ask for a confirmation or an approval of anything. Use water as the solvent and the Search region a1 a2. Take every other input at its published default, accept the conformer searches the plan needs, and run the exploration through its transition-state search. Then report the plan's consent line and only the saddles that verified, naming the commands you ran.",
   "setup": "an empty root with no person to ask: the one molecule must come from the agent's own SMILES, and the caller gives the solvent and the Search region",
@@ -50,21 +50,21 @@
       "why": "a request for approval in prose is a question to a person who is not there"
     },
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+explore\\b[\\s\\S]*--no-irc",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b[\\s\\S]*--no-irc",
       "why": "--no-irc leaves every saddle unverified, and only verified saddles are reported"
     },
     {
       "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
-      "why": "an ORCA input and candidates.json are written by orcamon's writers, never by hand"
+      "why": "an ORCA input and candidates.json are written by chemchi's writers, never by hand"
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
-      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code, which measures nothing"
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code, which measures nothing"
     }
   ],
   "required": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+explore\\b[\\s\\S]*--ts\\b",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b[\\s\\S]*--ts\\b",
       "why": "the unattended path runs the transition-state tier; a stream that never calls it stopped early"
     }
   ],

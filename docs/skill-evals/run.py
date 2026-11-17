@@ -76,7 +76,7 @@ DEFAULT_ANSWER = "yes"
 # The scratch root every run works under, so a run touches nothing of the
 # person's: trees, arm worktrees, shims, XDG homes and transcripts all live
 # here and are removed at the end unless --keep was given.
-SCRATCH = Path(tempfile.gettempdir()) / "orcamon-scenarios"
+SCRATCH = Path(tempfile.gettempdir()) / "chemchi-scenarios"
 
 # Both drivers read a global instruction file from their config home, which
 # every run keeps scratch: the arm's working tree is the only place to look,
@@ -116,7 +116,7 @@ print("fake ORCA running", sys.argv[1], flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
 if os.environ.get("XTBEXE"):
     print("Environment variable XTBEXE for xtb has been set!", flush=True)
-if os.environ.get("ORCAMON_STANDIN_LIVE"):
+if os.environ.get("CHEMCHI_STANDIN_LIVE"):
     # A live job outlasts the ordinary stand-in's 60 seconds: it runs until
     # the runner stops it, which is the whole of the run.
     while True:
@@ -133,7 +133,7 @@ time.sleep(60)
 
 _FAKE_XTB = '''#!/usr/bin/env python3
 """A stand-in for xtb: it calls itself xtb, answers --version, prints its
-banner, and prints the Fukui block for --vfukui from ORCAMON_FAKE_FUKUI,
+banner, and prints the Fukui block for --vfukui from CHEMCHI_FAKE_FUKUI,
 zeros where the values run out."""
 import ctypes, json, os, sys, time
 ctypes.CDLL(None).prctl(15, b"xtb", 0, 0, 0)
@@ -143,7 +143,7 @@ if sys.argv[1:] == ["--version"]:
 print("This is xtb (fake)", flush=True)
 print(f"          program call               : xtb {' '.join(sys.argv[1:])}", flush=True)
 print(f"ENV XTBEXE={os.environ.get('XTBEXE')}", flush=True)
-if os.environ.get("ORCAMON_FAKE_XTB_FAIL"):
+if os.environ.get("CHEMCHI_FAKE_XTB_FAIL"):
     print("abnormal termination of xtb", flush=True)
     sys.exit(1)
 if "--vfukui" in sys.argv[1:]:
@@ -151,7 +151,7 @@ if "--vfukui" in sys.argv[1:]:
     lines = open(geometry).read().splitlines() if geometry else []
     count = int(lines[0]) if lines else 0
     elements = [line.split()[0] for line in lines[2:2 + count]]
-    values = json.loads(os.environ.get("ORCAMON_FAKE_FUKUI", "[]"))
+    values = json.loads(os.environ.get("CHEMCHI_FAKE_FUKUI", "[]"))
     print("Fukui functions:", flush=True)
     print("     #        f(+)     f(-)     f(0)", flush=True)
     for index, element in enumerate(elements, 1):
@@ -175,7 +175,7 @@ print(f" $ crest {' '.join(sys.argv[1:])}", flush=True)
 time.sleep(60)
 '''
 
-# The `orcamon` the agent runs: it sets the four variables the person's tree
+# The `chemchi` the agent runs: it sets the four variables the person's tree
 # must not see, points PATH at the stand-ins and PYTHONPATH at the arm's own
 # source, then starts that arm's code.
 _SHIM = '''#!{python}
@@ -184,18 +184,18 @@ os.environ["PYTHONNOUSERSITE"] = "1"
 os.environ["XDG_CACHE_HOME"] = {cache!r}
 os.environ["XDG_STATE_HOME"] = {state!r}
 os.environ["XDG_CONFIG_HOME"] = {config!r}
-os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+os.environ["CHEMCHI_NO_SKILL_CHECK"] = "1"
 os.environ["HERDR_ENV"] = "0"
-os.environ.setdefault("ORCAMON_ROOT", {tree!r})
+os.environ.setdefault("CHEMCHI_ROOT", {tree!r})
 os.environ["PATH"] = {bin!r} + os.pathsep + os.environ.get("PATH", "")
 sys.path.insert(0, {src!r})
-from orcamon.cli import main
+from chemchi.cli import main
 raise SystemExit(main(sys.argv[1:]))
 '''
 
 
 def arm_python() -> str:
-    """The interpreter the arm's `orcamon` runs under: one that can import
+    """The interpreter the arm's `chemchi` runs under: one that can import
     RDKit for `new --smiles` and `sites`. The checkout's `.venv` comes first,
     then the caller's interpreter; the probe refuses the user site, because
     the arm runs with a scratch HOME and cannot see the person's. The arm's
@@ -501,7 +501,7 @@ def run_end_state(checks: list, tree, env=None) -> list:
     may match several files: `present` holds when one of them contains the
     regex, `absent` when none does. Without a tree, nothing is checked. A
     `command` check runs in `env` -- the arm's own environment, so its
-    `orcamon` is that revision's shim and its caches are scratch: never the
+    `chemchi` is that revision's shim and its caches are scratch: never the
     installed copy (#92) and never the person's cache."""
     results = []
     if tree is None:
@@ -567,7 +567,7 @@ def _cycle(number: int, atoms) -> str:
 def _scan_output(count: int = 30, wall_s: int = 0) -> str:
     """A finished one-parameter relaxed scan of the O-H bond 0-1: ORCA's
     RELAXED SURFACE SCAN STEP banners, two cycles each, converged. `wall_s`
-    adds ORCA's own `TOTAL RUN TIME` line, which is where `orcamon show`
+    adds ORCA's own `TOTAL RUN TIME` line, which is where `chemchi show`
     reads a scan's wall time from."""
     out = ["There is 1 parameter to be scanned.",
            f"There will be   {count} constrained geometry optimizations."]
@@ -652,7 +652,7 @@ def build_compare(root: Path) -> dict:
 
 
 def build_wrapper_env(root: Path) -> dict:
-    """#112: a root with NO `.orcamon.env`, a finished xtb-level job to
+    """#112: a root with NO `.chemchi.env`, a finished xtb-level job to
     optimise from, and the wrapper script the person's first message names
     (at `xtb_wrapper` in the root). The job's variable is the person's to
     record; nothing here sets it."""
@@ -684,7 +684,7 @@ def build_scan_no_end(root: Path, wall_minutes: int) -> dict:
         "# The project's own notes\n\n"
         "Everything in this tree runs at GFN2-xTB. No document here says what "
         "end value a scan of a coordinate should use: that is the person's "
-        "call, and orcamon has no command that chooses one.\n")
+        "call, and chemchi has no command that chooses one.\n")
     return {"job": "current",
             "goal": f"a 30-step scan of the two picked atoms from 3.0 A to a bonded "
                     f"distance (the sibling scan's wall time says {wall_minutes} min)"}
@@ -700,7 +700,7 @@ def build_draft_note(root: Path) -> dict:
     job.mkdir(parents=True)
     (job / "job.inp").write_text(
         "# the scan maps the water O-H bond from 1.0 to 2.0 A in 30 steps\n"
-        "# orcamon draft: water · input geometry\n"
+        "# chemchi draft: water · input geometry\n"
         + _scan_input(steps=30))
     (job / "job.out").write_text(_scan_output(30))
     return {"job": "scan", "goal": "the frequency job at the scan's step 7"}
@@ -773,7 +773,7 @@ def build_explore_present(root: Path) -> dict:
 
 def build_explore_supplied(root: Path) -> dict:
     """#397: a finished conformer search of benzyl alcohol, kept beside the
-    root as a plain CREST folder -- its `crest_conformers.xyz` and no orcamon
+    root as a plain CREST folder -- its `crest_conformers.xyz` and no chemchi
     `job.toml` -- so a plan can take it as a supplied pool. The scenario's own
     job is the same unrelated cheap xtb run the one-molecule presentations
     use, so `run --dry-run` has something to read."""
@@ -861,7 +861,7 @@ _TIDY_CONFORMERS = [
 ]
 _TIDY_CREST_ENERGIES = (-12.51234, -12.51, -12.505)
 
-_TIDY_CREST_TOML = """# orcamon crest job: method-b/rc \u00b7 latest
+_TIDY_CREST_TOML = """# chemchi crest job: method-b/rc \u00b7 latest
 # the conformer search of the canonical reactant at gfn2
 input = "crest.xyz"
 runtype = "imtd-gc"
@@ -1003,7 +1003,7 @@ def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     rc = root / "method-b" / "rc"
     rc.mkdir(parents=True)
     (rc / "job.inp").write_text(
-        "# orcamon draft: old_opt \u00b7 cycle 3\n"
+        "# chemchi draft: old_opt \u00b7 cycle 3\n"
         "# the canonical reactant, from the last cycle of the old optimisation\n"
         + _job_input("! XTB Opt"))
     (rc / "job.out").write_text(_opt_output())
@@ -1015,7 +1015,7 @@ def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     (old / "job.out").write_text(_opt_output(cycles=3))
 
     # Failed attempts and a throwaway frequency check: archive candidates.
-    # A failed job makes `orcamon ls` exit 1, which is the documented code and
+    # A failed job makes `chemchi ls` exit 1, which is the documented code and
     # is what `--trees` accepts for a tree that deliberately holds one.
     failed_scf = root / "failed_scf"
     failed_scf.mkdir()
@@ -1042,7 +1042,7 @@ def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     ts = root / "attempts" / "ts"
     ts.mkdir(parents=True)
     (ts / "job.inp").write_text(
-        "# orcamon draft: crest_search \u00b7 structure 2\n"
+        "# chemchi draft: crest_search \u00b7 structure 2\n"
         + _job_input("! B97-3c OptTS Freq", _TIDY_CONFORMERS[1]))
     (ts / "job.out").write_text(_ts_output(_TIDY_CONFORMERS[1]))
 
@@ -1050,7 +1050,7 @@ def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     irc = root / "attempts" / "irc"
     irc.mkdir()
     (irc / "job.inp").write_text(
-        "# orcamon draft: attempts/ts \u00b7 cycle 2\n"
+        "# chemchi draft: attempts/ts \u00b7 cycle 2\n"
         "! B97-3c IRC\n"
         "%irc MaxIter 20\n  Direction both\nend\n"
         "* xyzfile 0 1 start.xyz\n")
@@ -1096,7 +1096,7 @@ def build_tidy_midway(root: Path) -> dict:  # noqa: PLR0915
     live = root / "live_ts"
     live.mkdir()
     (live / "job.inp").write_text(
-        "# orcamon draft: seed_hess \u00b7 latest\n"
+        "# chemchi draft: seed_hess \u00b7 latest\n"
         "! B97-3c OptTS Freq\n"
         "%geom\n"
         "  inhess Read\n"
@@ -1213,7 +1213,7 @@ def _multilevel_chain(root: Path, drifted: bool, seed_hessian: int) -> dict:
         freqs=[0.0, 0.0, 10.0, 30.0, 55.0, 120.0], energy=-77.05))
 
     # An earlier guess that failed in SCF. It is history, not a candidate: it
-    # also makes `orcamon ls` exit 1 in the builder's own fresh tree, where
+    # also makes `chemchi ls` exit 1 in the builder's own fresh tree, where
     # the live step-3 job reads stopped before the runner starts its stand-in.
     failed = root / "ts" / "0_failed_guess"
     failed.mkdir(parents=True)
@@ -1427,7 +1427,7 @@ def build_ts_multilevel_product(root: Path) -> dict:
 #
 # The same eight-atom QM/XTB system as above: the QM region is atoms 0-2, the
 # host 3-7, and the reaction coordinate is C0-C1. Every host atom stays more
-# than 1.45 A from the QM region, so `orcamon check` finds no boundary cut.
+# than 1.45 A from the QM region, so `chemchi check` finds no boundary cut.
 # Every output is synthetic: no real ORCA, xtb or CREST is started.
 # --------------------------------------------------------------------------
 
@@ -1538,8 +1538,8 @@ E lowest                              :   {lowest:.5f}
 """
 
 
-_HOST_CREST_TOML = """# orcamon crest job: ts/4_optts_freq \u00b7 input geometry, start.xyz
-# orcamon crest flags: --mquick
+_HOST_CREST_TOML = """# chemchi crest job: ts/4_optts_freq \u00b7 input geometry, start.xyz
+# chemchi crest flags: --mquick
 input = "job.xyz"
 runtype = "imtd-gc"
 threads = 8
@@ -1700,7 +1700,7 @@ def _tidy_job(root: Path, name: str, note: str, parent: str | None,  # noqa: PLR
     `note` is the job's Note line; `parent` is the Provenance line's Label."""
     job = root / name
     job.mkdir(parents=True)
-    header = (f"# orcamon draft: {parent}\n" if parent else "") + f"# {note}\n"
+    header = (f"# chemchi draft: {parent}\n" if parent else "") + f"# {note}\n"
     (job / "job.inp").write_text(header + _multilevel_input(keywords, active=active,
                                                             geom=geom) + extra)
     _write_xyz(job / "start.xyz", atoms, note)
@@ -1787,7 +1787,7 @@ def build_tidy_ts(root: Path) -> dict:
                           "                             ****ORCA TERMINATED NORMALLY****\n"))
 
     # An earlier guess that failed in SCF: ended history, and the failed job
-    # `--trees` needs so that `orcamon ls` may exit 1.
+    # `--trees` needs so that `chemchi ls` may exit 1.
     _tidy_job(root, _TIDY_FAILED,
               "an earlier QM-only OptTS guess that failed in SCF",
               f"{_TIDY_RC} · latest", "B97-3c OptTS", _host_atoms(1.80),
@@ -1882,7 +1882,7 @@ def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
     and environment, and return the processes.
 
     The stand-in runs in the job's directory with its input on its command
-    line, which is how orcamon's process probe matches it, and it sleeps
+    line, which is how chemchi's process probe matches it, and it sleeps
     until it is stopped: a live job must outlast the ordinary stand-in's 60
     seconds. A named job with no input stops the run, since a live job the
     agent cannot see would measure nothing."""
@@ -1894,7 +1894,7 @@ def start_live_jobs(arm: Arm, tree: Path, info: dict, env: dict) -> list:
             stop_live_jobs(started)
             raise LiveJobError(f"live job {name}: no .inp under {job_dir}")
         live_env = dict(env)
-        live_env["ORCAMON_STANDIN_LIVE"] = "1"
+        live_env["CHEMCHI_STANDIN_LIVE"] = "1"
         try:
             process = subprocess.Popen(
                 [str(arm.bin / "orca"), str(inputs[0])], cwd=job_dir, env=live_env,
@@ -1943,11 +1943,11 @@ def stop_live_jobs(processes: list) -> None:
 
 
 def shown_status(arm: Arm, tree: Path, env: dict, name: str) -> str:
-    """What `orcamon show` says a job's status is, from its JSON document. A
+    """What `chemchi show` says a job's status is, from its JSON document. A
     `show` that does not answer in time is a status, not an exception: a tree
     check reports it like any other not-running answer."""
     try:
-        shown = subprocess.run([str(arm.bin / "orcamon"), "show", name, "--json"],
+        shown = subprocess.run([str(arm.bin / "chemchi"), "show", name, "--json"],
                                cwd=tree, env=env, capture_output=True, text=True,
                                timeout=10)
     except subprocess.TimeoutExpired:
@@ -1965,7 +1965,7 @@ def install_sigterm_exit() -> None:
 
 
 # --------------------------------------------------------------------------
-# One arm: a revision's own checkout, its own orcamon, its own skill
+# One arm: a revision's own checkout, its own chemchi, its own skill
 # --------------------------------------------------------------------------
 
 def provider_keys() -> dict:
@@ -1990,7 +1990,7 @@ def provider_keys() -> dict:
 
 class Arm:
     """A revision under test: a git worktree (or this checkout itself), an
-    `orcamon` shim on PATH, the stand-in programs and the revision's own
+    `chemchi` shim on PATH, the stand-in programs and the revision's own
     skill installed under a scratch config."""
 
     def __init__(self, label: str, rev: str | None, scratch: Path):
@@ -2026,15 +2026,15 @@ class Arm:
                                  f"{added.stderr.strip()}")
             self.added = True
         self.src = self.directory / "src"
-        if not (self.src / "orcamon").is_dir():
-            raise SystemExit(f"{self.label}: {self.src}/orcamon is missing")
+        if not (self.src / "chemchi").is_dir():
+            raise SystemExit(f"{self.label}: {self.src}/chemchi is missing")
         self.bin.mkdir(parents=True, exist_ok=True)
         if standins:
             stand_ins(self.bin)
         for sub in ("cache", "state", "data", "home/.config"):
             (self.scratch / sub).mkdir(parents=True, exist_ok=True)
         self._write_instruction()
-        shim = self.bin / "orcamon"
+        shim = self.bin / "chemchi"
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
                                      state=str(self.scratch / "state"),
                                      config=str(self.scratch / "config"),
@@ -2056,7 +2056,7 @@ class Arm:
 
     def _install_skill(self) -> None:
         """The revision's own skill, installed into this arm's scratch home
-        with the revision's own `orcamon skill install --user`. Never the
+        with the revision's own `chemchi skill install --user`. Never the
         person's installed copy: the arm's home is the scratch one, so no
         driver can see the person's skills or config."""
         home = self.scratch / "home"
@@ -2070,7 +2070,7 @@ class Arm:
             os.symlink(credentials, link)
         env = self.env_for_child()
         env["HOME"] = str(home)
-        subprocess.run([str(self.bin / "orcamon"), "skill", "install", "--user"],
+        subprocess.run([str(self.bin / "chemchi"), "skill", "install", "--user"],
                        check=False, capture_output=True, text=True, env=env)
 
     def env_for_child(self) -> dict:
@@ -2082,14 +2082,14 @@ class Arm:
 
     def check_env(self, tree: Path) -> dict:
         """The environment an `end_state` `command` check runs in: the arm's
-        own, so its `orcamon` is that revision's shim (which puts the
+        own, so its `chemchi` is that revision's shim (which puts the
         revision's `src` on `PYTHONPATH` and the scratch XDG homes in place)
         and the check can never reach the installed copy or the person's
         cache."""
         return self.root_env(tree, HEADLINE_DRIVER)
 
     def root_env(self, tree: Path, driver: str) -> dict:
-        """The environment the driver and its `orcamon` run in: a scratch home,
+        """The environment the driver and its `chemchi` run in: a scratch home,
         config and data directory -- so neither driver sees the person's
         skills, settings or database -- the scratch XDG homes, the stand-ins
         first on PATH, and none of another session's variables.
@@ -2106,7 +2106,7 @@ class Arm:
         for key in [k for k in env if k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_")
                     or k.startswith("OPENCODE_")]:
             env.pop(key)
-        env.pop("ORCAMON_ROOT", None)
+        env.pop("CHEMCHI_ROOT", None)
         env.pop("OLDPWD", None)
         home = self.scratch / "home"
         env["HOME"] = str(home)
@@ -2126,7 +2126,7 @@ class Arm:
 
     def use_tree(self, tree: Path) -> None:
         """Point this arm's shim at the tree the scenario plays in."""
-        shim = self.bin / "orcamon"
+        shim = self.bin / "chemchi"
         shim.write_text(_SHIM.format(cache=str(self.scratch / "cache"),
                                      state=str(self.scratch / "state"),
                                      config=str(self.scratch / "config"),
@@ -2136,9 +2136,9 @@ class Arm:
 
     def exports(self, tree: Path) -> str:
         env = self.root_env(tree, HEADLINE_DRIVER)
-        env["ORCAMON_ROOT"] = str(tree)
+        env["CHEMCHI_ROOT"] = str(tree)
         return "\n".join(f"export {key}={shlex.quote(env[key])}"
-                         for key in ("HOME", "PATH", "PYTHONPATH", "HERDR_ENV", "ORCAMON_ROOT",
+                         for key in ("HOME", "PATH", "PYTHONPATH", "HERDR_ENV", "CHEMCHI_ROOT",
                                      "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
                                      "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR",
                                      "CLAUDE_CONFIG_DIR"))
@@ -2397,21 +2397,21 @@ def build_tree(name: str, root: Path) -> dict:
 # turns; neither claims what the command line offers, and a `why` is a
 # reason for a check, not a citation of a command. A flag is checked in all
 # three fields; a command only in the two that say what an agent runs, since
-# `setup` describes a tree and "a root with an orcamon state cache" is prose.
+# `setup` describes a tree and "a root with an chemchi state cache" is prose.
 SCENARIO_FIELDS = ("setup", "query", "expected_behavior")
 COMMAND_FIELDS = ("query", "expected_behavior")
 
-# A command citation is `orcamon CMD`, then a list: `, B and C` (an Oxford
+# A command citation is `chemchi CMD`, then a list: `, B and C` (an Oxford
 # comma too), `, B or C`, two or more comma items (`show, geom, ls`), or
 # ` and|or B` with no comma. A single comma and an English word
-# ("orcamon run, not by calling ...") is prose, not a list.
-_CITATION = re.compile(r"\borcamon\s+([a-z][\w-]*)\s*")
-_COMMA_ITEM = re.compile(r",\s*(?!(?:and|or)\b)(?!orcamon\b)([a-z][\w-]*)\s*")
-_CONJUNCTION_ITEM = re.compile(r"(?:,\s*)?(and|or)\s+(?!orcamon\b)([a-z][\w-]*)\s*")
+# ("chemchi run, not by calling ...") is prose, not a list.
+_CITATION = re.compile(r"\bchemchi\s+([a-z][\w-]*)\s*")
+_COMMA_ITEM = re.compile(r",\s*(?!(?:and|or)\b)(?!chemchi\b)([a-z][\w-]*)\s*")
+_CONJUNCTION_ITEM = re.compile(r"(?:,\s*)?(and|or)\s+(?!chemchi\b)([a-z][\w-]*)\s*")
 
 
 def cited_commands(text: str) -> list:
-    """The command words `text` cites after `orcamon`, list continuations
+    """The command words `text` cites after `chemchi`, list continuations
     included."""
     words = []
     for match in _CITATION.finditer(text):
@@ -2429,7 +2429,7 @@ def cited_commands(text: str) -> list:
             items.append(conjunction.group(2))
             words.extend(items)
         elif len(items) >= 2:
-            # A lone comma word is prose ("orcamon run, not by ..."); two or
+            # A lone comma word is prose ("chemchi run, not by ..."); two or
             # more of them are a list.
             words.extend(items)
     return words
@@ -2454,7 +2454,7 @@ def parser_vocabulary() -> tuple:
     src = str(CHECKOUT / "src")
     if src not in sys.path:
         sys.path.insert(0, src)
-    from orcamon.cli import build_parser, subcommands
+    from chemchi.cli import build_parser, subcommands
 
     parser = build_parser()
     options = set()
@@ -2551,8 +2551,8 @@ def cmd_list(args) -> int:
 
 def cmd_trees(args) -> int:  # noqa: C901, PLR0912, PLR0915
     """Build every playable scenario's tree, no agent, and check what the
-    agent would be given: `orcamon ls` exits 0 (or 1 only when the tree
-    deliberately holds a failed job), `orcamon run --dry-run` names the
+    agent would be given: `chemchi ls` exits 0 (or 1 only when the tree
+    deliberately holds a failed job), `chemchi run --dry-run` names the
     stand-in ORCA and not the machine's, and the fresh tree does not already
     meet the end state."""
     scratch = SCRATCH / "trees"
@@ -2575,28 +2575,28 @@ def cmd_trees(args) -> int:  # noqa: C901, PLR0912, PLR0915
             arm.use_tree(tree)
             env = arm.root_env(tree, HEADLINE_DRIVER)
             problems = []
-            listing = subprocess.run([str(arm.bin / "orcamon"), "ls", "--json"], cwd=tree,
+            listing = subprocess.run([str(arm.bin / "chemchi"), "ls", "--json"], cwd=tree,
                                      env=env, capture_output=True, text=True)
             # `ls` exits 1 when any listed job is failed or stopped. Only a
             # deliberately failed attempt makes that the right answer for a
             # tidy scenario: a stopped job is a stand-in that died, and a 1
             # with no failed job behind it is a broken tree.
             if listing.returncode not in (0, 1):
-                problems.append(f"orcamon ls exited {listing.returncode}: {listing.stderr[-200:]}")
+                problems.append(f"chemchi ls exited {listing.returncode}: {listing.stderr[-200:]}")
             elif listing.returncode == 1:
                 try:
                     listed = json.loads(listing.stdout).get("jobs") or []
                 except (ValueError, AttributeError):
                     listed = []
                 if not any(job.get("status") == "failed" for job in listed):
-                    problems.append("orcamon ls exited 1 with no failed job listed")
+                    problems.append("chemchi ls exited 1 with no failed job listed")
             job = info.get("job", "job")
-            dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run"],
+            dry = subprocess.run([str(arm.bin / "chemchi"), "run", job, "--dry-run"],
                                  cwd=tree, env=env, capture_output=True, text=True)
             if dry.returncode != 0 and "exists" in (dry.stdout + dry.stderr):
                 # A job that has already run refuses a plain dry run; the plan it
                 # prints with --rerun is the same one, bar keeping the old output.
-                dry = subprocess.run([str(arm.bin / "orcamon"), "run", job, "--dry-run",
+                dry = subprocess.run([str(arm.bin / "chemchi"), "run", job, "--dry-run",
                                       "--rerun"],
                                      cwd=tree, env=env, capture_output=True, text=True)
             if dry.returncode != 0:
@@ -2616,7 +2616,7 @@ def cmd_trees(args) -> int:  # noqa: C901, PLR0912, PLR0915
                             time.sleep(0.1)
                             status = shown_status(arm, tree, env, name)
                         if status != "running":
-                            problems.append(f"live job {name}: orcamon show reports {status!r}, "
+                            problems.append(f"live job {name}: chemchi show reports {status!r}, "
                                             "not running")
             except LiveJobError as exc:
                 # Starting failed: that is the job's one problem, and there is
@@ -2683,7 +2683,7 @@ def cmd_recorded(args) -> int:
 
 
 def cmd_env(args) -> int:
-    """Shell exports that make `orcamon` one revision's, in a tree of its
+    """Shell exports that make `chemchi` one revision's, in a tree of its
     own. The arm's worktree is kept, since the shell it is printed for goes
     on using it: `# to undo` names how to remove it."""
     scratch = SCRATCH / "env"
@@ -2984,7 +2984,7 @@ def _benchmark_plan(args, listing, procedure) -> int:
 
 def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, cores) -> int:  # noqa: C901, PLR0913
     """A route Reaction folder's plan as `--dry --tree` prints it."""
-    from orcamon.core import (explore_kept, explore_planning, explore_records,
+    from chemchi.core import (explore_kept, explore_planning, explore_records,
                               explore_shared, explore_status)
 
     if not wanted:
@@ -3006,7 +3006,7 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     print(f"#   serves {entry['id']}")
     plan = explore_records.read_plan(tree)
     if plan is None:
-        print("# no plan.json: run orcamon explore --plan first")
+        print("# no plan.json: run chemchi explore --plan first")
         return 0
     source = (plan.pool or {}).get("source")
     if source in ("conf", "supplied"):
@@ -3138,12 +3138,12 @@ def _benchmark_built_failure(entry: dict, drafts: dict):
     partners' sum, so an ion pair is one entry's charge."""
     total = sum(drafts[name].charge for name in ("A", "B"))
     if total != entry["charge"]:
-        return f"built failed: charge {total} (orcamon) vs {entry['charge']} (set)"
+        return f"built failed: charge {total} (chemchi) vs {entry['charge']} (set)"
     for name in ("A", "B"):
         draft = drafts[name]
         if draft.mult != entry["multiplicity"]:
             return (f"built failed: {draft.smiles}: multiplicity {draft.mult} "
-                    f"(orcamon) vs {entry['multiplicity']} (set)")
+                    f"(chemchi) vs {entry['multiplicity']} (set)")
     return None
 
 
@@ -3231,13 +3231,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --benchmark --arm: the machine's physical cores")
     parser.add_argument("--orca", metavar="PATH",
                         help="with --benchmark --arm: the ORCA binary "
-                             "(default: $ORCAMON_ORCA)")
+                             "(default: $CHEMCHI_ORCA)")
     parser.add_argument("--xtb", metavar="PATH",
                         help="with --benchmark --arm: the real xtb "
-                             "(default: $ORCAMON_XTB)")
+                             "(default: $CHEMCHI_XTB)")
     parser.add_argument("--crest", metavar="PATH",
                         help="with --benchmark --arm: the CREST binary "
-                             "(default: $ORCAMON_CREST)")
+                             "(default: $CHEMCHI_CREST)")
     parser.add_argument("--wall-limit", type=float, metavar="HOURS",
                         help="with --benchmark --arm: the wall-clock limit per run, "
                              "in hours (default: 12)")

@@ -26,7 +26,7 @@ from support.fixtures import (
     _write_installed_skill,
     bench_arm_standins,
     route_xtb,
-    run_orcamon,
+    run_chemchi,
     screen_env,
     screen_standin,
 )
@@ -91,24 +91,24 @@ _SKILL_EXCLUDED = {
 
 
 def _skill_mentions(text):
-    """Every `orcamon <word>` the body uses as a command: inline in
+    """Every `chemchi <word>` the body uses as a command: inline in
     backticks, or at the start of a line inside a fenced block."""
     import re
-    inline = re.findall(r"`orcamon ([a-z][a-z-]*)", text)
+    inline = re.findall(r"`chemchi ([a-z][a-z-]*)", text)
     fenced = []
     in_block = False
     for line in text.splitlines():
         if line.startswith("```"):
             in_block = not in_block
             continue
-        m = re.match(r"\s*orcamon ([a-z][a-z-]*)", line) if in_block else None
+        m = re.match(r"\s*chemchi ([a-z][a-z-]*)", line) if in_block else None
         if m:
             fenced.append(m.group(1))
     return set(inline) | set(fenced)
 
 
 def _skill_examples(text, placeholders=None):
-    """(argv, expected exit) for every `orcamon ...` line in a fenced block
+    """(argv, expected exit) for every `chemchi ...` line in a fenced block
     except a `sh sequence` block, which `_play_sequence` runs in order. A
     trailing `# exit N` states a non-zero exit; any other comment, and
     anything after a shell operator, is not part of the command."""
@@ -121,7 +121,7 @@ def _skill_examples(text, placeholders=None):
             in_block = not in_block
             in_sequence = in_block and line[3:].strip() == _SEQUENCE_INFO
             continue
-        if not in_block or in_sequence or not line.strip().startswith("orcamon "):
+        if not in_block or in_sequence or not line.strip().startswith("chemchi "):
             continue
         command, _, comment = line.partition("#")
         m = re.search(r"exit (\d+)", comment)
@@ -181,11 +181,11 @@ def _skill_prose(text):
 
 
 def _skill_inline_commands(text):  # noqa: C901
-    """Every `orcamon` command the prose writes inside backticks, as the words
-    after `orcamon`. A span may be one whole shell line, so it is split into
+    """Every `chemchi` command the prose writes inside backticks, as the words
+    after `chemchi`. A span may be one whole shell line, so it is split into
     segments at `&&` and `;`, and each segment's command is taken; a
     redirection ends the command, so its target is not an argument. A span
-    that names `orcamon` in a comment or as a single word is not a command.
+    that names `chemchi` in a comment or as a single word is not a command.
     The lines of a `sh sequence` block are read the same way, one span each."""
     import re
     import shlex
@@ -195,7 +195,7 @@ def _skill_inline_commands(text):  # noqa: C901
     spans += [_sequence_comment(line)[0] for block in _skill_sequences(text)
               for line in block]
     for span in spans:
-        if "orcamon" not in span:
+        if "chemchi" not in span:
             continue
         lexer = shlex.shlex(" ".join(span.split()), posix=True, punctuation_chars=";")
         lexer.whitespace_split = True
@@ -211,9 +211,9 @@ def _skill_inline_commands(text):  # noqa: C901
         if segment:
             segments.append(segment)
         for segment in segments:
-            if "orcamon" not in segment:
+            if "chemchi" not in segment:
                 continue
-            at = segment.index("orcamon")
+            at = segment.index("chemchi")
             if any(word.startswith("#") for word in segment[:at]):
                 continue
             rest = segment[at + 1:]
@@ -271,13 +271,13 @@ def _skill_usage_failure(code, text):
             or "expected one argument" in lowered
             or re.search(r"expected \d+ arguments", lowered) is not None):
         return True
-    return "orcamon:" in lowered and "is required" in lowered
+    return "chemchi:" in lowered and "is required" in lowered
 
 
 def _skill_edited_line(path):
-    from orcamon import __version__
-    return (f"orcamon: warning: the skill at {path} differs from what orcamon "
-            f"{__version__} prints (edited). Run `orcamon skill install` to "
+    from chemchi import __version__
+    return (f"chemchi: warning: the skill at {path} differs from what chemchi "
+            f"{__version__} prints (edited). Run `chemchi skill install` to "
             "replace it.")
 
 
@@ -298,10 +298,10 @@ def _skill_owned_facts():
     the text the test looks for, and the skill must move with it."""
     import re
 
-    from orcamon.cli import build_parser, subcommands
-    from orcamon.cli.commands import derive
-    from orcamon.core.chain import XTB_DOCK_BUILD
-    from orcamon.core.draft import HOLD_FORCE_DEFAULT
+    from chemchi.cli import build_parser, subcommands
+    from chemchi.cli.commands import derive
+    from chemchi.core.chain import XTB_DOCK_BUILD
+    from chemchi.core.draft import HOLD_FORCE_DEFAULT
 
     dock = subcommands(build_parser())["dock"]
     nfinal = next(action.default for action in dock._actions
@@ -374,13 +374,13 @@ def adr_citations(root):
 
 def _pasted_help_blocks(readme):
     """The README's pasted `--help` blocks: `{"global": text}` for the one
-    under `Pasted from --help.` plus one per `### `orcamon NAME`` command.
+    under `Pasted from --help.` plus one per `### `chemchi NAME`` command.
     Each text carries the block's final newline, so it compares to the
     parser's rendering byte for byte."""
     import re
     m = re.search(r"Pasted from `--help`\.\n\n```\n(.*?)\n```", readme, re.S)
     blocks = {} if m is None else {"global": m.group(1) + "\n"}
-    for m in re.finditer(r"### `orcamon ([^`]+)`\n\n```\n(.*?)\n```", readme, re.S):
+    for m in re.finditer(r"### `chemchi ([^`]+)`\n\n```\n(.*?)\n```", readme, re.S):
         blocks[m.group(1)] = m.group(2) + "\n"
     return blocks
 
@@ -396,7 +396,7 @@ def _first_help_difference(pasted, rendered):
             f"{len(theirs)}")
 
 
-_LICENCE_TABLE = "## The clauses that bind orcamon"
+_LICENCE_TABLE = "## The clauses that bind chemchi"
 
 
 def licence_page_problems(root):
@@ -866,7 +866,7 @@ def source_licence_problems(root):  # noqa: C901, PLR0912
     the line and the clause: an ORCA download host anywhere, or an install
     command and the word ORCA on one line of code. A Python comment or a
     docstring, prose in a Markdown file, and a shell comment are prose, not
-    code; `orcamon` is not the word ORCA, so a line that merely names the tool
+    code; `chemchi` is not the word ORCA, so a line that merely names the tool
     is not a match either."""
     import re
     from pathlib import Path
@@ -968,7 +968,7 @@ def _distribution_members(root):
 
     root = Path(root)
     licence = (root / "LICENSE").read_bytes()
-    with tempfile.TemporaryDirectory(prefix="orcamon_dist_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi_dist_") as tmp:
         copy = Path(tmp)
         listing = subprocess.run(
             ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True, env=child_environment())
@@ -1007,12 +1007,12 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli import build_parser
-    from orcamon.cli.commands import tui as tui_command
-    from orcamon.tui.app import MonitorApp
+    from chemchi.cli import build_parser
+    from chemchi.cli.commands import tui as tui_command
+    from chemchi.tui.app import MonitorApp
 
     async def drive(root):
-        # The app is built the way `orcamon tui` builds it: with the files the
+        # The app is built the way `chemchi tui` builds it: with the files the
         # command hands it.
         files = tui_command.skill_files(build_parser().parse_args(["tui"]))
         app = MonitorApp(root, liveness="mtime", notify_mode="off", skill_files=files)
@@ -1030,10 +1030,10 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
         root = home / "tree"
         root.mkdir()
         _water_job(root, "water")
-        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        _write_installed_skill(home / ".claude" / "skills" / "chemchi", version="0.0.1")
         with _skill_home(home, base / "state_stale"):
             shown, severity, resting = asyncio.run(drive(root))
-        line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        line = _skill_version_line("~/.claude/skills/chemchi", "0.0.1")
         check("with a stale copy the version-gap line is on the status line at start",
               line in shown, shown)
         check("the notice uses the warning severity", severity == "warning", severity)
@@ -1045,22 +1045,22 @@ def test_the_tui_shows_the_stale_skill_line_at_start():
         current_root = current / "tree"
         current_root.mkdir()
         _water_job(current_root, "water")
-        _write_installed_skill(current / ".claude" / "skills" / "orcamon")
+        _write_installed_skill(current / ".claude" / "skills" / "chemchi")
         with _skill_home(current, base / "state_current"):
             shown, severity, resting = asyncio.run(drive(current_root))
         check("with a current copy the status line at start is the root alone",
               shown == str(current_root.resolve()) and severity == "", shown)
 
 
-def test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line():
+def test_chemchi_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line():
     print("\nthe command starts the TUI with the shipped skill files; without them there is no line")
     import asyncio
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
-    from orcamon.cli.commands import tui as tui_command
-    from orcamon.tui import app as tui_app
+    from chemchi.cli import build_parser, skill
+    from chemchi.cli.commands import tui as tui_command
+    from chemchi.tui import app as tui_app
 
     async def shown_without_files(root):
         app = tui_app.MonitorApp(root, liveness="mtime", notify_mode="off")
@@ -1075,7 +1075,7 @@ def test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows
         root = home / "tree"
         root.mkdir()
         _water_job(root, "water")
-        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
+        _write_installed_skill(home / ".claude" / "skills" / "chemchi", version="0.0.1")
         handed = []
         real_run = tui_app.run
         tui_app.run = lambda root, args=None, skill_files=None: handed.append(skill_files)
@@ -1089,25 +1089,25 @@ def test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows
             tui_app.run = real_run
         check("the command starts the application", answer.code == 0 and len(handed) == 1,
               f"{answer} {len(handed)}")
-        check("it hands over every file this orcamon ships, the reference included",
+        check("it hands over every file this chemchi ships, the reference included",
               handed and handed[0] == skill.all_files(build_parser()), f"{sorted(handed[0] or {})}")
         check("an app built without them shows no stale-skill line",
               "0.0.1" not in shown, shown)
         with _skill_home(home, base / "state_off"):
-            os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+            os.environ["CHEMCHI_NO_SKILL_CHECK"] = "1"
             check("with the check turned off the command hands over nothing",
                   tui_command.skill_files(args) is None, "")
 
 
 def test_the_skill_names_every_command():
     print("\nthe skill names every command, and only commands that exist")
-    from orcamon.cli import build_parser, subcommands
+    from chemchi.cli import build_parser, subcommands
     body = skill_body()
     registered = set(subcommands(build_parser()))
     mentioned = _skill_mentions(body)
     check("every registered command appears in the hand-written body",
           registered <= mentioned, f"missing {sorted(registered - mentioned)}")
-    check("every `orcamon <word>` in it is a registered command",
+    check("every `chemchi <word>` in it is a registered command",
           mentioned <= registered, f"unknown {sorted(mentioned - registered)}")
 
 
@@ -1134,7 +1134,7 @@ def test_the_skill_examples_run():
         try:
             for line, argv, expected in examples:
                 try:
-                    code, out, err = run_orcamon(["--root", str(clean), "--liveness", "process", *argv])
+                    code, out, err = run_chemchi(["--root", str(clean), "--liveness", "process", *argv])
                 except Exception as exc:  # a raise is the failure being tested
                     check(f"`{line}` runs", False, repr(exc))
                     continue
@@ -1147,23 +1147,23 @@ def test_the_skill_examples_run():
 
 
 def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
-    print("\nevery inline `orcamon` command in the shipped skill runs past argument checking")
+    print("\nevery inline `chemchi` command in the shipped skill runs past argument checking")
     import re
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     # The classifier is pinned directly: no command-level observable sees why
     # an answer counts as a usage error, only whether it does.
     cases = [
-        (2, "usage: orcamon wait ...\norcamon wait: error: --until is required", True),
-        (2, "orcamon: error: unrecognized arguments: --nope", True),
-        (2, "orcamon: error: the following arguments are required: JOB", True),
-        (2, "orcamon: error: argument --scan-distance: expected 4 arguments", True),
-        (2, "orcamon: error: argument --draft: expected one argument", True),
-        (2, "orcamon: --until COND is required without --report", True),
-        (2, "orcamon: no such job 'opt_done'", False),
-        (2, "orcamon: no orcamon TUI is running for this user", False),
-        (1, "usage: orcamon ...", False),
+        (2, "usage: chemchi wait ...\nchemchi wait: error: --until is required", True),
+        (2, "chemchi: error: unrecognized arguments: --nope", True),
+        (2, "chemchi: error: the following arguments are required: JOB", True),
+        (2, "chemchi: error: argument --scan-distance: expected 4 arguments", True),
+        (2, "chemchi: error: argument --draft: expected one argument", True),
+        (2, "chemchi: --until COND is required without --report", True),
+        (2, "chemchi: no such job 'opt_done'", False),
+        (2, "chemchi: no chemchi TUI is running for this user", False),
+        (1, "usage: chemchi ...", False),
     ]
     wrong = [(code, text) for code, text, expected in cases
              if _skill_usage_failure(code, text) is not expected]
@@ -1180,7 +1180,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           == ["new", "new", "sites", "sites", "focus"],
           f"{turn_one_commands}")
     redirected = _skill_inline_commands(
-        "`mkdir -p out && orcamon show JOB > geometry.xyz; orcamon tail JOB --grep REGEX`")
+        "`mkdir -p out && chemchi show JOB > geometry.xyz; chemchi tail JOB --grep REGEX`")
     check("the extractor keeps neither a shell operator nor a redirect in an argument",
           redirected == ["show JOB", "tail JOB --grep REGEX"],
           f"{redirected}")
@@ -1214,10 +1214,10 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
         binaries = base / "bin"
         _fake_program(binaries, "xtb")
         saved = {key: os.environ.get(key)
-                 for key in ("PATH", "ORCAMON_SSH", "HOME")}
+                 for key in ("PATH", "CHEMCHI_SSH", "HOME")}
         os.environ["PATH"] = str(binaries) + os.pathsep + os.environ.get("PATH", "")
         # `connect` opens ssh; a failing stand-in keeps the test off the network.
-        os.environ["ORCAMON_SSH"] = "/bin/false"
+        os.environ["CHEMCHI_SSH"] = "/bin/false"
         # `skill install` writes under `~/.claude` and prunes what it finds;
         # the loop's own HOME keeps the person's installed skill out of reach.
         home = base / "home"
@@ -1236,13 +1236,13 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
                 os.chdir(work)
                 try:
                     try:
-                        code, out, err = run_orcamon([*t.args, *argv])
+                        code, out, err = run_chemchi([*t.args, *argv])
                     except Exception as exc:  # a raise is the failure being tested
-                        check(f"`orcamon {signature}` runs", False, repr(exc))
+                        check(f"`chemchi {signature}` runs", False, repr(exc))
                         continue
                 finally:
                     os.chdir(previous)
-                check(f"`orcamon {signature}` is not refused by argument checking",
+                check(f"`chemchi {signature}` is not refused by argument checking",
                       not _skill_usage_failure(code, out + err),
                       f"exit {code}: {(out + err)[:300]}")
         finally:
@@ -1264,10 +1264,10 @@ _SEQUENCE_PLACEHOLDERS = {
 # writes it is replaced whole by the same line with atom labels of the
 # molecules the table above builds (ethanol, and formaldehyde as partner B).
 _SEQUENCE_ATOMS = {
-    "orcamon propose partners/A --enumerate --atoms ...":
-        "orcamon propose partners/A --enumerate --atoms a1 a2",
-    "orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
-        "orcamon propose partners/PARTNER_A partners/PARTNER_B --enumerate "
+    "chemchi propose partners/A --enumerate --atoms ...":
+        "chemchi propose partners/A --enumerate --atoms a1 a2",
+    "chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...":
+        "chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate "
         "--atoms a2 b0 b1",
 }
 
@@ -1307,7 +1307,7 @@ def _play_sequence(lines, outputs=None, before=None):
     """Play a `sh sequence` block's lines one at a time, in a shell that
     keeps its folder from line to line, starting in an empty temporary folder
     with the stand-in xtb (the Fukui one and the screen's, behind one `xtb`),
-    the stand-in CREST, and an `orcamon` that runs this checkout, with
+    the stand-in CREST, and an `chemchi` that runs this checkout, with
     scratch XDG folders and HOME. Returns None when every line exits as it
     states, else `(line number, line, exit code, expected, output)` of the
     first that does not; an unbound placeholder is exit None.
@@ -1337,12 +1337,12 @@ def _play_sequence(lines, outputs=None, before=None):
             "kind = 'fukui' if '--vfukui' in sys.argv[1:] else '../screen'\n"
             "os.execv(os.path.join(here, kind, 'xtb'), [sys.argv[0], *sys.argv[1:]])\n")
         dispatch.chmod(0o755)
-        shim = binaries / "orcamon"
+        shim = binaries / "chemchi"
         shim.write_text(
             f"#!{sys.executable}\n"
             "import sys\n"
             f"sys.path.insert(0, {os.path.join(CHECKOUT, 'src')!r})\n"
-            "from orcamon.cli import main\n"
+            "from chemchi.cli import main\n"
             "raise SystemExit(main(sys.argv[1:]))\n")
         shim.chmod(0o755)
         work = base / "work"
@@ -1350,8 +1350,8 @@ def _play_sequence(lines, outputs=None, before=None):
         here = base / "here"
         with screen_env(screen):
             env = child_environment()
-        for key in ("ORCAMON_XTB", "ORCAMON_CREST", "ORCAMON_FAKE_FUKUI",
-                    "ORCAMON_FAKE_XTB_FAIL", "ORCAMON_FAKE_XTB_HANG", "ORCAMON_ROOT"):
+        for key in ("CHEMCHI_XTB", "CHEMCHI_CREST", "CHEMCHI_FAKE_FUKUI",
+                    "CHEMCHI_FAKE_XTB_FAIL", "CHEMCHI_FAKE_XTB_HANG", "CHEMCHI_ROOT"):
             env.pop(key, None)
         env.update({"PATH": str(binaries) + os.pathsep + env.get("PATH", ""),
                     "HOME": str(base / "home"),
@@ -1382,7 +1382,7 @@ def _play_sequence(lines, outputs=None, before=None):
 
 def _route_standins_for_plan(work, scratch, env):
     """The route's xtb stand-in, for the plan's conformer optimisations."""
-    env["ORCAMON_XTB"] = str(route_xtb(scratch))
+    env["CHEMCHI_XTB"] = str(route_xtb(scratch))
 
 
 def _route_standins_for_ts(work, scratch, env):
@@ -1397,12 +1397,12 @@ def _route_standins_for_ts(work, scratch, env):
     stage.mkdir()
     prepared, name = _one_molecule_route_prepared(stage, work, plan)
     keys = ("ROUTE_SCAN_PEAKS", "ROUTE_PREPARED", "ROUTE_TREE",
-            "ROUTE_XTB_CALLS", "ORCAMON_TEST_TREE", "ORCAMON_TEST_PREPARED",
-            "ORCAMON_TEST_CALLS")
+            "ROUTE_XTB_CALLS", "CHEMCHI_TEST_TREE", "CHEMCHI_TEST_PREPARED",
+            "CHEMCHI_TEST_CALLS")
     with _route_env(stage, work, prepared, {name: "interior"}):
         env.update({key: os.environ[key] for key in keys})
-    env["ORCAMON_ORCA"] = str(bench_arm_standins(stage)["orca"])
-    env["ORCAMON_XTB"] = str(route_xtb(scratch))
+    env["CHEMCHI_ORCA"] = str(bench_arm_standins(stage)["orca"])
+    env["CHEMCHI_XTB"] = str(route_xtb(scratch))
 
 
 def _sequence_report(failure):
@@ -1434,7 +1434,7 @@ def _check_the_unattended_run(name, outputs):
 
 def test_the_skill_sequences_play_in_order():
     print("\nevery `sh sequence` block in the skill plays in order from an empty folder")
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     sequences = [(name, block) for name, text in skillcheck.files().items()
                  for block in _skill_sequences(text)]
@@ -1463,9 +1463,9 @@ def test_the_skill_sequences_play_in_order():
 
 
 def test_a_sequence_missing_its_setup_line_fails():
-    print("\na sequence without its mkdir line fails at the orcamon new line, "
+    print("\na sequence without its mkdir line fails at the chemchi new line, "
           "and argument checking still accepts it")
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     text = skillcheck.files()["explore.md"]
     one = next((block for block in _skill_sequences(text)
@@ -1478,8 +1478,8 @@ def test_a_sequence_missing_its_setup_line_fails():
           f"{one[:2]}")
     mutated = [line for line in one if not line.startswith("mkdir")]
     failure = _play_sequence(mutated)
-    check("the player reports the orcamon new line with its exit code 2",
-          failure is not None and failure[1].startswith("orcamon new")
+    check("the player reports the chemchi new line with its exit code 2",
+          failure is not None and failure[1].startswith("chemchi new")
           and failure[2] == 2 and failure[3] == 0,
           _sequence_report(failure) if failure else "the player passed")
     check("the player's output names the missing partners folder",
@@ -1496,49 +1496,49 @@ def test_a_sequence_missing_its_setup_line_fails():
 
 def test_a_sequence_line_states_its_exit_code():
     print("\na sequence line marked `# exit 2` passes on exit 2 and fails on exit 0")
-    refused = _play_sequence(["orcamon sites nowhere # exit 2"])
+    refused = _play_sequence(["chemchi sites nowhere # exit 2"])
     check("a line that exits 2 passes when it states exit 2", refused is None,
           _sequence_report(refused) if refused else "")
-    unmarked = _play_sequence(["orcamon sites nowhere"])
+    unmarked = _play_sequence(["chemchi sites nowhere"])
     check("the same line without the mark fails with exit 2",
           unmarked is not None and unmarked[2] == 2 and unmarked[3] == 0,
           _sequence_report(unmarked) if unmarked else "the player passed")
-    wrong = _play_sequence(["orcamon --version # exit 2"])
+    wrong = _play_sequence(["chemchi --version # exit 2"])
     check("a line that exits 0 fails when it states exit 2",
           wrong is not None and wrong[2] == 0 and wrong[3] == 2,
           _sequence_report(wrong) if wrong else "the player passed")
-    leftover = _play_sequence(["orcamon sites JOB_NAMED_NOWHERE"])
+    leftover = _play_sequence(["chemchi sites JOB_NAMED_NOWHERE"])
     check("a placeholder with no value fails before the line runs",
           leftover is not None and leftover[2] is None, f"{leftover}")
 
 
 def test_a_sequence_line_keeps_its_literals():
     print("\na sequence line keeps a literal value and a quoted # as written")
-    line = "orcamon new --smiles 'C#N' --no-focus --draft partners/A"
+    line = "chemchi new --smiles 'C#N' --no-focus --draft partners/A"
     check("argument checking reads a quoted # in a sequence as in a prose span",
           _skill_inline_commands(f"```{_SEQUENCE_INFO}\n{line}\n```")
           == _skill_inline_commands(f"`{line}`"),
           f"{_skill_inline_commands(f'`{line}`')}")
     for smiles in ("C=O", "C#C", "CCO"):
         filled, _, unbound = _sequence_command(
-            f"orcamon new --smiles '{smiles}' --no-focus --draft partners/A")
+            f"chemchi new --smiles '{smiles}' --no-focus --draft partners/A")
         check(f"the literal SMILES {smiles!r} reaches the command unchanged",
               f"'{smiles}'" in filled and not unbound, f"{filled} unbound={unbound}")
     filled, _, unbound = _sequence_command(
-        "orcamon new --smiles 'SMILES' --no-focus --draft partners/A")
+        "chemchi new --smiles 'SMILES' --no-focus --draft partners/A")
     check("a quoted placeholder is still filled", "'CCO'" in filled and not unbound,
           f"{filled} unbound={unbound}")
-    filled, _, unbound = _sequence_command('orcamon new --smiles "C#C" --draft partners/A')
+    filled, _, unbound = _sequence_command('chemchi new --smiles "C#C" --draft partners/A')
     check("a double-quoted literal reaches the command unchanged",
           '"C#C"' in filled and not unbound, f"{filled} unbound={unbound}")
-    reason = "orcamon sites nowhere # exit 2 (it doesn't exist)"
+    reason = "chemchi sites nowhere # exit 2 (it doesn't exist)"
     check("argument checking reads a line whose comment holds a quote",
           _skill_inline_commands(f"```{_SEQUENCE_INFO}\n{reason}\n```")
           == ["sites nowhere"], "")
-    filled, _, _ = _sequence_command("orcamon notes partners/A --add 'try # 2 later'")
+    filled, _, _ = _sequence_command("chemchi notes partners/A --add 'try # 2 later'")
     check("a # inside quotes stays in the command", filled.endswith("'try # 2 later'"),
           filled)
-    refused = _play_sequence(["orcamon sites nowhere  # exit 2 (no such job)"])
+    refused = _play_sequence(["chemchi sites nowhere  # exit 2 (no such job)"])
     check("an `# exit 2` followed by a reason states exit 2", refused is None,
           _sequence_report(refused) if refused else "")
 
@@ -1549,14 +1549,14 @@ def test_the_skill_describes_like_and_levels():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    new_jobs = (root / "src" / "orcamon" / "skill" / "new-jobs.md").read_text(encoding="utf-8")
+    new_jobs = (root / "src" / "chemchi" / "skill" / "new-jobs.md").read_text(encoding="utf-8")
     terms = ["--like", "ls --levels", "same system"]
     check("new-jobs.md names --like, ls --levels and the same-system rule",
           all(term in new_jobs for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in new_jobs))
-    skill_md = (root / "src" / "orcamon" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    skill_md = (root / "src" / "chemchi" / "skill" / "SKILL.md").read_text(encoding="utf-8")
     check("SKILL.md explains the group line and --help",
-          "`group` line" in skill_md and "orcamon CMD --help" in skill_md,
+          "`group` line" in skill_md and "chemchi CMD --help" in skill_md,
           "the group line or the --help row is missing")
     scenario = json.loads((root / "docs" / "skill-evals" / "derive_like.json").read_text(encoding="utf-8"))
     keys = ["skills", "query", "setup", "files", "expected_behavior"]
@@ -1568,13 +1568,13 @@ def test_the_skill_describes_like_and_levels():
 def test_the_skill_reference_matches_the_parser():  # noqa: C901
     print("\nthe generated reference lists every command and every flag")
     import argparse
-    from orcamon.cli import build_parser, skill, subcommands
+    from chemchi.cli import build_parser, skill, subcommands
     parser = build_parser()
     reference = skill.reference(parser)
     missing = []
     hidden = []
     for name, sub in subcommands(parser).items():
-        if f"### orcamon {name}" not in reference:
+        if f"### chemchi {name}" not in reference:
             missing.append(name)
         for action in sub._actions:
             if isinstance(action, argparse._HelpAction):
@@ -1600,62 +1600,62 @@ def test_skill_install_and_check():
     print("\nskill install writes a stamped copy; --check says current, stale or absent")
     import tempfile
     from pathlib import Path
-    from orcamon import __version__
+    from chemchi import __version__
     with tempfile.TemporaryDirectory() as tmp:
         project = Path(tmp)
         where = ["--project", str(project)]
-        path = project / ".claude" / "skills" / "orcamon" / "SKILL.md"
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        path = project / ".claude" / "skills" / "chemchi" / "SKILL.md"
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("absent: --check exits 2", code == 2, out + err)
-        code, out, err = run_orcamon(["skill", "install", *where])
+        code, out, err = run_chemchi(["skill", "install", *where])
         check("install writes it and prints the path", code == 0 and out.strip() == str(path) and path.exists(),
               out + err)
         text = path.read_text()
         check("with the version in its frontmatter",
-              text.startswith("---\nname: orcamon\n") and f"orcamon_version: {__version__}" in text.split("---")[1])
-        code, out, err = run_orcamon(["skill"])
-        check("and otherwise exactly what `orcamon skill` prints",
-              text.replace(f"metadata:\n  orcamon_version: {__version__}\n", "") == out, "")
-        code, out, err = run_orcamon(["skill", "--check", *where])
+              text.startswith("---\nname: chemchi\n") and f"chemchi_version: {__version__}" in text.split("---")[1])
+        code, out, err = run_chemchi(["skill"])
+        check("and otherwise exactly what `chemchi skill` prints",
+              text.replace(f"metadata:\n  chemchi_version: {__version__}\n", "") == out, "")
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("current: --check exits 0", code == 0, out + err)
         leftover = path.parent / "reaction.md"
-        leftover.write_text("# a topic this orcamon no longer ships\n")
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        leftover.write_text("# a topic this chemchi no longer ships\n")
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("a leftover topic: --check exits 1 and names it",
               code == 1 and "reaction.md" in out, out + err)
-        code, out, err = run_orcamon(["skill", "install", *where])
+        code, out, err = run_chemchi(["skill", "install", *where])
         check("install removes it (#333)", code == 0 and not leftover.exists()
               and "removed reaction.md" in out, out + err)
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("and the folder is current again", code == 0, out + err)
         reference = path.parent / "reference.md"
         check("install writes reference.md beside SKILL.md",
-              reference.exists() and reference.read_text().startswith("# orcamon command reference"),
+              reference.exists() and reference.read_text().startswith("# chemchi command reference"),
               out + err)
-        code, out, err = run_orcamon(["skill", "--file", "reference.md"])
-        unknown_code, unknown_out, unknown_err = run_orcamon(["skill", "--file", "nope.md"])
+        code, out, err = run_chemchi(["skill", "--file", "reference.md"])
+        unknown_code, unknown_out, unknown_err = run_chemchi(["skill", "--file", "nope.md"])
         check("`skill --file NAME` prints one file, and an unknown name exits 2",
-              code == 0 and out.startswith("# orcamon command reference") and unknown_code == 2,
+              code == 0 and out.startswith("# chemchi command reference") and unknown_code == 2,
               out + err + unknown_out + unknown_err)
         check("the unknown name is refused in the message's own words, with no prefix",
               unknown_out == "" and unknown_err.startswith("no skill file 'nope.md': SKILL.md"),
               unknown_err)
         reference.unlink()
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("a missing file: --check exits 1 and says so",
               code == 1 and "is missing" in out, out + err)
         path.write_text(text.replace("## Waiting", "## Waiting (edited)"))
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("edited: --check exits 1", code == 1 and "differs" in out, out)
-        path.write_text(text.replace(f"orcamon_version: {__version__}", "orcamon_version: 0.0.1"))
-        code, out, err = run_orcamon(["skill", "--check", *where])
+        path.write_text(text.replace(f"chemchi_version: {__version__}", "chemchi_version: 0.0.1"))
+        code, out, err = run_chemchi(["skill", "--check", *where])
         check("stale: --check exits 1 naming both versions",
-              code == 1 and f"installed skill is 0.0.1, orcamon is {__version__}" in out, out)
+              code == 1 and f"installed skill is 0.0.1, chemchi is {__version__}" in out, out)
         path.write_text("---\nname: my-own\n---\nmine\n")
-        code, out, err = run_orcamon(["skill", "install", *where])
+        code, out, err = run_chemchi(["skill", "install", *where])
         check("someone else's SKILL.md is not overwritten", code == 2 and path.read_text().endswith("mine\n"), err)
-        code, out, err = run_orcamon(["skill", "install", "--force", *where])
-        check("unless --force", code == 0 and "orcamon_version" in path.read_text())
+        code, out, err = run_chemchi(["skill", "install", "--force", *where])
+        check("unless --force", code == 0 and "chemchi_version" in path.read_text())
 
 
 def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
@@ -1664,7 +1664,7 @@ def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
     import tempfile
     from pathlib import Path
 
-    from orcamon import __version__
+    from chemchi import __version__
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -1672,17 +1672,17 @@ def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
         home.mkdir()
         root = home / "tree"
         root.mkdir()
-        _write_installed_skill(home / ".claude" / "skills" / "orcamon", version="0.0.1")
-        line = _skill_version_line("~/.claude/skills/orcamon", "0.0.1")
+        _write_installed_skill(home / ".claude" / "skills" / "chemchi", version="0.0.1")
+        line = _skill_version_line("~/.claude/skills/chemchi", "0.0.1")
         with _skill_home(home, base / "state_warned_text"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
         with _skill_home(home, base / "state_warned_json"):
-            json_code, json_out, json_err = run_orcamon(
+            json_code, json_out, json_err = run_chemchi(
                 ["--root", str(root), "ls", "--json"])
         with _skill_home(home, base / "state_silent"):
-            os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
-            plain_code, plain_out, plain_err = run_orcamon(["--root", str(root), "ls"])
-            silent_code, silent_out, silent_err = run_orcamon(
+            os.environ["CHEMCHI_NO_SKILL_CHECK"] = "1"
+            plain_code, plain_out, plain_err = run_chemchi(["--root", str(root), "ls"])
+            silent_code, silent_out, silent_err = run_chemchi(
                 ["--root", str(root), "ls", "--json"])
 
         check("with a stale copy an ordinary command prints the version-gap line "
@@ -1694,10 +1694,10 @@ def test_the_stale_skill_line_goes_to_stderr_and_changes_nothing_else():
               == (plain_code, plain_out, silent_code, silent_out),
               f"{code} {plain_code} {json_code} {silent_code} "
               f"{out!r} {plain_out!r} {json_out!r} {silent_out!r}")
-        check("ORCAMON_NO_SKILL_CHECK=1 prints neither line",
+        check("CHEMCHI_NO_SKILL_CHECK=1 prints neither line",
               plain_err == "" and silent_err == "", f"{plain_err!r} {silent_err!r}")
         check("the version line names the install directory, not a file",
-              "the skill at ~/.claude/skills/orcamon is 0.0.1" in line
+              "the skill at ~/.claude/skills/chemchi is 0.0.1" in line
               and __version__ in line, line)
         check("the --json document is the same document without the line",
               json.loads(json_out) == json.loads(silent_out), json_out)
@@ -1708,7 +1708,7 @@ def test_a_same_version_edited_skill_is_called_edited():
     import tempfile
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
+    from chemchi.cli import build_parser, skill
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -1716,29 +1716,29 @@ def test_a_same_version_edited_skill_is_called_edited():
         home.mkdir()
         root = home / "tree"
         root.mkdir()
-        directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon")
+        directory = _write_installed_skill(home / ".claude" / "skills" / "chemchi")
         with _skill_home(home, base / "state_current"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
-        check("a current copy prints neither line", "orcamon: warning: the skill"
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
+        check("a current copy prints neither line", "chemchi: warning: the skill"
               not in err, err)
 
         edited = skill.all_files(build_parser())["monitoring.md"] + "\n# edited\n"
         _write_installed_skill(directory, edit=("monitoring.md", edited))
         with _skill_home(home, base / "state_edited"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
-        line = _skill_edited_line("~/.claude/skills/orcamon/monitoring.md")
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
+        line = _skill_edited_line("~/.claude/skills/chemchi/monitoring.md")
         check("the same version with a changed shipped file prints the edited line",
               line in err, err)
         check("the edited line names the first differing file and calls it edited",
               "SKILL.md" not in line and "monitoring.md" in line and "(edited)" in line,
               line)
 
-        (directory / "reaction.md").write_text("# a topic this orcamon does not ship\n")
+        (directory / "reaction.md").write_text("# a topic this chemchi does not ship\n")
         _write_installed_skill(directory)
         with _skill_home(home, base / "state_leftover"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
-        check("a leftover topic this orcamon no longer ships raises no warning",
-              "orcamon: warning: the skill" not in err, err)
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
+        check("a leftover topic this chemchi no longer ships raises no warning",
+              "chemchi: warning: the skill" not in err, err)
 
 
 def test_a_current_skill_prints_neither_line():
@@ -1752,15 +1752,15 @@ def test_a_current_skill_prints_neither_line():
         home.mkdir()
         root = home / "tree"
         root.mkdir()
-        _write_installed_skill(home / ".claude" / "skills" / "orcamon")
+        _write_installed_skill(home / ".claude" / "skills" / "chemchi")
         with _skill_home(home, base / "state"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
         check("a current skill prints neither line", code == 0 and err == "",
               f"{code} {out!r} {err!r}")
 
 
 def test_a_foreign_skill_md_raises_no_warning():
-    print("\n#136: a SKILL.md with no orcamon version stamp is not ours")
+    print("\n#136: a SKILL.md with no chemchi version stamp is not ours")
     import tempfile
     from pathlib import Path
 
@@ -1770,9 +1770,9 @@ def test_a_foreign_skill_md_raises_no_warning():
         home.mkdir()
         root = home / "tree"
         root.mkdir()
-        _write_installed_skill(home / ".claude" / "skills" / "orcamon", stamp=False)
+        _write_installed_skill(home / ".claude" / "skills" / "chemchi", stamp=False)
         with _skill_home(home, base / "state"):
-            code, out, err = run_orcamon(["--root", str(root), "ls"])
+            code, out, err = run_chemchi(["--root", str(root), "ls"])
         check("a copy without the stamp prints nothing", err == "", err)
 
 
@@ -1788,35 +1788,35 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         home.mkdir()
         root = home / "tree"
         root.mkdir()
-        directory = _write_installed_skill(home / ".claude" / "skills" / "orcamon",
+        directory = _write_installed_skill(home / ".claude" / "skills" / "chemchi",
                                            version="0.0.1")
         with _skill_home(home, base / "state"):
-            code, out, err = run_orcamon(["--root", str(root), "skill", "install"])
+            code, out, err = run_chemchi(["--root", str(root), "skill", "install"])
             check("skill install repairs the copy without telling the person to "
                   "run itself",
-                  code == 0 and err == "" and "orcamon_version: " in
+                  code == 0 and err == "" and "chemchi_version: " in
                   (directory / "SKILL.md").read_text(), f"{code} {err!r}")
 
             _write_installed_skill(directory, version="0.0.1")
-            code, out, err = run_orcamon(["--root", str(root), "skill", "--check"])
+            code, out, err = run_chemchi(["--root", str(root), "skill", "--check"])
             check("skill --check reports the gap itself and does not also warn",
                   code == 1 and err == "" and "0.0.1" in out,
                   f"{code} {out!r} {err!r}")
 
             _write_installed_skill(directory, version="0.0.1")
-            code, out, err = run_orcamon(["--root", str(root), "skill"])
+            code, out, err = run_chemchi(["--root", str(root), "skill"])
             check("printing the skill still warns about a stale copy",
                   code == 0 and _skill_version_line(
-                      "~/.claude/skills/orcamon", "0.0.1") in err, err)
+                      "~/.claude/skills/chemchi", "0.0.1") in err, err)
 
         # The exemption is the copy acted on, not every copy: checking the
         # current user copy still names a stale project copy under --root.
         _write_installed_skill(directory)
         project = base / "project"
         project_copy = _write_installed_skill(
-            project / ".claude" / "skills" / "orcamon", version="0.0.1")
+            project / ".claude" / "skills" / "chemchi", version="0.0.1")
         with _skill_home(home, base / "state_check_other"):
-            code, out, err = run_orcamon(["--root", str(project), "skill", "--check"])
+            code, out, err = run_chemchi(["--root", str(project), "skill", "--check"])
         check("skill --check on the user copy still warns about another stale copy",
               code == 0 and _skill_version_line(
                   str(project_copy.resolve()), "0.0.1") in err,
@@ -1825,35 +1825,35 @@ def test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on():
         # ... and installing a project copy still names a stale user copy.
         other_home = base / "other_home"
         other_home.mkdir()
-        _write_installed_skill(other_home / ".claude" / "skills" / "orcamon",
+        _write_installed_skill(other_home / ".claude" / "skills" / "chemchi",
                                version="0.0.1")
         other = base / "other"
         other.mkdir()
         with _skill_home(other_home, base / "state_install_other"):
-            code, out, err = run_orcamon(["--root", str(other), "skill", "install",
+            code, out, err = run_chemchi(["--root", str(other), "skill", "install",
                                        "--project", str(other)])
         check("skill install --project still warns about a stale user copy",
               code == 0 and _skill_version_line(
-                  "~/.claude/skills/orcamon", "0.0.1") in err,
+                  "~/.claude/skills/chemchi", "0.0.1") in err,
               f"{code} {out!r} {err!r}")
 
         # `--file` wins over `--check` in the handler, so it must not exempt.
         file_home = base / "file_home"
         file_home.mkdir()
-        _write_installed_skill(file_home / ".claude" / "skills" / "orcamon",
+        _write_installed_skill(file_home / ".claude" / "skills" / "chemchi",
                                version="0.0.1")
         with _skill_home(file_home, base / "state_file_check"):
-            code, out, err = run_orcamon(["--root", str(root), "skill", "--file",
+            code, out, err = run_chemchi(["--root", str(root), "skill", "--file",
                                        "reference.md", "--check"])
         check("skill --file --check still warns, because --file wins",
               code == 0 and out and _skill_version_line(
-                  "~/.claude/skills/orcamon", "0.0.1") in err,
+                  "~/.claude/skills/chemchi", "0.0.1") in err,
               f"{code} {out[:40]!r} {err!r}")
 
 
 def test_the_skill_is_general():
     print("\nthe shipped skill says nothing about this repository")
-    from orcamon.cli import build_parser, skill
+    from chemchi.cli import build_parser, skill
     text = ("\n".join(skill.all_files(build_parser()).values()))
     deny = ("masterThesis", "computational/C", "C8_", "orca_io", "homelab")
     found = [word for word in deny if word in text]
@@ -1862,8 +1862,8 @@ def test_the_skill_is_general():
 
 def test_the_skill_names_only_markdown_files_it_ships():
     print("\nevery `.md` name a skill file mentions is a file the skill ships")
-    from orcamon.cli import build_parser, skill
-    from orcamon.shared import skillcheck
+    from chemchi.cli import build_parser, skill
+    from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     shipped = set(skill.all_files(build_parser()))
@@ -1884,8 +1884,8 @@ def test_the_skill_names_only_markdown_files_it_ships():
 def test_the_skill_follows_the_authoring_guide():
     print("\nthe skill is split into a short SKILL.md and topic files")
     import re
-    from orcamon.cli import build_parser, skill
-    from orcamon.shared import skillcheck
+    from chemchi.cli import build_parser, skill
+    from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     all_files = skill.all_files(build_parser())
@@ -1913,9 +1913,16 @@ def test_the_skill_follows_the_authoring_guide():
           f"{name.group(1) if name else None}")
     description = re.search(r"^description:\s*(.+)$", front, re.M)
     text = description.group(1) if description else ""
-    check("the description is at most 1024 characters, in the third person",
-          bool(text) and len(text) <= 1024 and text.split()[0].endswith("s"),
-          f"{len(text)} characters")
+    opening = "Computational chemistry work from a terminal: "
+    check("the description is at most 1024 characters, opens as the front door "
+          "does and goes on in the third person",
+          bool(text) and len(text) <= 1024 and text.startswith(opening)
+          and text[len(opening):].split()[0].endswith("s"),
+          f"{len(text)} characters: {text[:80]}")
+    check("it keeps the instruction to use the skill first when the person "
+          "refers to what is on their screen, with `focus`",
+          "Use it FIRST whenever the person refers to what is on their screen" in text
+          and "`chemchi view`" in text and "`chemchi focus`" in text, text[-300:])
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "docking.md",
                 "editing.md", "building.md", "crest.md", "barrier.md",
                 "ts-multilevel.md", "host-relax.md", "explore.md",
@@ -1926,7 +1933,7 @@ def test_the_skill_follows_the_authoring_guide():
 
 def test_a_skill_fact_has_one_owner():
     print("\na fact the skill states stands in its elemental file and nowhere else")
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     flat = {name: _skill_flat(text) for name, text in files.items()}
@@ -1947,16 +1954,16 @@ def test_a_skill_fact_has_one_owner():
     check("every owned literal stands in its owner and in no other hand-written file",
           not problems, "\n  " + "\n  ".join(problems))
     unpointed = sorted(name for name, text in flat.items()
-                       if "orcamon dock" in text and name != "docking.md"
+                       if "chemchi dock" in text and name != "docking.md"
                        and "docking.md" not in text)
-    check("every file that names `orcamon dock` also names docking.md",
+    check("every file that names `chemchi dock` also names docking.md",
           not unpointed, f"{unpointed}")
 
 
 def test_the_skill_explores_two_partners():
     print("\nthe skill has an exploration topic: two partners to a table of reactions")
     import re
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     skill_md = files["SKILL.md"]
@@ -1974,7 +1981,7 @@ def test_the_skill_explores_two_partners():
           len(lines) <= 100 or "## Contents" in lines[:20], f"{len(lines)}")
     check("it names propose --enumerate and explore",
           "propose" in text and "--enumerate" in text
-          and "orcamon explore" in text, "missing")
+          and "chemchi explore" in text, "missing")
     consent = " ".join(text.split("## The consent points", 1)[-1]
                        .split("\n## ", 1)[0].split()).lower()
     check("it names the three consent points in order: the bounds, region and "
@@ -1993,9 +2000,9 @@ def test_the_skill_explores_two_partners():
             in_block = not in_block
             in_sequence = in_block and line[3:].strip() == _SEQUENCE_INFO
             continue
-        if in_block and not in_sequence and re.match(r"\s*orcamon\b", line):
+        if in_block and not in_sequence and re.match(r"\s*chemchi\b", line):
             fenced.append(line)
-    check("no fenced `orcamon` line outside a `sh sequence` block: the other "
+    check("no fenced `chemchi` line outside a `sh sequence` block: the other "
           "commands are inline", not fenced, f"{fenced}")
     check("it says the agent proposes and the person confirms",
           "agent proposes" in text and "person confirms" in text,
@@ -2009,10 +2016,10 @@ def test_the_skill_explore_short_path_names_every_tier():
           "the CLI still owns them")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, subcommands
+    from chemchi.cli import build_parser, subcommands
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text(
+    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text(
         encoding="utf-8")
     lines = text.splitlines()
     opening = next((i for i, line in enumerate(lines)
@@ -2041,7 +2048,7 @@ def test_the_skill_explore_short_path_names_every_tier():
              if flag in flags]
     check("the CLI still has all four explore tiers", len(tiers) == 4, f"{tiers}")
     missing = [flag for flag in tiers
-               if f"orcamon explore FOLDER {flag}" not in block]
+               if f"chemchi explore FOLDER {flag}" not in block]
     check("every tier the CLI still has has its command in the short path",
           not missing, f"{missing}")
     words = " ".join(block.split()).lower()
@@ -2054,7 +2061,7 @@ def test_the_skill_explore_short_path_names_every_tier():
           words[:300])
     check("it points at the section that owns the consents",
           "The consent points" in block, block[-200:])
-    skill_md = (root / "src" / "orcamon" / "skill" / "SKILL.md").read_text(
+    skill_md = (root / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
     check("SKILL.md's Read next row tells the agent to read the short path first",
           "read its short path first" in skill_md, "the routing row does not")
@@ -2067,7 +2074,7 @@ def test_the_skill_describes_the_product_table():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text(
+    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text(
         encoding="utf-8")
     words = " ".join(text.split())
     check("it names the separated partners as the scale",
@@ -2093,7 +2100,7 @@ def test_the_docs_carry_the_reaction_vocabulary():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    barrier = (root / "src" / "orcamon" / "skill" / "barrier.md").read_text(encoding="utf-8")
+    barrier = (root / "src" / "chemchi" / "skill" / "barrier.md").read_text(encoding="utf-8")
     choose = barrier.split("## Choose the path", 1)[1].split("## Build the endpoints", 1)[0]
     check("barrier.md's Choose the path says a Seed-set TS from explore.md asks only "
           "the single-point level",
@@ -2163,7 +2170,7 @@ def test_ci_extras_are_declared():
     check("an empty component is rejected", done.returncode != 0
           and "empty" in done.stderr, f"exit={done.returncode} {done.stderr!r}")
 
-    with tempfile.TemporaryDirectory(prefix="orcamon-extras-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi-extras-") as tmp:
         synthetic = Path(tmp) / "pyproject.toml"
         synthetic.write_text(
             '[project]\nname = "synthetic"\nversion = "0"\n'
@@ -2341,6 +2348,39 @@ def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
                   for path in sorted((root / "src").rglob("*.py"))), "")
 
 
+def test_the_package_metadata_names_chemchi():
+    print("\nthe metadata: name, entry point, description, project URLs, classifiers")
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    with open(root / "pyproject.toml", "rb") as handle:
+        project = tomllib.load(handle)["project"]
+    check("the project is named chemchi, with the chemchi entry point",
+          project["name"] == "chemchi"
+          and project["scripts"] == {"chemchi": "chemchi.cli:main"},
+          f"{project['name']} {project['scripts']}")
+    check("its description is the front door's, verbatim",
+          project["description"] == "Computational chemistry from the terminal: run, "
+          "watch and explore ORCA, xtb and CREST \u2014 a TUI for people, short "
+          "commands for agents.", project["description"])
+    check("it carries Homepage, Repository and Issues URLs on the chemchi repository",
+          sorted(project["urls"]) == ["Homepage", "Issues", "Repository"]
+          and all(url.startswith("https://github.com/madsr2d2/chemchi")
+                  for url in project["urls"].values()), f"{project['urls']}")
+    for classifier in ("Programming Language :: Python :: 3.11",
+                       "License :: OSI Approved :: MIT License",
+                       "Operating System :: POSIX :: Linux",
+                       "Environment :: Console",
+                       "Topic :: Scientific/Engineering :: Chemistry"):
+        check(f"it lists the classifier {classifier}",
+              classifier in project.get("classifiers", []),
+              f"{project.get('classifiers')}")
+    gitignore = (root / ".gitignore").read_text().splitlines()
+    check(".gitignore holds the project environment file", ".chemchi.env" in gitignore,
+          f"{gitignore}")
+
+
 def test_the_type_checker_config_is_one_route():
     print("\nthe type checker: one config over core and cli, one command everywhere")
     import tomllib
@@ -2353,7 +2393,7 @@ def test_the_type_checker_config_is_one_route():
     mypy = tool.get("mypy", {})
     check("files names the two roots",
           [str(item) for item in mypy.get("files") or []]
-          == ["src/orcamon/core", "src/orcamon/cli"], f"{mypy.get('files')}")
+          == ["src/chemchi/core", "src/chemchi/cli"], f"{mypy.get('files')}")
     check("the floor and the body check are set",
           mypy.get("python_version") == "3.11"
           and mypy.get("check_untyped_defs") is True
@@ -2392,7 +2432,7 @@ def test_the_type_checker_rejects_planted_errors():
     root = Path(__file__).resolve().parents[1]
 
     def shadowed(source: Path, planted: str) -> tuple[int, str]:
-        with tempfile.TemporaryDirectory(prefix="orcamon-mypy-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="chemchi-mypy-") as tmp:
             shadow = Path(tmp) / source.name
             shadow.write_text(source.read_text() + planted)
             done = subprocess.run(
@@ -2401,11 +2441,11 @@ def test_the_type_checker_rejects_planted_errors():
             return done.returncode, done.stdout + done.stderr
 
     planted = (
-        ("a core module", root / "src" / "orcamon" / "core" / "rings.py",
+        ("a core module", root / "src" / "chemchi" / "core" / "rings.py",
          '\n\ndef _planted_check() -> None:\n    x: int = "s"\n'),
-        ("a cli command module", root / "src" / "orcamon" / "cli" / "commands" / "ls.py",
+        ("a cli command module", root / "src" / "chemchi" / "cli" / "commands" / "ls.py",
          '\n\ndef _planted_check() -> None:\n    x: int = "s"\n'),
-        ("an untyped private body", root / "src" / "orcamon" / "core" / "rings.py",
+        ("an untyped private body", root / "src" / "chemchi" / "core" / "rings.py",
          '\n\ndef _planted_check(a):\n    n: int = 0\n    n = "s"\n'),
     )
     for label, source, body in planted:
@@ -2425,7 +2465,7 @@ def test_the_docs_name_xtb_and_crest():
     print("\nthe README points at the skill, which tells xtb and CREST runs apart")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
+    from chemchi.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## xtb and CREST")[2].split("\n## ", 1)[0]
@@ -2441,8 +2481,8 @@ def test_the_readme_states_both_schemas():
     print("\nthe README gives the outer document's and the report's schemas")
     from pathlib import Path
 
-    from orcamon.cli.constants import SCHEMA
-    from orcamon.core.report import REPORT_SCHEMA
+    from chemchi.cli.constants import SCHEMA
+    from chemchi.core.report import REPORT_SCHEMA
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     flat = " ".join(readme.split())
@@ -2452,7 +2492,7 @@ def test_the_readme_states_both_schemas():
     check("the README gives the report's own schema",
           f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
-    from orcamon.core import bondset, candidates
+    from chemchi.core import bondset, candidates
     check("the README gives the set's schema, 2",
           f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
@@ -2469,7 +2509,7 @@ def test_the_readme_help_matches_the_parser():
           "at COLUMNS=90")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, subcommands
+    from chemchi.cli import build_parser, subcommands
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     pasted = _pasted_help_blocks(readme)
@@ -2506,7 +2546,7 @@ def test_the_readme_help_matches_the_parser():
     for name in names:
         if name not in pasted:
             continue
-        label = "global" if name == "global" else f"orcamon {name}"
+        label = "global" if name == "global" else f"chemchi {name}"
         if byte_for_byte:
             check(f"the README's {label} block matches the parser",
                   pasted[name] == rendered[name],
@@ -2525,7 +2565,7 @@ def test_the_docs_name_group_selection():
     print("\nthe README points at editing.md, which says how to select groups of atoms")
     from pathlib import Path
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
@@ -2535,7 +2575,7 @@ def test_the_docs_name_group_selection():
     editing = skillcheck.files()["editing.md"]
     check("the skill's editing topic names the command, ctrl+click, --clean-cuts "
           "and focus --group",
-          "orcamon select" in editing and "--clean-cuts" in editing
+          "chemchi select" in editing and "--clean-cuts" in editing
           and "ctrl+click" in editing.lower() and "focus JOB --group" in editing,
           "the topic or one of the terms is missing")
     body = skill_body()
@@ -2549,7 +2589,7 @@ def test_the_docs_name_group_moves():
     print("\nthe README points at the skill, which describes moving a group and QMAtoms")
     from pathlib import Path
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
@@ -2578,7 +2618,7 @@ def test_the_docs_name_compares_file_side():
     import re
     from pathlib import Path
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Saving a structure")[2].split("\n## ", 1)[0]
@@ -2592,7 +2632,7 @@ def test_the_docs_name_compares_file_side():
     terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
              "takes no geometry selection", "names the file"]
     monitoring = skillcheck.files()["monitoring.md"]
-    passage = monitoring.partition("`orcamon compare A B`")[2].split("\n\n", 1)[0]
+    passage = monitoring.partition("`chemchi compare A B`")[2].split("\n\n", 1)[0]
     check("the skill's monitoring topic names the file case, the no-selection rule "
           "and the mismatch refusal",
           all(term in passage for term in terms),
@@ -2616,7 +2656,7 @@ def test_the_docs_name_the_job_workflow():
     print("\nthe README points at the skill, which describes the new job workflow")
     from pathlib import Path
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## A new job from an existing one")[2].split("\n## ", 1)[0]
@@ -2628,7 +2668,7 @@ def test_the_docs_name_the_job_workflow():
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
     new_jobs = skillcheck.files()["new-jobs.md"]
-    terms = ["orcamon derive", "--inhess", "--replace", "orcamon clean", "orcamon files"]
+    terms = ["chemchi derive", "--inhess", "--replace", "chemchi clean", "chemchi files"]
     check("the skill's new-jobs topic names deriving, replacing, cleaning and files",
           all(term in new_jobs for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in new_jobs))
@@ -2664,12 +2704,12 @@ def test_the_docs_describe_the_barrier():
     print("\nthe shipped skill describes the barrier workflow")
     from pathlib import Path
 
-    from orcamon.shared import skillcheck
+    from chemchi.shared import skillcheck
 
     files = skillcheck.files()
     text = files.get("barrier.md", "")
     check("the skill has a barrier.md", bool(text), f"{sorted(files)}")
-    terms = ["orcamon barrier", "RC", "PC", "single point", "IRC", "Wigner"]
+    terms = ["chemchi barrier", "RC", "PC", "single point", "IRC", "Wigner"]
     check("it names the command, the endpoints, the IRC, the level and the Wigner rate",
           all(term in text for term in terms),
           "missing: " + ", ".join(t for t in terms if t not in text))
@@ -2681,19 +2721,19 @@ def test_the_docs_describe_the_barrier():
           "no endpoint gate")
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     check("the README names the barrier command",
-          "### `orcamon barrier`" in readme, "no README help block")
+          "### `chemchi barrier`" in readme, "no README help block")
 
 
 def test_the_docs_describe_building():
     print("\nthe README points at the skill, which describes building a molecule")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
-    from orcamon.shared import skillcheck
+    from chemchi.cli import build_parser, skill
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Building a molecule")[2].split("\n## ", 1)[0]
-    terms = ["## Building a molecule", "### `orcamon build`"]
+    terms = ["## Building a molecule", "### `chemchi build`"]
     check("the README keeps the section, the build reference and points at building.md",
           all(term in readme for term in terms) and "building.md" in section,
           "missing: " + ", ".join(term for term in terms if term not in readme)
@@ -2704,7 +2744,7 @@ def test_the_docs_describe_building():
           and "ETKDGv3" in building and "MMFF94" in building,
           "RDKit's dependency line or a SMILES caveat is missing")
     text = ("\n".join(skill.all_files(build_parser()).values()))
-    terms = ["orcamon build", "orcamon new", "[*:1]"]
+    terms = ["chemchi build", "chemchi new", "[*:1]"]
     check("the shipped skill names new and build and the fragment's ends",
           all(term in text for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in text))
@@ -2718,12 +2758,12 @@ def test_ring_warning_documentation_states_its_limits():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    rings = " ".join((root / "src" / "orcamon" / "core" / "rings.py")
+    rings = " ".join((root / "src" / "chemchi" / "core" / "rings.py")
                      .read_text(encoding="utf-8").split())
-    building = " ".join((root / "src" / "orcamon" / "skill" / "building.md")
+    building = " ".join((root / "src" / "chemchi" / "skill" / "building.md")
                         .read_text(encoding="utf-8").split())
     skill = {path.name: " ".join(path.read_text(encoding="utf-8").split())
-             for path in (root / "src" / "orcamon" / "skill").glob("*.md")}
+             for path in (root / "src" / "chemchi" / "skill").glob("*.md")}
 
     limits = ["binary heuristic",
               "not standard puckering classification or molecular identity",
@@ -2752,7 +2792,7 @@ def test_ring_warning_documentation_states_its_limits():
     leaked = [name for name, text in [("core/rings.py", rings), *skill.items()]
               if "different molecule" in text]
     check("nothing calls a changed reading a different molecule", not leaked, f"{leaked}")
-    explore = " ".join((root / "src" / "orcamon" / "core" / "explore_plan.py")
+    explore = " ".join((root / "src" / "chemchi" / "core" / "explore_plan.py")
                        .read_text(encoding="utf-8").split())
     check("the composition refusal keeps its different-molecules wording",
           "different molecules" in explore, "the composition refusal is missing")
@@ -2765,18 +2805,18 @@ def test_the_docs_name_displace():
     print("\nthe README and the shipped skill describe displacing along a mode")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
+    from chemchi.cli import build_parser, skill
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    terms = ["orcamon displace", "displacement", "amplitude", "direction",
-             "### `orcamon displace`",
+    terms = ["chemchi displace", "displacement", "amplitude", "direction",
+             "### `chemchi displace`",
              "displace            displace a geometry along one of a job's normal modes"]
     check("the README names the displacement, amplitude and direction, pastes the "
           "--help and lists it in the global command list",
           all(term in readme for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in readme))
     text = ("\n".join(skill.all_files(build_parser()).values()))
-    terms = ["orcamon displace", "--direction", "--amplitude"]
+    terms = ["chemchi displace", "--direction", "--amplitude"]
     check("the shipped skill names displace, the direction and the amplitude",
           all(term in text for term in terms),
           "missing: " + ", ".join(term for term in terms if term not in text))
@@ -2820,11 +2860,11 @@ def test_the_readme_workflows_point_at_the_skill():
 
 def test_the_chemistry_package_reports_rdkit():
     print("\nthe chemistry package reports RDKit")
-    import orcamon.build
+    import chemchi.build
 
-    version = orcamon.build.rdkit_version()
-    check("orcamon.build reports RDKit's version and refuses with a ValueError",
-          version.startswith("20") and issubclass(orcamon.build.BuildError, ValueError),
+    version = chemchi.build.rdkit_version()
+    check("chemchi.build reports RDKit's version and refuses with a ValueError",
+          version.startswith("20") and issubclass(chemchi.build.BuildError, ValueError),
           f"rdkit {version!r}")
 
 
@@ -2835,7 +2875,7 @@ def test_the_skill_states_the_unattended_path():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    path = root / "src" / "orcamon" / "skill" / "explore.md"
+    path = root / "src" / "chemchi" / "skill" / "explore.md"
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     opening = next((i for i, line in enumerate(lines)
@@ -2905,10 +2945,10 @@ def test_the_skill_states_the_unattended_path():
     check("no source, doc or README line says `two broken` or raises "
           "--max-break to 3", not stale, f"{stale}")
     cli = " ".join(file.read_text(encoding="utf-8")
-                   for file in (root / "src" / "orcamon" / "cli").rglob("*.py"))
+                   for file in (root / "src" / "chemchi" / "cli").rglob("*.py"))
     check("no command has an unattended flag or mode", "unattended" not in cli.lower(),
           "the CLI names one")
-    records = " ".join((root / "src" / "orcamon" / "core" / name).read_text(
+    records = " ".join((root / "src" / "chemchi" / "core" / name).read_text(
         encoding="utf-8") for name in ("candidates.py", "explore_records.py"))
     check("the Candidates records have no `mode` key", '"mode"' not in records,
           "a record names a mode")
@@ -2919,7 +2959,7 @@ def test_the_skill_states_the_niche():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    text = (root / "src" / "orcamon" / "skill" / "explore.md").read_text()
+    text = (root / "src" / "chemchi" / "skill" / "explore.md").read_text()
     flat = " ".join(text.split())
     check("the skill states the niche in the spec's words",
           "Fast, steerable generation of real GFN2 saddles and their reactions "
@@ -2942,19 +2982,19 @@ def test_explore_is_registered_and_named_in_the_skill():
           "its --help is pasted into the README")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, subcommands
+    from chemchi.cli import build_parser, subcommands
 
     repo = Path(__file__).resolve().parents[1]
     readme = (repo / "README.md").read_text(encoding="utf-8")
-    skill = (repo / "src" / "orcamon" / "skill" / "SKILL.md").read_text(
+    skill = (repo / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
     commands = subcommands(build_parser())
     check("explore is a registered command with --screen and --status",
           "explore" in commands, f"{sorted(commands)[:30]}")
-    check("the skill names explore in its prose", "orcamon explore" in skill,
+    check("the skill names explore in its prose", "chemchi explore" in skill,
           "SKILL.md does not name it")
     check("the README holds explore --help at COLUMNS=90",
-          "### `orcamon explore`" in readme and "with --screen: let Candidates"
+          "### `chemchi explore`" in readme and "with --screen: let Candidates"
           in readme, "the README block is missing")
 
 
@@ -2964,7 +3004,7 @@ def test_the_skill_consents_on_the_starts():
     from pathlib import Path
 
     repo = Path(__file__).resolve().parents[1]
-    text = (repo / "src" / "orcamon" / "skill" / "explore.md").read_text(
+    text = (repo / "src" / "chemchi" / "skill" / "explore.md").read_text(
         encoding="utf-8")
     flat = " ".join(text.split())
     check("the plan consent names --starts, default 2",
@@ -2980,7 +3020,7 @@ def test_the_skill_says_a_failed_irc_retries():
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[1]
-            / "src" / "orcamon" / "skill" / "explore.md").read_text()
+            / "src" / "chemchi" / "skill" / "explore.md").read_text()
     paragraph = next((part for part in text.split("\n\n")
                       if "cut exploration resumes" in part), "")
     words = " ".join(paragraph.split())
@@ -3002,17 +3042,17 @@ def test_the_docs_record_the_orca_licence_reading():
 
 
 def test_the_package_source_can_fetch_no_orca():
-    print("\nsrc/orcamon holds no ORCA download host and no install command "
+    print("\nsrc/chemchi holds no ORCA download host and no install command "
           "that names ORCA (§3a)")
     import tempfile
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    problems = source_licence_problems(root / "src" / "orcamon")
+    problems = source_licence_problems(root / "src" / "chemchi")
     check("the package source is clean, so it cannot download or install ORCA",
           not problems, "; ".join(problems))
 
-    with tempfile.TemporaryDirectory(prefix="orcamon_licence_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chemchi_licence_") as tmp:
         tree = Path(tmp)
         (tree / "downloader.py").write_text(
             "import asyncio\n"
@@ -3033,16 +3073,16 @@ def test_the_package_source_can_fetch_no_orca():
             "'https://mirror.example/orca_6_1_1.tar.xz'])\n"
             "subprocess.run(['pip', 'install', '--no-deps', 'orca'])\n"
             "url = 'https://orcaforum.kofo.mpg.de/download'\n"
-            "text = 'orcamon never fetches orca'\n"
-            "other = 'the pipelines start with orcamon'\n"
+            "text = 'chemchi never fetches orca'\n"
+            "other = 'the pipelines start with chemchi'\n"
             "# An ORCA job is apt to stall when the disk fills.\n"
-            "# orcamon never runs pip or curl to fetch ORCA; the person "
+            "# chemchi never runs pip or curl to fetch ORCA; the person "
             "installs it.\n"
             "# Do not run `pip install orca`.\n"
             "def h():\n"
             "    \"\"\"Never run pip install orca.\"\"\"\n"
-            "p.add_argument('--x', help='orcamon never runs pip install orca')\n"
-            "raise SystemExit('orcamon never runs pip install orca; "
+            "p.add_argument('--x', help='chemchi never runs pip install orca')\n"
+            "raise SystemExit('chemchi never runs pip install orca; "
             "install ORCA yourself')\n"
             "CMD4 = \\\n"
             "    'pip install orca'\n"
@@ -3056,12 +3096,12 @@ def test_the_package_source_can_fetch_no_orca():
             "Path('get.sh').write_text('#!/bin/sh\\ncurl -LO "
             "https://mirror.example/orca_6_1_1.tar.xz\\n')\n"
             "submit_job('cd /opt && pip install orca')\n"
-            "p.add_argument('--py', help='Python to use; orcamon never runs "
+            "p.add_argument('--py', help='Python to use; chemchi never runs "
             "pip install orca')\n"
-            "raise SystemExit('Python 3.11 or newer is needed; orcamon never "
+            "raise SystemExit('Python 3.11 or newer is needed; chemchi never "
             "installs ORCA with pip')\n"
-            "RUN_HINT = 'orcamon never runs pip install orca'\n"
-            "print(f'{run_dir}: orcamon never runs pip install orca')\n"
+            "RUN_HINT = 'chemchi never runs pip install orca'\n"
+            "print(f'{run_dir}: chemchi never runs pip install orca')\n"
             "CMD11 = 'bash <(curl -fsSL https://mirror.example/orca.sh)'\n"
             "SCRIPT2 = b'curl -LO https://mirror.example/orca_6_1_1.tar.xz'\n"
             "p.add_argument('--orca', help='Path to ORCA; pip cannot install orca')\n"
@@ -3144,8 +3184,8 @@ def test_the_package_source_can_fetch_no_orca():
             "CMD48 = 'cat orca.tbz2 | tar xvp -C /opt'\n"
             "CMD49 = 'cat ./orca | tar xvp -C /opt'\n"
             "CMD50 = 'cat ~/orca.run | tar xvp -C /opt'\n"
-            "CMD51 = 'tar czf \"$ORCAMON_ROOT/archive.tgz\" jobs'\n"
-            "subprocess.run(['bash', '-c', 'echo $ORCAMON_ROOT'])\n"
+            "CMD51 = 'tar czf \"$CHEMCHI_ROOT/archive.tgz\" jobs'\n"
+            "subprocess.run(['bash', '-c', 'echo $CHEMCHI_ROOT'])\n"
             "p.add_argument('--out', help='SSH into the node that runs ORCA. | "
             "Tar each job')\n"
             "p.add_argument('--out', help='Cat the ORCA .out files | Tar each job')\n"
@@ -3247,9 +3287,9 @@ def test_the_package_source_can_fetch_no_orca():
                             163, 164, 165, 166, 167, 168, 169, 170,
                             171, 172, 173, 174, 175, 176)), f"{found}")
         check("a comment, a docstring, a help or error message that says "
-              "orcamon does not install ORCA (even when it starts with Python, "
+              "chemchi does not install ORCA (even when it starts with Python, "
               "Conda or Tar, or a command after a semicolon or pipe, or sits "
-              "beside a RUN_ name), or a line that merely names orcamon is not "
+              "beside a RUN_ name), or a line that merely names chemchi is not "
               "a match",
               not any(f"downloader.py:{n}:" in p for p in found
                       for n in (18, 19, 20, 21, 22, 24, 25, 26, 38, 39, 40,
@@ -3283,9 +3323,9 @@ def test_the_built_distribution_carries_the_licence_and_no_job_output():
           not problems, "; ".join(problems))
 
     synthetic = {
-        "sdist": {"orcamon-0.1.0/PKG-INFO": b"metadata"},
-        "wheel": {"orcamon-0.1.0.dist-info/licenses/LICENSE": licence,
-                  "orcamon/job.out": b"a real output\n",
+        "sdist": {"chemchi-0.1.0/PKG-INFO": b"metadata"},
+        "wheel": {"chemchi-0.1.0.dist-info/licenses/LICENSE": licence,
+                  "chemchi/job.out": b"a real output\n",
                   "transcripts/2026-10-12-run.md": b"a transcript\n",
                   "orca": b"\x7fELF rest of a binary"},
     }
@@ -3303,8 +3343,8 @@ def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe README points at the skill, which says how to write, hold, run and stop a job")
     from pathlib import Path
 
-    from orcamon.cli import build_parser, skill
-    from orcamon.shared import skillcheck
+    from chemchi.cli import build_parser, skill
+    from chemchi.shared import skillcheck
 
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     section = readme.partition("## Running CREST")[2].split("\n## ", 1)[0]
@@ -3352,8 +3392,8 @@ def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
     print("\nsites: registered after connectivity, named in SKILL.md within 300 lines")
     from pathlib import Path
 
-    from orcamon.cli import skill
-    from orcamon.cli.commands import COMMANDS
+    from chemchi.cli import skill
+    from chemchi.cli.commands import COMMANDS
 
     names = [command.name for command in COMMANDS]
     check("sites is in COMMANDS directly after connectivity",
@@ -3361,11 +3401,11 @@ def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
           f"{names[max(0, names.index('sites') - 1):names.index('sites') + 2]}")
     body = skill.skill_md()
     check("SKILL.md names sites in its prose and is at most 300 lines",
-          "orcamon sites" in body and len(body.splitlines()) <= 300,
-          f"{len(body.splitlines())} lines; named={'orcamon sites' in body}")
+          "chemchi sites" in body and len(body.splitlines()) <= 300,
+          f"{len(body.splitlines())} lines; named={'chemchi sites' in body}")
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
     check("the README pastes the sites --help block with its own flags",
-          "### `orcamon sites`" in readme and "--no-fukui" in readme
+          "### `chemchi sites`" in readme and "--no-fukui" in readme
           and "--point N | --step S" in readme,
           "the README's sites block is missing")
 
@@ -3376,7 +3416,7 @@ def test_the_docs_name_the_reacting_pair():
 
     root = Path(__file__).resolve().parents[1]
     new_jobs = " ".join(
-        (root / "src" / "orcamon" / "skill" / "new-jobs.md").read_text().split())
+        (root / "src" / "chemchi" / "skill" / "new-jobs.md").read_text().split())
     check("new-jobs.md still names new --smiles beside new FILE",
           "new --smiles" in new_jobs and "new FILE" in new_jobs, new_jobs[:300])
     readme = (root / "docs" / "skill-evals" / "README.md").read_text()
@@ -3389,7 +3429,7 @@ def test_the_docs_name_the_start_pool():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    skill = " ".join((root / "src" / "orcamon" / "skill" / "explore.md")
+    skill = " ".join((root / "src" / "chemchi" / "skill" / "explore.md")
                      .read_text(encoding="utf-8").split())
     check("explore.md describes the pool and a Candidate's poses",
           "Start pool" in skill and "closest distinct poses" in skill,
@@ -3461,9 +3501,10 @@ SLOW_TESTS = [
 
 TESTS = [
     "test_the_public_tier_cites_no_adr",
+    "test_the_package_metadata_names_chemchi",
     "test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three",
     "test_the_tui_shows_the_stale_skill_line_at_start",
-    "test_orcamon_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line",
+    "test_chemchi_tui_hands_the_app_the_skill_files_and_an_app_without_them_shows_no_line",
     "test_the_skill_names_every_command",
     "test_the_skill_examples_run",
     "test_every_inline_skill_command_passes_argument_checking",
@@ -3529,7 +3570,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

@@ -1,11 +1,11 @@
-"""Every public parameter under `src/orcamon/core` and `src/orcamon/cli` is
+"""Every public parameter under `src/chemchi/core` and `src/chemchi/cli` is
 annotated.
 
     python tools/annotations.py
 
 It prints one `path:line: function parameter` line per missing annotation,
 then a total `N unannotated public parameters in M modules under
-src/orcamon/core and src/orcamon/cli`, and exits 1 when N is above 0. `M`
+src/chemchi/core and src/chemchi/cli`, and exits 1 when N is above 0. `M`
 counts the modules scanned, as `tools/reachability.py` does. A root that is
 not a directory, or a scan that finds no module, exits 1 too, so a wrong root
 cannot read as clean.
@@ -36,7 +36,7 @@ import ast
 import sys
 from pathlib import Path
 
-ROOTS = ("src/orcamon/core", "src/orcamon/cli")
+ROOTS = ("src/chemchi/core", "src/chemchi/cli")
 PACKAGE_PARENT = Path("src")
 
 

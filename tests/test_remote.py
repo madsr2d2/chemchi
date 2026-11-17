@@ -23,7 +23,7 @@ from support.fixtures import (
     _until,
     new_smiles_job,
     run_json,
-    run_orcamon,
+    run_chemchi,
     sites_cli,
 )
 import os
@@ -38,7 +38,7 @@ def _run_helper(request, path_env=None):
     import json
     from pathlib import Path
 
-    from orcamon.core import remote_helper
+    from chemchi.core import remote_helper
 
     source = Path(remote_helper.__file__).read_bytes()
     stdin = f"{len(source)}\n".encode() + source + json.dumps(request).encode()
@@ -65,7 +65,7 @@ def test_the_tui_refuses_to_delete_on_a_remote_root():
     import asyncio
     import time as _time
 
-    from orcamon.tui.app import DeletePrompt, MonitorApp
+    from chemchi.tui.app import DeletePrompt, MonitorApp
 
     async def drive(t):
         seen = []
@@ -209,7 +209,7 @@ def test_remote_helper_imports_only_the_standard_library():
     print("\nthe remote helper: every import, at any depth, is the standard library")
     from pathlib import Path
 
-    from orcamon.core import remote_helper
+    from chemchi.core import remote_helper
 
     source = Path(remote_helper.__file__).read_text()
     check("the helper's own imports are all standard library",
@@ -219,7 +219,7 @@ def test_remote_helper_imports_only_the_standard_library():
     plants = {
         "numpy": source + "\n\ndef _planted():\n    import numpy\n",
         "rdkit": source + "\n\ndef _planted():\n    if True:\n        from rdkit import Chem\n",
-        "orcamon": source + "\n\ndef _planted():\n    try:\n        import orcamon.core\n"
+        "chemchi": source + "\n\ndef _planted():\n    try:\n        import chemchi.core\n"
                             "    except ImportError:\n        pass\n",
         "yaml": source + "\n\nif False:\n    import yaml\n",
         "psutil": source + "\n\nthing = __import__(\"psutil\")\n",
@@ -228,7 +228,7 @@ def test_remote_helper_imports_only_the_standard_library():
     for name, planted in plants.items():
         found = _imports_outside_the_standard_library(planted)
         check(f"a planted nested import of {name} is named",
-              found == [name if name != "orcamon" else "orcamon.core"], f"{found}")
+              found == [name if name != "chemchi" else "chemchi.core"], f"{found}")
     relative = _imports_outside_the_standard_library(
         source + "\n\ndef _planted():\n    from . import liveness\n")
     check("a relative import fails, since the helper runs standalone",
@@ -246,12 +246,12 @@ def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     import zlib
     from pathlib import Path
 
-    from orcamon.core import discovery, liveness, remote_helper, runner
+    from chemchi.core import discovery, liveness, remote_helper, runner
 
     source = Path(remote_helper.__file__).read_text()
     newer = (":=", "capture_output", "text=True", "from __future__", "dataclasses",
              "fromisoformat", "removeprefix", "removesuffix", "=}",
-             "import orcamon", "from orcamon", "from .")
+             "import chemchi", "from chemchi", "from .")
     try:
         ast.parse(source, feature_version=(3, 6))
         parses = True
@@ -267,14 +267,14 @@ def test_the_remote_helper_answers_in_its_protocol():  # noqa: PLR0915
     check("no annotation uses a form Python 3.6 cannot evaluate",
           not offenders, f"{offenders}")
 
-    names = ("orca", "orca_scf_mpi", "orcamon", "orca2", "xorca", "")
+    names = ("orca", "orca_scf_mpi", "chemchi", "orca2", "xorca", "")
     check("the helper shares discovery's generated-input rule and liveness's ORCA names",
           remote_helper.GENERATED_INP_RE.pattern == discovery._GENERATED_INP_RE.pattern
           and all(remote_helper.is_orca_process(n) == liveness.is_orca_process(n) for n in names),
           f"pattern={remote_helper.GENERATED_INP_RE.pattern} "
           f"names={[(n, remote_helper.is_orca_process(n), liveness.is_orca_process(n)) for n in names]}")
 
-    with tempfile.TemporaryDirectory(prefix="orcamon_helper_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="chemchi_helper_") as tmpdir:
         tmp = Path(tmpdir)
         tree = tmp / "tree"
         dirs = _tree(tree)
@@ -372,8 +372,8 @@ def test_a_remote_root_is_mirrored():  # noqa: PLR0915
     import hashlib
     import shutil
 
-    from orcamon.core import remote
-    from orcamon.core.cache import cache_dir
+    from chemchi.core import remote
+    from chemchi.core.cache import cache_dir
 
     with _Remote() as t:
         check("HOST:PATH parses, and a local path that happens to hold a colon stays local",
@@ -398,7 +398,7 @@ def test_a_remote_root_is_mirrored():  # noqa: PLR0915
         }
         first = t.mirror.sync()
         mirrored = {str(p.relative_to(t.mirror.root)) for p in t.mirror.root.rglob("*")
-                    if p.is_file() and not p.name.startswith(".orcamon-")}
+                    if p.is_file() and not p.name.startswith(".chemchi-")}
         identical = all((t.mirror.root / rel).read_bytes() == (t.root / rel).read_bytes()
                         for rel in expected)
         check("the first sync fills D6's mirror root with all 18 files, byte for byte",
@@ -444,7 +444,7 @@ def test_a_remote_root_is_mirrored():  # noqa: PLR0915
         shutil.rmtree(t.mirror.root)
         rebuilt = t.mirror.sync(budget=4096)
         mirrored = {str(p.relative_to(t.mirror.root)) for p in t.mirror.root.rglob("*")
-                    if p.is_file() and not p.name.startswith(".orcamon-")}
+                    if p.is_file() and not p.name.startswith(".chemchi-")}
         identical = all((t.mirror.root / rel).read_bytes() == (t.root / rel).read_bytes()
                         for rel in expected)
         drift = abs((t.mirror.root / "opt_done" / "job.out").stat().st_mtime
@@ -465,19 +465,19 @@ def test_a_remote_root_is_mirrored():  # noqa: PLR0915
 
         unreachable = message(remote.Mirror(remote.RemoteSpec("unreachable", str(t.root))))
         noisy = message(remote.Mirror(remote.RemoteSpec("noisy", str(t.root))))
-        os.environ["ORCAMON_REMOTE_PYTHON"] = "/nonexistent/python3"
+        os.environ["CHEMCHI_REMOTE_PYTHON"] = "/nonexistent/python3"
         try:
             no_python = message(t.mirror)
         finally:
-            os.environ["ORCAMON_REMOTE_PYTHON"] = sys.executable
+            os.environ["CHEMCHI_REMOTE_PYTHON"] = sys.executable
         missing = message(remote.Mirror(
-            remote.RemoteSpec("fakehost", "/nonexistent/orcamon-test")))
+            remote.RemoteSpec("fakehost", "/nonexistent/chemchi-test")))
         wanted = [
             (unreachable, "cannot reach unreachable over ssh"),
-            (unreachable, "orcamon connect unreachable"),
-            (noisy, "answered something orcamon cannot read"),
+            (unreachable, "chemchi connect unreachable"),
+            (noisy, "answered something chemchi cannot read"),
             (no_python, "has no /nonexistent/python3"),
-            (missing, "no such directory: /nonexistent/orcamon-test"),
+            (missing, "no such directory: /nonexistent/chemchi-test"),
         ]
         check("each failure is a RemoteError that says what to do",
               all(text is not None and needle in text for text, needle in wanted),
@@ -499,7 +499,7 @@ def test_a_remote_root_knows_what_runs_there():  # noqa: PLR0915
     print("\nthe remote's liveness: its squeue, its process table, the local mtime mode")
     import time as _time
 
-    from orcamon.core import liveness, runner
+    from chemchi.core import liveness, runner
 
     with _Remote() as t:
         fakebin = t.root.parent / "fakebin"
@@ -577,7 +577,7 @@ def test_commands_answer_on_a_remote_root():  # noqa: PLR0915
     import threading
     import time as _time
 
-    from orcamon.core import steer
+    from chemchi.core import steer
 
     with _Remote() as t:
         root, spec, mirror = t.root, t.spec, t.mirror
@@ -656,21 +656,21 @@ def test_commands_answer_on_a_remote_root():  # noqa: PLR0915
         ]
         results = []
         for argv in refused:
-            code, out, err = run_orcamon(argv)
+            code, out, err = run_chemchi(argv)
             results.append((code, err))
         check("edit, check, run, stop and displace refuse a remote root, and write nothing",
               all(code == 2 and "works only on a local root" in err for code, err in results)
               and not (tmp / "x.xyz").exists(),
               f"{results}")
 
-        code, out, err = run_orcamon(["--root", f"unreachable:{root}", "ls"])
-        check("a host orcamon cannot reach exits 2 and says how to connect",
+        code, out, err = run_chemchi(["--root", f"unreachable:{root}", "ls"])
+        check("a host chemchi cannot reach exits 2 and says how to connect",
               code == 2 and "cannot reach unreachable over ssh" in err
-              and "orcamon connect unreachable" in err,
+              and "chemchi connect unreachable" in err,
               f"{code} {err}")
 
-        code, out, err = run_orcamon(["connect", "fakehost"])
-        code2, out2, err2 = run_orcamon(["connect", "unreachable", "--check"])
+        code, out, err = run_chemchi(["connect", "fakehost"])
+        code2, out2, err2 = run_chemchi(["connect", "unreachable", "--check"])
         check("connect opens (or reuses) a connection; --check only looks",
               code == 0 and out.startswith("connected to fakehost")
               and code2 == 2 and "no open connection to unreachable" in err2,
@@ -681,7 +681,7 @@ def test_commands_answer_on_a_remote_root():  # noqa: PLR0915
                                 "root": str(mirror.root.resolve()), "job": None,
                                 "updated_unix_s": _time.time()})
         try:
-            code, out, err = run_orcamon(["view"])
+            code, out, err = run_chemchi(["view"])
         finally:
             view.unlink(missing_ok=True)
         lines = out.splitlines()
@@ -698,20 +698,20 @@ def test_derive_clean_and_files_refuse_a_remote_root():
         tmp = t.root.parent
         (t.root / "opt_done" / "job_D00009.gbw").write_text("")
 
-        code, out, err = run_orcamon([*R, "derive", "opt_done", "--no-focus",
+        code, out, err = run_chemchi([*R, "derive", "opt_done", "--no-focus",
                                    "--draft", str(tmp / "drv")])
         check("derive refuses the remote root and writes no draft",
               code == 2 and "works only on a local root" in err
               and not (tmp / "drv").exists(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([*R, "clean", "opt_done", "--scratch", "--yes"])
+        code, out, err = run_chemchi([*R, "clean", "opt_done", "--scratch", "--yes"])
         check("clean refuses the remote root and deletes no scratch",
               code == 2 and "works only on a local root" in err
               and (t.root / "opt_done" / "job_D00009.gbw").exists(),
               f"{code} {out!r} {err!r}")
 
-        code, out, err = run_orcamon([*R, "files", "opt_done"])
+        code, out, err = run_chemchi([*R, "files", "opt_done"])
         check("files refuses the remote root",
               code == 2 and "works only on a local root" in err,
               f"{code} {out!r} {err!r}")
@@ -722,7 +722,7 @@ def test_the_tui_watches_a_remote_root():
     import asyncio
     import time as _time
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     labels = {"B97-3c_XTB /pair/freq", "B97-3c_XTB /pair/opt", "broken", "not_yet",
               "opt_done", "opt_maxiter", "scan_done", "scan_profile", "scan_running",
@@ -777,7 +777,7 @@ def test_new_and_build_refuse_a_remote_root():
                       "-o", str(tmp / "b.xyz")],
                      [*R, "new", str(tmp / "w.xyz"), "--charge", "0", "--mult", "1",
                       "--draft", str(tmp / "n")]):
-            results.append(run_orcamon(argv))
+            results.append(run_chemchi(argv))
         check("new and build refuse the remote root before ssh and write nothing",
               all(code == 2 and "works only on a local root" in err
                   and "cannot reach" not in err for code, out, err in results)
@@ -790,8 +790,8 @@ def test_a_failed_remote_sync_takes_the_status_line_once():
     import asyncio
     import time as _time
 
-    from orcamon.core import remote
-    from orcamon.tui.app import MonitorApp
+    from chemchi.core import remote
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
@@ -828,7 +828,7 @@ def test_the_opening_follows_the_first_pass_on_a_remote_root():
           "rule; the pass after its first sync lands (#212, #217)")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
@@ -861,7 +861,7 @@ def test_a_remote_first_sync_in_several_calls_keeps_the_opening():
     import asyncio
     import functools
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
@@ -894,7 +894,7 @@ def test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror():
           "the opening follows the first sync, not the stale mirror (#212)")
     import asyncio
 
-    from orcamon.tui.app import MonitorApp
+    from chemchi.tui.app import MonitorApp
 
     async def drive(t, expect):
         t.mirror.root.mkdir(parents=True, exist_ok=True)
@@ -939,14 +939,14 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
         root.mkdir()
         code, out, err = new_smiles_job(root, "CCO", "ethanol")
         check("the ethanol job is written", code == 0, f"{code} {(out + err)!r}")
-        code, out, err = run_orcamon([*sites_cli(root), "sites", "ethanol",
+        code, out, err = run_chemchi([*sites_cli(root), "sites", "ethanol",
                                    "--point", "99"])
         check("an out-of-range --point exits 2", code == 2, f"{code} {(out + err)!r}")
 
     with _Remote() as t:
         results = []
         for argv in (["--root", t.spec, "--liveness", "mtime", "sites", "opt_done"],):
-            results.append(run_orcamon(argv))
+            results.append(run_chemchi(argv))
         check("a remote root is refused before ssh, naming the local-root rule",
               all(code == 2 and "works only on a local root" in err
                   and "cannot reach" not in err for code, out, err in results),
@@ -978,7 +978,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

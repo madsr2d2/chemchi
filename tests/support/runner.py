@@ -20,27 +20,27 @@ CHECKOUT = os.path.dirname(HERE)
 # A test that runs a whole test script as a program sets this in the child's
 # environment; tests that would themselves start another whole run skip when
 # they see it, so a suite run cannot recurse into itself.
-NESTED_SUITE = "ORCAMON_NESTED_SUITE"
+NESTED_SUITE = "CHEMCHI_NESTED_SUITE"
 
 # A worker finds its channel to the parent through this variable.
-_WORKER_CHANNEL = "ORCAMON_TEST_WORKER_CHANNEL"
+_WORKER_CHANNEL = "CHEMCHI_TEST_WORKER_CHANNEL"
 
 # A conformance run tells its workers to guard the black-box tests they run.
-_CONFORMANCE_VARIABLE = "ORCAMON_TEST_CONFORMANCE"
+_CONFORMANCE_VARIABLE = "CHEMCHI_TEST_CONFORMANCE"
 
 # What a conformance run says when the executable it must test is not named.
-_NO_EXECUTABLE = ("conformance mode needs ORCAMON_TEST_EXECUTABLE to name the "
+_NO_EXECUTABLE = ("conformance mode needs CHEMCHI_TEST_EXECUTABLE to name the "
                   "executable under test")
 
 # The environment variables through which a test declares the machine and the
 # job liveness to the package.
-_TEST_CONDITIONS = ("ORCAMON_MACHINE_CPUS", "ORCAMON_MACHINE_MEMORY_MB",
-                    "ORCAMON_TEST_LIVENESS")
+_TEST_CONDITIONS = ("CHEMCHI_MACHINE_CPUS", "CHEMCHI_MACHINE_MEMORY_MB",
+                    "CHEMCHI_TEST_LIVENESS")
 
 # A command line that starts the package from its source rather than through
 # the executable under test.
-_PACKAGE_START = re.compile(r"(?:^|\s)-m orcamon(?:\s|$)|orcamon\.cli|"
-                            r"(?:from|import) orcamon\b")
+_PACKAGE_START = re.compile(r"(?:^|\s)-m chemchi(?:\s|$)|chemchi\.cli|"
+                            r"(?:from|import) chemchi\b")
 
 # The scratch root this run's cache, state, config and temp folders live in.
 _SCRATCH_ROOT = None
@@ -63,14 +63,14 @@ def isolate_environment():
         # The caller's TMPDIR is exactly what this replaces, so the scratch
         # root is made under the system temporary folder, not under it. A
         # suite that hands its own root in keeps that root.
-        handed = os.environ.get("ORCAMON_SUITE_TMPDIR")
+        handed = os.environ.get("CHEMCHI_SUITE_TMPDIR")
         saved = os.environ.pop("TMPDIR", None)
         tempfile.tempdir = None
         try:
             if handed and os.path.isdir(handed):
                 _SCRATCH_ROOT = handed
             else:
-                _SCRATCH_ROOT = tempfile.mkdtemp(prefix="orcamon-run-")
+                _SCRATCH_ROOT = tempfile.mkdtemp(prefix="chemchi-run-")
                 # A root this process made is this process's to remove, as the
                 # temporary folder it replaced was; a handed-in root belongs to
                 # the suite that handed it.
@@ -115,13 +115,13 @@ os.environ["PYTHONPATH"] = os.pathsep.join(
 # The automatic skill check reads the person's installed copy on every command
 # (#136), so a test run must not depend on one. The check's own tests unset
 # this around their calls.
-os.environ["ORCAMON_NO_SKILL_CHECK"] = "1"
+os.environ["CHEMCHI_NO_SKILL_CHECK"] = "1"
 
 # The geometry pane asks the terminal on stderr for its cell size. A run in a
 # terminal must not: the frames the tests check would follow the person's font.
 # A test that needs a cell size injects one on the pane.
 try:
-    from orcamon.tui import app as _tui_app
+    from chemchi.tui import app as _tui_app
 except ImportError:  # without the TUI's dependencies no pane is started
     pass
 else:
@@ -260,13 +260,13 @@ class _PackageRan(Exception):
     the test process."""
 
 
-_PACKAGE_ROOT = os.path.join(CHECKOUT, "src", "orcamon") + os.sep
+_PACKAGE_ROOT = os.path.join(CHECKOUT, "src", "chemchi") + os.sep
 try:  # the package this run imported, which a copied suite may place elsewhere
-    import orcamon as _orcamon
+    import chemchi as _chemchi
 except ImportError:
     pass
 else:
-    _PACKAGE_ROOT = os.path.dirname(os.path.abspath(_orcamon.__file__)) + os.sep
+    _PACKAGE_ROOT = os.path.dirname(os.path.abspath(_chemchi.__file__)) + os.sep
 
 
 class _BlackBoxGuard:
@@ -346,7 +346,7 @@ def _finish_run(rows, failures):
 
     if rows:
         _print_times(rows)
-    record = os.environ.get("ORCAMON_TEST_TIMES")
+    record = os.environ.get("CHEMCHI_TEST_TIMES")
     if record:
         with open(record, "w", encoding="utf-8") as handle:
             json.dump(rows, handle, indent=1)
@@ -362,7 +362,7 @@ def run_tests(tests, patterns, namespace, failures, slow=None, fast=False,  # no
     globals). With no patterns every listed test runs. A pattern matching no
     test is printed and recorded in `failures`, so a typo fails the run. Times
     each test and prints the slowest before the `N failure(s)` summary, which
-    stays the last line; `ORCAMON_TEST_TIMES=path` also writes every test's time
+    stays the last line; `CHEMCHI_TEST_TIMES=path` also writes every test's time
     as JSON (#303). `conformance` runs only the `black_box` tests under the
     package-code guard. Returns the exit status."""
     runnable = _runnable_tests(tests, patterns, namespace, failures, slow, fast,
@@ -411,7 +411,7 @@ def _process_failures(rows, slow):
 _MAX_DEFAULT_JOBS = 8
 
 
-_JOBS_VARIABLE = "ORCAMON_TEST_JOBS"
+_JOBS_VARIABLE = "CHEMCHI_TEST_JOBS"
 
 
 def _cpu_count():
@@ -506,7 +506,7 @@ def run_script(tests, argv, namespace, failures, slow=None):
     is not on the slow list; `--fast`, a named selection and `--conformance`
     are not full runs, and a script with no slow list has no process check.
     `--conformance` runs only the script's `BLACK_BOX_TESTS`, against the
-    executable `ORCAMON_TEST_EXECUTABLE` names, and fails a test in which
+    executable `CHEMCHI_TEST_EXECUTABLE` names, and fails a test in which
     package code runs in this process. Returns the exit status."""
     channel = os.environ.pop(_WORKER_CHANNEL, None)
     if channel is not None:
@@ -515,7 +515,7 @@ def run_script(tests, argv, namespace, failures, slow=None):
     if error:
         print(error)
         return _finish_run([], [error])
-    if conformance and not os.environ.get("ORCAMON_TEST_EXECUTABLE"):
+    if conformance and not os.environ.get("CHEMCHI_TEST_EXECUTABLE"):
         print(_NO_EXECUTABLE)
         return _finish_run([], [_NO_EXECUTABLE])
     if fast and slow is None:
@@ -610,7 +610,7 @@ class _Worker:
             env[_CONFORMANCE_VARIABLE] = "1"
         else:
             env.pop(_CONFORMANCE_VARIABLE, None)
-        env.pop("ORCAMON_TEST_TIMES", None)
+        env.pop("CHEMCHI_TEST_TIMES", None)
         with open(self.log, "wb") as out:
             self.process = subprocess.Popen(
                 [sys.executable, script], stdin=subprocess.DEVNULL, stdout=out,
@@ -685,7 +685,7 @@ def _run_in_workers(script, runnable, jobs, conformance=False):  # noqa: C901, P
 
     waiting = collections.deque(runnable)
     rows, lost = {}, {}
-    base = tempfile.mkdtemp(prefix="orcamon-workers-")
+    base = tempfile.mkdtemp(prefix="chemchi-workers-")
     live = []
     chooser = selectors.DefaultSelector()
     started = 0
@@ -778,9 +778,9 @@ def suite_tmpdir():
     never another suite's or a benchmark run's (#266)."""
     import shutil
 
-    private = tempfile.mkdtemp(prefix="orcamon-suite-")
+    private = tempfile.mkdtemp(prefix="chemchi-suite-")
     os.environ["TMPDIR"] = private
-    os.environ["ORCAMON_SUITE_TMPDIR"] = private
+    os.environ["CHEMCHI_SUITE_TMPDIR"] = private
     tempfile.tempdir = None
     try:
         yield private

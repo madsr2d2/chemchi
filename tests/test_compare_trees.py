@@ -41,7 +41,7 @@ def _tool(checkout=None, *arguments, env=None, timeout=900, cwd=None):
 
 
 def _copy_src(base, name, edits=()):
-    """A directory holding `src/orcamon`, a copy of the checkout's own `src`,
+    """A directory holding `src/chemchi`, a copy of the checkout's own `src`,
     with each `(relative path, old text, new text)` edit applied."""
     target = Path(base) / name
     shutil.copytree(Path(CHECKOUT) / "src", target / "src",
@@ -129,7 +129,7 @@ def test_compare_trees_every_command_has_a_matrix_entry():
     with tempfile.TemporaryDirectory() as tmp:
         copy = _copy_checkout(
             tmp, "dummy",
-            [("src/orcamon/cli/commands/__init__.py",
+            [("src/chemchi/cli/commands/__init__.py",
               "    skill_command.COMMAND,\n]",
               "    skill_command.COMMAND,\n"
               "    type(skill_command.COMMAND)('dummy', 'x', 'x', lambda p: None, "
@@ -154,7 +154,7 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
         env["PATH"] = f"{Path(tmp) / 'bin'}{os.pathsep}{env.get('PATH', '')}"
         # The poisoned directory also stands first among the machine's program
         # directories, where a real `squeue` or `mpirun` would sit.
-        env["ORCAMON_COMPARE_SYSTEM_PATH"] = f"{Path(tmp) / 'bin'}:/usr/bin:/bin"
+        env["CHEMCHI_COMPARE_SYSTEM_PATH"] = f"{Path(tmp) / 'bin'}:/usr/bin:/bin"
         code, out, err = _tool(None, str(CHECKOUT), env=env)
         invocations, differences = _compare_summary(out)
         listed_code, listed, _ = _listed()
@@ -174,22 +174,22 @@ def test_compare_trees_a_tree_compared_with_itself_shows_no_difference():
 def test_compare_trees_a_planted_difference_is_reported():
     print("\nfour planted differences, each named with its command")
     edits = [
-        ("src/orcamon/core/reads.py",
+        ("src/chemchi/core/reads.py",
          "lines = [render_plain(report)]",
          'lines = [render_plain(report), "PLANTED TEXT"]'),
-        ("src/orcamon/cli/commands/conv.py",
+        ("src/chemchi/cli/commands/conv.py",
          'doc = {"job": job.label, "cycles": rows}',
          'doc = {"job": job.label, "cycles": rows, "planted": "PLANTED JSON"}'),
-        ("src/orcamon/cli/commands/_shared.py",
+        ("src/chemchi/cli/commands/_shared.py",
          "        except (ResolveError, UsageError) as exc:\n"
          "            return error(str(exc))",
          "        except (ResolveError, UsageError) as exc:\n"
          "            error(str(exc))\n"
          "            return 1"),
-        ("src/orcamon/cli/commands/files.py",
+        ("src/chemchi/cli/commands/files.py",
          'HELP = "a job directory\'s files grouped by kind: counts and bytes"',
          'HELP = "PLANTED HELP"'),
-        ("src/orcamon/cli/commands/conv.py",
+        ("src/chemchi/cli/commands/conv.py",
          "p.add_argument(\"--last\", type=int, default=10,",
          "p.add_argument(\"--last\", type=int, default=11,"),
     ]
@@ -234,7 +234,7 @@ def test_compare_trees_a_git_ref_resolves():
         before = subprocess.run(["git", "worktree", "list"], cwd=str(repo),
                                 env=environment, text=True,
                                 stdout=subprocess.PIPE).stdout
-        show = repo / "src" / "orcamon" / "core" / "reads.py"
+        show = repo / "src" / "chemchi" / "core" / "reads.py"
         show.write_text(show.read_text().replace(
             "lines = [render_plain(report)]",
             'lines = [render_plain(report), "PLANTED REF"]', 1))
@@ -269,7 +269,7 @@ def test_compare_trees_only_and_list():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/core/reads.py",
+            "src/chemchi/core/reads.py",
             "lines = [render_plain(report)]",
             'lines = [render_plain(report), "PLANTED ONLY"]')])
         code, out, err = _tool(None, str(old), str(new), "--only", "show")
@@ -289,9 +289,9 @@ def test_compare_trees_a_changed_write_is_reported_as_a_file_difference():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/core/draft.py",
-            'content = (f"# orcamon draft: {note}\\n" + written_text[:start]',
-            'content = (f"# orcamon draft: {note} PLANTED WRITE\\n" + written_text[:start]')])
+            "src/chemchi/core/draft.py",
+            'content = (f"# chemchi draft: {note}\\n" + written_text[:start]',
+            'content = (f"# chemchi draft: {note} PLANTED WRITE\\n" + written_text[:start]')])
         code, out, err = _tool(None, str(old), str(new), "--only", "derive")
         check("the run exits 1", code == 1, err[-500:])
         check("the difference names the written file",
@@ -305,7 +305,7 @@ def test_compare_trees_a_changed_remote_refusal_is_reported():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/cli/commands/_shared.py",
+            "src/chemchi/cli/commands/_shared.py",
             "works only on a local root for now",
             "PLANTED REMOTE refusal")])
         code, out, err = _tool(None, str(old), str(new), "--only", "check")
@@ -323,12 +323,12 @@ def test_compare_trees_the_stand_in_tui_is_compared():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/cli/commands/view.py",
+            "src/chemchi/cli/commands/view.py",
             'lines = [f"TUI pid {doc[\'pid\']} on {doc[\'host\']}, watching {where}, "',
             'lines = [f"PLANTED TUI TUI pid {doc[\'pid\']} on {doc[\'host\']}, '
             'watching {where}, "')])
         code, out, err = _tool(None, str(old), str(new), "--only", "view",
-                               env={"ORCAMON_COMPARE_TUI_TOKEN": token})
+                               env={"CHEMCHI_COMPARE_TUI_TOKEN": token})
         check("the run exits 1", code == 1, err[-500:])
         check("the stand-in case is reported",
               "case: view" in out and "PLANTED TUI" in out, out[:3000])
@@ -363,7 +363,7 @@ def test_compare_trees_a_timed_out_case_is_a_difference():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/core/reads.py",
+            "src/chemchi/core/reads.py",
             "    report = build_report(job)",
             "    import time\n    time.sleep(5)\n    report = build_report(job)")])
         checkout = _copy_checkout(tmp, "tool", [(
@@ -390,7 +390,7 @@ def test_compare_trees_a_missing_job_refusal_is_compared():
     with tempfile.TemporaryDirectory() as tmp:
         old = _copy_src(tmp, "old")
         new = _copy_src(tmp, "new", [(
-            "src/orcamon/cli/commands/compare.py",
+            "src/chemchi/cli/commands/compare.py",
             "        if not atoms:\n            raise\n",
             '        if not atoms:\n            raise UsageError("PLANTED no such job")\n')])
         code, out, err = _tool(None, str(old), str(new), "--only", "compare")
@@ -413,16 +413,16 @@ def test_compare_trees_liveness_reads_the_process_table():
     try:
         poison = Path(scratch) / "poison"
         marker = _poisoned_path(poison)
-        previous = os.environ.get("ORCAMON_COMPARE_SYSTEM_PATH")
-        os.environ["ORCAMON_COMPARE_SYSTEM_PATH"] = f"{poison}:/usr/bin:/bin"
+        previous = os.environ.get("CHEMCHI_COMPARE_SYSTEM_PATH")
+        os.environ["CHEMCHI_COMPARE_SYSTEM_PATH"] = f"{poison}:/usr/bin:/bin"
         try:
             template = compare_trees.build_fixtures(scratch / "fixtures")
             standins = compare_trees.build_standins(scratch / "bin")
         finally:
             if previous is None:
-                os.environ.pop("ORCAMON_COMPARE_SYSTEM_PATH", None)
+                os.environ.pop("CHEMCHI_COMPARE_SYSTEM_PATH", None)
             else:
-                os.environ["ORCAMON_COMPARE_SYSTEM_PATH"] = previous
+                os.environ["CHEMCHI_COMPARE_SYSTEM_PATH"] = previous
         case = next(case for case in _cases_for(["ls"]) if case.label == "ls:json")
         outcome = compare_trees.run_case(case, Path(CHECKOUT), template, scratch / "w",
                                          standins, None, None)
@@ -497,7 +497,7 @@ def test_compare_trees_warm_reads_detect_lost_first_geometry_orders():
 
         old = _copy_src(scratch, "old")
         new = _copy_src(scratch, "new", [(
-            "src/orcamon/core/cache.py",
+            "src/chemchi/core/cache.py",
             "    _relink(state, parser._start_point)\n", "")])
         code, out, err = _tool(None, str(old), str(new), "--only", "connectivity")
         blocks = _case_blocks(out)
@@ -623,7 +623,7 @@ def test_compare_trees_replanned_status_detects_hidden_saddles():
 
         old = _copy_src(scratch, "old")
         new = _copy_src(scratch, "new", [(
-            "src/orcamon/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
+            "src/chemchi/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
         code, out, err = _tool(None, str(old), str(new), "--only", "explore")
         blocks = _case_blocks(out)
         check("the run exits 1", code == 1, (out + err)[-1200:])
@@ -663,7 +663,7 @@ def test_compare_trees_mapped_status_detects_stale_nested_attempts():
 
         old = _copy_src(scratch, "old")
         new = _copy_src(scratch, "new", [(
-            "src/orcamon/core/explore_kept.py",
+            "src/chemchi/core/explore_kept.py",
             "by_screen=one_consent(document))", "by_screen=False)")])
         code, out, err = _tool(None, str(old), str(new), "--only", "explore")
         blocks = _case_blocks(out)
@@ -681,10 +681,10 @@ def test_compare_trees_mapped_status_detects_stale_nested_attempts():
 
 
 CACHE_RELINK_EDIT = (
-    "src/orcamon/core/cache.py",
+    "src/chemchi/core/cache.py",
     "    _relink(state, parser._start_point)\n", "")
 CACHE_PENDING_EDIT = (
-    "src/orcamon/core/cache.py",
+    "src/chemchi/core/cache.py",
     "    _restore_parser_fields(parser, saved)\n",
     "    _restore_parser_fields(parser, saved)\n"
     "    parser._pending_step = None\n")
@@ -703,9 +703,9 @@ def test_compare_trees_stateful_execution_preserves_each_step():
         warm_new = _copy_src(scratch, "warm-new", [CACHE_RELINK_EDIT])
         resume_new = _copy_src(scratch, "resume-new", [CACHE_PENDING_EDIT])
         kept_new = _copy_src(scratch, "kept-new", [(
-            "src/orcamon/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
+            "src/chemchi/core/explore_status.py", KEPT_BEFORE, KEPT_AFTER)])
         mapped_new = _copy_src(scratch, "mapped-new", [(
-            "src/orcamon/core/explore_kept.py",
+            "src/chemchi/core/explore_kept.py",
             "by_screen=one_consent(document))", "by_screen=False)")])
 
         resetting = _checkout_with(scratch, "resetting", [(
@@ -778,7 +778,7 @@ def test_compare_trees_stateful_execution_preserves_each_step():
               (out + err)[-1200:])
 
         planted = _copy_src(scratch, "planted", [(
-            "src/orcamon/cli/commands/conv.py",
+            "src/chemchi/cli/commands/conv.py",
             "def _render(answer: ConvAnswer) -> Result:\n"
             "    return Result(doc=answer.document, lines=answer.lines, "
             "code=answer.code)\n",

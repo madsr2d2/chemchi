@@ -63,8 +63,8 @@ def references(path: Path) -> list[tuple[int, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("package", nargs="?", default="src/orcamon",
-                        help="the package to check (default: src/orcamon)")
+    parser.add_argument("package", nargs="?", default="src/chemchi",
+                        help="the package to check (default: src/chemchi)")
     args = parser.parse_args(argv)
     root = Path(args.package)
     if not root.is_dir():

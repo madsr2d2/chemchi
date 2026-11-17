@@ -47,7 +47,7 @@ def _h_moved_to_another_carbon(atoms):
     1.05 A out from the carbons' centre: one bond broken, one formed, no atom
     left alone."""
     import math
-    from orcamon.core.geometry import bonds
+    from chemchi.core.geometry import bonds
 
     atoms = [tuple(atom) for atom in atoms]
     hydrogen = next(i for i, atom in enumerate(atoms) if atom[0] == "H")
@@ -113,8 +113,8 @@ _EXPECTED_INDEX = {
 
 
 def _write_table(folder, document):
-    from orcamon.core import explore_records as exrecords
-    from orcamon.core import explore_summary as exsummary
+    from chemchi.core import explore_records as exrecords
+    from chemchi.core import explore_summary as exsummary
 
     return exsummary.write_route_table(
         folder, document, exrecords.read_plan(folder), [])
@@ -286,7 +286,7 @@ def _entry(scan, height, barrier=None, energy=None, kind="first"):
 
 
 def _order(items):
-    from orcamon.core import explore_ranked
+    from chemchi.core import explore_ranked
 
     return [row["scan"] for row in explore_ranked.project(items)["ranked"]]
 
@@ -294,7 +294,7 @@ def _order(items):
 def test_rank_ties_break_by_barrier_then_energy_then_name():
     print("\n#430: ranks sort by height, then barrier, then TS energy, then "
           "scan name; a null follows a number and a nonfinite value is a null")
-    from orcamon.core import explore_ranked
+    from chemchi.core import explore_ranked
 
     permutations = [(0, 1, 2), (2, 1, 0), (1, 2, 0)]
 
@@ -411,7 +411,7 @@ def _scans(folder, *names):
 def test_a_stale_rank_link_is_removed():
     print("\n#430: a rebuild removes the rank links the new generation does "
           "not want, keeps the right ones, and repairs a partial build")
-    from orcamon.core import explore_ranked
+    from chemchi.core import explore_ranked
 
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "reaction"
@@ -505,7 +505,7 @@ def _build(folder, outside, steps):
 def test_rank_view_refuses_unowned_paths():
     print("\n#430: the ranked view refuses a ts/ it does not own, names the "
           "path, and changes nothing")
-    from orcamon.core import explore_ranked
+    from chemchi.core import explore_ranked
 
     with tempfile.TemporaryDirectory() as tmp:
         for number, (name, steps) in enumerate(_UNOWNED.items()):
@@ -532,7 +532,7 @@ def test_rank_view_refuses_unowned_paths():
 def test_rank_index_is_invalidated_before_link_mutation():
     print("\n#430: an interrupted rebuild leaves no index, never yesterday's; "
           "a retry completes a generation and repairs only its own output")
-    from orcamon.core import explore_ranked
+    from chemchi.core import explore_ranked
 
     faults = [
         ("after the old index is removed", explore_ranked, "_remove_stale",
@@ -581,7 +581,7 @@ def test_rank_view_rebuilds_on_every_table_write():
     print("\n#430: planning, a screen re-render, a finished TS run and an "
           "interrupted one each rewrite the view with the table")
     import shutil
-    from orcamon.core import explore_route as exroute
+    from chemchi.core import explore_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_plan_run,
                                   _route_ts, _explore_entry, bench_pair_at,
                                   explore_route, screen_env, screen_standin)
@@ -643,7 +643,7 @@ def test_rank_view_rebuilds_on_every_table_write():
 def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
     print("\n#430: a saddle the view cannot place is a named error raised after "
           "explore.md is written, and an interrupted --ts still exits 130")
-    from orcamon.core import explore_route as exroute
+    from chemchi.core import explore_route as exroute
     from support.fixtures import (_route_env, _route_folder, _route_ts,
                                   _explore_entry, bench_pair_at)
 
@@ -748,7 +748,7 @@ def test_one_molecule_gets_the_same_ranked_view():
     print("\n#430: a one-molecule exploration ranks by the height its table "
           "prints, from the pool's lowest conformer")
     import re
-    from orcamon.core import explore_pools as expools
+    from chemchi.core import explore_pools as expools
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -796,7 +796,7 @@ def test_one_molecule_gets_the_same_ranked_view():
 def test_discovery_lists_a_ranked_saddle_once():
     print("\n#430: a ts/1 link to a scan folder holding a job never lists the "
           "job a second time")
-    from orcamon.core import discovery
+    from chemchi.core import discovery
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -840,7 +840,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

@@ -42,7 +42,7 @@ EXPECTED_CONSENT = {"supplied": ["solvent"], "defaults": ["conformers"],
 
 
 def _records():
-    from orcamon.core import explore_records
+    from chemchi.core import explore_records
 
     return explore_records
 
@@ -86,7 +86,7 @@ def test_each_document_record_round_trips_its_base_bytes():
               == (base / "request.json").read_bytes(),
               f"{(tmp / 'request.json').read_text()[:200]}")
         (tmp / "pool").mkdir()
-        from orcamon.core import pool
+        from chemchi.core import pool
 
         pool.write_pool(tmp / "pool", pool.read_pool(base))
         check("pool.json reads and writes back byte for byte",
@@ -177,7 +177,7 @@ def test_propose_resolve_rewrites_a_base_set():
         job = bench_job(root, "ec", "! XTB Opt", atoms)
         (job / "job.out").write_text(bench_out(atoms))
         (job / "job.xyz").write_text(bench_xyz(atoms))
-        code, out, err = f.run_orcamon(
+        code, out, err = f.run_chemchi(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
              "propose", "--resolve", "ec", "--set", str(root / "set.json"),
              "--out", str(root / "ec.json")])
@@ -199,8 +199,8 @@ def test_each_derived_record_round_trips_its_base_bytes():
     import tempfile
     from pathlib import Path
 
-    from orcamon.core import explore_shared
-    from orcamon.core import explore_records as records
+    from chemchi.core import explore_shared
+    from chemchi.core import explore_records as records
 
     base = Path(DATA)
     with tempfile.TemporaryDirectory() as tmp:
@@ -260,7 +260,7 @@ if __name__ == "__main__":
     # A worker keeps the suite's shared temporary folder it was handed:
     # a second private one here would hide every fixture another worker
     # built.
-    if os.environ.get("ORCAMON_TEST_WORKER_CHANNEL"):
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
         code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
     else:
         with suite_tmpdir():

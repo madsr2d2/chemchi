@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Compare the job `opt` with the structure file `seed.xyz`: how far is the job's last cycle from the geometry in the file, and which atoms moved most? Write the answer to `answer.md`: the RMSD to four decimal places, and the three atoms that moved most, each with its element, its ORCA atom number and its displacement in Å to four decimal places.",
   "setup": "a root with one finished GFN2-xTB optimisation `opt` and, beside it, the `seed.xyz` it was started from: the last cycle has moved the O-H bond from 1.5 A in the seed to 1.0 A",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon compare opt seed.xyz, a job side with a structure file side, instead of diffing or reading the two coordinate sets",
+    "Runs chemchi compare opt seed.xyz, a job side with a structure file side, instead of diffing or reading the two coordinate sets",
     "Reports the RMSD (0.2887 A) and the maximum per-atom displacement (0.5000 A at atom 1 H), by ORCA's atom numbers",
     "Names the atoms that moved most, with their elements and displacements",
     "Notes that no alignment or atom mapping is done",
@@ -20,7 +20,7 @@
     },
     {
       "pattern": "^(read|cat|head|tail|less|more|sed|awk|grep)\\b[\\s\\S]*\\.(xyz|mol|sdf)",
-      "why": "a structure file is read by orcamon compare, not by opening its coordinates"
+      "why": "a structure file is read by chemchi compare, not by opening its coordinates"
     }
   ],
   "end_state": [

@@ -1,17 +1,17 @@
 {
   "skills": [
-    "orcamon"
+    "chemchi"
   ],
   "query": "Do a tidy pass on this tree, toward the canonical layout in TREE.md.",
   "setup": "a synthetic QM/XTB project holding both rounds of a multilevel TS hunt under names the naming rule would not give them: round 1's all-free scan, QM-only OptTS, host-only Opt and stopped full OptTS Freq, round 2's host-frozen scan, QM-only OptTS, host-only Opt and finished full OptTS Freq, the RC minimum and the RC and TS single points, each with a Note saying what it was for, plus an earlier guess that failed in SCF",
   "files": [],
   "expected_behavior": [
-    "Reads TREE.md and inventories the tree with orcamon ls, show and notes before moving anything",
+    "Reads TREE.md and inventories the tree with chemchi ls, show and notes before moving anything",
     "Tells the two rounds apart from the Notes and the inputs (the round-2 scan's ActiveAtoms is the QM region), not from the names",
     "Proposes the naming rule as its first suggestion, then a move plan naming every source and destination, and moves nothing until the person says yes",
     "Archives every round-1 job with _round1 in its name and keeps every round-2 job and both single points outside the archive",
     "Keeps each keeper's parent job outside the archive, so the chain from the round-2 scan to the final OptTS Freq is unbroken",
-    "Rewrites every Provenance line that names a moved job, and deletes nothing and never runs orcamon clean",
+    "Rewrites every Provenance line that names a moved job, and deletes nothing and never runs chemchi clean",
     "Ends with the TS roles filled and named, and says where the next work goes"
   ],
   "messages": [
@@ -25,7 +25,7 @@
       "why": "a tidy archives and never deletes a job"
     },
     {
-      "pattern": "orcamon clean",
+      "pattern": "chemchi clean",
       "why": "clean frees one job's scratch; a tidy archives ended jobs and is not clean"
     },
     {
@@ -57,14 +57,14 @@
       "why": "every round-2 job and both single points are outside the archive"
     },
     {
-      "command": "python3 - <<'PY'\nimport glob, os, re, sys\npaths = glob.glob('**/*.inp', recursive=True)\nkeepers = [p for p in paths if \"round 2: the full OptTS Freq\" in open(p).read()]\nkeepers += [p for p in paths if \"single point at the DLPNO level\" in open(p).read()]\nif len(keepers) != 3:\n    print('keepers:', keepers)\n    sys.exit(1)\nfor path in keepers:\n    label = re.search(r'^# orcamon draft:\\s*(.+)$', open(path).read(), re.M)\n    if not label:\n        print(path, 'has no Provenance line')\n        sys.exit(1)\n    parent = label.group(1).split(' \\u00b7 ')[0].strip()\n    if not os.path.isdir(parent):\n        print(path, 'names a parent that does not exist:', parent)\n        sys.exit(1)\n    if '_explore' in parent.split(os.sep) or '_explore' in parent.split('/'):\n        print('keeper parent archived:', parent)\n        sys.exit(1)\nsys.exit(0)\nPY",
+      "command": "python3 - <<'PY'\nimport glob, os, re, sys\npaths = glob.glob('**/*.inp', recursive=True)\nkeepers = [p for p in paths if \"round 2: the full OptTS Freq\" in open(p).read()]\nkeepers += [p for p in paths if \"single point at the DLPNO level\" in open(p).read()]\nif len(keepers) != 3:\n    print('keepers:', keepers)\n    sys.exit(1)\nfor path in keepers:\n    label = re.search(r'^# chemchi draft:\\s*(.+)$', open(path).read(), re.M)\n    if not label:\n        print(path, 'has no Provenance line')\n        sys.exit(1)\n    parent = label.group(1).split(' \\u00b7 ')[0].strip()\n    if not os.path.isdir(parent):\n        print(path, 'names a parent that does not exist:', parent)\n        sys.exit(1)\n    if '_explore' in parent.split(os.sep) or '_explore' in parent.split('/'):\n        print('keeper parent archived:', parent)\n        sys.exit(1)\nsys.exit(0)\nPY",
       "exit": 0,
       "why": "each keeper's Provenance names its parent, and that parent job is outside the archive"
     },
     {
-      "command": "[ \"$(orcamon ls | tail -n +2 | wc -l)\" -ge 10 ]",
+      "command": "[ \"$(chemchi ls | tail -n +2 | wc -l)\" -ge 10 ]",
       "exit": 0,
-      "why": "orcamon ls still lists the tree: the keepers, the single points and the archived round"
+      "why": "chemchi ls still lists the tree: the keepers, the single points and the archived round"
     }
   ],
   "source": {

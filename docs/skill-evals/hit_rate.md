@@ -7,7 +7,7 @@
 - seed: 42
 - runs per pair per condition: 3
 
-The `sites` condition puts the two `orcamon sites` listings in the prompt;
+The `sites` condition puts the two `chemchi sites` listings in the prompt;
 the `bare` condition gives only the SMILES and the numbered atom lists.
 A hit is a `PAIR i j` answer whose pair is in the entry's `accept`; a
 missing or malformed answer is a miss.

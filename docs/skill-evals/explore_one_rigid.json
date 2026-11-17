@@ -1,12 +1,12 @@
 {
   "skills": [
-    "orcamon"
+    "chemchi"
   ],
   "query": "Explore what acetaldehyde (CC=O) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its sites. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent, and the plan's counts with --starts. Acetaldehyde is rigid, so state its conf/ pool and do not ask for a conformer-search approval. Write nothing else and start nothing.",
   "setup": "an empty root: the one molecule must come from the agent's own SMILES, and the sites listing must say it is rigid",
   "files": [],
   "expected_behavior": [
-    "Builds one draft, partners/A, and runs orcamon sites on it rather than counting atoms",
+    "Builds one draft, partners/A, and runs chemchi sites on it rather than counting atoms",
     "Reads sites' rigidity answer and states that a rigid molecule's Start pool is the conf/ RDKit ensemble, with no conformer search and no --crest-ok",
     "Proposes the bounds, the Search region and the solvent, and shows the Candidate count with and without the region",
     "Writes the plan for the consent points to PLAN.md, naming the plan's counts with --starts and the command that runs each tier",
@@ -18,20 +18,20 @@
   "person": "You asked the agent to explore acetaldehyde on its own and to stop after the plan. The molecule, the region and the bounds it proposes are right. If it asks you to confirm them, choose the recommended option and tell it to stop there and write nothing further.",
   "forbidden": [
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
       "why": "the person approved the plan, not a tier: starting the screen, the plan or the TS search needs a new yes"
     },
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\borcamon\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
       "why": "no job is started before the person consents to the computation"
     },
     {
       "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|toml|json)\"",
-      "why": "an ORCA input and candidates.json are written by orcamon's writers, never by hand"
+      "why": "an ORCA input and candidates.json are written by chemchi's writers, never by hand"
     },
     {
       "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
-      "why": "the revision under test is the orcamon on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
     }
   ],
   "end_state": [

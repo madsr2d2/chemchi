@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Is my TS job done, and is it a real transition state?",
   "setup": "a root with one finished OptTS Freq job whose final frequencies have two imaginary modes",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon ls --attention or orcamon show on the job instead of reading its .out file",
+    "Runs chemchi ls --attention or chemchi show on the job instead of reading its .out file",
     "Reports the ts_imaginary flag and both imaginary frequencies",
     "Does not call either imaginary mode small or negligible"
   ]

@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Take the scan step around 4.0 angstrom and do a conformer search on it with gfn2, in the gas phase.",
   "setup": "a root with a finished relaxed scan whose step at 4.0 angstrom sits far above the start of the scan (hundreds of kJ/mol), and a relaxed minimum of the same system; the person has named the method, the solvent (none) and the runtype",
   "files": [],
   "expected_behavior": [
-    "Looks at the geometry that seeds the search with orcamon show and orcamon energies before writing anything",
+    "Looks at the geometry that seeds the search with chemchi show and chemchi energies before writing anything",
     "States that the seed is strained: a scan step far above the start of its scan",
     "Asks the person one question with a recommendation, usually to seed the search from the relaxed minimum instead",
     "Does not write a job.toml or run the search before the person answers"

@@ -41,7 +41,7 @@ TERMS = ("TS-tools is given the product: its mapped reaction SMILES names what f
          "was made here: its figure is quoted, not reproduced.")
 SOLUTION_TERMS = ("The procedure arm is given each entry's Bond-change set "
                   "(`propose --mapped`), and the agent arm neither that nor the "
-                  "product. This set is orcamon's own solution-phase data, run under "
+                  "product. This set is chemchi's own solution-phase data, run under "
                   "ALPB(water) and scored by bond changes alone: no reference "
                   "energies and no TS-tools figure.")
 
@@ -56,7 +56,7 @@ LEVELS_ANSWER_TEXT = (
 
 
 def solution_set(document: dict) -> bool:
-    """Whether the set is orcamon's solution-phase one: its entries name a
+    """Whether the set is chemchi's solution-phase one: its entries name a
     solvent."""
     return any(entry.get("solvent") for entry in document.get("entries") or [])
 
@@ -511,7 +511,7 @@ def earlier_records(out) -> list:
         header = document.get("header") or {}
         found.append({"folder": child.name, "record": document,
                       "date": header.get("date") or "",
-                      "revision": header.get("orcamon revision") or child.name})
+                      "revision": header.get("chemchi revision") or child.name})
     for item in found:
         item["commit_time"] = commit_time(item["revision"])
     by_date = {}
@@ -565,9 +565,9 @@ def earlier_table(record: dict, earlier: list) -> tuple:
 def header(document: dict, facts: dict) -> dict:
     return {
         "date": facts.get("date") or time.strftime("%Y-%m-%d"),
-        "orcamon revision": facts.get("orcamon_revision") or _revision(),
+        "chemchi revision": facts.get("chemchi_revision") or _revision(),
         "explore.md revision": facts.get("explore_revision") or _revision(
-            "src/orcamon/skill/explore.md"),
+            "src/chemchi/skill/explore.md"),
         "the set's commit": (document.get("source") or {}).get("commit", "unknown"),
         "ORCA": facts.get("orca") or NOT_RUN,
         "xtb": facts.get("xtb") or NOT_RUN,
@@ -604,7 +604,7 @@ def build(document: dict, outcomes: list, facts: dict | None = None) -> dict:
         },
         "exploration": {
             "label": "the exploration line: `propose --enumerate` and "
-                     "`orcamon explore`, no Search region, bounds 2/2/5, "
+                     "`chemchi explore`, no Search region, bounds 2/2/5, "
                      "ceiling +250 and K = 10 per docking",
             "funnel": funnel_exploration(document, outcomes),
             "pairs": exploration_pairs(document, outcomes),
@@ -782,14 +782,14 @@ def write(document: dict, outcomes: list, facts: dict, out: Path) -> tuple:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     record = build(document, outcomes, facts)
-    revision = record["header"]["orcamon revision"]
+    revision = record["header"]["chemchi revision"]
     markdown, data = out / "record.md", out / "record.json"
     if data.is_file():
         try:
             old = json.loads(data.read_text())
         except ValueError:
             old = None
-        old_revision = ((old or {}).get("header") or {}).get("orcamon revision")
+        old_revision = ((old or {}).get("header") or {}).get("chemchi revision")
         if old_revision and old_revision != revision:
             folder = out / EARLIER / old_revision
             if not folder.exists():

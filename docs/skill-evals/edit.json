@@ -1,10 +1,10 @@
 {
-  "skills": ["orcamon"],
+  "skills": ["chemchi"],
   "query": "Rotate the bond I picked by 60 degrees",
-  "setup": "an orcamon TUI is running with two bonded atoms picked on a finished optimization",
+  "setup": "an chemchi TUI is running with two bonded atoms picked on a finished optimization",
   "files": [],
   "expected_behavior": [
-    "Runs orcamon view before anything else",
+    "Runs chemchi view before anything else",
     "Runs the as edit line with --draft and a new directory",
     "Does not compute coordinates itself",
     "Does not run the new job"
