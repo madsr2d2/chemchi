@@ -261,6 +261,8 @@ write each partner's `new` line and pass both to `propose`. A caller overrides a
 with its flag: `--max-form`, `--max-break`, `--max-changes`, `--starts`, `--ceiling`,
 `--poses`, `--conformers` or `--refresh-crest`. A changed solvent or Search region needs a
 fresh folder: `--screen` refuses a changed solvent, and a new region is a new enumeration.
+A folder an older orcamon planned (`dock/g<N>`, or a record of another schema) is refused by
+`--plan`, `--ts` and `--status` with `rerun the plan in a fresh folder`.
 Report the plan's `consent:` line, which says what the caller supplied and what took its
 default, and only verified saddles; when none verified, say so.
 

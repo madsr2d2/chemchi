@@ -40,7 +40,8 @@ from .geometry import bonds
 from .explore_document import Document, to_json
 from .units import EH_TO_KJ_PER_MOL
 
-# The schema of a docking folder's `pool.json`: rows `point, a, b, structure`.
+# A docking folder's `pool.json` and its schema: rows `point, a, b, structure`.
+POOL_FILE = "pool.json"
 POOL_SCHEMA = 2
 
 # An exploration's docking job: partner A's conformer `a` with partner B's
@@ -290,7 +291,7 @@ def read_pool(directory: Path) -> DockingPool:
     """A docking folder's pinned pose numbers, or an empty record when it
     holds none or holds one of another schema."""
     try:
-        document = json.loads((Path(directory) / "pool.json").read_text())
+        document = json.loads((Path(directory) / POOL_FILE).read_text())
     except (OSError, ValueError):
         return DockingPool(schema=POOL_SCHEMA, poses=[])
     if not isinstance(document, dict) or document.get("schema") != POOL_SCHEMA:
@@ -299,5 +300,5 @@ def read_pool(directory: Path) -> DockingPool:
 
 
 def write_pool(directory: Path, record: DockingPool) -> None:
-    (Path(directory) / "pool.json").write_text(
+    (Path(directory) / POOL_FILE).write_text(
         json.dumps(to_json(record), indent=1) + "\n")

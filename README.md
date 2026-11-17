@@ -168,7 +168,11 @@ the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
 unknown, and which partners' conformer search is accepted), and a schema-2 file
 is still read. `explore --plan` and a planning `--ts` print it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
-read a schema-2 file. A Candidate row whose TS job runs also carries `imaginary_modes`,
+read a schema-2 file. `explore --plan`, `--ts` and `--status` refuse a folder an older version
+planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
+entry, or a `pool.json`, `plan.json` or `request.json` of another schema or
+one that is malformed or unreadable, is named and the message ends `rerun the
+plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 
 from . import explore_records as exrecords
-from . import explore_shared as exshared
 from .explore_plan import route_arm, route_binaries, run_plan
 from .explore_records import Plan
 from .explore_session import ExploreRequest, cores
@@ -96,13 +95,6 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
     planning tier's lines are shown with the route's."""
     folder = Path(options.folder)
     plan = exrecords.read_plan(folder)
-    if plan is None:
-        stale = exrecords.plan_schema(folder)
-        if stale is not None and stale != exshared.PLAN_SCHEMA:
-            raise ExploreError(
-                f"explore --ts: plan.json is schema {stale}, not "
-                f"{exshared.PLAN_SCHEMA}: rerun --plan so the new scans and "
-                "the nested bound are shown before ORCA starts")
     replan = (plan is None or options.starts is not None
               or options.charged_concerted or options.ceiling is not None
               or options.poses is not None or options.conformers is not None

@@ -2095,8 +2095,10 @@ def test_a_refused_plan_writes_no_consent():
         shutil.rmtree(folder / "crest" / "A")
         _edit_toml(folder / "crest" / "B", 'runtype = "imtd-gc"',
                    'runtype = "nci-mtd"')
-        (folder / "dock" / "g1").mkdir(parents=True)
-        (folder / "dock" / "g1" / "job.xtb").write_text("xtb job.xyz\n")
+        (folder / "dock" / "a1-b1").mkdir(parents=True)
+        (folder / "dock" / "a1-b1" / "job.xtb").write_text("xtb job.xyz\n")
+        (folder / "dock" / "request.json").write_text(
+            '{"schema": 2, "partners": {"A": "crest/A", "B": "crest/B"}}')
         before = set(folder.rglob("*"))
         for extra in (("--crest-ok", "A"), ("--crest-ok", "A", "--poses", "5")):
             code, out, err = _crest_plan(root, folder, *extra)
@@ -2331,8 +2333,8 @@ def test_plan_json_is_schema_five_with_the_nested_bound():
 
 
 def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
-    print("\n#419: --ts on a schema-4 plan stops with `rerun --plan` and "
-          "starts no job")
+    print("\n#419: --ts on a schema-4 plan stops naming the schema and the "
+          "fresh folder, and starts no job")
     import json
     import tempfile
     from pathlib import Path
@@ -2357,11 +2359,13 @@ def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        text = out + err
+        text = (out + err).strip()
         started = list((folder / "scans").glob("*/scan/job.out"))
         after = calls.stat().st_size if calls.is_file() else 0
-        check("the route refuses the schema-4 plan and says rerun --plan",
-              code != 0 and "rerun --plan" in text,
+        check("the route refuses the schema-4 plan, names its schema and the "
+              "fresh folder",
+              code != 0 and "plan.json is schema 4, not 6" in text
+              and text.endswith("rerun the plan in a fresh folder"),
               f"{code} {text[-500:]}")
         check("it starts no xtb or ORCA job",
               not started and after == before and not orca_calls.exists(),
@@ -3817,8 +3821,12 @@ def _tree_digest(folder):
         if path.is_symlink():
             found[str(path.relative_to(folder))] = "-> " + os.readlink(path)
         elif path.is_file():
-            found[str(path.relative_to(folder))] = hashlib.sha256(
-                path.read_bytes()).hexdigest()
+            try:
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                digest = "unreadable"
+            found[str(path.relative_to(folder))] = (
+                f"{digest} {path.stat().st_mode & 0o777:o}")
     return found
 
 
@@ -3945,6 +3953,197 @@ def test_labelled_docking_reuse_checks_partner_provenance():
               code == 0 and record["schema"] == 2 and "partners" not in record
               and (folder / "plan.json").is_file(), f"{code} {record} {(out + err)[-200:]}")
         shutil.rmtree(folder / "conf", ignore_errors=True)
+
+
+# Literal records, never the current constants: what each older, wrong or
+# future version of a record held.
+_OLD_RECORDS = {
+    "legacy": {"plan.json": '{"schema": 5, "scans": [], "poses": []}',
+               "dock/request.json": '{"schema": 1, "conformers": 10, "poses": 15}',
+               "dock/pool.json": '{"schema": 1, "poses": []}'},
+    "wrong": {"plan.json": '{"schema": "six"}',
+              "dock/request.json": '{"schema": null}',
+              "dock/pool.json": '{"schema": 2.5}'},
+    "future": {"plan.json": '{"schema": 99}',
+               "dock/request.json": '{"schema": 99}',
+               "dock/pool.json": '{"schema": 99}'},
+    "malformed": {"plan.json": "{not json",
+                  "dock/request.json": "[1, 2",
+                  "dock/pool.json": ""},
+}
+
+_ROUTES = (("--plan",), ("--plan", "--starts", "3"), ("--plan", "--poses", "7"),
+           ("--ts",), ("--ts", "--starts", "3"), ("--ts", "--ceiling", "100"),
+           ("--status",))
+
+
+def _refused_by_name(root, folder, engines, named, outside=None):
+    """Run every route over `folder`: each must exit 2 naming one of `named`
+    and ending with the fresh-folder remedy, leaving the tree (and the
+    `outside` folder a link points at) byte for byte as it was and starting
+    no engine. `engines` is the stand-ins and the xtb. Returns the failures."""
+    standins, xtb = engines
+    failed = []
+    digest = _tree_digest(folder)
+    outside_digest = _tree_digest(outside) if outside is not None else None
+    with _route_env(root, folder, root / "prepared") as calls:
+        for route in _ROUTES:
+            started = calls.stat().st_size if calls.exists() else 0
+            code, out, err = explore_route(
+                root, folder, *route, "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+            text = (out + err).strip()
+            if not (code == 2 and any(name in text for name in named)
+                    and text.endswith("rerun the plan in a fresh folder")
+                    and _tree_digest(folder) == digest
+                    and (outside is None
+                         or _tree_digest(outside) == outside_digest)
+                    and (calls.stat().st_size if calls.exists() else 0) == started
+                    and not (root / "orca-calls.log").exists()):
+                failed.append((route, code, text[-200:]))
+    return failed
+
+
+def _check_old_entries(root, fresh, engines):
+    outside = root / "outside"
+    outside.mkdir()
+    (outside / "sentinel.txt").write_text("keep\n")
+    entries = {
+        "a g1 directory": ("g1", lambda dock: (dock / "g1").mkdir()),
+        "an h1 directory": ("h1", lambda dock: (dock / "h1").mkdir()),
+        "a g1 regular file": ("g1", lambda dock: (dock / "g1").write_text("x\n")),
+        "a dangling g1 link": ("g1", lambda dock: (dock / "g1").symlink_to(
+            root / "nowhere")),
+        "a g1 link to a folder outside": ("g1", lambda dock: (dock / "g1")
+                                          .symlink_to(outside)),
+        "a mixed tree (a new pair job beside g2)": (
+            "g2", lambda dock: (dock / "g2").mkdir()),
+    }
+    for case, (name, make) in entries.items():
+        copy = fresh()
+        make(copy / "dock")
+        failed = _refused_by_name(root, copy, engines, (f"dock/{name} ",),
+                                  outside)
+        check(f"{case}: refused on every route, naming the entry",
+              not failed, f"{failed}")
+    copy = fresh()
+    for name in ("request.json", "pool.json"):
+        (copy / "dock" / name).unlink(missing_ok=True)
+    (copy / "plan.json").unlink()
+    (copy / "dock" / "h3").mkdir()
+    failed = _refused_by_name(root, copy, engines, ("dock/h3 ",))
+    check("an old entry with no record at all is refused naming it",
+          not failed, f"{failed}")
+
+
+def _check_old_records(fresh, root, engines):
+    for kind, records in _OLD_RECORDS.items():
+        for name, text in records.items():
+            copy = fresh()
+            (copy / name).write_text(text)
+            failed = _refused_by_name(root, copy, engines, (name,))
+            check(f"{name} of a {kind} schema: refused on every route naming "
+                  "the record", not failed, f"{failed}")
+    for name in _OLD_RECORDS["legacy"]:
+        copy = fresh()
+        path = copy / name
+        if not path.exists():
+            path.write_text("{}")
+        path.chmod(0o000)
+        try:
+            failed = _refused_by_name(root, copy, engines, (name,))
+        finally:
+            path.chmod(0o644)
+        check(f"an unreadable {name} (mode 000): refused naming it",
+              not failed, f"{failed}")
+
+
+def test_an_old_docking_tree_is_refused_by_name():
+    print("\n#430: every plan, ts and status entry refuses an old docking tree "
+          "or a record of another schema by name, before it writes or starts "
+          "anything")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        engines = (standins, xtb)
+        count = [0]
+
+        def fresh():
+            count[0] += 1
+            copy = root / f"case{count[0]}"
+            shutil.copytree(base, copy, symlinks=True)
+            return copy
+
+        # A current tree, written by hand with literal current schemas, is read.
+        current = fresh()
+        (current / "dock" / "pool.json").write_text(
+            '{"schema": 2, "poses": [{"point": 1, "a": 1, "b": 1, "structure": 1}]}')
+        (current / "dock" / "request.json").write_text(
+            '{"schema": 2, "conformers": 10, "poses": 15, "charged_concerted": false, '
+            '"partners": {"A": "partners/A", "B": "partners/B"}}')
+        with _route_env(root, current, root / "prepared"):
+            code, out, err = explore_route(root, current, "--status")
+        check("a tree whose three records are literal schema 6, 2 and 2 is read",
+              code == 0, f"{code} {(out + err)[-300:]}")
+        _check_old_entries(root, fresh, engines)
+        _check_old_records(fresh, root, engines)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = one_molecule_rigid_folder(root)
+        first = one_molecule_plan(root, folder)
+        engines = (bench_arm_standins(root), route_xtb(root))
+        plan = json.loads((folder / "plan.json").read_text())
+        plan["schema"] = 5
+        (folder / "plan.json").write_text(json.dumps(plan))
+        failed = _refused_by_name(root, folder, engines,
+                                  ("plan.json is schema 5, not 6",))
+        check("a one-molecule folder with a schema-5 plan is refused the same "
+              "way", first[0] == 0 and not failed, f"{first[0]} {failed}")
+        (folder / "plan.json").write_text(json.dumps({**plan, "schema": 6}))
+        (folder / "request.json").write_text('{"schema": 1}')
+        failed = _refused_by_name(root, folder, engines,
+                                  ("request.json is schema 1, not 2",))
+        check("and so is a one-molecule request of schema 1", not failed,
+              f"{failed}")
+
+
+def test_standalone_docking_ignores_the_exploration_refusal():
+    print("\n#430: an unlabelled `orcamon dock` writes into a folder holding "
+          "g1/ and the records an older exploration left")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        host, guest = root / "host", root / "guest"
+        _dock_guest(host)
+        _dock_guest(guest)
+        code, out, err = run_orcamon(["--root", str(root), "--no-cache", "dock",
+                                      "host", "guest", "--guest-points", "1",
+                                      "--no-focus", "--draft",
+                                      str(root / "dock")])
+        (root / "dock" / "pool.json").write_text('{"schema": 1, "poses": []}')
+        (root / "dock" / "request.json").write_text('{"schema": 1}')
+        (root / "plan.json").write_text('{"schema": 5}')
+        code2, out2, err2 = run_orcamon([
+            "--root", str(root), "--no-cache", "dock", "host", "guest",
+            "--guest-points", "1,2", "--add", "--no-focus", "--draft",
+            str(root / "dock")])
+        check("the unlabelled command adds g2 beside g1 and the legacy records",
+              code == 0 and code2 == 0
+              and sorted(path.name for path in (root / "dock").iterdir()
+                         if path.is_dir()) == ["g1", "g2"],
+              f"{code} {code2} {out2}{err2}")
 
 
 def test_sigterm_during_plan_leaves_no_wait():
@@ -6598,6 +6797,8 @@ TESTS = [
     "test_a_candidates_poses_come_from_different_conformers",
     "test_the_plan_docks_both_ensembles_at_the_conformer_cap",
     "test_the_docking_tree_names_its_pairs",
+    "test_an_old_docking_tree_is_refused_by_name",
+    "test_standalone_docking_ignores_the_exploration_refusal",
     "test_pair_pool_readers_preserve_pins_and_freshness",
     "test_a_changed_conformer_count_renames_no_docking_job",
     "test_labelled_docking_reuse_checks_partner_provenance",

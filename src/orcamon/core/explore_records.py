@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field, fields
 from typing import overload
 from pathlib import Path
@@ -21,6 +22,7 @@ from pathlib import Path
 from .units import EH_TO_KJ_PER_MOL
 
 from . import bondset, candidates, consent
+from .pool import POOL_FILE, POOL_SCHEMA
 from .explore_document import MISSING, Document, Missing, to_json
 from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
@@ -247,18 +249,60 @@ def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     return _plan_from(document)
 
 
-def plan_schema(tree: Path | str) -> int | None:
-    """The schema an existing `plan.json` names, or None when the file is
-    absent or unreadable. A schema this orcamon does not read is why a route
-    asks for a new plan rather than silently planning over it."""
+# What an exploration entry refuses beside the record schemas: a docking entry
+# of the old role-named tree, `dock/g<N>` or `dock/h<N>` (ADR 0060).
+_OLD_DOCK_ENTRY = re.compile(r"[gh][0-9]+")
+
+# The remedy every refusal of `unsupported_tree` ends with.
+FRESH_FOLDER = "rerun the plan in a fresh folder"
+
+
+def _record_problem(path: Path, name: str, schema: int) -> str | None:
+    """Why the record at `path` is not one this version reads, or None when it
+    is absent (a normal state) or reads at `schema`."""
     try:
-        document = json.loads(plan_path(tree).read_text())
-    except (OSError, ValueError):
+        text = path.read_text()
+    except FileNotFoundError:
         return None
-    if not isinstance(document, dict):
-        return None
-    schema = document.get("schema")
-    return schema if isinstance(schema, int) else None
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"{name} cannot be read ({getattr(exc, 'strerror', None) or exc})"
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        return f"{name} is malformed ({exc})"
+    if not isinstance(document, dict) or not isinstance(document.get("schema"), int):
+        return f"{name} names no schema"
+    if document["schema"] != schema:
+        return f"{name} is schema {document['schema']}, not {schema}"
+    return None
+
+
+def unsupported_tree(tree: Path | str) -> str | None:
+    """What makes a Reaction folder unreadable by this version, or None: a
+    direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
+    followed), or a pool, plan or request record of another schema, or one
+    that exists and is malformed or unreadable. An absent record is normal.
+    The text names the entry, record or schema; an explore entry adds
+    `FRESH_FOLDER` to it."""
+    tree = Path(tree)
+    dock = tree / "dock"
+    try:
+        with os.scandir(dock) as entries:
+            old = sorted(entry.name for entry in entries
+                         if _OLD_DOCK_ENTRY.fullmatch(entry.name))
+    except OSError:
+        old = []
+    if old:
+        return (f"dock/{old[0]} is an entry of the old docking tree, which "
+                "names jobs by guest and host and not by their pair")
+    for path, schema in ((plan_path(tree), PLAN_SCHEMA),
+                         (request_path(dock), REQUEST_SCHEMA),
+                         (request_path(tree), REQUEST_SCHEMA),
+                         (dock / POOL_FILE, POOL_SCHEMA)):
+        problem = _record_problem(path, str(path.relative_to(tree)), schema)
+        if problem is not None:
+            return problem
+    return None
 
 
 def write_plan(tree: Path | str, plan: Plan | dict) -> None:

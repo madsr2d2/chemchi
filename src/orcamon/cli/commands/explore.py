@@ -26,6 +26,7 @@ from pathlib import Path
 from ...core import bondset, chain
 from ...core import explore_plan as explantier
 from ...core import explore_planning as explanning
+from ...core import explore_records as exrecords
 from ...core import explore_route as exroute
 from ...core import explore_run as exrun
 from ...core import explore_screen as exscreen
@@ -346,6 +347,14 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
             raise UsageError("--crest-floor needs --plan or --ts")
         if flags.crest_ok is not None and not (flags.plan or flags.ts):
             raise UsageError("--crest-ok needs --plan or --ts")
+        tier = "plan" if flags.plan else "ts" if flags.ts else "status"
+        if flags.plan or flags.ts or flags.status:
+            # Before anything is stored, written or started: a folder an older
+            # version made is read by no tier of this one.
+            problem = exrecords.unsupported_tree(flags.folder)
+            if problem is not None:
+                raise UsageError(f"explore --{tier}: {problem}: "
+                                 f"{exrecords.FRESH_FOLDER}")
         owner = exroute.folder_owner(path.parent)
         if not flags.status and owner is not None:
             # One route owns a folder's jobs at a time. A tier that writes is

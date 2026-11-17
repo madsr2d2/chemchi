@@ -54,6 +54,15 @@ run and `g1` of the next could hold different molecules under one name.
   `dock --labels` reuses an existing `a<N>-b<M>` job only when its `a.xyz` and
   `b.xyz` are byte for byte what it would write, because a partner file's
   comment carries only a charge and a multiplicity; otherwise it refuses.
+- **An older tree is refused, never read.** Every `explore --plan`, `--ts` and
+  `--status` first refuses a folder with a direct `dock/g<N>` or `dock/h<N>`
+  entry (a directory, a file or a link, never followed), a `pool.json`,
+  `plan.json` or `request.json` of another schema, or one that exists and
+  cannot be read or parsed; an absent record is normal. The message names the
+  entry, record or schema and ends `rerun the plan in a fresh folder`. It
+  replaces ADR 0031's `--ts`-only refusal of an old plan and applies to a
+  one-molecule folder's shared plan and request too. A standalone docking and
+  `geom` and `energies` are not explorations and are never refused.
 - **Not a molecule identity.** The check says the folder was made from these two
   upstream jobs, not that a job's molecule is unchanged, and it does not
   invalidate a docking when a search is refreshed.
