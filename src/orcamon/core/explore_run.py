@@ -13,7 +13,7 @@ from .explore_records import Plan
 from .explore_session import ExploreRequest, cores
 from .candidates import Candidates, as_candidates
 from .explore_shared import ExploreError
-from .explore_summary import write_route_table
+from .explore_summary import write_on_stop, write_route_table
 from . import explore_route as exroute
 
 
@@ -70,15 +70,16 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
     except KeyboardInterrupt:
         interrupted = True
         notes = ["interrupted: the run was stopped"]
-    saddles = write_route_table(folder, document, plan, notes, arm=arm)
-    saddles = [saddle.as_dict() for saddle in saddles]
-    guesses = (0 if interrupted else result["guesses"])
-    scans = (len(plan.scans or []) if interrupted
-             else result["scans"])
     if interrupted:
         # The table is written; the interrupt still ends the command the
         # way it began, so a caller sees 130 and resumes next time.
+        write_on_stop(lambda: write_route_table(folder, document, plan, notes,
+                                                arm=arm))
         raise KeyboardInterrupt
+    saddles = write_route_table(folder, document, plan, notes, arm=arm)
+    saddles = [saddle.as_dict() for saddle in saddles]
+    guesses = result["guesses"]
+    scans = result["scans"]
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
              f"\u00b7 {scans} scans",

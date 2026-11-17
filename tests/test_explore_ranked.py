@@ -640,6 +640,65 @@ def test_rank_view_rebuilds_on_every_table_write():
               f"{code} {view_links()} {(out + err)[-300:]}")
 
 
+def test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt():
+    print("\n#430: a saddle the view cannot place is a named error raised after "
+          "explore.md is written, and an interrupted --ts still exits 130")
+    from orcamon.core import explore_route as exroute
+    from support.fixtures import (_route_env, _route_folder, _route_ts,
+                                  _explore_entry, bench_pair_at)
+
+    pair = bench_pair_atoms
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, document = _route_table_folder(root)
+        _route_saddle(folder, "p1-0-5", pair(2.10), pair(1.40),
+                      energy=-75.0, height=40.0)
+        (folder / "plan.json").write_text(json.dumps(_route_plan()))
+        _write_table(folder, document)
+        # A second saddle finishes; its IRC end then cannot be read.
+        _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
+        (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
+        try:
+            _write_table(folder, document)
+        except Exception as exc:
+            raised = exc
+        else:
+            raised = None
+        table = (folder / "explore.md").read_text()
+        check("the named error is raised and explore.md lists the new saddle",
+              type(raised).__name__ == "RankError" and "p9-0-5" in str(raised)
+              and "p9-0-5" in table, f"{raised!r} {'p9-0-5' in table}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, _plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        _route_saddle(folder, "p9-0-5", pair(2.10), pair(1.40))
+        (folder / "scans" / "p9-0-5" / "irc" / "minF.xtbopt.xyz").unlink()
+        with _route_env(root, folder, root / "prepared"), \
+                mock.patch.object(exroute, "run_route",
+                                  side_effect=KeyboardInterrupt):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("an interrupted --ts over an unplaceable saddle exits 130, names "
+              "the scan and writes the table",
+              code == 130 and "p9-0-5" in err
+              and "p9-0-5" in (folder / "explore.md").read_text(),
+              f"{code} {(out + err)[-300:]}")
+        (folder / "scans" / "p9-0-5" / "saddle.json").unlink()
+        (folder / "ts").mkdir(exist_ok=True)
+        (folder / "ts" / "notes.txt").write_text("mine")
+        with _route_env(root, folder, root / "prepared"), \
+                mock.patch.object(exroute, "run_route",
+                                  side_effect=KeyboardInterrupt):
+            code, out, err = _route_ts(root, folder, standins, xtb)
+        check("an interrupted --ts over a foreign ts/ exits 130 and keeps the file",
+              code == 130 and "ts/" in err
+              and (folder / "ts" / "notes.txt").read_text() == "mine",
+              f"{code} {(out + err)[-300:]}")
+
+
 def test_status_computes_ranked_without_touching_the_view():
     print("\n#430: --status builds `ranked` from the records, never from the "
           "view, and writes nothing")
@@ -768,6 +827,7 @@ TESTS = [
     "test_rank_view_refuses_unowned_paths",
     "test_rank_index_is_invalidated_before_link_mutation",
     "test_rank_view_rebuilds_on_every_table_write",
+    "test_a_rank_error_still_writes_the_table_and_keeps_the_interrupt",
     "test_status_computes_ranked_without_touching_the_view",
     "test_one_molecule_gets_the_same_ranked_view",
     "test_discovery_lists_a_ranked_saddle_once",

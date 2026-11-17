@@ -35,7 +35,7 @@ from .explore_records import (Plan, Reference, as_plan, read_set,
                               write_candidates)
 from .explore_session import ExploreRequest, cores, environment
 from .explore_shared import DEFAULT_CEILING, ExploreError
-from .explore_summary import render_summary
+from .explore_summary import render_summary, write_on_stop
 
 
 def _plan_binaries(options: ExploreRequest, crest: bool = True) -> dict:
@@ -753,8 +753,9 @@ def _plan_session(options: ExploreRequest, folder: Path, cores: int,
         except KeyboardInterrupt:
             exroute.stop_jobs(state.arm, folder, state.job_env or {},
                               state.started)
-            render_summary(state.arm, folder, document, cores,
-                            chosen=state.kept, reference=state.reference)
+            write_on_stop(lambda: render_summary(
+                state.arm, folder, document, cores, chosen=state.kept,
+                reference=state.reference))
             raise
 
 

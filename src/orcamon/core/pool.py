@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,19 @@ POOL_SCHEMA = 2
 # An exploration's docking job: partner A's conformer `a` with partner B's
 # conformer `b`, named with the upstream numbers (ADR 0060).
 PAIR_JOB = re.compile(r"a(\d+)-b(\d+)")
+
+
+def pair_union(a_points: Iterable[int], b_points: Iterable[int]) -> list:
+    """The `(a, b)` conformer pairs a labelled docking makes: `(1, 1)` once,
+    each of A's points against B's lowest and each of B's points against A's
+    lowest. It is the union of those, never their product (ADR 0060)."""
+    return [(1, 1), *((a, 1) for a in a_points if a != 1),
+            *((1, b) for b in b_points if b != 1)]
+
+
+def pair_label(a: int, b: int | None, structure: int | None) -> str:
+    """A pair pose's label, `A<N> · B<M>, structure S` (ADR 0060)."""
+    return f"A{a} · B{b}, structure {structure}"
 
 
 def pair_name(a: int, b: int) -> str:
@@ -100,7 +114,7 @@ class Pose:
     @property
     def label(self) -> str:
         if self.a is not None:
-            return f"A{self.a} · B{self.b}, structure {self.structure}"
+            return pair_label(self.a, self.b, self.structure)
         if self.guest is None:
             return f"structure {self.structure}"
         return f"{self.side} {self.guest} · structure {self.structure}"

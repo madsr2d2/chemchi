@@ -380,8 +380,7 @@ def _write_labelled(request: DockRequest, first, second, charges: tuple) -> Dock
     (a_charge, a_mult), (b_charge, b_mult) = charges
     a_points = _pair_points(request.host_points, "--host-points")
     b_points = _pair_points(request.guest_points, "--guest-points")
-    pairs = [(1, 1), *((a, 1) for a in a_points if a != 1),
-             *((1, b) for b in b_points if b != 1)]
+    pairs = pool.pair_union(a_points, b_points)
     atoms = {("a", a): _pair_atoms(request, first, a, "host", "--host-points")
              for a in sorted({a for a, _b in pairs})}
     atoms |= {("b", b): _pair_atoms(request, second, b, "guest", "--guest-points")

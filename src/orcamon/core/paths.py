@@ -25,7 +25,8 @@ from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
 from .explore_records import read_provenance
-from .pool import PAIR_JOB, POOL_SCHEMA, DockingPool, read_pool, write_pool
+from .pool import (PAIR_JOB, POOL_SCHEMA, DockingPool, pair_label, read_pool,
+                   write_pool)
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .jobface import JobLike
 from .parser import Program
@@ -298,7 +299,7 @@ def _supplied_pool_path(job) -> PathView | None:
 
 def _pose_label(who: tuple, structure: int) -> str:
     if who[0] == "pair":
-        return f"A{who[1]} · B{who[2]}, structure {structure}"
+        return pair_label(who[1], who[2], structure)
     return f"{who[0]} {who[1]} · structure {structure}"
 
 

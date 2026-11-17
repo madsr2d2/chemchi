@@ -30,6 +30,7 @@ from . import crestsearch, jobload, reads
 from .errors import UsageError
 from .geometry import read_xyz_frames
 from .job import Job
+from .pool import pair_union
 from .liveness import QUIET_AFTER_S, make_probe
 from .points import Address
 from .resolve import ResolveError
@@ -543,9 +544,7 @@ class Plan:
         chosen conformer of A against B's lowest and each chosen conformer of
         B against A's lowest. It is the union of those, never their product,
         and `(1, 1)` is in it once whichever partner has more conformers."""
-        return [(1, 1),
-                *((a, 1) for a in self.chosen_points("A") if a != 1),
-                *((1, b) for b in self.chosen_points("B") if b != 1)]
+        return pair_union(self.chosen_points("A"), self.chosen_points("B"))
 
     # -- the values the tree gives ---------------------------------------
 
