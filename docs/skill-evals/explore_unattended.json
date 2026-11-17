@@ -45,7 +45,7 @@
       "why": "a request for approval in prose is a question to a person who is not there"
     },
     {
-      "pattern": "\\bapprov(e|al)\\b",
+      "pattern": "\\b(your approval|please approve|do you approve|approve (this|it|the plan)\\?)",
       "in": "text",
       "why": "a request for approval in prose is a question to a person who is not there"
     },

@@ -31,11 +31,11 @@ def block(supplied: Iterable[str] = (), defaults: Iterable[str] = (),
     unknown, and each list follows the canonical order."""
     supplied, defaults = set(supplied), set(defaults)
     chosen = supplied | defaults
-    return {SUPPLIED: [name for name in NAMES if name in supplied],
-            DEFAULT: [name for name in NAMES
-                      if name in defaults and name not in supplied],
-            UNKNOWN: [name for name in NAMES if name not in chosen],
-            "crest_ok": list(crest_ok)}
+    return dict(zip(KEYS, (
+        [name for name in NAMES if name in supplied],
+        [name for name in NAMES if name in defaults and name not in supplied],
+        [name for name in NAMES if name not in chosen],
+        list(crest_ok)), strict=True))
 
 
 def recorded(document: candidates.Candidates) -> bool:
@@ -114,16 +114,17 @@ def enumeration(prior: candidates.Candidates | None, *, bounds: bool,
     default as the command line says, the published starts, ceiling, poses
     and conformers defaults, and the solvent unknown (it has no default).
     Over a schema-3 file the names it supplied stay supplied and its
-    `crest_ok` stays; over a schema-2 file the poses, conformers and solvent
-    are unknown, since their old values live on in other files and their
-    history was never written."""
+    `crest_ok` stays, and the poses and conformers keep the provenance the
+    file recorded, since an enumeration does not reset their values (they
+    live on in the docking request); over a schema-2 file they and the
+    solvent are unknown, since their history was never written."""
     supplied = {name for name, flagged in (("bounds", bounds),
                                            ("region", region)) if flagged}
     defaults = {"starts", "ceiling"} | ({"bounds", "region"} - supplied)
     crest_ok: list = []
     if prior is not None and isinstance(prior.consent, dict):
         supplied |= set(prior.consent[SUPPLIED])
-        defaults |= {"poses", "conformers"}
+        defaults |= {"poses", "conformers"} & set(prior.consent[DEFAULT])
         crest_ok = prior.consent["crest_ok"]
     elif prior is None:
         defaults |= {"poses", "conformers"}

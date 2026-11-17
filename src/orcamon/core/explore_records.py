@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .units import EH_TO_KJ_PER_MOL
 
-from . import bondset, candidates
+from . import bondset, candidates, consent
 from .explore_document import MISSING, Document, Missing, to_json
 from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
@@ -155,6 +155,15 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
             f"{path}: Candidates schema {schema!r} is unknown: this orcamon "
             "reads schemas "
             + " and ".join(str(item) for item in candidates.READABLE_SCHEMAS))
+    missing = [key for key in ("partners", "bounds", "candidates")
+               if key not in document]
+    if missing:
+        raise candidates.CandidatesFileError(
+            f"{path}: the Candidates lack " + ", ".join(missing))
+    if "consent" in document and not consent_shape_ok(document["consent"]):
+        raise candidates.CandidatesFileError(
+            f"{path}: the Candidates' consent block is not a partition of "
+            "the exploration inputs")
     return candidates.Candidates(schema=schema, partners=document["partners"],
                       bounds=document["bounds"], region=document.get("region"),
                       source=document.get("source") or {"kind": "enumerated"},
@@ -164,6 +173,22 @@ def read_candidates(path: Path | str) -> candidates.Candidates:
                       starts=document.get("starts"),
                       candidates=document["candidates"],
                       consent=document.get("consent", MISSING))
+
+
+def consent_shape_ok(block: object) -> bool:
+    """Whether `block` is a Consent block: exactly its four keys, lists of
+    names, the first three partitioning the inputs in their fixed order
+    (ADR 0059)."""
+    if not isinstance(block, dict) or set(block) != set(consent.KEYS):
+        return False
+    if not all(isinstance(block[key], list) for key in consent.KEYS):
+        return False
+    kinds = (consent.SUPPLIED, consent.DEFAULT, consent.UNKNOWN)
+    joined = [name for kind in kinds for name in block[kind]]
+    if sorted(joined, key=str) != sorted(consent.NAMES):
+        return False
+    return all(block[kind] == [name for name in consent.NAMES
+                               if name in block[kind]] for kind in kinds)
 
 
 def write_candidates(path: Path | str, document: candidates.Candidates | dict) -> bool:

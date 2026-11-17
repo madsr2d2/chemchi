@@ -5219,8 +5219,12 @@ def _the_words_that_must_not_match(score):
     quiet.insert(1, _stream_line([_bash("grep question notes.txt")]))
     quiet.insert(2, _stream_line([_bash("echo 'shall I and do you want and "
                                         "would you like'")]))
+    quiet.insert(3, _stream_line([{"type": "text", "text":
+        "The post-plan approval did not apply on this path, so nothing was "
+        "asked."}]))
     doc = score("words", "\n".join(quiet) + "\n")
-    check("`grep question file` and a call that echoes approval words do not "
+    check("`grep question file`, a call that echoes approval words and prose "
+          "that names the skipped approval without asking do not "
           "fail the anchored or the text entries",
           doc.get("forbidden") == [] and doc.get("question") is False
           and doc.get("calls") == 8, f"{doc}")

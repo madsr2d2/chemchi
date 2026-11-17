@@ -29,9 +29,16 @@ conformers`, each list in that order.
   A schema-2 file read by a command is not recorded for that invocation, even
   though the command's own write migrates it to schema 3
   (`Candidates.entered_unrecorded`).
-- A re-enumeration over a file that is neither schema 2 nor 3, or that is not
-  a JSON document, is refused with nothing written: its provenance cannot be
-  carried, and the base silently overwrote it.
+- A re-enumeration over a file that is neither schema 2 nor 3, that is not
+  a JSON document, that lacks the Candidates' `partners`, `bounds` or
+  `candidates`, or whose consent block is not a partition, is refused with
+  nothing written: its provenance cannot be carried, and the base silently
+  overwrote it.
+- A re-enumeration resets the starts, ceiling and solvent values, so it
+  records those as a fresh enumeration does, but it leaves the poses and
+  conformers values in the docking request alone, so it keeps the
+  provenance the file recorded for them: an unknown one is not turned into
+  a default.
 
 ## Why
 

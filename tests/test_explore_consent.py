@@ -327,6 +327,26 @@ def test_the_consent_block_records_supplied_default_and_unknown_inputs():
     _pair_plan_cases()
 
 
+def _reenumeration_keeps_the_docking_provenance(folder, path):
+    """Re-enumeration keeps the poses and conformers provenance the file
+    recorded: an enumeration does not reset their values, so an unknown
+    one is not turned into a default."""
+    import json
+
+    document = _document(folder)
+    kept = {"supplied": ["region"], "defaults": ["starts"],
+            "unknown": ["bounds", "solvent", "ceiling", "poses",
+                        "conformers"], "crest_ok": []}
+    document["consent"] = kept
+    path.write_text(json.dumps(document, indent=1) + "\n")
+    again = _propose_enumerate(folder)
+    check("re-enumeration over unknown poses and conformers leaves them "
+          "unknown",
+          again[0] == 0 and _block(folder) == _lists(
+              ["region"], ["bounds", "starts", "ceiling"]),
+          f"{again[0]} {_document(folder)['consent']}")
+
+
 def test_supplied_provenance_survives_reruns_and_reenumeration():
     print("\n#410: a supplied name stays supplied across omitted flags, "
           "re-enumeration, other owners' writes and refused operations")
@@ -410,7 +430,20 @@ def test_supplied_provenance_survives_reruns_and_reenumeration():
         for label, text in (("schema 4", json.dumps({"schema": 4})),
                             ("schema 1", json.dumps({"schema": 1})),
                             ("a JSON list", "[1, 2]"),
-                            ("not JSON", "{")):
+                            ("not JSON", "{"),
+                            ("schema 2 with no keys",
+                             json.dumps({"schema": 2})),
+                            ("a set file", json.dumps(
+                                {"schema": 2, "partners": [], "changes": [],
+                                 "source": {"kind": "picked"},
+                                 "resolved": None})),
+                            ("schema 3 with no candidates", json.dumps(
+                                {"schema": 3, "partners": [], "bounds": {}})),
+                            ("schema 3 with a consent block that is no "
+                             "partition", json.dumps(
+                                 {"schema": 3, "partners": [], "bounds": {},
+                                  "candidates": [],
+                                  "consent": {"supplied": ["bounds"]}}))):
             target = folder / "refused.json"
             target.write_text(text)
             code, out, err = _propose_enumerate(folder, out="refused.json")
@@ -419,6 +452,8 @@ def test_supplied_provenance_survives_reruns_and_reenumeration():
                   code != 0 and target.read_text() == text
                   and "refused.json" in out + err,
                   f"{code} {(out + err)[-200:]}")
+
+        _reenumeration_keeps_the_docking_provenance(folder, path)
 
         # An ignored flag records nothing: a plan names no --solvent.
         document = _document(folder)
