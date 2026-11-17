@@ -1457,9 +1457,10 @@ def test_notifications_are_off_by_default():
           inspect.signature(MonitorApp.__init__).parameters["notify_mode"].default
           == "off")
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    paragraph = readme.split("- **Notifications**:", 1)[-1].split("\n- ", 1)[0]
-    check("the README's Notifications paragraph says off by default, no toasts",
+    manual = (Path(__file__).resolve().parents[1] / "docs" / "tui.md").read_text(
+        encoding="utf-8")
+    paragraph = manual.split("- **Notifications**:", 1)[-1].split("\n- ", 1)[0]
+    check("the TUI page's Notifications paragraph says off by default, no toasts",
           "default `off`" in paragraph and "no toasts" in paragraph,
           paragraph[:300])
 

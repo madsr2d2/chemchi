@@ -372,6 +372,193 @@ def adr_citations(root):
     return found
 
 
+def _doc(*names):
+    """The text of public pages, joined: each name is a path from the repository
+    root, `README.md`, `CONTRIBUTING.md` or a page under `docs/`."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
+
+
+def _public_pages(root):
+    """`README.md`, `CONTRIBUTING.md` and the top-level `docs/*.md`: the pages an
+    absence guard over the documentation reads together."""
+    return [root / "README.md", root / "CONTRIBUTING.md",
+            *sorted((root / "docs").glob("*.md"))]
+
+
+# The private set: what part B moves out of the public tree. A link into it,
+# or a pointer to it in prose, is a defect of the public pages.
+PRIVATE_SET = ("docs/adr", "docs/agents", "docs/plans", "GLOSSARY.md", "LANDSCAPE.md",
+               "CLAUDE.md", "research_notes", "reports", "prototypes", "transcripts")
+
+# What a pointer into the private set looks like in prose. `docs/agents-guide.md`
+# is a public page; only the folder `docs/agents` is private.
+PRIVATE_POINTER = re.compile(
+    r"ADRs?[- ]?[0-9]{4}|docs/(?:adr|plans)(?![\w-])|docs/agents(?![\w-])"
+    r"|GLOSSARY\.md|LANDSCAPE\.md|CLAUDE\.md|transcripts/|research_notes|prototypes/"
+    r"|reports/")
+
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[ \t]*$", re.M | re.S)
+_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
+_INLINE_LINK = re.compile(r"!?\[[^\]\n]*\]\(\s*(?:<([^>\n]*)>|([^\s)]*))[^)\n]*\)")
+_LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))", re.M)
+
+
+def link_targets(text):
+    """The link targets of a Markdown text that name a file: inline links,
+    images and reference definitions, with code spans and fenced blocks
+    left out, bare fragments, `http:`, `https:` and `mailto:` ignored and a
+    `#fragment` cut off."""
+    text = _FENCE.sub("", text)
+    text = _CODE_SPAN.sub("", text)
+    found = []
+    for match in (*_INLINE_LINK.finditer(text), *_LINK_DEFINITION.finditer(text)):
+        target = (match.group(1) if match.group(1) is not None else match.group(2)) or ""
+        if not target or target.startswith("#") \
+                or re.match(r"(?:https?|mailto):", target, re.I):
+            continue
+        found.append(target.split("#", 1)[0])
+    return found
+
+
+def link_problems(root, pages):
+    """The problems with the relative links of `pages` under `root`: a target
+    that does not exist, and a target in the private set."""
+    from pathlib import Path
+
+    root = Path(root).resolve()
+    problems = []
+    for page in pages:
+        page = Path(page)
+        for target in link_targets(page.read_text(encoding="utf-8")):
+            where = (page.parent / target).resolve()
+            try:
+                inside = where.relative_to(root).as_posix()
+            except ValueError:
+                problems.append(f"{page.relative_to(root)}: {target} leaves the repository")
+                continue
+            if any(inside == name or inside.startswith(name + "/") for name in PRIVATE_SET):
+                problems.append(f"{page.relative_to(root)}: {target} is in the private set")
+            elif not where.exists():
+                problems.append(f"{page.relative_to(root)}: {target} does not exist")
+    return problems
+
+
+# Every `##` heading of the README before it became a front door, and the file
+# that holds it now.
+README_HEADINGS = {
+    "Install": "README.md",
+    "ORCA, xtb and CREST are not included": "docs/licence-and-scope.md",
+    "For agents: the shipped skill": "docs/agents-guide.md",
+    "Status and attention flags": "docs/json-contract.md",
+    "Exit codes": "docs/json-contract.md",
+    "The JSON contract": "docs/json-contract.md",
+    "Liveness: is the job running?": "docs/tui.md",
+    "The TUI over ssh": "docs/tui.md",
+    "Jobs on another machine": "docs/remote-jobs.md",
+    "Working beside an agent": "docs/tui.md",
+    "Saving a structure": "docs/workflows.md",
+    "Reaction paths": "docs/workflows.md",
+    "xtb and CREST": "docs/workflows.md",
+    "A new job from an existing one": "docs/workflows.md",
+    "Docking two jobs": "docs/workflows.md",
+    "Changing a geometry": "docs/workflows.md",
+    "Selecting groups of atoms": "docs/workflows.md",
+    "Building a molecule": "docs/workflows.md",
+    "Running and stopping": "docs/workflows.md",
+    "Running CREST": "docs/workflows.md",
+    "State cache": "docs/workflows.md",
+    "Development": "CONTRIBUTING.md",
+    "Command reference": "docs/commands.md",
+}
+
+MANUAL_PAGES = ("docs/commands.md", "docs/json-contract.md", "docs/tui.md",
+                "docs/remote-jobs.md", "docs/workflows.md", "docs/agents-guide.md",
+                "docs/licence-and-scope.md")
+
+
+def heading_problems(texts):
+    """The headings of `README_HEADINGS` missing from the file that holds
+    them, given each file's text by path."""
+    return [f"## {heading} is not a heading of {where}"
+            for heading, where in README_HEADINGS.items()
+            if f"\n## {heading}\n" not in "\n" + texts.get(where, "")]
+
+
+_FRONT_DOOR_NEEDLES = (
+    ("kem-chee", "the pronunciation"),
+    ("uv tool install '.[tui]'", "the install command"),
+    ("chemchi tui", "a path into the TUI"),
+    ("chemchi show", "the agent path's `chemchi show --json`"),
+    ("--json", "the agent path's `--json`"),
+    ("exit 0", "the agent path's exit code"),
+    ("chemchi skill install", "the shipped skill"),
+    ("(docs/licence-and-scope.md)", "the licence link"),
+    ("YARP", "the YARP paragraph"), ("Chemoton", "the Chemoton paragraph"))
+
+# Patterns the front door must not hold: a docs/adr link, a star count, an image.
+_FRONT_DOOR_FORBIDDEN = (
+    (re.compile(r"docs/adr"), "a docs/adr link"),
+    (re.compile(r"\u2605|\bstars?\b", re.I), "a star count"),
+    (re.compile(r"!\[[^\]]*\]\(|<img"), "an image"))
+
+
+def front_door_problems(readme):
+    """What the README, as the front door, lacks or holds that it must not."""
+    lines = readme.splitlines()
+    first = next((line for line in lines if line.strip() and not line.startswith("#")), "")
+    problems = [f"the README is {len(lines)} lines, at most 100 are allowed"] \
+        if len(lines) > 100 else []
+    if "chemchi \u2014 computational chemistry from the terminal." not in first:
+        problems.append("the first non-heading line is not the one-line description")
+    problems += [f"the README lacks {what}" for needle, what in _FRONT_DOOR_NEEDLES
+                 if needle not in readme]
+    section = readme.partition("\n## ORCA, xtb and CREST are not included\n")[2] \
+        .split("\n## ", 1)[0]
+    if len([line for line in section.splitlines() if line.strip()]) != 2 \
+            or "(docs/licence-and-scope.md)" not in section:
+        problems.append("the licence is not two lines linking docs/licence-and-scope.md")
+    problems += [f"the README does not link {page}" for page in (*MANUAL_PAGES, "CONTRIBUTING.md")
+                 if f"]({page})" not in readme]
+    problems += [f"the README holds {what}" for pattern, what in _FRONT_DOOR_FORBIDDEN
+                 if pattern.search(readme)]
+    return problems
+
+
+def contributing_problems(text, gates):
+    """What CONTRIBUTING.md lacks: the harness and each gate command, each
+    label, the agent loop sentence and the standing rule for public issues."""
+    problems = []
+    if len(text.splitlines()) > 80:
+        problems.append(f"CONTRIBUTING.md is {len(text.splitlines())} lines, at most 80")
+    for command in ("tests/run_all.py --harness", *gates):
+        if command not in text:
+            problems.append(f"CONTRIBUTING.md lacks the command {command}")
+    for label in ("ready-for-agent", "ready-for-human", "needs-triage", "needs-info",
+                  "wayfinder:"):
+        if label not in text:
+            problems.append(f"CONTRIBUTING.md lacks the label {label}")
+    if "agent loop" not in text:
+        problems.append("CONTRIBUTING.md lacks the agent loop sentence")
+    flat = " ".join(text.split())
+    if not all(word in flat for word in ("thesis numbers", "unpublished systems",
+                                          "home paths", "host names")):
+        problems.append("CONTRIBUTING.md lacks the rule on thesis numbers, unpublished "
+                        "systems, home paths and host names")
+    return problems
+
+
+def _ci_gates(root):
+    """The gate commands of `.github/workflows/tests.yml` a contributor runs
+    by hand: every `run` step but the installs and the extras validation."""
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text()
+    return [step["run"].strip() for step in _workflow_steps(workflow)
+            if step.get("run") and not any(skip in step["run"] for skip in
+                                            ("pip install", "check_extras"))]
+
+
 def _pasted_help_blocks(readme):
     """The README's pasted `--help` blocks: `{"global": text}` for the one
     under `Pasted from --help.` plus one per `### `chemchi NAME`` command.
@@ -400,17 +587,17 @@ _LICENCE_TABLE = "## The clauses that bind chemchi"
 
 
 def licence_page_problems(root):
-    """The problems with the ORCA licence reading page under `root`, each a
-    string naming what is wrong. It checks the page's structure: its reading
-    date, the EULA revision and the issue the open questions point at, and
-    that every row of the clause table begins with its `§` reference. It does
-    not pin the wording of a claim, so rewording the page keeps it green."""
+    """The problems with the licence page under `root`, each a string naming
+    what is wrong. It checks the ORCA licence reading's structure: its reading
+    date and the EULA revision, and that every row of the clause table begins
+    with its `§` reference. It does not pin the wording of a claim, so
+    rewording the page keeps it green."""
     import re
     from pathlib import Path
 
-    page = Path(root) / "docs" / "orca-licence.md"
+    page = Path(root) / "docs" / "licence-and-scope.md"
     if not page.is_file():
-        return ["docs/orca-licence.md is missing"]
+        return ["docs/licence-and-scope.md is missing"]
     text = page.read_text(encoding="utf-8")
     # Reflowing a paragraph must not fail the guard: match the words with
     # every run of whitespace collapsed, not only as they were wrapped.
@@ -420,7 +607,6 @@ def licence_page_problems(root):
             ("2026-10-24", "the reading date 2026-10-24"),
             ("June 2025", "the June 2025 EULA revision"),
             ("ORCA 6.1.1", "the ORCA release the EULA shipped with"),
-            ("#248", "the issue that tracks the open questions"),
             ("not legal advice", "that this is a reading, not legal advice")):
         if needle not in flat:
             problems.append(f"the page does not name {what}")
@@ -2280,13 +2466,10 @@ def test_scratch_is_ignored_at_the_root():
 
 def test_the_cache_decision_is_recorded():
     print("\nthe docs follow the cache's JSON entry")
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    readme = (root / "README.md").read_text()
-    state = readme.split("## State cache", 1)
+    manual = _doc("docs/workflows.md")
+    state = manual.split("## State cache", 1)
     section = state[1].split("\n## ", 1)[0] if len(state) == 2 else ""
-    check("the README's State cache no longer says `source changes`",
+    check("the manual's State cache no longer says `source changes`",
           section and "source changes" not in section, f"{section[:200]}")
 
 
@@ -2337,7 +2520,7 @@ def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
 
     claim = re.compile(r"\[build\]|build.{0,20}extra|optional extra|starts without it",
                        re.IGNORECASE)
-    live = [root / "README.md", root / "pyproject.toml",
+    live = [*_public_pages(root), root / "pyproject.toml",
             *sorted((root / "src").rglob("*.py")), *sorted((root / "src").rglob("*.md"))]
     found = [(path.name, line.strip()) for path in live
              for line in path.read_text(encoding="utf-8").splitlines() if claim.search(line)]
@@ -2462,57 +2645,54 @@ def test_the_type_checker_rejects_planted_errors():
 
 
 def test_the_docs_name_xtb_and_crest():
-    print("\nthe README points at the skill, which tells xtb and CREST runs apart")
-    from pathlib import Path
+    print("\nthe manual points at the skill, which tells xtb and CREST runs apart")
 
     from chemchi.cli import build_parser, skill
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## xtb and CREST")[2].split("\n## ", 1)[0]
-    check("the README keeps the section and points at crest.md",
-          "## xtb and CREST" in readme and "crest.md" in section,
+    manual = _doc("docs/workflows.md")
+    section = manual.partition("## xtb and CREST")[2].split("\n## ", 1)[0]
+    check("the manual keeps the section and points at crest.md",
+          "## xtb and CREST" in manual and "crest.md" in section,
           "the section or its pointer is missing")
     text = ("\n".join(skill.all_files(build_parser()).values()))
     check("the shipped skill names CREST and the no_log flag",
           "CREST" in text and "no_log" in text, "CREST or no_log is missing")
 
 
-def test_the_readme_states_both_schemas():
-    print("\nthe README gives the outer document's and the report's schemas")
-    from pathlib import Path
+def test_the_json_contract_states_both_schemas():
+    print("\nthe manual gives the outer document's and the report's schemas")
 
     from chemchi.cli.constants import SCHEMA
     from chemchi.core.report import REPORT_SCHEMA
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    flat = " ".join(readme.split())
-    check("the README gives the outer document's schema",
+    manual = _doc("docs/json-contract.md")
+    flat = " ".join(manual.split())
+    check("the manual gives the outer document's schema",
           f'{{"schema": {SCHEMA}, ...}}' in flat,
           "the outer document's schema is missing or stale")
-    check("the README gives the report's own schema",
+    check("the manual gives the report's own schema",
           f"The report has its own `schema`, currently {REPORT_SCHEMA}" in flat,
           "the report's schema is missing or stale")
     from chemchi.core import bondset, candidates
-    check("the README gives the set's schema, 2",
+    check("the manual gives the set's schema, 2",
           f"`set.json` carries its own `schema`, currently {bondset.SCHEMA}"
           in flat and bondset.SCHEMA == 2,
           "the set's schema is missing or stale")
-    check("the README gives the Candidates' schema, 3, and its history",
+    check("the manual gives the Candidates' schema, 3, and its history",
           f"`candidates.json` carries its own `schema`, currently "
           f"{candidates.SCHEMA}" in flat and candidates.SCHEMA == 3
           and "schema 3 added `consent`" in flat,
           "the Candidates' schema or its schema-3 history is missing or stale")
 
 
-def test_the_readme_help_matches_the_parser():
-    print("\nthe README's pasted --help blocks equal the parser's, byte for byte, "
+def test_the_command_reference_help_matches_the_parser():
+    print("\nthe manual's pasted --help blocks equal the parser's, byte for byte, "
           "at COLUMNS=90")
-    from pathlib import Path
 
     from chemchi.cli import build_parser, subcommands
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    pasted = _pasted_help_blocks(readme)
+    manual = _doc("docs/commands.md")
+    pasted = _pasted_help_blocks(manual)
     parser = build_parser()
     commands = subcommands(parser)
     saved = os.environ.get("COLUMNS")
@@ -2528,10 +2708,10 @@ def test_the_readme_help_matches_the_parser():
 
     names = ("global", *commands)
     missing = [name for name in names if name not in pasted]
-    check("the README pastes a block for the global help and every registered command",
+    check("the manual pastes a block for the global help and every registered command",
           not missing, f"no pasted block for: {', '.join(missing)}")
     stray = [name for name in pasted if name not in names]
-    check("the README pastes no block for a command the parser does not register",
+    check("the manual pastes no block for a command the parser does not register",
           not stray, f"a pasted block for: {', '.join(stray)}")
     # The blocks are pasted from the supported floor's argparse. From 3.13
     # argparse writes `-o, --output FILE` for `-o FILE, --output FILE` and
@@ -2548,7 +2728,7 @@ def test_the_readme_help_matches_the_parser():
             continue
         label = "global" if name == "global" else f"chemchi {name}"
         if byte_for_byte:
-            check(f"the README's {label} block matches the parser",
+            check(f"the manual's {label} block matches the parser",
                   pasted[name] == rendered[name],
                   _first_help_difference(pasted[name], rendered[name]))
             continue
@@ -2557,20 +2737,19 @@ def test_the_readme_help_matches_the_parser():
                    for option in action.option_strings]
         absent = [option for option in options
                   if not re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", pasted[name])]
-        check(f"the README's {label} block names every option the parser has",
+        check(f"the manual's {label} block names every option the parser has",
               not absent, f"not in the pasted block: {', '.join(absent)}")
 
 
 def test_the_docs_name_group_selection():
-    print("\nthe README points at editing.md, which says how to select groups of atoms")
-    from pathlib import Path
+    print("\nthe manual points at editing.md, which says how to select groups of atoms")
 
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
-    check("the README keeps the section and points at editing.md",
-          "## Selecting groups of atoms" in readme and "editing.md" in section,
+    manual = _doc("docs/workflows.md")
+    section = manual.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
+    check("the manual keeps the section and points at editing.md",
+          "## Selecting groups of atoms" in manual and "editing.md" in section,
           "the section or its pointer is missing")
     editing = skillcheck.files()["editing.md"]
     check("the skill's editing topic names the command, ctrl+click, --clean-cuts "
@@ -2586,15 +2765,14 @@ def test_the_docs_name_group_selection():
 
 
 def test_the_docs_name_group_moves():
-    print("\nthe README points at the skill, which describes moving a group and QMAtoms")
-    from pathlib import Path
+    print("\nthe manual points at the skill, which describes moving a group and QMAtoms")
 
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
-    check("the README keeps the section and points at editing.md",
-          "## Selecting groups of atoms" in readme and "editing.md" in section,
+    manual = _doc("docs/workflows.md")
+    section = manual.partition("## Selecting groups of atoms")[2].split("\n## ", 1)[0]
+    check("the manual keeps the section and points at editing.md",
+          "## Selecting groups of atoms" in manual and "editing.md" in section,
           "the section or its pointer is missing")
     editing = skillcheck.files()["editing.md"]
     terms = ["--move-group", "--until-clear", "partial"]
@@ -2614,20 +2792,19 @@ def test_the_docs_name_group_moves():
 
 
 def test_the_docs_name_compares_file_side():
-    print("\nthe README points at the skill, which names a structure file as a compare side")
+    print("\nthe manual points at the skill, which names a structure file as a compare side")
     import re
-    from pathlib import Path
 
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## Saving a structure")[2].split("\n## ", 1)[0]
-    check("the README keeps the saving section and points at monitoring.md",
-          "## Saving a structure" in readme and "monitoring.md" in section,
+    manual = _doc("docs/workflows.md")
+    section = manual.partition("## Saving a structure")[2].split("\n## ", 1)[0]
+    check("the manual keeps the saving section and points at monitoring.md",
+          "## Saving a structure" in manual and "monitoring.md" in section,
           "the section or its pointer is missing")
-    check("the README no longer says every compare side must be a job",
-          not re.search(r"each side is a job", readme, re.I),
-          "the README still says each side is a job")
+    check("the manual no longer says every compare side must be a job",
+          not re.search(r"each side is a job", manual, re.I),
+          "the manual still says each side is a job")
 
     terms = ["structure file", ".xyz", "V2000", ".mol", ".sdf",
              "takes no geometry selection", "names the file"]
@@ -2653,20 +2830,19 @@ def test_the_docs_name_compares_file_side():
 
 
 def test_the_docs_name_the_job_workflow():
-    print("\nthe README points at the skill, which describes the new job workflow")
-    from pathlib import Path
+    print("\nthe manual points at the skill, which describes the new job workflow")
 
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## A new job from an existing one")[2].split("\n## ", 1)[0]
-    check("the README keeps the section and points at new-jobs.md",
-          "## A new job from an existing one" in readme and "new-jobs.md" in section,
+    manual = _doc("docs/workflows.md", "docs/json-contract.md", "docs/tui.md")
+    section = manual.partition("## A new job from an existing one")[2].split("\n## ", 1)[0]
+    check("the manual keeps the section and points at new-jobs.md",
+          "## A new job from an existing one" in manual and "new-jobs.md" in section,
           "the section or its pointer is missing")
     terms = ["hessian_incomplete", "schema 4", "liveness: pidfile"]
-    check("the README still names the hessian flag, schema 4 and pidfile liveness",
-          all(term in readme for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in readme))
+    check("the manual still names the hessian flag, schema 4 and pidfile liveness",
+          all(term in manual for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in manual))
     new_jobs = skillcheck.files()["new-jobs.md"]
     terms = ["chemchi derive", "--inhess", "--replace", "chemchi clean", "chemchi files"]
     check("the skill's new-jobs topic names deriving, replacing, cleaning and files",
@@ -2679,30 +2855,27 @@ def test_the_docs_name_the_job_workflow():
 
 
 def test_the_docs_name_the_polish():
-    print("\nthe README names the theme file, Shift+arrows and SIGHUP")
-    from pathlib import Path
+    print("\nthe manual names the theme file, Shift+arrows and SIGHUP")
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README names settings.json, Shift+arrows and SIGHUP",
-          "settings.json" in readme and "shift+arrows" in readme.lower()
-          and "SIGHUP" in readme,
+    manual = _doc("docs/tui.md", "docs/workflows.md")
+    check("the manual names settings.json, Shift+arrows and SIGHUP",
+          "settings.json" in manual and "shift+arrows" in manual.lower()
+          and "SIGHUP" in manual,
           "settings.json, Shift+arrows or SIGHUP is missing")
 
 
 def test_the_docs_name_g():
-    print("\nthe README names the QM layer key, the derive line and the ANSI themes")
-    from pathlib import Path
+    print("\nthe manual names the QM layer key, the derive line and the ANSI themes")
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    manual = _doc("docs/tui.md")
     terms = ["`G`", "as derive", "ANSI"]
-    check("the README names `G`, the view's `as derive` line and the ANSI themes",
-          all(term in readme for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in readme))
+    check("the manual names `G`, the view's `as derive` line and the ANSI themes",
+          all(term in manual for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in manual))
 
 
 def test_the_docs_describe_the_barrier():
     print("\nthe shipped skill describes the barrier workflow")
-    from pathlib import Path
 
     from chemchi.shared import skillcheck
 
@@ -2719,24 +2892,23 @@ def test_the_docs_describe_the_barrier():
     check("it gates an endpoint on being a minimum and its connectivity",
           "minimum" in text.lower() and "connectivity" in text.lower(),
           "no endpoint gate")
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    check("the README names the barrier command",
-          "### `chemchi barrier`" in readme, "no README help block")
+    manual = _doc("docs/commands.md")
+    check("the manual names the barrier command",
+          "### `chemchi barrier`" in manual, "no the manual help block")
 
 
 def test_the_docs_describe_building():
-    print("\nthe README points at the skill, which describes building a molecule")
-    from pathlib import Path
+    print("\nthe manual points at the skill, which describes building a molecule")
 
     from chemchi.cli import build_parser, skill
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## Building a molecule")[2].split("\n## ", 1)[0]
+    manual = _doc("docs/workflows.md", "docs/commands.md")
+    section = manual.partition("## Building a molecule")[2].split("\n## ", 1)[0]
     terms = ["## Building a molecule", "### `chemchi build`"]
-    check("the README keeps the section, the build reference and points at building.md",
-          all(term in readme for term in terms) and "building.md" in section,
-          "missing: " + ", ".join(term for term in terms if term not in readme)
+    check("the manual keeps the section, the build reference and points at building.md",
+          all(term in manual for term in terms) and "building.md" in section,
+          "missing: " + ", ".join(term for term in terms if term not in manual)
           + ("" if "building.md" in section else ", building.md"))
     building = skillcheck.files()["building.md"]
     check("the skill's building topic says RDKit is a dependency and names the SMILES caveats",
@@ -2802,19 +2974,18 @@ def test_ring_warning_documentation_states_its_limits():
 
 
 def test_the_docs_name_displace():
-    print("\nthe README and the shipped skill describe displacing along a mode")
-    from pathlib import Path
+    print("\nthe manual and the shipped skill describe displacing along a mode")
 
     from chemchi.cli import build_parser, skill
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    manual = _doc("docs/commands.md")
     terms = ["chemchi displace", "displacement", "amplitude", "direction",
              "### `chemchi displace`",
              "displace            displace a geometry along one of a job's normal modes"]
-    check("the README names the displacement, amplitude and direction, pastes the "
+    check("the manual names the displacement, amplitude and direction, pastes the "
           "--help and lists it in the global command list",
-          all(term in readme for term in terms),
-          "missing: " + ", ".join(term for term in terms if term not in readme))
+          all(term in manual for term in terms),
+          "missing: " + ", ".join(term for term in terms if term not in manual))
     text = ("\n".join(skill.all_files(build_parser()).values()))
     terms = ["chemchi displace", "--direction", "--amplitude"]
     check("the shipped skill names displace, the direction and the amplitude",
@@ -2822,12 +2993,11 @@ def test_the_docs_name_displace():
           "missing: " + ", ".join(term for term in terms if term not in text))
 
 
-def test_the_readme_workflows_point_at_the_skill():
-    print("\nthe README's workflow sections are short pointers naming the skill file")
-    from pathlib import Path
+def test_the_workflow_sections_point_at_the_skill():
+    print("\nthe manual's workflow sections are short pointers naming the skill file")
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    lines = readme.split("\n")
+    manual = _doc("docs/workflows.md")
+    lines = manual.split("\n")
     starts = {line: i for i, line in enumerate(lines) if line.startswith("## ")}
     owners = {
         "## Saving a structure": ["monitoring.md"],
@@ -2933,7 +3103,8 @@ def test_the_skill_states_the_unattended_path():
           and "plans the scans the folder does not hold as `new scans`" in words,
           words[:200])
     stale = []
-    for base in ("src", "docs", "README.md"):
+    for base in ("src", "docs/skill-evals", *(page.relative_to(root).as_posix()
+                                              for page in _public_pages(root))):
         target = root / base
         for file in ([target] if target.is_file() else sorted(target.rglob("*"))):
             if not file.is_file() or file.suffix in (".pyc", ".json") and (
@@ -2979,13 +3150,13 @@ def test_the_skill_states_the_niche():
 
 def test_explore_is_registered_and_named_in_the_skill():
     print("\n#307: explore is a registered command, named in the skill, and "
-          "its --help is pasted into the README")
+          "its --help is pasted into the manual")
     from pathlib import Path
 
     from chemchi.cli import build_parser, subcommands
 
     repo = Path(__file__).resolve().parents[1]
-    readme = (repo / "README.md").read_text(encoding="utf-8")
+    manual = _doc("docs/commands.md")
     skill = (repo / "src" / "chemchi" / "skill" / "SKILL.md").read_text(
         encoding="utf-8")
     commands = subcommands(build_parser())
@@ -2993,9 +3164,9 @@ def test_explore_is_registered_and_named_in_the_skill():
           "explore" in commands, f"{sorted(commands)[:30]}")
     check("the skill names explore in its prose", "chemchi explore" in skill,
           "SKILL.md does not name it")
-    check("the README holds explore --help at COLUMNS=90",
-          "### `chemchi explore`" in readme and "with --screen: let Candidates"
-          in readme, "the README block is missing")
+    check("the manual holds explore --help at COLUMNS=90",
+          "### `chemchi explore`" in manual and "with --screen: let Candidates"
+          in manual, "the manual block is missing")
 
 
 def test_the_skill_consents_on_the_starts():
@@ -3029,14 +3200,14 @@ def test_the_skill_says_a_failed_irc_retries():
 
 
 def test_the_docs_record_the_orca_licence_reading():
-    print("\ndocs/orca-licence.md is dated, names the June 2025 EULA, and gives "
+    print("\ndocs/licence-and-scope.md is dated, names the June 2025 EULA, and gives "
           "every clause its § row")
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     problems = licence_page_problems(root)
     check("the page is dated 2026-10-24, names the June 2025 EULA shipped with "
-          "ORCA 6.1.1, points at #248, leaves six questions open, and every "
+          "ORCA 6.1.1, leaves six questions open, and every "
           "clause-table row begins with its § reference",
           not problems, "; ".join(problems))
 
@@ -3340,16 +3511,15 @@ def test_the_built_distribution_carries_the_licence_and_no_job_output():
 
 
 def test_the_docs_describe_running_xtb_and_crest():
-    print("\nthe README points at the skill, which says how to write, hold, run and stop a job")
-    from pathlib import Path
+    print("\nthe manual points at the skill, which says how to write, hold, run and stop a job")
 
     from chemchi.cli import build_parser, skill
     from chemchi.shared import skillcheck
 
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    section = readme.partition("## Running CREST")[2].split("\n## ", 1)[0]
-    check("the README keeps the section and points at crest.md",
-          "## Running CREST" in readme and "crest.md" in section,
+    manual = _doc("docs/workflows.md")
+    section = manual.partition("## Running CREST")[2].split("\n## ", 1)[0]
+    check("the manual keeps the section and points at crest.md",
+          "## Running CREST" in manual and "crest.md" in section,
           "the section or its pointer is missing")
     text = ("\n".join(skill.all_files(build_parser()).values()))
     check("the shipped skill names the CREST, hold and method flags",
@@ -3378,19 +3548,15 @@ def test_the_docs_describe_running_xtb_and_crest():
 
 
 def test_the_docs_name_the_pair_view():
-    print("\n#243: the README focus block carries --beside")
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1]
-    readme = (root / "README.md").read_text()
-    check("the README's focus block carries both pair flags",
-          "--beside JOB" in readme and "--beside-atoms J,…" in readme,
+    print("\nthe command reference's focus block carries --beside")
+    manual = _doc("docs/commands.md")
+    check("the manual's focus block carries both pair flags",
+          "--beside JOB" in manual and "--beside-atoms J,…" in manual,
           "the focus block is stale")
 
 
 def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
     print("\nsites: registered after connectivity, named in SKILL.md within 300 lines")
-    from pathlib import Path
 
     from chemchi.cli import skill
     from chemchi.cli.commands import COMMANDS
@@ -3403,11 +3569,11 @@ def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
     check("SKILL.md names sites in its prose and is at most 300 lines",
           "chemchi sites" in body and len(body.splitlines()) <= 300,
           f"{len(body.splitlines())} lines; named={'chemchi sites' in body}")
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-    check("the README pastes the sites --help block with its own flags",
-          "### `chemchi sites`" in readme and "--no-fukui" in readme
-          and "--point N | --step S" in readme,
-          "the README's sites block is missing")
+    manual = _doc("docs/commands.md")
+    check("the manual pastes the sites --help block with its own flags",
+          "### `chemchi sites`" in manual and "--no-fukui" in manual
+          and "--point N | --step S" in manual,
+          "the manual's sites block is missing")
 
 
 def test_the_docs_name_the_reacting_pair():
@@ -3419,9 +3585,11 @@ def test_the_docs_name_the_reacting_pair():
         (root / "src" / "chemchi" / "skill" / "new-jobs.md").read_text().split())
     check("new-jobs.md still names new --smiles beside new FILE",
           "new --smiles" in new_jobs and "new FILE" in new_jobs, new_jobs[:300])
-    readme = (root / "docs" / "skill-evals" / "README.md").read_text()
-    check("the eval README says nothing of the old first step",
-          "Agree the partners" not in readme, readme[:200])
+    pages = {page.relative_to(root).as_posix(): page.read_text(encoding="utf-8")
+             for page in (*_public_pages(root), root / "docs" / "skill-evals" / "README.md")}
+    stale = [name for name, text in pages.items() if "Agree the partners" in text]
+    check("no public page, nor the eval README, says anything of the old first step",
+          not stale, f"{stale}")
 
 
 def test_the_docs_name_the_start_pool():
@@ -3490,6 +3658,192 @@ def test_the_public_tier_cites_no_adr():
                       for line in adr_citations(tree)), "")
 
 
+def test_the_readme_is_a_front_door():
+    print("\nthe README is at most 100 lines and opens as the front door does")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    check("the README is at most 100 lines", len(readme.splitlines()) <= 100,
+          f"{len(readme.splitlines())} lines")
+    problems = front_door_problems(readme)
+    check("it opens with the description and the pronunciation, installs with one "
+          "command, shows a TUI path and an agent path with its exit code and the "
+          "skill, says the licence in two lines, holds one YARP and Chemoton "
+          "paragraph with no star count, links every manual page, and has no "
+          "docs/adr link and no image", not problems, "; ".join(problems))
+    flat = " ".join(readme.split())
+    paragraph = flat.split("## How this differs from YARP and Chemoton", 1)[-1] \
+        .split("## ", 1)[0]
+    check("the YARP and Chemoton paragraph names both and says what chemchi does "
+          "instead", "YARP" in paragraph and "Chemoton" in paragraph
+          and "explore" in paragraph, paragraph[:300])
+
+    plants = {
+        "a 101st line": readme + "\n" * 2,
+        "no pronunciation": readme.replace("kem-chee", "kem chee"),
+        "no install command": readme.replace("uv tool install '.[tui]'", "pip install ."),
+        "no exit code": readme.replace("exit 0", "exits"),
+        "no licence link": readme.replace("(docs/licence-and-scope.md)", "(licence)"),
+        "no page link": readme.replace("(docs/remote-jobs.md)", "(remote)"),
+        "a docs/adr link": readme + "\n[x](docs/adr/0001.md)\n",
+        "a star": readme + "\n12 ★\n",
+        "an image": readme + "\n![demo](docs/demo.gif)\n",
+    }
+    missed = [name for name, text in plants.items()
+              if name != "a 101st line" and not front_door_problems(text)]
+    long = front_door_problems("\n".join(["line"] * 101))
+    check("each missing or forbidden item fails the check",
+          not missed and any("101 lines" in problem for problem in long),
+          f"missed: {missed}")
+
+
+def test_the_manual_pages_exist_and_the_old_licence_page_does_not():
+    print("\nthe seven manual pages and CONTRIBUTING.md exist; docs/orca-licence.md is merged")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    absent = [name for name in (*MANUAL_PAGES, "CONTRIBUTING.md")
+              if not (root / name).is_file()]
+    check("every manual page exists", not absent, f"missing: {absent}")
+    check("docs/orca-licence.md is gone", not (root / "docs" / "orca-licence.md").exists(),
+          "it still exists")
+    stale = [str(page.relative_to(root)) for page in _public_pages(root)
+             if "orca-licence" in page.read_text(encoding="utf-8")]
+    check("no public page links the removed licence page", not stale, f"{stale}")
+
+
+def test_every_readme_section_has_a_home():
+    print("\neach `##` heading of the old README is still there or on the page that holds it")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    texts = {name: (root / name).read_text(encoding="utf-8")
+             for name in {*README_HEADINGS.values()}}
+    check("the list holds the 23 headings of the old README",
+          len(README_HEADINGS) == 23, f"{len(README_HEADINGS)}")
+    problems = heading_problems(texts)
+    check("every heading is on its page", not problems, "; ".join(problems))
+    for heading, where in README_HEADINGS.items():
+        removed = {**texts, where: texts[where].replace(f"\n## {heading}\n", "\n## other\n")}
+        check(f"removing `## {heading}` from {where} fails the check",
+              len(heading_problems(removed)) == 1, f"{heading_problems(removed)}")
+
+
+def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
+    print("\nevery relative link of README, CONTRIBUTING and the top-level docs pages "
+          "reaches a file outside the private set")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    problems = link_problems(root, _public_pages(root))
+    check("the public pages' links all resolve", not problems, "; ".join(problems[:5]))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "docs" / "adr").mkdir(parents=True)
+        (tree / "docs" / "adr" / "0001.md").write_text("private\n")
+        (tree / "docs" / "good.md").write_text("good\n")
+        (tree / "docs" / "with space.md").write_text("good\n")
+        (tree / "GLOSSARY.md").write_text("private\n")
+
+        def planted(text):
+            page = tree / "README.md"
+            page.write_text(text)
+            return link_problems(tree, [page])
+
+        checked = {
+            "inline": "[x](docs/missing.md)",
+            "inline with a fragment": "[x](docs/missing.md#part)",
+            "angle brackets": "[x](<docs/missing page.md>)",
+            "image": "![x](docs/missing.png)",
+            "reference definition": "[x]: docs/missing.md",
+        }
+        for form, text in checked.items():
+            check(f"{form}: a missing target fails",
+                  len(planted(text)) == 1 and "missing" in planted(text)[0],
+                  f"{planted(text)}")
+        for form, text in {
+                "inline": "[x](docs/good.md)",
+                "inline with a fragment": "[x](docs/good.md#part)",
+                "angle brackets": "[x](<docs/with space.md>)",
+                "reference definition": "[x]: docs/good.md",
+                "a bare fragment": "[x](#part)",
+                "http": "[x](http://example.com/missing)",
+                "https": "[x](https://example.com/missing)",
+                "mailto": "[x](mailto:a@example.com)",
+                "a code span": "`[x](docs/missing.md)`",
+                "a fenced block": "```\n[x](docs/missing.md)\n```\n"}.items():
+            check(f"{form}: an existing or ignored target passes",
+                  planted(text) == [], f"{planted(text)}")
+        for form, text in {"a docs/adr link": "[x](docs/adr/0001.md)",
+                           "a docs/adr link to a missing file": "[x](docs/adr/9999.md)",
+                           "a private file": "[x](GLOSSARY.md)"}.items():
+            found = planted(text)
+            check(f"{form} fails as private", len(found) == 1 and "private set" in found[0],
+                  f"{found}")
+
+
+def test_the_public_pages_point_at_nothing_private():
+    print("\nREADME, CONTRIBUTING, the top-level docs pages and the skill's files name no private file")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    pages = [*_public_pages(root), *sorted((root / "src" / "chemchi" / "skill").glob("*.md"))]
+    found = [f"{page.relative_to(root)}:{number}: {line.strip()[:80]}"
+             for page in pages
+             for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1)
+             if PRIVATE_POINTER.search(line)]
+    check("no line points into the private set", not found, "; ".join(found[:5]))
+    check("the pattern flags each private path and not the public agents guide",
+          all(PRIVATE_POINTER.search(text) for text in (
+              "docs/adr/0001.md", "docs/plans/archive/x.md", "docs/agents/domain.md",
+              "see GLOSSARY.md", "LANDSCAPE.md", "CLAUDE.md", "transcripts/a.md",
+              "research_notes/x", "prototypes/x", "reports/x"))
+          and not PRIVATE_POINTER.search("[guide](docs/agents-guide.md)"), "")
+
+
+def test_the_public_pages_quote_no_real_energy():
+    print("\nREADME, CONTRIBUTING and the top-level docs pages quote no absolute energy "
+          "in Eh")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    pattern = re.compile(r"-[0-9]+\.[0-9]{5,} *(?:Eh|E_h|hartree)")
+    found = [f"{page.relative_to(root)}:{number}: {line.strip()[:80]}"
+             for page in _public_pages(root)
+             for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1)
+             if pattern.search(line)]
+    check("no line quotes an absolute energy", not found, "; ".join(found[:5]))
+    check("the pattern finds one", pattern.search("E = -76.12345678 Eh") is not None, "")
+
+
+def test_contributing_holds_the_development_notes():
+    print("\nCONTRIBUTING.md names the tests and gates, the labels, the agent loop and "
+          "the rules for public issues")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    gates = _ci_gates(root)
+    check("the workflow has the gates this check reads", len(gates) >= 7, f"{gates}")
+    problems = contributing_problems(text, gates)
+    check("CONTRIBUTING.md is at most 80 lines and holds each command, label, the "
+          "agent loop sentence and the rule", not problems, "; ".join(problems))
+    removals = [("tests/run_all.py --harness", "tests/run_all.py"),
+                *[(gate, "gate") for gate in gates],
+                *[(label, "label") for label in ("ready-for-agent", "ready-for-human",
+                                                 "needs-triage", "needs-info", "wayfinder:")],
+                ("agent loop", "agent  loop"), ("thesis numbers", "numbers"),
+                ("unpublished systems", "systems"), ("home paths", "paths"),
+                ("host names", "names")]
+    missed = [what for what, replacement in removals
+              if what not in text
+              or not contributing_problems(text.replace(what, replacement), gates)]
+    check("removing any one of them fails the check", not missed, f"missed: {missed}")
+
+
 BLACK_BOX_TESTS = [
 ]
 
@@ -3501,6 +3855,13 @@ SLOW_TESTS = [
 
 TESTS = [
     "test_the_public_tier_cites_no_adr",
+    "test_the_readme_is_a_front_door",
+    "test_the_manual_pages_exist_and_the_old_licence_page_does_not",
+    "test_every_readme_section_has_a_home",
+    "test_the_public_pages_have_no_broken_link_and_none_into_the_private_set",
+    "test_the_public_pages_point_at_nothing_private",
+    "test_the_public_pages_quote_no_real_energy",
+    "test_contributing_holds_the_development_notes",
     "test_the_package_metadata_names_chemchi",
     "test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three",
     "test_the_tui_shows_the_stale_skill_line_at_start",
@@ -3537,8 +3898,8 @@ TESTS = [
     "test_the_gate_commands_agree",
     "test_the_type_checker_rejects_planted_errors",
     "test_the_docs_name_xtb_and_crest",
-    "test_the_readme_states_both_schemas",
-    "test_the_readme_help_matches_the_parser",
+    "test_the_json_contract_states_both_schemas",
+    "test_the_command_reference_help_matches_the_parser",
     "test_the_docs_name_group_selection",
     "test_the_docs_name_group_moves",
     "test_the_docs_name_compares_file_side",
@@ -3554,7 +3915,7 @@ TESTS = [
     "test_the_docs_describe_building",
     "test_ring_warning_documentation_states_its_limits",
     "test_the_docs_name_displace",
-    "test_the_readme_workflows_point_at_the_skill",
+    "test_the_workflow_sections_point_at_the_skill",
     "test_the_docs_describe_running_xtb_and_crest",
     "test_the_docs_record_the_orca_licence_reading",
     "test_the_package_source_can_fetch_no_orca",

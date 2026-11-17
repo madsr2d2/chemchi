@@ -3,7 +3,7 @@
 chemchi watches and queries ORCA jobs, and the standalone xtb and CREST runs
 beside them: a Textual TUI for a person and `chemchi <command>` for agents,
 built on one parser (`core/parser.py`) and one report model
-(`core/report.py`). `README.md` describes it; this file has the rules.
+(`core/report.py`). `README.md` is the front door and `docs/` the manual; this file has the rules.
 `docs/plans/archive/` holds the old plans it was built from and why; the
 workflow that wrote them is retired, and work is tracked as GitHub issues
 (`docs/agents/issue-tracker.md`).
@@ -183,7 +183,8 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   workflow changes.
 - **JSON documents are a contract**: never change an existing key set or
   `REPORT_SCHEMA` without meaning to (`test_report_keys_are_stable`); adding
-  a report key bumps `REPORT_SCHEMA`, as the README's schema history says.
+  a report key bumps `REPORT_SCHEMA`, as the schema history in
+  `docs/json-contract.md` says.
 - **A record derived from a plan belongs to one Candidate and one plan.**
   `plan.json` is the consent: its `scans` and `nested_bound` are the work a
   `--ts` run may start, and `--plan` prints that consent. A per-Candidate
@@ -213,8 +214,8 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   ADR.** A comment or docstring explains why the code is the way it is now; it
   does not narrate what the code used to do, name the issue that changed it or
   point at a decision record. `tools/issue_references.py` fails on either.
-- README `--help` blocks are pasted at `COLUMNS=90` under Python 3.11 or 3.12
-  (ADR 0057): from 3.13 argparse renders them differently.
+- The `--help` blocks in `docs/commands.md` are pasted at `COLUMNS=90` under
+  Python 3.11 or 3.12 (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a
   multi-ticket spec, merges to `master` when its tests pass; a pull request is
   opened only when the person asks for one.
@@ -242,8 +243,8 @@ lines and the exit code); the shared emitter prints it, so no handler tests
 entry belongs. Add its entry to the matrix in `tests/compare_trees.py`, so the
 base-versus-branch comparison runs it and the freshness test keeps the table
 equal to `COMMANDS`. Name the command in the skill's prose
-(`src/chemchi/skill/`), and paste its `--help` block into the README at
-`COLUMNS=90`.
+(`src/chemchi/skill/`), and paste its block into `docs/commands.md`, from
+`--help` at `COLUMNS=90`.
 
 ## Agent skills
 

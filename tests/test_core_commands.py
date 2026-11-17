@@ -2116,7 +2116,7 @@ def test_the_set_file_keys_are_stable():
 
 def test_the_changes_json_keys_and_registration():
     print("\n#273: changes --json's keys are the contract, and the command is "
-          "registered, named in the skill and pasted in the README")
+          "registered, named in the skill and pasted in the command reference")
     import tempfile
     from pathlib import Path
 
@@ -2137,10 +2137,10 @@ def test_the_changes_json_keys_and_registration():
     body = skill_body()
     check("the skill's prose names chemchi changes", "chemchi changes" in body,
           f"{'chemchi changes' in body}")
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
-    check("the README pastes the changes --help block with its own flags",
-          "### `chemchi changes`" in readme and "--against SET" in readme,
-          "the README's changes block is missing")
+    reference = (Path(__file__).resolve().parents[1] / "docs" / "commands.md").read_text()
+    check("the command reference pastes the changes --help block with its own flags",
+          "### `chemchi changes`" in reference and "--against SET" in reference,
+          "the command reference's changes block is missing")
 
 
 def test_a_one_molecule_enumeration_keeps_every_symmetry_image():

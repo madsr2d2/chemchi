@@ -2993,9 +2993,12 @@ def test_the_old_class_route_is_gone():
           code == 2 and "unrecognized arguments" in (out + err),
           f"exit {code} {(out + err)[:300]}")
     root = Path(__file__).resolve().parents[1]
+    pages = ["README.md", "CONTRIBUTING.md",
+             *sorted(f"docs/{page.name}" for page in (root / "docs").glob("*.md"))]
     grep = subprocess.run(
         ["grep", "-rn", "--", "--class\\|reaction\\.md", "src/chemchi",
-         "docs/skill-evals", "README.md"], cwd=root, capture_output=True, text=True, env=child_environment())
+         "docs/skill-evals", *pages], cwd=root, capture_output=True, text=True,
+        env=child_environment())
     keep = [line for line in grep.stdout.splitlines()
             if not re.search(r"docs/skill-evals/benchmark/.*record\.(md|json):", line)
             and "__pycache__" not in line]

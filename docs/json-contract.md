@@ -1,0 +1,147 @@
+# The JSON contract, exit codes and flags
+
+Part of the chemchi manual; the front door is [README.md](../README.md).
+
+## Status and attention flags
+
+| status | meaning |
+|---|---|
+| `not run` | an input with no output |
+| `queued` | the scheduler has it pending |
+| `failed` | ORCA printed an error |
+| `finished` | ORCA terminated normally; the flags say whether the result is good |
+| `running` | alive, or output still fresh when liveness is unknown |
+| `quiet` | liveness unknown and no output for `--quiet-after` seconds |
+| `stopped` | gone without a termination line: killed, a time limit, a lost node |
+
+Flag codes are part of the JSON contract: `failed`, `stopped`, `quiet`,
+`opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
+`ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `freq_missing`, `qm2_errors`,
+`hessian_incomplete`, `docker_topology`, `no_log`.
+A docking job that kept no pose because DOCKER's topology check rejected every
+optimisation raises `docker_topology`; `dock --no-topology-check` keeps such a
+pose, for a pair that reacts as it docks.
+A finished job that asked for frequencies but produced no final frequency
+block raises `freq_missing`: the negative-eigenvalue count it printed is the
+optimizer's, not a frequency result.
+A numerical frequency calculation that did not finish raises
+`hessian_incomplete`: no frequencies were produced.
+Imaginary modes are counted without a cutoff. Frequencies from a Hessian
+computed mid-optimization are shown with their cycle and raise no
+`ts_imaginary` or `minimum_imaginary` flag; a finished job left with only
+such a block raises `freq_missing`.
+
+An xtb or CREST run found without a log carries `no_log`: it has no
+termination line to read, so its status comes from its process and the age
+of its newest program file.
+
+An IRC direction that stopped at MaxIter before reaching a minimum raises
+`irc_not_converged`.
+
+## Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | success; for `show` and `wait`, the job is not failed or stopped |
+| 1 | the command worked, and the job (for `ls`: any listed job) is failed or stopped, or (`check`) the input has an error, or (`run`) ORCA exited at once |
+| 2 | usage error, a job not found or ambiguous, or (view, focus) no TUI running |
+| 4 | wait timed out, or focus was not taken by the TUI in time |
+| 130 | interrupted |
+
+## The JSON contract
+
+Every command's `--json` prints one document, `{"schema": 1, ...}`, and
+nothing else on stdout. That outer `schema` is the same for every
+command, except `explore --status`: its document carries its own `schema`,
+currently 6. Schema 2 added `candidates`, one row per Candidate; schema 3
+reads every energy `explore` reports in kJ/mol, where schema 2 reported them
+in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
+and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
+`saddles`, `ts` and `imaginary_modes`; schema 5 adds `notes`, the scans whose
+held frame was no longer the pose's species and started from the pose; schema 6
+adds `ranked`, the First-step saddles numbered `ts` from 1 by their stored
+height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`),
+`[]` for a folder with no ranked saddle. `explore --plan` and `--ts` also write
+`ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
+same projection (`schema`, `ranked`, `later_step`, `not_connected`,
+`unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
+table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
+is the view's own: one holding anything else is refused by name.
+`plan.json` is schema 6, with
+`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `scans`,
+`charged_skipped`, `charged_concerted`, `conformers`, `crest` and
+`nested_bound`; schema 6 names a two-partner docking pose by the upstream
+conformers of its pair, so a `poses` row is `point`, `label`, `a`, `b`,
+`structure` and `energy_eh` (a one-molecule row keeps `side` and `guest`).
+The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
+`structure`, and its `request.json` is schema 2, naming `partners`, the two
+upstream jobs the folder's `a<N>-b<M>` jobs were made from. A scan has `kind`, `pose`, `bonds`, `answer`, `atoms`,
+`changes` and `set`, and a Proton-transfer scan adds `held`, `proton` and
+`held_separation`. `nested.json` is schema 1: `schema` and `attempts`, an
+attempt holding the scan's keys plus `held`, `scanned` and
+`held_separation`, and its `folder` once planned. `set.json` carries its own
+`schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
+energies and the ceiling in kJ/mol, with a schema-1 file refused by every
+reader. `candidates.json` carries its own `schema`, currently 3: schema 2 added
+the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
+`unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
+unknown, and which partners' conformer search is accepted), and a schema-2 file
+is still read. `explore --plan` and a planning `--ts` print it as a `consent:`
+line and return it under `consent`, which is `null` for the invocation that
+read a schema-2 file. `explore --plan`, `--ts` and `--status` refuse a folder an older version
+planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
+entry, or a `pool.json`, `plan.json` or `request.json` of another schema or
+one that is malformed or unreadable, is named and the message ends `rerun the
+plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
+every imaginary mode that job holds. Units are in
+the key names (`_eh`, `_kj_mol`, `_s`); an
+absent value is `null`. `show --json` carries the full report under
+`"job"`, with these keys:
+
+`schema`, `label`, `path`, `stem`, `run_types`, `method`, `basis`,
+`charge`, `mult`, `layers`, `multilayer`, `n_atoms`, `n_qm_atoms`,
+`nprocs`, `maxcore_mb`, `status`, `liveness_source`, `sched_id`, `cycle`,
+`max_cycles`, `scan_step`, `scan_total`, `scan_coordinate`,
+`wall_time_s`, `last_output_age_s`, `opt_converged`,
+`opt_maxiter_reached`, `phase`, `criteria`, `negative_eigenvalues`,
+`imaginary_freqs`, `freq_cycle`, `hessian_done`, `hessian_total`,
+`hessian_incomplete`, `xtbexe_set`, `energy_eh`, `energy_label`,
+`delta_kj_mol`, `scan_max_kj_mol`, `scan_max_at`, `qm2_errors`,
+`crash_lines`, `attention` (a list of `{code, message}`), `program`,
+`conformers`.
+
+`ls --json` gives `{"schema", "root", "jobs": [...]}`, the same keys
+without `crash_lines` and `criteria`. The report has its own `schema`,
+currently 7, and changing the report's key set bumps it; schema 2 added
+`program` (`"orca"`, `"xtb"` or `"crest"`) and `conformers` (a CREST run's
+final unique conformer count, else `null`). schema 3 added
+`hessian_done` and `hessian_total`: a numerical Hessian's
+displaced-geometry gradients started and its total, both `null` when no
+such Hessian is running. schema 4 added `hessian_incomplete`, true when
+ORCA printed that the numerical frequency calculation is not complete.
+schema 5 added `phase`, a running job's current stage (`"SCF"`,
+`"Optimization"`, `"Hessian"`, `"IRC"` or `"DLPNO triples"`) read from the
+last recognized banner in its output, else `null`. schema 6 added
+`xtbexe_set`, true when a run's output carries ORCA's line that it set
+`XTBEXE` for xtb, false when the output shows an xtb call without that
+line, and `null` when neither can be read. schema 7 removed the `stalled?`
+status value and the `stalled` flag code, with the key set unchanged.
+
+`freqs --json` gives the job's frequencies as `n_modes`, `imaginary` and
+`lowest_real`, and `freq_cycle`. When the only frequency block is one an
+optimisation computed on its way, such as an OptTS's `Calc_Hess` Hessian
+before it stopped at MaxIter, `freq_cycle` is that block's cycle and the
+other three are `null`: the block is not the job's result, and `freqs --mode`
+refuses it too. The text names it as the starting Hessian's (cycle 1) or the
+Hessian's at cycle N. `freq_cycle` is `null` for a final block.
+
+`freqs --mode --json` carries `mode.share`, a multilayer mode's host share:
+`{"qm_region": q, "host": h}`, each region's part of the mode's total squared
+displacement as a fraction rounded to four decimals. It is `null` when the
+job is not multilayer (whose text output has no share line), when its QM atoms
+are not known, or when the log printed the mode on the QM region only -- the
+host's part is then unknown, not zero. The text line reads
+`share  QM region 85 % · host 15 %` with the percentages rounded.
+
+`ls --levels --json` gives `{"schema", "root", "levels": [...]}`, each level
+with `method`, `jobs`, `newest_age_s` and `newest_job`.
