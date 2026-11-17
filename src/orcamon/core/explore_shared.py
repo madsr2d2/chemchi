@@ -99,7 +99,7 @@ class TimedOut(Exception):
     """A `wait` that timed out with its job still running. Unlike a stop, an
     unfinished docking is an error and writes no plan."""
 
-PLAN_SCHEMA = 5
+PLAN_SCHEMA = 6
 
 
 # --------------------------------------------------------------------------
@@ -243,9 +243,9 @@ ROUTE_PID = "route.pid"
 
 ROUTE_STOPPED = "route.stopped"
 
-REQUEST_SCHEMA = 1
+REQUEST_SCHEMA = 2
 
-REQUEST_KEYS = ("schema", "conformers", "poses", "charged_concerted")
+REQUEST_KEYS = ("schema", "conformers", "poses", "charged_concerted", "partners")
 
 
 

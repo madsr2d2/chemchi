@@ -1,6 +1,6 @@
 # The Start pool and the push-chosen start
 
-_Amended by ADR 0024._
+_Amended by ADR 0024 and ADR 0060._
 
 ## Status
 
@@ -78,3 +78,12 @@ The benchmark's `--tree` dry mode reads a Reaction folder's
 `G`. Measurements that need real binaries — the per-pair baseline, the
 benzyl alcohol + DMDO rerun, and the 14-pair pool line — leave this record
 for their own issue, since each waits for the person's go.
+
+## Amended 2026-11-17: the docking is named by its pair
+
+The docking folder's jobs are `a<N>-b<M>`, partner A's conformer N with
+partner B's conformer M, where this record said `guest` and `host` jobs whose
+roles followed from the conformer counts. A pose reads `A7 · B1, structure 3`
+where it read `guest G · structure N` or `host G · structure N`, and the
+shortlist's "different docked conformers" is different `(a, b)` pairs. ADR 0060
+records why.

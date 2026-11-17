@@ -12,18 +12,26 @@ from .geometry import read_xyz, read_xyz_frames
 
 def dock_pool(directory: Path, pin: bool = True) -> list:
     """The Start pool an xTB docking folder holds: one `Pose` per final
-    structure of every finished `g<N>` guest and `h<N>` host job, at its
-    pinned number, so `guest N · structure M` and `host N · structure M`
-    name each. A job that has not finished, or failed, holds no pose.
+    structure of every finished `a<N>-b<M>` pair job at its pinned number, so
+    `A<N> · B<M>, structure S` names each. A job that has not finished, or
+    failed, holds no pose. A folder of an unlabelled standalone docking's
+    `g<N>` and `h<N>` jobs reads as `guest N · structure M` and `host N ·
+    structure M`.
 
-    With `pin`, a pose's number is recorded in `dock/pool.json` the first
-    time the docking is read: a conformer that finishes later takes the next
+    With `pin`, a pair pose's number is recorded in `dock/pool.json` the first
+    time the docking is read: a pair that finishes later takes the next
     numbers, and a rerun never changes the pose an existing start refers to.
-    A read passes `pin=False`, so only `--plan` pins."""
+    A read passes `pin=False`, so only `--plan` pins (ADR 0060)."""
     found = paths.pinned_dock_poses(directory, pin=pin)
-    return [pool.Pose(point, atoms, energy, guest=number,
-                      structure=structure, side=side)
-            for point, side, number, structure, energy, atoms, _source in found]
+    poses = []
+    for point, who, structure, energy, atoms, _source in found:
+        if who[0] == "pair":
+            poses.append(pool.Pose(point, atoms, energy, structure=structure,
+                                   a=who[1], b=who[2]))
+        else:
+            poses.append(pool.Pose(point, atoms, energy, guest=who[1],
+                                   structure=structure, side=who[0]))
+    return poses
 
 
 def text_energy(text: str) -> float | None:

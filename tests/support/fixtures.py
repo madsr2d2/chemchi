@@ -14,6 +14,7 @@ from orcamon.core.status import attention
 from orcamon.core.status import compute_status
 import contextlib
 import math
+import re
 from orcamon.core.orca_input import parse_input
 import random
 
@@ -862,6 +863,43 @@ def xtb_dock_job(root, guest, frames, side="g"):
     return job
 
 
+def pair_request(dock):
+    """The minimal `request.json` of a docking folder a plan made from
+    `partners/A` and `partners/B`, unless it holds one: what a plan's
+    provenance check reads before it reuses the folder's `a<N>-b<M>` jobs."""
+    import json
+    from pathlib import Path
+
+    request = Path(dock) / "request.json"
+    Path(dock).mkdir(parents=True, exist_ok=True)
+    if not request.exists():
+        request.write_text(json.dumps(
+            {"schema": 2, "partners": {"A": "partners/A", "B": "partners/B"}}))
+
+
+def pair_dock_job(root, a, b, frames):
+    """One finished exploration docking job `<root>/a<a>-b<b>`: each frame is
+    `(energy_eh, atoms)`. Its command names the fixed side first, as the
+    plan's `orcamon dock --labels A B` writes it. The folder gets the minimal
+    request a plan leaves, naming `partners/A` and `partners/B`, unless it
+    holds one."""
+    from pathlib import Path
+
+    pair_request(root)
+    job = Path(root) / f"a{a}-b{b}"
+    job.mkdir(parents=True, exist_ok=True)
+    operands = "b.xyz a.xyz" if b == 1 and a != 1 else "a.xyz b.xyz"
+    (job / "job.xtb").write_text(
+        f"xtb dock {operands} --gfn2 --nfinal 15 --chrg 0 --uhf 1\n")
+    (job / "job.out").write_text("normal termination of xtb\n")
+    (job / "final_structures.xyz").write_text("".join(
+        f"{len(atoms)}\n{energy:.10f}\n"
+        + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
+                  for element, x, y, z in atoms)
+        for energy, atoms in frames))
+    return job
+
+
 def partner_drafts(root, partners):
     """Two partner drafts from SMILES, as the skill writes them:
     `new --smiles` into `root/partners/A` and `root/partners/B`. Returns None
@@ -959,8 +997,9 @@ if os.environ.get("ROUTE_SCAN_HANG") == here:
     sys.exit(0)
 if "dock" in args:
     print("   * xtb-docking algorithm 6.7.1 (fake, route)", flush=True)
-    host = open("host.xyz").read().splitlines()
-    guest = open("guest.xyz").read().splitlines()
+    where = args.index("dock") + 1
+    host = open(args[where]).read().splitlines()
+    guest = open(args[where + 1]).read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
     open("final_structures.xyz", "w").write(
         f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
@@ -1526,8 +1565,9 @@ if "--version" in args:
     sys.exit(0)
 if "dock" in args:
     print("   * xtb-docking algorithm 6.7.1 (fake)")
-    host = open("host.xyz").read().splitlines()
-    guest = open("guest.xyz").read().splitlines()
+    where = args.index("dock") + 1
+    host = open(args[where]).read().splitlines()
+    guest = open(args[where + 1]).read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
     open("final_structures.xyz", "w").write(
         f"{len(atoms)}\\n-41.0000000000\\n" + "\\n".join(atoms) + "\\n")
@@ -1643,7 +1683,7 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
         (tree / "partners" / name / "job.xyz").write_text(bench_xyz(atoms))
     (tree / "reference.json").write_text(json.dumps({
         "schema": 1, "energy_eh": -150.0, "partners": []}))
-    xtb_dock_job(tree / "dock", 1, [(-41.0, bench_pair_atoms(2.00))])
+    pair_dock_job(tree / "dock", 1, 1, [(-41.0, bench_pair_atoms(2.00))])
     setdoc = explore_records.read_set(tree / "c1" / "set.json")
     poses = expools.dock_pool(tree / "dock")
     scans, _skipped = explanning.plan_scans(document, {1: setdoc}, poses, 3, False)
@@ -2924,7 +2964,7 @@ def _plan_folder(root, entries, poses=None, ceiling=250.0, reference=True,  # no
         (folder / "reference.json").write_text(json.dumps({
             "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
     if poses is not None:
-        xtb_dock_job(folder / "dock", 1,
+        pair_dock_job(folder / "dock", 1, 1,
                       [(-41.0 + 0.01 * index, atoms)
                        for index, atoms in enumerate(poses)])
     return folder, written
@@ -3483,7 +3523,7 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 5, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 6, "solvent": None, "ceiling": 250.0, "starts": 2,
             "nested_bound": 0,
             "poses": [{"point": index + 1} for index in range(poses)],
             "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
@@ -3638,11 +3678,15 @@ def _same_x(one, other):
     return all(abs(float(a[1]) - float(b[1])) < 1e-6 for a, b in zip(one, other))
 
 
-def _plan_two_flexible(root, a=20, b=3):
+def _plan_two_flexible(root, a=20, b=3, smiles=("OCc1ccccc1", "OCCC"),
+                       shift=0.0):
+    """A screened Reaction folder of two partners with a finished CREST search
+    of `a` and `b` conformers each; `None` leaves that partner rigid, with no
+    search. A frame is its predecessor shifted along x by `shift`."""
     folder = root / "reaction"
     (folder / "partners").mkdir(parents=True)
-    for smiles, name in (("OCc1ccccc1", "partners/A"), ("OCCC", "partners/B")):
-        written = new_smiles_job(folder, smiles, name)
+    for smile, name in zip(smiles, ("partners/A", "partners/B")):
+        written = new_smiles_job(folder, smile, name)
         assert written[0] == 0, written
     proposed = _propose_enumerate(folder, "--atoms", "a0", "b0",
                                   out="candidates.json")
@@ -3659,11 +3703,13 @@ def _plan_two_flexible(root, a=20, b=3):
         candidate["screen"]["product_energy_kj"] = -40.0
     (folder / "candidates.json").write_text(json.dumps(document, indent=1))
     for name, count in (("A", a), ("B", b)):
+        if count is None:
+            continue
         job = _crest_job(folder, f"crest/{name}", conformers=count)
         source = (folder / "partners" / name / "job.xyz").read_text()
         (job / "crest_best.xyz").write_text(source)
         (job / "crest_conformers.xyz").write_text(
-            _ensemble_frames(source, count))
+            _ensemble_frames(source, count, shift=shift))
     return folder
 
 
@@ -3685,7 +3731,8 @@ def _ensemble_frames(source, count, lowest=-12.51, step=0.001, shift=0.0):
 
 def _plan_job_names(folder):
     return sorted((path.name for path in (folder / "dock").iterdir()
-                   if path.is_dir()), key=lambda name: (name[0], int(name[1:])))
+                   if path.is_dir()),
+                  key=lambda name: tuple(int(part) for part in re.findall(r"\d+", name)))
 
 
 def _slow_plan(root, folder, standins, slow, *extra):
@@ -3701,13 +3748,14 @@ def _slow_plan(root, folder, standins, slow, *extra):
 
 
 def _prepare_two_dock_jobs(root, folder):
-    """A pool of g1 and g2 jobs written, none run."""
-    for name in ("g1", "g2"):
+    """A pool of a1-b1 and a2-b1 jobs written, none run."""
+    pair_request(folder / "dock")
+    for name in ("a1-b1", "a2-b1"):
         job = folder / "dock" / name
         job.mkdir(parents=True)
         (job / "job.xtb").write_text(
-            "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
-        for filename in ("host.xyz", "guest.xyz"):
+            "xtb dock a.xyz b.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+        for filename in ("a.xyz", "b.xyz"):
             (job / filename).write_text("2\n0 1\nH 0 0 0\nH 0 0 0.74\n")
 
 
@@ -3729,7 +3777,7 @@ def _status_cost_folder(root, candidates=27, scans=300):
         (folder / f"c{number + 1}").mkdir(exist_ok=True)
         (folder / f"c{number + 1}" / "set.json").write_text(set_text)
     for number in range(44):
-        xtb_dock_job(folder / "dock", number + 2,
+        pair_dock_job(folder / "dock", 1, number + 2,
                       [(-41.0 - 0.01 * number,
                         bench_pair_at(2.0 + 0.01 * number))])
     (folder / "candidates.json").write_text(json.dumps(document))
@@ -3875,7 +3923,7 @@ def passive_replan_folder(root, name="replan_shared", *, high_rank=1,
         partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
-    xtb_dock_job(folder / "dock", 1, [(-41.0, _heavy_pair_atoms(2.0))])
+    pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     document["ceiling"] = ceiling
     document["solvent"] = "none"
     document["open_shell"] = False
@@ -3945,7 +3993,7 @@ def passive_mapped_folder(root, name):
     document = json.loads((folder / "candidates.json").read_text())
     for partner in document["partners"]:
         partner["energy_kj"] = -20.0 * EH_TO_KJ_PER_MOL
-    xtb_dock_job(folder / "dock", 1, [(-41.0, _heavy_pair_atoms(2.0))])
+    pair_dock_job(folder / "dock", 1, 1, [(-41.0, _heavy_pair_atoms(2.0))])
     (folder / "reference.json").write_text(json.dumps(
         {"schema": 1, "energy_eh": -40.0, "partners": []}))
     document["source"] = {"kind": "mapped"}
@@ -4131,7 +4179,7 @@ def _given_reaction_route(root, propose):
     partners = sum(partner["energy_kj"] for partner in document["partners"])
     (root / "reference.json").write_text(json.dumps({
         "schema": 1, "energy_eh": partners / 2625.4996, "partners": []}))
-    xtb_dock_job(root / "dock", 1,
+    pair_dock_job(root / "dock", 1, 1,
                   [(-75.0 + 0.001 * number, bench_pair_at(2.0 + 0.01 * number))
                    for number in (1, 2, 3)])
     standins = bench_arm_standins(root)

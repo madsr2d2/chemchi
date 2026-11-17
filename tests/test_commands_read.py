@@ -96,6 +96,7 @@ from support.fixtures import (
     run_json,
     run_orcamon,
     state_fields,
+    pair_dock_job,
     xtb_dock_job,
     xtbopt_frame,
     liveness_file,
@@ -2404,7 +2405,7 @@ def test_no_peak_is_never_barrierless():
               and "barrierless" not in text,
               f"{code} {status} {err_status[-200:]}")
         # A pose whose bond graph is the product is the route's barrierless.
-        reacted = folder / "dock" / "g1"
+        reacted = folder / "dock" / "a1-b1"
         (reacted / "job.out").write_text("normal termination of xtb\n")
         atoms = list(bench_pair_atoms(1.30))
         (reacted / "final_structures.xyz").write_text(
@@ -2709,13 +2710,20 @@ def test_pool_labels_name_the_partner():
               and [tuple(atom) for atom in doc["atoms"]] == [
                   tuple(atom) for atom in host.atoms],
               f"{code} {doc and doc.get('atoms')} {host.atoms} {err}")
+
+
+def test_the_plan_names_its_pair_poses():
+    from pathlib import Path
+    print("\n#377: --plan --json names an exploration's poses by their pair")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
         planned, _entries = _plan_folder(
             root / "planned",
             [{"rank": 1, "entry": _explore_entry(False),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        xtb_dock_job(planned / "dock", 2,
-                      [(-45.0, bench_pair_at(3.3))], side="h")
+        pair_dock_job(planned / "dock", 2, 1,
+                      [(-45.0, bench_pair_at(3.3))])
         standins = bench_arm_standins(root / "planned")
         with _route_env(root / "planned", planned, root / "planned" / "prepared"):
             code, plan_doc, err = run_json([
@@ -2725,9 +2733,9 @@ def test_pool_labels_name_the_partner():
                 str(route_xtb(root / "planned")), "--crest",
                 str(standins["crest"]), "--cores", "1"])
         labels = (plan_doc or {}).get("pose_labels") or []
-        check("--plan --json names the guest and host poses",
-              code == 0 and "guest 1 · structure 1" in labels
-              and "host 2 · structure 1" in labels,
+        check("--plan --json names each pose by its A and B conformers",
+              code == 0 and "A1 · B1, structure 1" in labels
+              and "A2 · B1, structure 1" in labels,
               f"{code} {labels} {err[-200:]}")
 
 
@@ -2745,7 +2753,7 @@ def test_point_reads_the_pinned_numbers():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         expools.dock_pool(folder / "dock")
-        xtb_dock_job(folder / "dock", 2,
+        pair_dock_job(folder / "dock", 1, 2,
                       [(-45.0, bench_pair_at(3.3))])
         pool = {pose.index: gap(pose.atoms)
                 for pose in expools.dock_pool(folder / "dock")}
@@ -2866,7 +2874,7 @@ def test_a_stale_rank_set_is_not_barrierless():
         (folder / "c2" / "set.json").write_text(
             (folder / "c1" / "set.json").read_text())
         (folder / "candidates.json").write_text(json.dumps(document))
-        reacted = folder / "dock" / "g1"
+        reacted = folder / "dock" / "a1-b1"
         (reacted / "job.out").write_text("normal termination of xtb\n")
         atoms = list(bench_pair_atoms(1.30))
         (reacted / "final_structures.xyz").write_text(
@@ -4187,6 +4195,7 @@ TESTS = [
     "test_status_reads_a_record_that_is_not_utf8",
     "test_a_crest_output_that_cannot_be_read_is_named",
     "test_pool_labels_name_the_partner",
+    "test_the_plan_names_its_pair_poses",
     "test_point_reads_the_pinned_numbers",
     "test_status_reads_each_file_once",
     "test_status_time_with_real_sets",

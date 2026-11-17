@@ -11,7 +11,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...core import draft
+from ...core import draft, pool
 from ...core.chain import XTB_DOCK_BUILD
 from ...core.paths import PathPoint
 from ...core.report import describe_point
@@ -23,6 +23,10 @@ NAME = "dock"
 HELP = ("write an xtb docking job per docked conformer, or an ORCA-DOCKER job with "
         f"--orca-docker (the xtb form needs {XTB_DOCK_BUILD})")
 EXAMPLE = "orcamon dock host guest --guest-points 1,2,3 --draft dock"
+
+# `--labels A B` names the two jobs, in the order they are given, as the two
+# partners of a pair docking; no other pair of labels is read (ADR 0060).
+LABELS = ("A", "B")
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -38,6 +42,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--guest-atom", type=int, metavar="J",
                    help="with --orca-docker: the picked guest atom, 0-based in GUEST's own "
                         "numbering; give it with --host-atom")
+    p.add_argument("--labels", nargs=2, metavar=("A", "B"),
+                   help="xtb only: name the two jobs partners A and B, in the order given "
+                        "(only `A B`): the jobs are a<N>-b<M> with the conformer numbers "
+                        "of each, the fixed side at conformer 1, and --host-points and "
+                        "--guest-points are A's and B's conformers")
     p.add_argument("--host-point", type=int, metavar="N",
                    help="the host geometry to take: a path point as --point takes it")
     p.add_argument("--host-points", metavar="N,...",
@@ -66,7 +75,8 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                         "(TOPOCHECK FALSE), for a pair that reacts as it docks: by "
                         "default DOCKER discards such a pose")
     draft_target(p, required=True,
-                 help_="the folder to write: one g<N> job per guest geometry, or with "
+                 help_="the folder to write: one g<N> job per guest geometry, one "
+                       "a<N>-b<M> job per pair with --labels, or with "
                        "--orca-docker the job directory; it must not exist")
     no_focus(p)
     output(p, lines=False)
@@ -93,6 +103,7 @@ class DockRequest:
     draft: str
     no_focus: bool
     own_note: str | None
+    labels: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +124,8 @@ def _read(args) -> DockRequest:
                   poses=args.poses, orca_docker=args.orca_docker,
                   solvent=args.solvent, topology_check=not args.no_topology_check,
                   draft=args.draft, no_focus=args.no_focus,
-                  own_note=args.note)
+                  own_note=args.note,
+                  labels=tuple(args.labels) if args.labels else None)
 
 
 def _points(text: str) -> list:
@@ -253,6 +265,160 @@ def _write_xtb(request: DockRequest, host_frames, host_numbers, host_comment: st
               f"(needs {XTB_DOCK_BUILD})" for job in jobs])
 
 
+def _check_labels(request: DockRequest) -> None:
+    """Refuse a `--labels` the pair docking does not take, before anything is
+    read or written: only `A B`, only with the xtb form, and no `--host-point`
+    but conformer 1, since each pair's fixed side is its partner's conformer 1."""
+    if request.labels != LABELS:
+        raise UsageError(f"--labels {' '.join(request.labels or ())}: the labels are "
+                         "`A B`, in that order: the first job is partner A, the "
+                         "second partner B")
+    if request.orca_docker:
+        raise UsageError("--labels: the xtb docking's flag; --orca-docker writes one "
+                         "DOCKER job and names no pair")
+    if request.host_point not in (None, 1):
+        raise UsageError(f"--host-point {request.host_point}: with --labels the fixed "
+                         "side of every pair is its partner's conformer 1")
+
+
+def _pair_points(text: str | None, flag: str) -> list:
+    """A labelled docking's upstream conformer numbers: whole numbers from 1,
+    each named once. A number is never renumbered, so a repeat or a zero is
+    refused."""
+    if text is None:
+        return []
+    parts = [piece.strip() for piece in text.replace(" ", ",").split(",") if piece.strip()]
+    try:
+        numbers = [int(piece) for piece in parts]
+    except ValueError:
+        raise UsageError(f"{flag} {text}: the points are whole numbers") from None
+    if not numbers:
+        raise UsageError(f"{flag}: name at least one point, e.g. 1,2,3")
+    if any(number < 1 for number in numbers) or len(set(numbers)) != len(numbers):
+        raise UsageError(f"{flag} {text}: the points are conformer numbers from 1, "
+                         "each named once")
+    return numbers
+
+
+def _pair_atoms(request: DockRequest, job, number: int, label: str, flag: str):
+    """The atoms of one partner's upstream conformer `number`: its lowest for
+    conformer 1, else the point of that number."""
+    if number == 1:
+        return _lowest(request, job, label).atoms
+    try:
+        return requested_point(job, Address(point=number)).atoms
+    except UsageError as exc:
+        raise UsageError(f"{flag}: {exc}") from None
+
+
+@dataclass(frozen=True)
+class _PairJob:
+    """One pair docking job as it would be written: its folder name, its two
+    partner files, and the `job.xtb` text."""
+    name: str
+    files: dict
+    command: str
+
+
+def _pair_job(request: DockRequest, a: int, b: int, atoms: dict, comments: tuple,  # noqa: PLR0913
+              charge: int, mult: int) -> _PairJob:
+    """The `a<N>-b<M>` job: the fixed side is conformer 1 of its partner, A for
+    `(1, 1)`, and comes first among the operands; the other partner is placed
+    onto it."""
+    fixed, placed = ("b", "a") if b == 1 and a != 1 else ("a", "b")
+    command = ["xtb", "dock", f"{fixed}.xyz", f"{placed}.xyz", "--gfn2",
+               "--nfinal", str(request.poses), "--chrg", str(charge),
+               "--uhf", str(mult - 1)]
+    if request.solvent is not None:
+        command += ["--alpb", request.solvent.strip()]
+    number = {"a": a, "b": b}
+    label = (f"{placed.upper()}{number[placed]} onto "
+             f"{fixed.upper()}{number[fixed]}")
+    header = f"# orcamon dock: {label}\n# needs {XTB_DOCK_BUILD}\n"
+    files = {"a.xyz": draft.xyz_text(atoms["a", a], comments[0]),
+             "b.xyz": draft.xyz_text(atoms["b", b], comments[1])}
+    return _PairJob(pool.pair_name(a, b), files, header + shlex.join(command) + "\n")
+
+
+def _check_pair_folder(request: DockRequest, base: Path, jobs: list) -> None:
+    """Every refusal of a labelled docking, before a folder or a job exists:
+    the folder's own rules, and an existing job whose partner files are not
+    the ones this command would write."""
+    if base.exists():
+        if not request.add:
+            raise UsageError(f"{base} exists: a draft never goes into an existing "
+                             "directory")
+        if not base.is_dir():
+            raise UsageError(f"{base} is not a directory: a docking folder holds "
+                             "a<N>-b<M> jobs")
+    elif not base.parent.is_dir():
+        raise UsageError(f"{base.parent} does not exist: a draft directory is made "
+                         "in an existing one")
+    for job in jobs:
+        held = base / job.name
+        if not (held / "job.xtb").is_file():
+            continue
+        for filename, text in job.files.items():
+            try:
+                same = (held / filename).read_text() == text
+            except OSError:
+                same = False
+            if not same:
+                raise UsageError(
+                    f"{held}: it holds a docking of other partners ({filename} is "
+                    "not the one this command would write): rerun the plan in a "
+                    "fresh folder")
+
+
+def _write_labelled(request: DockRequest, first, second, charges: tuple) -> DockAnswer:
+    """Write one `xtb dock` job per pair of partner A's and partner B's
+    upstream conformers, as a command job: the union of `(a, 1)` for each of
+    `--host-points` and `(1, b)` for each of `--guest-points`, and `(1, 1)`
+    once. Each job is `a<N>-b<M>/` with `a.xyz`, `b.xyz` and `job.xtb`; an
+    existing job is reused only when its partner files are byte-identical to
+    what would be written. Every refusal comes before a folder exists."""
+    (a_charge, a_mult), (b_charge, b_mult) = charges
+    a_points = _pair_points(request.host_points, "--host-points")
+    b_points = _pair_points(request.guest_points, "--guest-points")
+    pairs = [(1, 1), *((a, 1) for a in a_points if a != 1),
+             *((1, b) for b in b_points if b != 1)]
+    atoms = {("a", a): _pair_atoms(request, first, a, "host", "--host-points")
+             for a in sorted({a for a, _b in pairs})}
+    atoms |= {("b", b): _pair_atoms(request, second, b, "guest", "--guest-points")
+              for b in sorted({b for _a, b in pairs})}
+    charge, mult = a_charge + b_charge, max(1, a_mult + b_mult - 1)
+    comments = (f"{a_charge} {a_mult}", f"{b_charge} {b_mult}")
+    jobs = [_pair_job(request, a, b, atoms, comments, charge, mult)
+            for a, b in pairs]
+    base = Path(request.draft)
+    _check_pair_folder(request, base, jobs)
+    if not base.exists():
+        base.mkdir()
+    written = []
+    for job in jobs:
+        job_dir = base / job.name
+        if (job_dir / "job.xtb").is_file():
+            continue
+        job_dir.mkdir(exist_ok=True)
+        for filename, text in job.files.items():
+            (job_dir / filename).write_text(text)
+        (job_dir / "job.xtb").write_text(job.command)
+        written.append(job_dir)
+    return DockAnswer(document={
+        "labels": {"A": {"job": request.host, "points": sorted({1, *a_points}),
+                         "atoms": len(atoms["a", 1]), "charge": a_charge,
+                         "mult": a_mult},
+                   "B": {"job": request.guest, "points": sorted({1, *b_points}),
+                         "atoms": len(atoms["b", 1]), "charge": b_charge,
+                         "mult": b_mult}},
+        "pairs": [job.name for job in jobs],
+        "poses": request.poses, "charge": charge, "mult": mult,
+        "draft": {"directory": str(base), "jobs": [str(job) for job in written]},
+        "build": XTB_DOCK_BUILD,
+    }, lines=[f"wrote xtb docking job {job}: job.xtb, a.xyz, b.xyz "
+              f"(needs {XTB_DOCK_BUILD})" for job in written])
+
+
 def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR0915
     """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
@@ -267,6 +433,8 @@ def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR09
     and writes them into the draft's Note, so the mapping survives in
     `orcamon notes`. Every refusal comes before a directory exists."""
     opts = request.opts
+    if request.labels is not None:
+        _check_labels(request)
     if not request.orca_docker:
         refused = [name for name, given in (
             ("--host-atom", request.host_atom is not None),
@@ -303,6 +471,9 @@ def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR09
         raise UsageError(f"{guest.label}: its charge and multiplicity are not known, so "
                          "the guest's comment lines cannot be written")
 
+    if request.labels is not None:
+        return _write_labelled(request, host, guest,
+                               ((host_charge, host_mult), (guest_charge, guest_mult)))
     guest_points, frames = _guest_frames(request, guest)
     if not request.orca_docker:
         guest_lowest = _lowest(request, guest, "guest").atoms

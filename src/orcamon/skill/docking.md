@@ -18,6 +18,21 @@ multiplicity and, with `--solvent`, ALPB solvent. `--poses N` sets `--nfinal` (d
 needs xtb 6.7.0 or a build containing PR #1089; a docking killed by a signal names
 that requirement.
 
+`--labels A B` (only that pair of labels, xtb form only) names the two jobs as partners
+A and B in the order given, which is how `explore` docks. The folder then holds
+`DIR/a<N>-b<M>/`, the docking of A's conformer N with B's conformer M, numbered as
+the upstream job numbers them, whichever partner has more conformers. `--host-points`
+takes A's conformers, which dock against B's lowest, and `--guest-points` B's, which
+dock against A's lowest; the two-lowest pair `a1-b1` is always written, once. Each
+job holds `a.xyz`, `b.xyz` (the charge and multiplicity of its partner on the
+comment line) and `job.xtb`, the fixed side first: `a7-b1` is `xtb dock b.xyz a.xyz`
+under the header `A7 onto B1`, `a1-b3` is `xtb dock a.xyz b.xyz`, `B3 onto A1`. A
+point is never renumbered: a repeated, zero or missing point is refused before
+anything is written, and an existing job is kept only when its `a.xyz` and `b.xyz` are
+byte for byte what the command would write, else the command refuses and says to rerun
+the plan in a fresh folder. `geom` and `energies` on the folder label each pose
+`A7 · B1, structure 3`.
+
 `--orca-docker` writes one ORCA-DOCKER job instead, under `DIR` itself, with the
 method `! XTB`, or `! GFN-FF` with `--method gfnff`. `--host-atom I --guest-atom J`
 biases it toward the picked pair, guest atom first. DOCKER discards a pose whose bonds

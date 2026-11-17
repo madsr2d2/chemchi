@@ -112,6 +112,7 @@ from support.fixtures import (
     run_orcamon,
     screen_env,
     screen_standin,
+    pair_dock_job,
     xtb_dock_job,
 )
 
@@ -312,7 +313,7 @@ def test_a_reacted_xtb_pose_is_never_a_start():
         dock = tree / "dock"
         # Two frames of one reacted pose (the carbons bonded, with no H2) and
         # one unreacted pose, the energies ordering them 1, 2, 3.
-        xtb_dock_job(dock, 1, [(-41.0, bench_pair_atoms(1.20)),
+        pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_atoms(1.20)),
                                 (-40.9, bench_pair_atoms(1.20)),
                                 (-40.8, bench_pair_at(2.0))])
         document = json.loads((tree / "candidates.json").read_text())
@@ -2480,7 +2481,7 @@ def test_plan_json_keys_are_stable():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         check("the plan's top-level keys are exactly these",
-              plan["schema"] == 5
+              plan["schema"] == 6
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
                                  "pool", "poses", "scans", "charged_skipped",
                                  "charged_concerted", "conformers", "crest",

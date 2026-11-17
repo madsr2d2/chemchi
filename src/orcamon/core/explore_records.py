@@ -276,6 +276,9 @@ class Request(Document):
     conformers: int | Missing = MISSING
     poses: int | Missing = MISSING
     charged_concerted: bool = False
+    # The two upstream jobs a pair docking was made from, `{"A": job, "B":
+    # job}`; a one-molecule folder's request carries none (ADR 0060).
+    partners: dict | Missing = MISSING
 
 
 def request_path(dock: str | Path) -> Path:
@@ -297,18 +300,21 @@ def read_request(dock: str | Path) -> Request | None:
     return Request(schema=REQUEST_SCHEMA,
                    conformers=document.get("conformers", MISSING),
                    poses=document.get("poses", MISSING),
-                   charged_concerted=bool(document.get("charged_concerted")))
+                   charged_concerted=bool(document.get("charged_concerted")),
+                   partners=document.get("partners", MISSING))
 
 
 def write_request(dock: str | Path, conformers: int, poses: int,
-                  charged_concerted: bool) -> None:
+                  charged_concerted: bool, partners: dict) -> None:
     """Record what a plan asked the docking for before starting any job, so a
-    plan that dies or is stopped resumes as it was asked."""
+    plan that dies or is stopped resumes as it was asked, and the two
+    upstream jobs its `a<N>-b<M>` jobs were made from."""
     path = request_path(dock)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(to_json(Request(
         schema=REQUEST_SCHEMA, conformers=int(conformers), poses=int(poses),
-        charged_concerted=bool(charged_concerted))), indent=1) + "\n")
+        charged_concerted=bool(charged_concerted),
+        partners=dict(partners))), indent=1) + "\n")
 
 
 def write_one_request(folder: Path, charged_concerted: bool) -> None:
@@ -458,12 +464,21 @@ def _read_record(tree, path, strict: bool):
 
 
 def pose_entries(poses: list) -> list:
-    """The pool's poses as `plan.json` names them: the point, the guest and
-    structure that label it, and its energy."""
-    return [{"point": pose.index, "label": pose.label, "side": pose.side,
-             "guest": pose.guest, "structure": pose.structure,
-             "energy_eh": pose.energy_eh}
-            for pose in poses]
+    """The pool's poses as `plan.json` names them: the point, the label, the
+    structure and the energy, and for a docking pose the upstream conformers
+    `a` and `b` that name it; another pool's pose names its side and guest
+    (ADR 0060)."""
+    return [_pose_entry(pose) for pose in poses]
+
+
+def _pose_entry(pose) -> dict:
+    if pose.a is not None:
+        return {"point": pose.index, "label": pose.label, "a": pose.a,
+                "b": pose.b, "structure": pose.structure,
+                "energy_eh": pose.energy_eh}
+    return {"point": pose.index, "label": pose.label, "side": pose.side,
+            "guest": pose.guest, "structure": pose.structure,
+            "energy_eh": pose.energy_eh}
 
 
 def scan_folder(tree: Path | str, name: str) -> Path:

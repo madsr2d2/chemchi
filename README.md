@@ -147,10 +147,15 @@ in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 `saddles`, `ts` and `imaginary_modes`; schema 5 adds `notes`, the scans whose
 held frame was no longer the pose's species and started from the pose.
-`plan.json` is schema 5, with
+`plan.json` is schema 6, with
 `schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `scans`,
 `charged_skipped`, `charged_concerted`, `conformers`, `crest` and
-`nested_bound`; a scan has `kind`, `pose`, `bonds`, `answer`, `atoms`,
+`nested_bound`; schema 6 names a two-partner docking pose by the upstream
+conformers of its pair, so a `poses` row is `point`, `label`, `a`, `b`,
+`structure` and `energy_eh` (a one-molecule row keeps `side` and `guest`).
+The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
+`structure`, and its `request.json` is schema 2, naming `partners`, the two
+upstream jobs the folder's `a<N>-b<M>` jobs were made from. A scan has `kind`, `pose`, `bonds`, `answer`, `atoms`,
 `changes` and `set`, and a Proton-transfer scan adds `held`, `proton` and
 `held_separation`. `nested.json` is schema 1: `schema` and `attempts`, an
 attempt holding the scan's keys plus `held`, `scanned` and
@@ -1400,10 +1405,10 @@ options:
 ```
 usage: orcamon dock [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                     [--quiet-after S] [--no-cache] [--host-atom I] [--guest-atom J]
-                    [--host-point N] [--host-points N,...] [--guest-points N,...]
-                    [--add] [--method {gfn2,gfnff}] [--poses N] [--orca-docker]
-                    [--solvent NAME] [--no-topology-check] --draft DIR [--note TEXT]
-                    [--no-focus] [--json]
+                    [--labels A B] [--host-point N] [--host-points N,...]
+                    [--guest-points N,...] [--add] [--method {gfn2,gfnff}] [--poses N]
+                    [--orca-docker] [--solvent NAME] [--no-topology-check] --draft DIR
+                    [--note TEXT] [--no-focus] [--json]
                     HOST GUEST
 
 write an xtb docking job per docked conformer, or an ORCA-DOCKER job with --orca-docker (the xtb form needs xtb 6.7.0 or a build containing PR #1089)
@@ -1429,6 +1434,10 @@ options:
                         numbering; give it with --guest-atom
   --guest-atom J        with --orca-docker: the picked guest atom, 0-based in GUEST's
                         own numbering; give it with --host-atom
+  --labels A B          xtb only: name the two jobs partners A and B, in the order given
+                        (only `A B`): the jobs are a<N>-b<M> with the conformer numbers
+                        of each, the fixed side at conformer 1, and --host-points and
+                        --guest-points are A's and B's conformers
   --host-point N        the host geometry to take: a path point as --point takes it
   --host-points N,...   the host conformers to dock against the guest's lowest: comma-
                         separated path points
@@ -1448,8 +1457,9 @@ options:
   --no-topology-check   keep a pose whose bonds changed while DOCKER optimised it
                         (TOPOCHECK FALSE), for a pair that reacts as it docks: by
                         default DOCKER discards such a pose
-  --draft DIR           the folder to write: one g<N> job per guest geometry, or with
-                        --orca-docker the job directory; it must not exist
+  --draft DIR           the folder to write: one g<N> job per guest geometry, one
+                        a<N>-b<M> job per pair with --labels, or with --orca-docker the
+                        job directory; it must not exist
   --note TEXT           the draft's own Note: one comment line per line of TEXT (at most
                         two lines), written after its Provenance lines and before its
                         keywords; the source's Note is not copied
@@ -1799,7 +1809,7 @@ options:
                         TS search takes (default: 2, or 3 for one molecule), stored in
                         candidates.json
   --poses N             with --plan for two partners: the docking's --nfinal, the poses
-                        each guest keeps (default: 15); a one-molecule plan has no
+                        each docked pair keeps (default: 15); a one-molecule plan has no
                         docking
   --conformers N        with --plan or --ts for two partners: conformers docked per
                         flexible partner, spread through its energy-sorted list

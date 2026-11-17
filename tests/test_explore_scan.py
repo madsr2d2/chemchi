@@ -57,7 +57,7 @@ from support.fixtures import (
     route_xtb,
     run_json,
     run_orcamon,
-    xtb_dock_job,
+    pair_dock_job,
 )
 import json
 import os
@@ -2583,7 +2583,7 @@ def test_a_wider_region_runs_only_the_new_scans():  # noqa: PLR0915
             if picked[0] != 0:
                 raise AssertionError(f"the widening fixture's pick exited "
                                      f"{picked[0]}: {(picked[1] + picked[2])[:300]}")
-        xtb_dock_job(folder / "dock", 1,
+        pair_dock_job(folder / "dock", 1, 1,
                       [(-41.0, bench_pair_at(2.0))])
         standins = bench_arm_standins(root)
         xtb = route_xtb(root)

@@ -1,5 +1,5 @@
 {
- "schema": 5,
+ "schema": 6,
  "solvent": null,
  "ceiling": 250.0,
  "starts": 2,
@@ -9,17 +9,17 @@
  "poses": [
   {
    "point": 1,
-   "label": "guest 1 \u00b7 structure 1",
-   "side": "guest",
-   "guest": 1,
+   "label": "A1 \u00b7 B1, structure 1",
+   "a": 1,
+   "b": 1,
    "structure": 1,
    "energy_eh": -41.0
   },
   {
    "point": 2,
-   "label": "guest 1 \u00b7 structure 2",
-   "side": "guest",
-   "guest": 1,
+   "label": "A1 \u00b7 B1, structure 2",
+   "a": 1,
+   "b": 1,
    "structure": 2,
    "energy_eh": -40.99
   }

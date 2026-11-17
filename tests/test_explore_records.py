@@ -80,7 +80,7 @@ def test_each_document_record_round_trips_its_base_bytes():
               f"{(tmp / 'reference.json').read_text()[:200]}")
         request = records.read_request(base)
         records.write_request(tmp, request.conformers, request.poses,
-                              request.charged_concerted)
+                              request.charged_concerted, request.partners)
         check("request.json reads and writes back byte for byte",
               (tmp / "request.json").read_bytes()
               == (base / "request.json").read_bytes(),

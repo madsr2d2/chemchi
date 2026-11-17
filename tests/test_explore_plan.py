@@ -104,7 +104,7 @@ from support.fixtures import (
     run_orcamon,
     screen_env,
     screen_standin,
-    xtb_dock_job,
+    pair_dock_job,
 )
 import json
 import os
@@ -222,8 +222,9 @@ args = sys.argv[1:]
 print("   * xtb version 6.7.0 (fake, route)", flush=True)
 if "dock" in args:
     print("   * xtb-docking algorithm 6.7.1 (fake, route)", flush=True)
-    host = open("host.xyz").read().splitlines()
-    guest = open("guest.xyz").read().splitlines()
+    where = args.index("dock") + 1
+    host = open(args[where]).read().splitlines()
+    guest = open(args[where + 1]).read().splitlines()
     atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]
     open("final_structures.xyz", "w").write(
         f"{len(atoms)}\n-41.0000000000\n" + "\n".join(atoms) + "\n")
@@ -1529,7 +1530,7 @@ def test_plan_starts_no_orca():
                 os.environ["ORCAMON_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 5, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 6, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -1610,7 +1611,7 @@ def test_a_charged_pair_carries_its_charge_through_the_plan():
                 os.environ.pop("ROUTE_XTB_CALLS", None)
             else:
                 os.environ["ROUTE_XTB_CALLS"] = saved
-        dock = folder / "dock" / "g1" / "job.xtb"
+        dock = folder / "dock" / "a1-b1" / "job.xtb"
         line = dock.read_text().splitlines()[-1] if dock.is_file() else ""
         tokens = line.split()
         check("the docking job's charge is the pair's and its --uhf the "
@@ -1739,7 +1740,7 @@ def test_plan_reuses_a_matching_crest_search():
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
         check("plan.json carries crest under the unchanged schema",
-              plan.get("schema") == 5
+              plan.get("schema") == 6
               and set(plan.get("crest") or {}) == {"A", "B"}
               and all(list(record) == ["state", "atoms", "levels", "solvent",
                                        "conformers", "lowest_eh",
@@ -2302,7 +2303,7 @@ def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
 
 
 def test_plan_json_is_schema_five_with_the_nested_bound():
-    print("\n#419: plan.json is schema 5 and nested_bound is three times the "
+    print("\n#419: plan.json is schema 6 and nested_bound is three times the "
           "shortlisted poses with two changed heavy-atom bonds")
     import json
     import tempfile
@@ -2317,8 +2318,8 @@ def test_plan_json_is_schema_five_with_the_nested_bound():
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
         written = json.loads((folder / "plan.json").read_text())
-        check("the plan is schema 5 and carries nested_bound",
-              written["schema"] == 5 and written["nested_bound"] == 3,
+        check("the plan is schema 6 and carries nested_bound",
+              written["schema"] == 6 and written["nested_bound"] == 3,
               f"{written.get('schema')} {written.get('nested_bound')}")
         check("the nested bound is three per shortlisted two-heavy pose",
               written["nested_bound"] == 3 * 1,
@@ -2587,12 +2588,12 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               f"{sorted(plan['crest'])}")
         frames = _xyz_frames(
             (folder / "pool" / "B" / "conformers.xyz").read_text())
-        check("the dock takes its host conformers from the copied pool",
-              _same_x(_xyz_coords(folder / "dock" / "g1" / "host.xyz"),
+        check("the dock takes B's conformers from the copied pool",
+              _same_x(_xyz_coords(folder / "dock" / "a1-b1" / "b.xyz"),
                       frames[0])
-              and _same_x(_xyz_coords(folder / "dock" / "h2" / "host.xyz"),
+              and _same_x(_xyz_coords(folder / "dock" / "a1-b2" / "b.xyz"),
                           frames[1]),
-              f"{_xyz_coords(folder / 'dock' / 'h2' / 'host.xyz')[0][1]} vs "
+              f"{_xyz_coords(folder / 'dock' / 'a1-b2' / 'b.xyz')[0][1]} vs "
               f"{frames[1][0][1]}")
         reference = json.loads((folder / "reference.json").read_text())
         check("B's reference entry is the pool's lowest frame",
@@ -2642,9 +2643,9 @@ def test_a_pair_plan_takes_a_supplied_pool_for_one_partner():
               and reference["partners"][1]["energy_eh"] == -31.5,
               f"{code5} {record.get('source')} {reference['partners']} "
               f"{(out5 + err5)[-500:]}")
-        check("it docks again from the new pool, dropping the old host poses",
-              "h4" not in _plan_job_names(folder)
-              and "h3" in _plan_job_names(folder),
+        check("it docks again from the new pool, dropping the old B conformers",
+              "a1-b4" not in _plan_job_names(folder)
+              and "a1-b3" in _plan_job_names(folder),
               f"{_plan_job_names(folder)}")
 
 
@@ -2948,8 +2949,8 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
               f"{sorted(path.name for path in folder.iterdir())}")
 
 
-def test_a_late_guest_does_not_renumber_planned_poses():
-    print("\n#358: a guest that finishes after a plan takes later pose numbers, "
+def test_a_late_pair_does_not_renumber_planned_poses():
+    print("\n#358: a pair that finishes after a plan takes later pose numbers, "
           "so a planned scan still runs on its own pose")
     import math
     import tempfile
@@ -2962,8 +2963,8 @@ def test_a_late_guest_does_not_renumber_planned_poses():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
         low = bench_pair_at(3.3)
-        xtb_dock_job(folder / "dock", 2, [(-50.0, low)])
-        g2 = folder / "dock" / "g2"
+        pair_dock_job(folder / "dock", 1, 2, [(-50.0, low)])
+        g2 = folder / "dock" / "a1-b2"
         done = (g2 / "job.out").read_text()
         (g2 / "job.out").write_text("still going\n")
         before = {pose.index: pose.atoms
@@ -3178,7 +3179,7 @@ def test_plan_catches_a_stopped_step():
         standins = bench_arm_standins(root)
         with mock.patch.object(
                 exroute, "drive",
-                side_effect=exshared.TimedOut("dock/g1: timed out")):
+                side_effect=exshared.TimedOut("dock/a1-b1: timed out")):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("a timed-out docking exits non-zero with no plan",
@@ -3186,7 +3187,7 @@ def test_plan_catches_a_stopped_step():
               and not (folder / "plan.json").is_file(),
               f"{code} {(out + err)[-300:]}")
         with mock.patch.object(exroute, "drive",
-                               side_effect=exshared.Stopped("dock/g1: stopped")):
+                               side_effect=exshared.Stopped("dock/a1-b1: stopped")):
             with _route_env(root, folder, root):
                 code, out, err = _route_plan_run(root, folder, standins, xtb)
         check("a person's stop exits as the other tiers do, with its note",
@@ -3484,24 +3485,26 @@ def test_a_rerun_with_more_conformers_keeps_existing_poses():
 
         def dock(*extra):
             return run_orcamon(["--root", str(root), "dock", "host", "guest",
+                             "--labels", "A", "B",
                              "--no-focus", "--draft", str(root / "dock"),
                              *extra])
 
         code, out, err = dock("--guest-points", "1,2,3")
         for number in (1, 2, 3):
-            _finish_dock_job(root / "dock" / f"g{number}", -41.0 - number / 100)
+            _finish_dock_job(root / "dock" / f"a1-b{number}",
+                             -41.0 - number / 100)
         first = [(pose.index, pose.label)
                  for pose in expools.dock_pool(root / "dock")]
         code2, out2, err2 = dock("--guest-points", "1,2,3,4", "--add")
         check("the rerun adds the fourth job", code2 == 0, f"{out2}{err2}")
-        _finish_dock_job(root / "dock" / "g4", -42.0)
+        _finish_dock_job(root / "dock" / "a1-b4", -42.0)
         second = [(pose.index, pose.label)
                   for pose in expools.dock_pool(root / "dock")]
         check("the rerun adds the fourth job and keeps the first three",
               code == 0 and code2 == 0
               and sorted(path.name for path in (root / "dock").iterdir()
                          if path.is_dir())
-              == ["g1", "g2", "g3", "g4"],
+              == ["a1-b1", "a1-b2", "a1-b3", "a1-b4"],
               f"{code} {code2} {out2}{err2}")
         check("every existing pose keeps its number and label",
               [item for item in second if item in first] == first,
@@ -3544,9 +3547,99 @@ def test_a_candidates_poses_come_from_different_conformers():
               f"{[(p.index, p.guest) for p in same]}")
 
 
+def test_pair_pool_readers_preserve_pins_and_freshness():
+    print("\n#430: the pair pool pins (a, b, structure) once, every reader "
+          "names poses by their pair, and a change on either axis is seen")
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+    from orcamon.core import pool
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        dock = root / "reaction" / "dock"
+        pair_dock_job(dock, 1, 1, [(-41.0, bench_pair_at(2.0))])
+        pair_dock_job(dock, 2, 1, [(-41.5, bench_pair_at(2.3))])
+        first = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        check("the first read numbers the poses by energy and names their pair",
+              first == [(1, "A2 \u00b7 B1, structure 1"),
+                        (2, "A1 \u00b7 B1, structure 1")], f"{first}")
+        pinned = json.loads((dock / "pool.json").read_text())
+        check("pool.json is schema 2 with rows exactly point, a, b, structure",
+              pinned == {"schema": 2, "poses": [
+                  {"point": 1, "a": 2, "b": 1, "structure": 1},
+                  {"point": 2, "a": 1, "b": 1, "structure": 1}]}, f"{pinned}")
+        # A later arrival with the lowest energy of all appends; no pose moves.
+        pair_dock_job(dock, 1, 2, [(-42.0, bench_pair_at(2.6))])
+        second = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
+        check("a late lower-energy pair takes the next point and renumbers none",
+              second == [*first, (3, "A1 \u00b7 B2, structure 1")], f"{second}")
+        check("it is pinned as a row of its own",
+              json.loads((dock / "pool.json").read_text())["poses"][2]
+              == {"point": 3, "a": 1, "b": 2, "structure": 1}, f"{pinned}")
+
+        # The cache of a plan's pool reads sees a job added on either axis.
+        plan = SimpleNamespace(dock="dock",
+                               view=SimpleNamespace(tree=str(dock.parent)))
+        seen = [len(explanning.pool_poses(plan))]
+        pair_dock_job(dock, 3, 1, [(-40.0, bench_pair_at(2.9))])
+        seen.append(len(explanning.pool_poses(plan)))
+        pair_dock_job(dock, 1, 3, [(-39.0, bench_pair_at(3.2))])
+        seen.append(len(explanning.pool_poses(plan)))
+        check("a new A conformer and then a new B conformer each change the "
+              "cached read", seen == [3, 4, 5], f"{seen}")
+
+        # Reads write nothing: geom, energies and status leave pool.json as it is.
+        bytes_before = (dock / "pool.json").read_bytes()
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        code, doc, err = run_json([*argv, "geom", str(dock), "--point", "3"])
+        check("geom --point 3 resolves the folder of pair jobs and reads the "
+              "late pair's own geometry",
+              code == 0 and doc is not None
+              and [tuple(atom) for atom in doc["atoms"]]
+              == [tuple(atom) for atom in bench_pair_at(2.6)], f"{code} {err}")
+        code, doc, err = run_json([*argv, "energies", str(dock)])
+        labels = [row["label"] for row in (doc or {}).get("rows", [])]
+        check("energies lists the poses under their pair labels",
+              code == 0 and "A1 \u00b7 B2, structure 1" in labels
+              and "A2 \u00b7 B1, structure 1" in labels, f"{code} {labels} {err}")
+        check("neither read rewrote pool.json",
+              (dock / "pool.json").read_bytes() == bytes_before)
+        fresh = root / "fresh" / "dock"
+        pair_dock_job(fresh, 1, 1, [(-41.0, bench_pair_at(2.0))])
+        run_json([*argv, "geom", str(fresh), "--point", "1"])
+        run_json([*argv, "energies", str(fresh)])
+        check("a folder never pinned stays unpinned after geom and energies",
+              not (fresh / "pool.json").exists(),
+              f"{sorted(path.name for path in fresh.iterdir())}")
+        folder, _entries = _plan_folder(
+            root / "planned",
+            [{"rank": 1, "entry": _explore_entry(False),
+              "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        code, out, err = explore_route(root / "planned", folder, "--status")
+        check("explore --status reads the pool and writes no pool.json",
+              code == 0 and not (folder / "dock" / "pool.json").exists(),
+              f"{code} {(out + err)[-200:]}")
+
+        # The shortlist spreads over (a, b), not over a side.
+        folder2, _entries2 = _explore_folder(
+            root / "two", [{"rank": 1, "entry": _explore_entry(False)}], None)
+        document = explore_records.read_set(folder2 / "c1" / "set.json")
+        poses = [pool.Pose(1, bench_pair_at(2.0), -41.0, structure=1, a=1, b=1),
+                 pool.Pose(2, bench_pair_at(2.01), -41.1, structure=2, a=1, b=1),
+                 pool.Pose(3, bench_pair_at(2.2), -41.2, structure=1, a=2, b=1)]
+        two = pool.shortlist(document, poses, 2)
+        three = pool.shortlist(document, poses, 3)
+        check("the second pick leaves the first pair, the third returns to it",
+              [pose.conformer for pose in two] == [(1, 1), (2, 1)]
+              and [pose.conformer for pose in three] == [(1, 1), (2, 1), (1, 1)],
+              f"{[p.conformer for p in two]} {[p.conformer for p in three]}")
+
+
 def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
-    print("\n#377: --plan --conformers 4 docks 1, 7, 14 and 20 from one "
-          "partner and the other's above-lowest conformers")
+    print("\n#377: --plan --conformers 4 docks A's 1, 7, 14 and 20 against B's "
+          "lowest and B's 2 and 3 against A's lowest")
     import json
     import tempfile
     from pathlib import Path
@@ -3590,8 +3683,9 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
         jobs = (sorted(path.name for path in (folder / "dock").iterdir()
                        if path.is_dir())
                 if (folder / "dock").is_dir() else [])
-        check("the plan docks 1, 7, 14 and 20 and the host's 2 and 3",
-              code == 0 and jobs == ["g1", "g14", "g20", "g7", "h2", "h3"],
+        check("the plan docks the pairs (1,1), (7,1), (14,1), (20,1), (1,2) and (1,3)",
+              code == 0 and jobs == ["a1-b1", "a1-b2", "a1-b3", "a14-b1",
+                                     "a20-b1", "a7-b1"],
               f"{code} {jobs} {(out + err)[-400:]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
@@ -3602,6 +3696,255 @@ def test_the_plan_docks_both_ensembles_at_the_conformer_cap():
               code == 0 and later == jobs
               and json.loads((folder / "plan.json").read_text())["conformers"] == 4,
               f"{code} {later} {(out + err)[-400:]}")
+
+
+def _pair_expectations():
+    """The docking tree each partner mix must write at `--conformers 4`,
+    written out by hand from the spec: the (a, 1) pairs of A's chosen
+    conformers, the (1, b) pairs of B's, and (1, 1) once. A 20-conformer
+    ensemble is docked at 1, 7, 14 and 20, the evenly spread points."""
+    return [
+        ("both flexible", ("OCc1ccccc1", "OCCC"), 20, 3,
+         ["a1-b1", "a1-b2", "a1-b3", "a7-b1", "a14-b1", "a20-b1"],
+         {"A": "crest/A", "B": "crest/B"}),
+        ("only A flexible", ("OCc1ccccc1", "C"), 20, None,
+         ["a1-b1", "a7-b1", "a14-b1", "a20-b1"],
+         {"A": "crest/A", "B": "partners/B"}),
+        ("only B flexible", ("C", "OCCC"), None, 20,
+         ["a1-b1", "a1-b7", "a1-b14", "a1-b20"],
+         {"A": "partners/A", "B": "crest/B"}),
+        ("neither flexible", ("C", "C"), None, None, ["a1-b1"],
+         {"A": "partners/A", "B": "partners/B"}),
+    ]
+
+
+def test_the_docking_tree_names_its_pairs():
+    print("\n#430: the docking tree is a<N>-b<M>, the union of A's (a, 1) and "
+          "B's (1, b) pairs with (1, 1) once, whichever partner has more "
+          "conformers")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    def read_xyz(path):
+        lines = Path(path).read_text().splitlines()
+        count = int(lines[0])
+        return lines[1], [(row.split()[0], *map(float, row.split()[1:4]))
+                          for row in lines[2:2 + count]]
+
+    def upstream(folder, name, number):
+        crest = folder / "crest" / name / "crest_conformers.xyz"
+        source = (crest if crest.is_file()
+                  else folder / "partners" / name / "job.xyz")
+        frame = _xyz_frames(source.read_text())[number - 1]
+        return [(row[0], *map(float, row[1:4])) for row in frame]
+
+    def same(one, other):
+        return len(one) == len(other) and all(
+            a[0] == b[0] and all(abs(x - y) < 1e-6 for x, y in zip(a[1:], b[1:]))
+            for a, b in zip(one, other))
+
+    for case, smiles, a_count, b_count, expected, partners in _pair_expectations():
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = _plan_two_flexible(root, a_count, b_count, smiles=smiles,
+                                        shift=1.0)
+            standins = bench_arm_standins(root)
+            xtb = route_xtb(root)
+            with _route_env(root, folder, root / "prepared"):
+                code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                                 "--conformers", "4")
+            names = _plan_job_names(folder)
+            check(f"{case}: the jobs are exactly the pair union, (1,1) once",
+                  code == 0 and names == sorted(
+                      expected, key=lambda name: tuple(
+                          int(part) for part in name.replace("a", "").split("-b"))),
+                  f"{code} {names} {(out + err)[-300:]}")
+            wrong = []
+            for name in expected:
+                a, b = (int(part) for part in name[1:].split("-b"))
+                job = folder / "dock" / name
+                a_comment, a_atoms = read_xyz(job / "a.xyz")
+                b_comment, b_atoms = read_xyz(job / "b.xyz")
+                tokens = (job / "job.xtb").read_text().splitlines()[-1].split()
+                header = (job / "job.xtb").read_text().splitlines()[0]
+                placed_a = b == 1 and a != 1
+                if not (a_comment == "0 1" and b_comment == "0 1"
+                        and same(a_atoms, upstream(folder, "A", a))
+                        and same(b_atoms, upstream(folder, "B", b))
+                        and tokens[2:4] == (["b.xyz", "a.xyz"] if placed_a
+                                            else ["a.xyz", "b.xyz"])
+                        and header == ("# orcamon dock: A%d onto B1" % a
+                                       if placed_a else
+                                       "# orcamon dock: B%d onto A1" % b)):
+                    wrong.append((name, a_comment, b_comment, tokens[2:4], header))
+            check(f"{case}: each job holds its own two conformers' atoms and "
+                  "charge/multiplicity comments, the fixed side first",
+                  not wrong, f"{wrong}")
+            pool_rows = json.loads((folder / "dock" / "pool.json").read_text())
+            pairs = [(int(n[1:].split("-b")[0]), int(n[1:].split("-b")[1]))
+                     for n in expected]
+            check(f"{case}: pool.json is schema 2, rows exactly point, a, b, "
+                  "structure, in pair order",
+                  pool_rows["schema"] == 2
+                  and pool_rows["poses"] == [
+                      {"point": index + 1, "a": a, "b": b, "structure": 1}
+                      for index, (a, b) in enumerate(sorted(pairs))],
+                  f"{pool_rows}")
+            plan = json.loads((folder / "plan.json").read_text())
+            check(f"{case}: plan.json is schema 6 and its docking rows are "
+                  "point, label, a, b, structure, energy_eh",
+                  plan["schema"] == 6 and [list(row) for row in plan["poses"]]
+                  == [["point", "label", "a", "b", "structure", "energy_eh"]] * len(pairs)
+                  and [row["label"] for row in plan["poses"]] == [
+                      f"A{a} \u00b7 B{b}, structure 1" for a, b in sorted(pairs)],
+                  f"{plan['poses'][:2]}")
+            request = json.loads((folder / "dock" / "request.json").read_text())
+            check(f"{case}: request.json is schema 2 and names the two upstream "
+                  "jobs",
+                  request["schema"] == 2 and request["partners"] == partners,
+                  f"{request}")
+
+
+def _tree_digest(folder):
+    """Every file and link under `folder` with its bytes' hash, for a test that
+    shows a refused command left the tree as it was."""
+    import hashlib
+    from pathlib import Path
+
+    found = {}
+    for path in sorted(Path(folder).rglob("*")):
+        if path.is_symlink():
+            found[str(path.relative_to(folder))] = "-> " + os.readlink(path)
+        elif path.is_file():
+            found[str(path.relative_to(folder))] = hashlib.sha256(
+                path.read_bytes()).hexdigest()
+    return found
+
+
+def test_a_changed_conformer_count_renames_no_docking_job():
+    print("\n#430: a CREST rerun that makes the other partner the one with "
+          "more conformers renames no docking job and reuses none for the "
+          "other partner")
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 7, 3, shift=1.0)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared"):
+            first = _route_plan_run(root, folder, standins, xtb)
+        before_names = _plan_job_names(folder)
+        before = _tree_digest(folder / "dock")
+        _prepare_crest(root, "A", conformers=2, shift=1.0)
+        crest = _crest_copies_prepared(root)
+        saved = os.environ.get("CREST_PREPARED")
+        os.environ["CREST_PREPARED"] = str(root / "prepared")
+        try:
+            second = _crest_plan(root, folder, "--refresh-crest", "A",
+                                 "--crest-ok", "A", crest=crest)
+        finally:
+            if saved is None:
+                os.environ.pop("CREST_PREPARED", None)
+            else:
+                os.environ["CREST_PREPARED"] = saved
+        after = _tree_digest(folder / "dock")
+        a_count = len(_xyz_frames(
+            (folder / "crest" / "A" / "crest_conformers.xyz").read_text()))
+        check("A had more conformers (7 against 3) and now has fewer (2)",
+              first[0] == 0 and second[0] == 0 and a_count == 2
+              and before_names == ["a1-b1", "a1-b2", "a1-b3", "a2-b1", "a3-b1",
+                                   "a4-b1", "a5-b1", "a6-b1", "a7-b1"],
+              f"{first[0]} {second[0]} {a_count} {before_names} "
+              f"{(second[1] + second[2])[-300:]}")
+        check("every docking file is where it was, byte for byte, and none was "
+              "added: nothing renamed, nothing reused for the other partner",
+              after == before and not any(
+                  name.startswith(("g", "h")) for name in _plan_job_names(folder)),
+              f"{sorted(set(after) ^ set(before))}")
+        request = json.loads((folder / "dock" / "request.json").read_text())
+        check("the request still names A and B as they were",
+              request["partners"] == {"A": "crest/A", "B": "crest/B"},
+              f"{request}")
+
+
+def test_labelled_docking_reuse_checks_partner_provenance():
+    print("\n#430: a plan reuses a folder's a<N>-b<M> jobs only when request.json "
+          "records the partners they were made from")
+    import json
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _plan_two_flexible(root, 3, 2, shift=1.0)
+        standins = bench_arm_standins(root)
+        xtb = route_xtb(root)
+        with _route_env(root, folder, root / "prepared") as calls:
+            first = _route_plan_run(root, folder, standins, xtb)
+            request = folder / "dock" / "request.json"
+            kept = json.loads(request.read_text())
+            (folder / "dock" / "a1-b1" / "sentinel.txt").write_text("keep\n")
+            (folder / "crest" / "A" / "sentinel.txt").write_text("keep\n")
+            check("the first plan records the partners",
+                  first[0] == 0 and kept["partners"] == {"A": "crest/A",
+                                                         "B": "crest/B"},
+                  f"{first[0]} {kept}")
+            variants = [
+                ("no request.json", None),
+                ("a request with no partners",
+                 {key: value for key, value in kept.items() if key != "partners"}),
+                ("partners swapped", {**kept, "partners": {"A": "crest/B",
+                                                           "B": "crest/A"}}),
+                ("another B", {**kept, "partners": {"A": "crest/A",
+                                                    "B": "partners/B"}}),
+            ]
+            for case, record in variants:
+                if record is None:
+                    request.unlink()
+                else:
+                    request.write_text(json.dumps(record))
+                digest = _tree_digest(folder)
+                started = calls.stat().st_size if calls.exists() else 0
+                code, out, err = _route_plan_run(root, folder, standins, xtb)
+                text = (out + err).strip()
+                check(f"{case}: refused before any write or child start, with "
+                      "the fresh-folder remedy",
+                      code != 0 and text.endswith("rerun the plan in a fresh folder")
+                      and "dock/request.json" in text
+                      and _tree_digest(folder) == digest
+                      and (calls.stat().st_size if calls.exists() else 0) == started,
+                      f"{code} {text[-300:]} "
+                      f"{sorted(set(_tree_digest(folder).items()) ^ set(digest.items()))}")
+            # A changed supplied pool is ADR 0051's rewrite route: it rewrites
+            # dock/ and records the new partners, whatever the old record held.
+            source = _finished_supplied_search(
+                root, folder, conformers=2, lowest=-30.25,
+                molecule=folder / "partners" / "B")
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--pool", f"B={source}")
+            recorded = json.loads(request.read_text())
+            check("a changed pool rewrites the docking and records the new "
+                  "partners",
+                  code == 0 and recorded["partners"] == {"A": "crest/A",
+                                                         "B": "pool/B"}
+                  and not (folder / "dock" / "a1-b1" / "sentinel.txt").exists(),
+                  f"{code} {recorded} {(out + err)[-300:]}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = one_molecule_rigid_folder(root)
+        code, out, err = one_molecule_plan(root, folder)
+        record = json.loads((folder / "request.json").read_text())
+        check("a one-molecule folder's request is schema 2 with no partners and "
+              "its plan runs normally",
+              code == 0 and record["schema"] == 2 and "partners" not in record
+              and (folder / "plan.json").is_file(), f"{code} {record} {(out + err)[-200:]}")
+        shutil.rmtree(folder / "conf", ignore_errors=True)
 
 
 def test_sigterm_during_plan_leaves_no_wait():
@@ -4108,9 +4451,10 @@ def test_guest_jobs_dock_on_the_hosts_lowest():
               f"vs {guests[0][0][1]}")
 
 
-def test_a_plan_docks_guests_on_the_hosts_lowest():
+def test_a_plan_docks_every_pair_against_the_other_partners_lowest():
     from pathlib import Path
-    print("\n#380: --plan's guest jobs dock the host's lowest conformer")
+    print("\n#380: --plan's a<N>-b1 jobs dock A's conformer N on B's lowest, "
+          "and its a1-b<M> jobs dock B's conformer M on A's lowest")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = _plan_two_flexible(root, 20, 3)
@@ -4132,14 +4476,32 @@ def test_a_plan_docks_guests_on_the_hosts_lowest():
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--conformers", "4")
-        host = _xyz_coords(folder / "dock" / "g1" / "host.xyz")
-        frames = _xyz_frames(
+        a_frames = _xyz_frames(
+            (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
+        b_frames = _xyz_frames(
             (folder / "crest" / "B" / "crest_conformers.xyz").read_text())
-        check("--plan's g1 docks the host's (B's) lowest conformer",
-              code == 0 and _same_x(host, frames[0])
-              and not _same_x(host, frames[1]),
-              f"{code} {_plan_job_names(folder)} "
-              f"{host[0][1]} vs {frames[0][0][1]} / {frames[1][0][1]}")
+
+        def held(job, name):
+            return _xyz_coords(folder / "dock" / job / name)
+
+        check("every a<N>-b1 job carries B's lowest conformer",
+              code == 0 and all(_same_x(held(job, "b.xyz"), b_frames[0])
+                                for job in ("a1-b1", "a7-b1", "a14-b1", "a20-b1")),
+              f"{code} {_plan_job_names(folder)}")
+        check("each a<N>-b1 job carries A's conformer N",
+              all(_same_x(held(f"a{n}-b1", "a.xyz"), a_frames[n - 1])
+                  for n in (1, 7, 14, 20)),
+              f"{ {n: held(f'a{n}-b1', 'a.xyz')[0][1] for n in (1, 7, 14, 20)} }")
+        check("every a1-b<M> job carries A's lowest conformer and B's conformer M",
+              all(_same_x(held(f"a1-b{m}", "a.xyz"), a_frames[0])
+                  and _same_x(held(f"a1-b{m}", "b.xyz"), b_frames[m - 1])
+                  for m in (2, 3)),
+              f"{_plan_job_names(folder)}")
+        first = (folder / "dock" / "a7-b1" / "job.xtb").read_text().splitlines()
+        check("the placed A conformer is the second operand, the fixed B the first",
+              first[0] == "# orcamon dock: A7 onto B1"
+              and first[-1].split()[:4] == ["xtb", "dock", "b.xyz", "a.xyz"],
+              f"{first}")
 
 
 def test_a_lower_conformer_cap_docks_nothing_new():
@@ -5032,7 +5394,7 @@ def test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on():
         with _route_env(root, folder, root / "prepared"):
             first = _route_plan_run(root, folder, standins, dying,
                                     "--conformers", "2")
-            g1 = folder / "dock" / "g1" / "job.out"
+            g1 = folder / "dock" / "a1-b1" / "job.out"
             pool_before = (folder / "dock" / "pool.json").read_text() \
                 if (folder / "dock" / "pool.json").is_file() else None
             ino_before = g1.stat().st_ino if g1.is_file() else None
@@ -5051,7 +5413,7 @@ def test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on():
               f"{first[0]} {(first[1] + first[2])[-300:]}")
         check("the dead plan left unfinished added jobs",
               second[0] != 0 and jobs_mid, f"{second[0]} {jobs_mid}")
-        check("a lower cap keeps the finished g1 and the pool it names",
+        check("a lower cap keeps the finished a1-b1 and the pool it names",
               ino_before is not None and ino_before == ino_after
               and pool_before == pool_after,
               f"{ino_before} -> {ino_after}; pool same "
@@ -5193,7 +5555,7 @@ def test_ts_plans_first():
         plan = (json.loads((folder / "plan.json").read_text())
                 if (folder / "plan.json").is_file() else {})
         check("--ts writes plan.json and runs the plan's scans",
-              code == 0 and plan.get("schema") == 5 and plan.get("scans"),
+              code == 0 and plan.get("schema") == 6 and plan.get("scans"),
               f"{code} {plan} {(out + err)[-400:]}")
 
 
@@ -6129,7 +6491,7 @@ BLACK_BOX_TESTS = [
     'test_plan_json_carries_the_notes',
     'test_the_table_after_plan_says_no_scan_has_run',
     'test_guest_jobs_dock_on_the_hosts_lowest',
-    'test_a_plan_docks_guests_on_the_hosts_lowest',
+    'test_a_plan_docks_every_pair_against_the_other_partners_lowest',
     'test_a_lower_conformer_cap_docks_nothing_new',
     'test_a_failed_plan_keeps_charged_concerted',
     'test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on',
@@ -6198,7 +6560,7 @@ TESTS = [
     "test_ts_passes_crest_floor_and_replans",
     "test_a_refused_plan_writes_no_consent",
     "test_a_second_tier_is_refused_while_a_plan_waits_in_crest",
-    "test_a_late_guest_does_not_renumber_planned_poses",
+    "test_a_late_pair_does_not_renumber_planned_poses",
     "test_a_dead_docking_is_not_a_clean_empty_plan",
     "test_a_fresh_ts_says_the_docking_died",
     "test_stored_starts_reach_the_plan",
@@ -6235,6 +6597,10 @@ TESTS = [
     "test_a_rerun_with_more_conformers_keeps_existing_poses",
     "test_a_candidates_poses_come_from_different_conformers",
     "test_the_plan_docks_both_ensembles_at_the_conformer_cap",
+    "test_the_docking_tree_names_its_pairs",
+    "test_pair_pool_readers_preserve_pins_and_freshness",
+    "test_a_changed_conformer_count_renames_no_docking_job",
+    "test_labelled_docking_reuse_checks_partner_provenance",
     "test_sigterm_during_plan_leaves_no_wait",
     "test_the_second_plan_after_a_sigterm_resumes",
     "test_a_writing_tier_refuses_while_a_plan_docks",
@@ -6247,7 +6613,7 @@ TESTS = [
     "test_plan_json_carries_the_notes",
     "test_the_table_after_plan_says_no_scan_has_run",
     "test_guest_jobs_dock_on_the_hosts_lowest",
-    "test_a_plan_docks_guests_on_the_hosts_lowest",
+    "test_a_plan_docks_every_pair_against_the_other_partners_lowest",
     "test_a_lower_conformer_cap_docks_nothing_new",
     "test_a_failed_plan_keeps_its_conformer_cap",
     "test_a_failed_plan_keeps_charged_concerted",

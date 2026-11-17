@@ -1,6 +1,10 @@
 {
- "schema": 1,
+ "schema": 2,
  "conformers": 10,
  "poses": 15,
- "charged_concerted": false
+ "charged_concerted": false,
+ "partners": {
+  "A": "crest/A",
+  "B": "crest/B"
+ }
 }

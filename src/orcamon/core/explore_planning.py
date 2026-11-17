@@ -154,8 +154,8 @@ def _pool_key(plan) -> tuple:
     base = Path(plan.view.tree) / plan.dock
     stamps = []
     names = [*(base.glob("job.docker*.xyz")),
-             *(base.glob("g*/final_structures.xyz")),
-             *(base.glob("g*/job.out")),
+             *(base.glob("a*-b*/final_structures.xyz")),
+             *(base.glob("a*-b*/job.out")),
              base / "final_structures.xyz", base / "job.out"]
     for path in sorted(names):
         try:
@@ -209,7 +209,7 @@ def pool_poses(plan: chain.Plan) -> list:
     if key in _POOL_CACHE:
         return _POOL_CACHE[key]
     base = Path(plan.view.tree) / plan.dock
-    if any(base.glob("g*/final_structures.xyz")) \
+    if any(base.glob("a*-b*/final_structures.xyz")) \
             or (base / "final_structures.xyz").is_file():
         poses = dock_pool(base)
         _POOL_CACHE[key] = poses

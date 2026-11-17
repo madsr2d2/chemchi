@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +39,20 @@ from . import graph as graphs
 from .geometry import bonds
 from .explore_document import Document, to_json
 from .units import EH_TO_KJ_PER_MOL
+
+# The schema of a docking folder's `pool.json`: rows `point, a, b, structure`.
+POOL_SCHEMA = 2
+
+# An exploration's docking job: partner A's conformer `a` with partner B's
+# conformer `b`, named with the upstream numbers (ADR 0060).
+PAIR_JOB = re.compile(r"a(\d+)-b(\d+)")
+
+
+def pair_name(a: int, b: int) -> str:
+    """The folder of the docking of partner A's conformer `a` with partner B's
+    conformer `b`: `a<N>-b<M>`."""
+    return f"a{a}-b{b}"
+
 
 DUPLICATE_KJ = 0.4
 DUPLICATE_ANGSTROM = 0.15
@@ -67,24 +82,35 @@ def starts(document: candidates.Candidates | BondSet | dict,
 class Pose:
     """One pool pose as the rules need it: the number it is read under, its
     atoms in the pose's own order and its Eopt in Eh. An xtb docking's pose
-    also knows the guest conformer and the structure within it, so the table
-    and the plan can name it `guest N · structure M`."""
+    knows the structure within its job; an exploration's docking pose names
+    the upstream conformer of each partner (`a`, `b`), and the standalone
+    unlabelled docking's the guest or host conformer (`side`, `guest`), so the
+    table and the plan can name it `A7 · B1, structure 3` or `guest N ·
+    structure M` (ADR 0060)."""
     index: int
     atoms: tuple
     energy_eh: float
     guest: int | None = None
     structure: int | None = None
     side: str = "guest"
+    a: int | None = None
+    b: int | None = None
 
     @property
     def label(self) -> str:
+        if self.a is not None:
+            return f"A{self.a} · B{self.b}, structure {self.structure}"
         if self.guest is None:
             return f"structure {self.structure}"
         return f"{self.side} {self.guest} · structure {self.structure}"
 
     @property
     def conformer(self) -> tuple:
-        """The docked conformer a pose came from: the side and its number."""
+        """The docked conformer a pose came from, the identity the shortlist
+        spreads over: the pair `(a, b)` of an exploration's docking, else the
+        side and its number."""
+        if self.a is not None:
+            return (self.a, self.b)
         return (self.side, self.guest)
 
 
@@ -262,14 +288,14 @@ class DockingPool(Document):
 
 def read_pool(directory: Path) -> DockingPool:
     """A docking folder's pinned pose numbers, or an empty record when it
-    holds none."""
+    holds none or holds one of another schema."""
     try:
         document = json.loads((Path(directory) / "pool.json").read_text())
     except (OSError, ValueError):
-        return DockingPool(schema=1, poses=[])
-    if not isinstance(document, dict) or document.get("schema") != 1:
-        return DockingPool(schema=1, poses=[])
-    return DockingPool(schema=1, poses=document.get("poses") or [])
+        return DockingPool(schema=POOL_SCHEMA, poses=[])
+    if not isinstance(document, dict) or document.get("schema") != POOL_SCHEMA:
+        return DockingPool(schema=POOL_SCHEMA, poses=[])
+    return DockingPool(schema=POOL_SCHEMA, poses=document.get("poses") or [])
 
 
 def write_pool(directory: Path, record: DockingPool) -> None:

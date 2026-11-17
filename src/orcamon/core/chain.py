@@ -268,23 +268,25 @@ class Stop(Step):
 
 @dataclass(frozen=True)
 class Dock(Step):
-    """`orcamon dock`: write the docking jobs of a host and a guest. `job` is
-    the host, the first job the line names."""
+    """`orcamon dock --labels A B`: the pair docking jobs of partners A and B.
+    `job` is A's upstream job and `partner_b` B's, the two operands the line
+    names in that order; `a_points` and `b_points` are the upstream conformers
+    docked against the other partner's lowest."""
     job: str
-    guest: str
+    partner_b: str
     draft: str
-    guest_points: tuple = ()
-    host_points: tuple = ()
+    a_points: tuple = ()
+    b_points: tuple = ()
     solvent: str | None = None
     poses: int | None = None
     add: bool = False
 
     def words(self) -> list:
-        return ["dock", str(self.job), str(self.guest),
-                *(["--guest-points", ",".join(str(p) for p in self.guest_points)]
-                  if len(self.guest_points) > 1 else []),
-                *(["--host-points", ",".join(str(p) for p in self.host_points)]
-                  if self.host_points else []),
+        return ["dock", str(self.job), str(self.partner_b), "--labels", "A", "B",
+                *(["--host-points", ",".join(str(p) for p in self.a_points)]
+                  if self.a_points else []),
+                *(["--guest-points", ",".join(str(p) for p in self.b_points)]
+                  if self.b_points else []),
                 *(["--solvent", str(self.solvent)] if self.solvent else []),
                 *(["--poses", str(self.poses)] if self.poses is not None else []),
                 *(["--add"] if self.add else []),
@@ -481,7 +483,6 @@ class Plan:
         self.timeout: Callable[[str], str] = timeout or (lambda name: str(name))
         self.tree = Path(view.tree) if view is not None else None
         self.conformers = max(1, conformers)
-        self.host, self.guest = self._host_guest()
         # The Start pool poses a Candidate's scans start from, set by the
         # tier that reads the pool (`set_numbers`).
         self.numbers: list = []
@@ -496,16 +497,7 @@ class Plan:
         self.pal = pal_keyword(self.cores, max(1, len(self.numbers)))
 
 
-    # -- who docks what ---------------------------------------------------
-
-    def _host_guest(self):
-        a, b = self.drafts["A"], self.drafts["B"]
-        conformers = {"A": self._conformers("A"), "B": self._conformers("B")}
-        if conformers["A"] != conformers["B"]:
-            return ("B", "A") if conformers["A"] > conformers["B"] else ("A", "B")
-        if a.count != b.count:
-            return ("B", "A") if a.count > b.count else ("A", "B")
-        return "A", "B"
+    # -- what docks ------------------------------------------------------
 
     def _conformers(self, name: str) -> int:
         """How many conformers the partner has, from a finished CREST run or
@@ -530,11 +522,6 @@ class Plan:
                      if _frame_energy(comment) is not None)
         return stated or 1
 
-    def refresh_roles(self):
-        """Choose the guest again once CREST has run: the guest is the
-        partner with more conformers, as `_host_guest` decides."""
-        self.host, self.guest = self._host_guest()
-
     def chosen_points(self, name: str) -> list:
         """The conformer numbers to dock for a partner: all of them when it
         has `--conformers` or fewer, else an even spread through the
@@ -551,14 +538,14 @@ class Plan:
         return sorted({1 + round(index * (count - 1) / (self.conformers - 1))
                        for index in range(self.conformers)})
 
-    def guest_points(self) -> list:
-        """The guest's conformers, docked against the host's lowest."""
-        return self.chosen_points(self.guest)
-
-    def host_points(self) -> list:
-        """The host's conformers above the lowest, docked against the guest's
-        lowest; the two-lowest pair runs once, as the first guest job."""
-        return [point for point in self.chosen_points(self.host) if point != 1]
+    def pairs(self) -> list:
+        """The `(a, b)` conformer pairs to dock: the two lowest, then each
+        chosen conformer of A against B's lowest and each chosen conformer of
+        B against A's lowest. It is the union of those, never their product,
+        and `(1, 1)` is in it once whichever partner has more conformers."""
+        return [(1, 1),
+                *((a, 1) for a in self.chosen_points("A") if a != 1),
+                *((1, b) for b in self.chosen_points("B") if b != 1)]
 
     # -- the values the tree gives ---------------------------------------
 

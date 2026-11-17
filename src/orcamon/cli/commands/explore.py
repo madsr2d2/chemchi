@@ -92,7 +92,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                         "stored in candidates.json")
     p.add_argument("--poses", type=int, metavar="N",
                    help="with --plan for two partners: the docking's --nfinal, the "
-                        "poses each guest keeps (default: 15); a one-molecule plan "
+                        "poses each docked pair keeps (default: 15); a one-molecule plan "
                         "has no docking")
     p.add_argument("--conformers", type=int, metavar="N",
                    help="with --plan or --ts for two partners: conformers docked "

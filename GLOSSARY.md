@@ -354,14 +354,14 @@ _Avoid_: intramolecular reaction, self-reaction
 
 **Start pool**:
 The starts a Candidate may begin from: the final poses of the xtb docking jobs
-under `dock/g<N>/` and `dock/h<N>/` for two partners, or the conformers under
+under `dock/a<N>-b<M>/` for two partners, or the conformers under
 `crest/A`, `conf/` or `pool/` for one molecule, numbered from 1 upward as they
 are first read. For two partners a supplied partner's conformers under
 `pool/<name>/` feed the docking; the Start pool is still the docking's poses.
 A Candidate scans from a shortlist of its closest distinct starts: a
 set that forms a bond takes the lowest sums of its forming bonds' distances,
 ties by energy, and a set that forms no bond the lowest energies, taken from
-different conformers while another conformer has one left. The shortlist holds
+different docked pairs while another pair has one left. The shortlist holds
 2 starts for two partners and 3 for one molecule unless `--starts` says
 otherwise. The pool's duplicate rule counts two starts as one when their
 energies are within
@@ -369,6 +369,16 @@ energies are within
 partner-to-partner for two partners, every heavy-atom pair inside the molecule
 for one.
 _Avoid_: docking pool, pose set, guest list
+
+**Pose**:
+One optimised structure of a docking job, a member of the Start pool. For two
+partners a pose is named by the upstream conformers of the pair it docked, A's
+first: `A7 · B1, structure 3` is the third structure of the job `dock/a7-b1/`,
+and the pool pins its number by `(a, b, structure)` the first time it is read
+(`dock/pool.json`). The number never changes once pinned, so a late arrival
+takes the next one. A standalone docking without `--labels` names its poses by
+side, `guest 2 · structure 1`; a one-molecule pool's by `structure N`.
+_Avoid_: guest pose, host pose, docked conformer
 
 **Supplied pool**:
 A Start pool copied from a finished conformer search the plan did not derive,

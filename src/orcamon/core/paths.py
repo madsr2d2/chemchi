@@ -25,7 +25,7 @@ from .crestlog import asks_for_another_runtype, crest_progress
 from .geometry import read_xyz, read_xyz_frames
 from .status import Status
 from .explore_records import read_provenance
-from .pool import DockingPool, read_pool, write_pool
+from .pool import PAIR_JOB, POOL_SCHEMA, DockingPool, read_pool, write_pool
 from .units import EH_TO_KJ_PER_MOL, KCAL_TO_KJ
 from .jobface import JobLike
 from .parser import Program
@@ -132,38 +132,35 @@ def _xtb_dock_done(job_dir: Path) -> bool:
                for line in text.splitlines())
 
 
-POOL_SCHEMA = 1
-POOL_FILE = "pool.json"
+_SIDE_JOB = re.compile(r"([gh])(\d+)")
+
 
 def _pose_numbers(pool) -> dict:
     """The pose numbers a docking folder's pool record has pinned, as
-    `(side, number, structure) -> point`."""
+    `(a, b, structure) -> point`."""
     numbers = {}
     for row in pool.poses:
         try:
-            side = row.get("side") or "guest"
-            number = int(row.get("number", row.get("guest")))
+            a, b = int(row["a"]), int(row["b"])
             structure = int(row["structure"])
             point = int(row["point"])
         except (KeyError, TypeError, ValueError):
             continue
         if point > 0:
-            numbers[(side, number, structure)] = point
+            numbers[(a, b, structure)] = point
     return numbers
 
 
 def _pose_rows(numbers: dict) -> list:
-    return [{"point": point, "side": side, "number": number,
-             "structure": structure}
-            for (side, number, structure), point in sorted(
+    return [{"point": point, "a": a, "b": b, "structure": structure}
+            for (a, b, structure), point in sorted(
                 numbers.items(), key=lambda item: item[1])]
 
 
-
-
 def _dock_jobs(directory) -> list:
-    """The finished docking jobs under `directory`: a single job folder, or
-    the `g<N>` guest and `h<N>` host jobs of a pool."""
+    """The finished docking jobs under `directory`: a single job folder, the
+    `a<N>-b<M>` pair jobs of an exploration's docking, or the `g<N>` guest and
+    `h<N>` host jobs of an unlabelled standalone docking."""
     directory = Path(directory)
     jobs = []
     if (directory / XTB_DOCK_FILE).is_file():
@@ -172,67 +169,76 @@ def _dock_jobs(directory) -> list:
         return jobs
     jobs += [path for path in sorted(directory.iterdir())
              if path.is_dir()
-             and re.fullmatch(r"[gh]\d+", path.name)
+             and (PAIR_JOB.fullmatch(path.name) or _SIDE_JOB.fullmatch(path.name))
              and (path / XTB_DOCK_FILE).is_file()]
     return jobs
 
 
-def _job_side(job_dir: Path) -> tuple[str, int]:
-    found = re.fullmatch(r"([gh])(\d+)", job_dir.name)
+def _job_who(job_dir: Path) -> tuple:
+    """Whose conformers a docking job holds: `("pair", a, b)` for an
+    `a<N>-b<M>` job, `("guest", N)` or `("host", N)` for a `g<N>` or `h<N>`
+    one; a single job's own folder is guest 1."""
+    pair = PAIR_JOB.fullmatch(job_dir.name)
+    if pair is not None:
+        return ("pair", int(pair.group(1)), int(pair.group(2)))
+    found = _SIDE_JOB.fullmatch(job_dir.name)
     if found is None:
-        return "guest", 1
-    return ("guest" if found.group(1) == "g" else "host",
-            int(found.group(2)))
+        return ("guest", 1)
+    return ("guest" if found.group(1) == "g" else "host", int(found.group(2)))
 
 
 def xtb_dock_poses(directory: Path) -> list:
     """Every finished `xtb dock` job's final structures under `directory`, as
-    `(side, number, structure, energy_eh, atoms, source)` sorted by ascending
-    energy, side, number and structure.
+    `(who, structure, energy_eh, atoms, source)` sorted by ascending energy,
+    job and structure; `who` is `_job_who`'s answer.
 
-    A pool folder holds one `g<N>` job per guest conformer and one `h<N>` job
-    per host conformer above the lowest; a single job's own folder holds its
-    `final_structures.xyz` directly. A job with no normal termination line
-    has not finished, and a failed one wrote none, so neither gives a pose."""
+    An exploration's folder holds one `a<N>-b<M>` job per docked pair and an
+    unlabelled standalone docking one `g<N>` job per guest conformer and one
+    `h<N>` job per host conformer above the lowest; a single job's own folder
+    holds its `final_structures.xyz` directly. A job with no normal
+    termination line has not finished, and a failed one wrote none, so
+    neither gives a pose."""
     poses = []
     for job_dir in _dock_jobs(directory):
         if not _xtb_dock_done(job_dir):
             continue
-        side, number = _job_side(job_dir)
+        who = _job_who(job_dir)
         for position, (comment, atoms) in enumerate(
                 _frames(job_dir / XTB_DOCK_FILE), 1):
             energy = re.search(r"-?\d+\.\d+", comment)
             if not atoms or energy is None:
                 continue
-            poses.append((side, number, position, float(energy.group(0)),
+            poses.append((who, position, float(energy.group(0)),
                           tuple(atoms), XTB_DOCK_FILE))
-    poses.sort(key=lambda pose: (pose[3], pose[0], pose[1], pose[2]))
+    poses.sort(key=lambda pose: (pose[2], pose[0], pose[1]))
     return poses
 
 
 def pinned_dock_poses(directory: Path, pin: bool = False) -> list:
-    """The pool's poses with their pinned numbers, as `(point, side, number,
-    structure, energy_eh, atoms, source)`, lowest point first. With `pin`, a
-    pose's number is recorded in `pool.json` the first time the docking is
-    read, so a guest or host conformer that finishes later takes the next
-    numbers and a rerun never changes the pose an existing start refers to.
-    A read never writes: without `pin`, a pose the file does not hold
-    takes the next number in this answer only."""
+    """The pool's poses with their pinned numbers, as `(point, who, structure,
+    energy_eh, atoms, source)`, lowest point first. With `pin`, an
+    exploration's pair pose is recorded in `pool.json` as `(a, b, structure)`
+    the first time the docking is read, so a pair that finishes later takes
+    the next numbers and a rerun never changes the pose an existing start
+    refers to. A read never writes: without `pin`, a pose the file does not
+    hold takes the next number in this answer only, and an unlabelled
+    standalone docking's `g<N>` and `h<N>` poses are never pinned."""
     found = xtb_dock_poses(directory)
     pool = read_pool(directory)
     pinned = _pose_numbers(pool)
     next_number = max(pinned.values(), default=0) + 1
     changed = False
     rows = []
-    for side, number, structure, energy, atoms, source in found:
-        key = (side, number, structure)
-        point = pinned.get(key)
+    for who, structure, energy, atoms, source in found:
+        key = (who[1], who[2], structure) if who[0] == "pair" else None
+        point = pinned.get(key) if key is not None else None
         if point is None:
             point = next_number
             next_number += 1
-            pinned[key] = point
-            changed = True
-        rows.append((point, side, number, structure, energy, atoms, source))
+            if key is not None:
+                pinned[key] = point
+                changed = True
+        rows.append((point, who, structure, energy, atoms, source))
     if changed and pin:
         write_pool(directory, DockingPool(schema=POOL_SCHEMA,
                                           poses=_pose_rows(pinned)))
@@ -290,21 +296,30 @@ def _supplied_pool_path(job) -> PathView | None:
     ) for number, energy, atoms in points], 0)
 
 
+def _pose_label(who: tuple, structure: int) -> str:
+    if who[0] == "pair":
+        return f"A{who[1]} · B{who[2]}, structure {structure}"
+    return f"{who[0]} {who[1]} · structure {structure}"
+
+
 def _xtb_dock_path(job) -> PathView | None:
     """An `xtb dock` job's final structures as a path: one point per pose at
-    its pinned number, each labelled `<side> N · structure M` and carrying
-    its energy from the comment's first field. `geom --point` and `energies`
-    therefore read the same numbers `explore` pins, and write no pool file."""
+    its pinned number, each labelled `A<N> · B<M>, structure S` for an
+    exploration's pair job and `<side> N · structure S` for an unlabelled
+    one, and carrying its energy from the comment's first field. `geom
+    --point` and `energies` therefore read the same numbers `explore` pins,
+    and write no pool file."""
     poses = pinned_dock_poses(job.state.path)
     if not poses:
         return None
-    lowest = min(pose[4] for pose in poses)
+    lowest = min(pose[3] for pose in poses)
     points = [PathPoint(
         kind="docker", index=point,
-        label=f"{side} {number} · structure {structure}",
+        label=_pose_label(who, structure),
         energy=energy, de_kj_mol=(energy - lowest) * EH_TO_KJ_PER_MOL,
-        atoms=atoms, source=source, guest=number,
-    ) for point, side, number, structure, energy, atoms, source in poses]
+        atoms=atoms, source=source,
+        guest=who[1] if who[0] != "pair" else None,
+    ) for point, who, structure, energy, atoms, source in poses]
     return PathView("docker", points, 0)
 
 

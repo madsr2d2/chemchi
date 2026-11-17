@@ -1,16 +1,16 @@
 {
- "schema": 1,
+ "schema": 2,
  "poses": [
   {
    "point": 1,
-   "side": "guest",
-   "number": 1,
+   "a": 1,
+   "b": 1,
    "structure": 1
   },
   {
    "point": 2,
-   "side": "guest",
-   "number": 1,
+   "a": 1,
+   "b": 1,
    "structure": 2
   }
  ]

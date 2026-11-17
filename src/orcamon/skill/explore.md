@@ -290,13 +290,14 @@ writes `plan.json`. It starts no ORCA job.
 
 For two partners it runs CREST on each flexible partner that is not supplied, then
 docks both partners' chosen conformers with `xtb dock --gfn2` in the run's solvent
-under `dock/g<N>/` (guest) and `dock/h<N>/` (host). Each flexible partner's chosen
-conformers dock against the other partner's lowest: N from each side, with the
-two-lowest pair run once. `--conformers N` caps the conformers per partner at 10 by
-default and spreads them evenly through the energy-sorted list, first to last. The
-docking gives the **Start pool**; each Candidate scans from its `--starts` closest
-distinct poses of that pool, taken from different docked conformers while another
-conformer has one left. A rigid partner has no search; a host without CREST can plan
+under `dock/a<N>-b<M>/`, A's conformer N with B's conformer M, named by the upstream
+numbers. Each flexible partner's chosen conformers dock against the other partner's
+lowest: N from each side, with `a1-b1` run once. `--conformers N` caps the conformers
+per partner at 10 by default and spreads them evenly through the energy-sorted list,
+first to last. The docking gives the **Start pool**; each Candidate scans from its
+`--starts` closest distinct poses of that pool, taken from different docked pairs
+while another pair has one left. A pose reads `A7 · B1, structure 3`.
+A rigid partner has no search; a host without CREST can plan
 it. `plan.json` names each partner's own pool (`{"B": {"source": "supplied"}, "A":
 {"source": "derived"}}`).
 
@@ -463,8 +464,8 @@ count.
 Every job is an ordinary folder the TUI shows. The Reaction folder holds `partners/`,
 `candidates.json`, `crest/A` and `crest/B`, `plan.json`, each Candidate's `c<N>/set.json`,
 `scans/<name>/` (scan, both OptTS stages, one IRC and both ends), `reference.json`,
-`timings.jsonl` and `explore.md`; two partners add `dock/` (the guest's `g<N>` and host's
-`h<N>` poses and `request.json`), and a supplied pool is `pool/` with a `provenance.json`
+`timings.jsonl` and `explore.md`; two partners add `dock/` (the `a<N>-b<M>` poses, `pool.json` and
+`request.json`, which names the two upstream jobs), and a supplied pool is `pool/` with a `provenance.json`
 (`pool/conformers.xyz` for one molecule, `pool/<name>/` for a partner), not `crest`. A
 rigid one molecule's members are `conf/<N>/`.
 

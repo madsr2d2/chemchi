@@ -89,6 +89,7 @@ from support.fixtures import (
     screen_env,
     screen_standin,
     sites_cli,
+    pair_request,
     xtb_dock_job,
 )
 import os
@@ -2335,17 +2336,17 @@ def test_refreshed_search_docks_the_new_ensemble_not_the_archive():
                 os.environ.pop("CREST_PREPARED", None)
             else:
                 os.environ["CREST_PREPARED"] = saved
-        hosts = sorted((folder / "dock").glob("h*/host.xyz"))
+        placed = sorted((folder / "dock").glob("a2-b1/a.xyz"))
         new_frames = _xyz_frames(
             (folder / "crest" / "A" / "crest_conformers.xyz").read_text())
         old_frames = _xyz_frames(
             (folder / "crest" / "A.1" / "crest_conformers.xyz").read_text())
-        used = _xyz_frames(hosts[0].read_text()) if hosts else []
+        used = _xyz_frames(placed[0].read_text()) if placed else []
         check("the docking used a frame of the new crest/A",
               code == 0 and used
               and any(_same_x(used[0], frame) for frame in new_frames)
               and not any(_same_x(used[0], frame) for frame in old_frames),
-              f"{code} {[host for host in hosts]} {used[:1]} "
+              f"{code} {[path for path in placed]} {used[:1]} "
               f"{new_frames[:1]} {old_frames[:1]}")
 
 
@@ -2397,13 +2398,13 @@ def test_a_real_dock_log_reads_as_finished():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        job = root / "dock" / "g1"
+        job = root / "dock" / "a1-b1"
         job.mkdir(parents=True)
         atoms = bench_pair_at(2.0)
-        (job / "host.xyz").write_text(exroute.scan_xyz(atoms[:5], "host"))
-        (job / "guest.xyz").write_text(exroute.scan_xyz(atoms[5:], "guest"))
+        (job / "a.xyz").write_text(exroute.scan_xyz(atoms[:5], "0 1"))
+        (job / "b.xyz").write_text(exroute.scan_xyz(atoms[5:], "0 1"))
         (job / "job.xtb").write_text(
-            "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+            "xtb dock a.xyz b.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
         (job / "job.out").write_text(
             "      |                          a I S S                          |\n"
             "   * xtb-docking algorithm 6.7.1 (9e3ccc0) compiled by '@Linux' on \n"
@@ -2413,11 +2414,11 @@ def test_a_real_dock_log_reads_as_finished():
         (job / "final_structures.xyz").write_text(
             exroute.scan_xyz(atoms, "  -40.65502529078379"))
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
-                                "--no-cache", "show", "dock/g1"])
+                                "--no-cache", "show", "dock/a1-b1"])
         status = ((doc or {}).get("job") or {}).get("status")
         wait_code, wait_doc, wait_err = run_json(
             ["--root", str(root), "--liveness", "mtime", "--no-cache",
-             "wait", "dock/g1", "--until", "done", "--timeout", "5"])
+             "wait", "dock/a1-b1", "--until", "done", "--timeout", "5"])
         check("a finished real xtb dock job reads finished",
               code == 0 and status == "finished",
               f"{code} {status!r} {err[-200:]}")
@@ -2437,21 +2438,22 @@ def test_a_fast_first_guest_leaves_the_others_docked():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}])
         atoms = bench_pair_at(2.0)
-        for number in (1, 2):
-            job = folder / "dock" / f"g{number}"
+        pair_request(folder / "dock")
+        for name in ("a1-b1", "a2-b1"):
+            job = folder / "dock" / name
             job.mkdir(parents=True)
-            (job / "host.xyz").write_text(exroute.scan_xyz(atoms[:5], "host"))
-            (job / "guest.xyz").write_text(exroute.scan_xyz(atoms[5:], "guest"))
+            (job / "a.xyz").write_text(exroute.scan_xyz(atoms[:5], "0 1"))
+            (job / "b.xyz").write_text(exroute.scan_xyz(atoms[5:], "0 1"))
             (job / "job.xtb").write_text(
-                "xtb dock host.xyz guest.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
+                "xtb dock a.xyz b.xyz --gfn2 --nfinal 15 --chrg 0 --uhf 0\n")
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
-        check("both guests are docked by one --plan",
+        check("both pairs are docked by one --plan",
               code == 0
-              and (folder / "dock" / "g1" / "job.out").is_file()
-              and (folder / "dock" / "g2" / "job.out").is_file(),
+              and (folder / "dock" / "a1-b1" / "job.out").is_file()
+              and (folder / "dock" / "a2-b1" / "job.out").is_file(),
               f"{code} {(out + err)[:300]}")
 
 
@@ -2508,8 +2510,129 @@ def test_both_flexible_partners_dock():
                   and (t.root / "dock" / name / "guest.xyz").is_file(),
                   name)
     rigid = _fake_conformer_plan({"A": 4, "B": 1})
-    check("a rigid partner has no host points of its own",
-          rigid.host_points() == [], f"{rigid.host_points()}")
+    check("a rigid partner adds no pair of its own: only A's conformers dock",
+          rigid.pairs() == [(1, 1), (2, 1), (3, 1), (4, 1)], f"{rigid.pairs()}")
+
+
+def test_labelled_docking_argument_grammar():
+    print("\n#430: `dock --labels A B` names the two jobs partners A and B: "
+          "every row of the input table, and every refusal writes nothing")
+    import hashlib
+    import shlex
+
+    def snapshot(root):
+        return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(root.rglob("*")) if path.is_file()}
+
+    def run(t, draft, *argv):
+        return t.run("dock", "a", "b", *argv, "--no-focus", "--draft",
+                     str(t.root / draft))
+
+    def names(t, draft):
+        folder = t.root / draft
+        return (sorted(path.name for path in folder.iterdir())
+                if folder.is_dir() else None)
+
+    with _Tree() as t:
+        _dock_guest(t.root / "a")
+        _dock_guest(t.root / "b", charge=0)
+        code, out, err = run(t, "plain", "--guest-points", "1,2")
+        check("no --labels: the generic interface, g<N> jobs with host.xyz and "
+              "guest.xyz",
+              code == 0 and names(t, "plain") == ["g1", "g2"]
+              and (t.root / "plain" / "g1" / "host.xyz").is_file(),
+              f"{code} {names(t, 'plain')} {out}{err}")
+        code, doc, err = t.json("dock", "a", "b", "--labels", "A", "B",
+                                "--host-points", "1,3", "--guest-points", "2",
+                                "--no-focus", "--json", "--draft",
+                                str(t.root / "pairs"))
+        check("--labels A B writes the union of (a,1) and (1,b), (1,1) once",
+              code == 0 and names(t, "pairs") == ["a1-b1", "a1-b2", "a3-b1"]
+              and doc["pairs"] == ["a1-b1", "a3-b1", "a1-b2"]
+              and doc["labels"]["A"]["points"] == [1, 3]
+              and doc["labels"]["B"]["points"] == [1, 2],
+              f"{code} {names(t, 'pairs')} {doc} {err}")
+        tokens = shlex.split((t.root / "pairs" / "a3-b1" / "job.xtb")
+                             .read_text().splitlines()[-1])
+        check("a3-b1 docks A's conformer 3 onto B's lowest: operands b.xyz a.xyz, "
+              "header A3 onto B1, the complex's charge -1",
+              tokens[:4] == ["xtb", "dock", "b.xyz", "a.xyz"]
+              and tokens[tokens.index("--chrg") + 1] == "-1"
+              and (t.root / "pairs" / "a3-b1" / "job.xtb").read_text()
+              .startswith("# orcamon dock: A3 onto B1\n"),
+              f"{tokens}")
+        a_text = (t.root / "pairs" / "a3-b1" / "a.xyz").read_text().splitlines()
+        b_text = (t.root / "pairs" / "a3-b1" / "b.xyz").read_text().splitlines()
+        check("a.xyz is A's third conformer with A's charge and multiplicity, "
+              "b.xyz is B's lowest with B's: -1 1 and 0 1",
+              a_text[1] == "-1 1" and b_text[1] == "0 1"
+              and a_text[2].split()[3] == "0.20000000"
+              and b_text[2].split()[3] == "0.00000000",
+              f"{a_text[:3]} {b_text[:3]}")
+
+        # Every refusal leaves the tree as it was.
+        before = snapshot(t.root)
+        refusals = [
+            ("B A", ["--labels", "B", "A"]),
+            ("lowercase", ["--labels", "a", "b"]),
+            ("a duplicate", ["--labels", "A", "A"]),
+            ("an arbitrary label", ["--labels", "X", "Y"]),
+            ("a path label", ["--labels", "../A", "./B"]),
+            ("a missing token", ["--labels", "A"]),
+            ("an extra token", ["--labels", "A", "B", "C"]),
+            ("--orca-docker", ["--labels", "A", "B", "--orca-docker"]),
+            ("--host-point 2", ["--labels", "A", "B", "--host-point", "2"]),
+            ("a repeated guest point", ["--labels", "A", "B", "--guest-points", "2,2"]),
+            ("a repeated host point", ["--labels", "A", "B", "--host-points", "3,3"]),
+            ("point 0", ["--labels", "A", "B", "--guest-points", "0"]),
+            ("a negative point", ["--labels", "A", "B", "--host-points", "-1"]),
+            ("a point the job lacks", ["--labels", "A", "B", "--guest-points", "9"]),
+            ("a non-number", ["--labels", "A", "B", "--guest-points", "x"]),
+        ]
+        for case, argv in refusals:
+            code, out, err = run(t, "refused", *argv)
+            check(f"{case}: exit 2 and nothing written",
+                  code == 2 and names(t, "refused") is None
+                  and snapshot(t.root) == before, f"{code} {out}{err}")
+        code, out, err = run(t, "pairs", "--labels", "A", "B", "--guest-points", "3")
+        check("an existing folder without --add is refused, untouched",
+              code == 2 and snapshot(t.root) == before, f"{code} {out}{err}")
+        code, out, err = run(t, "refused", "--labels", "A", "B", "--host-point", "1")
+        check("--host-point 1 is the lowest, as it is without it",
+              code == 0 and names(t, "refused") == ["a1-b1"], f"{code} {out}{err}")
+
+        # --add appends the points the folder does not hold; what it holds stays.
+        held = snapshot(t.root / "pairs")
+        code, out, err = run(t, "pairs", "--labels", "A", "B", "--add",
+                             "--host-points", "1,3", "--guest-points", "2,3")
+        after = snapshot(t.root / "pairs")
+        check("--add writes only a1-b3 and leaves every held byte alone",
+              code == 0 and names(t, "pairs") == ["a1-b1", "a1-b2", "a1-b3", "a3-b1"]
+              and all(after[name] == digest for name, digest in held.items())
+              and sorted(set(after) - set(held)) == [
+                  "a1-b3/a.xyz", "a1-b3/b.xyz", "a1-b3/job.xtb"],
+              f"{code} {out}{err} {sorted(set(after) - set(held))}")
+
+        # A rerun with the same partners reuses; other partners are refused.
+        _dock_guest(t.root / "other", charge=0)
+        frames = (t.root / "other" / "crest_conformers.xyz").read_text()
+        (t.root / "other" / "crest_conformers.xyz").write_text(
+            frames.replace("0.100000", "0.150000"))
+        held = snapshot(t.root)
+        code, out, err = t.run("dock", "a", "b", "--labels", "A", "B", "--add",
+                               "--guest-points", "2", "--no-focus",
+                               "--draft", str(t.root / "pairs"))
+        check("an identical rerun reuses its jobs and writes none",
+              code == 0 and "wrote" not in out and snapshot(t.root) == held,
+              f"{code} {out}{err}")
+        code, out, err = t.run("dock", "a", "other", "--labels", "A", "B", "--add",
+                               "--guest-points", "2,3", "--no-focus",
+                               "--draft", str(t.root / "pairs"))
+        check("a different B with B's charge and multiplicity, same conformer 1, "
+              "is refused at a1-b2 with the fresh-folder remedy and no writes",
+              code == 2 and "a1-b2" in err
+              and err.strip().endswith("rerun the plan in a fresh folder")
+              and snapshot(t.root) == held, f"{code} {out}{err}")
 
 
 def test_a_dead_crest_does_not_blame_the_xtb_build():
@@ -2583,7 +2706,7 @@ def test_poses_over_an_unfinished_docking():
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--poses", "7")
-        line = (folder / "dock/g1/job.xtb").read_text().splitlines()[-1]
+        line = (folder / "dock/a1-b1/job.xtb").read_text().splitlines()[-1]
         check("--poses 7 is honoured over an unfinished docking",
               code == 0 and "--nfinal 7" in line,
               f"{code}; {line}; {(out + err)[:200]!r}")
@@ -2606,16 +2729,16 @@ def test_a_timeout_leaves_a_docking_it_did_not_start():
         slow = _plan_slow_xtb(root, marker)
         _prepare_two_dock_jobs(root, folder)
         started = run_orcamon(["--root", str(root), "--liveness", "mtime",
-                            "--no-cache", "run", str(folder / "dock/g2"),
+                            "--no-cache", "run", str(folder / "dock/a2-b1"),
                             "--no-focus", "--xtb", str(slow)])
         time.sleep(2)
-        alive_before = bool(_procs_under(folder / "dock/g2"))
+        alive_before = bool(_procs_under(folder / "dock/a2-b1"))
         process = _slow_plan_with_timeout(root, folder, standins, slow, 2,
                                           "--conformers", "1")
         try:
             out = process.communicate(timeout=60)[0]
             time.sleep(2)
-            alive_after = bool(_procs_under(folder / "dock/g2"))
+            alive_after = bool(_procs_under(folder / "dock/a2-b1"))
             check("the docking running before the timed-out plan outlives it",
                   started[0] == 0 and alive_before and alive_after
                   and process.returncode != 0,
@@ -2651,16 +2774,16 @@ def test_poses_over_a_running_docking():
             while time.time() < deadline and not (root / "docking").exists():
                 time.sleep(0.2)
             time.sleep(1)
-            job = folder / "dock" / "g1" / "job.xtb"
+            job = folder / "dock" / "a1-b1" / "job.xtb"
             before = job.read_bytes() if job.is_file() else b""
             before_procs = sorted(pid for pid, _cwd, cmd in
-                                  _procs_under(folder / "dock" / "g1")
+                                  _procs_under(folder / "dock" / "a1-b1")
                                   if "slow-xtb" in cmd)
             second = _slow_plan(root, folder, standins, slow, "--poses", "7")
             second.communicate(timeout=40)
             time.sleep(1)
             after_procs = sorted(pid for pid, _cwd, cmd in
-                                 _procs_under(folder / "dock" / "g1")
+                                 _procs_under(folder / "dock" / "a1-b1")
                                  if "slow-xtb" in cmd)
             check("the plan exits non-zero", second.returncode != 0,
                   f"{second.returncode}")
@@ -4438,6 +4561,7 @@ BLACK_BOX_TESTS = [
     'test_derive_from_a_docker_input_with_no_result_is_unchanged',
     'test_dock_without_the_topology_check',
     'test_dock_writes_an_xtb_job',
+    'test_labelled_docking_argument_grammar',
     'test_dock_orca_docker_keeps_the_docker_job',
     'test_a_docking_killed_by_a_signal_names_the_build',
     'test_derive_writes_a_child_job',
@@ -4540,6 +4664,7 @@ TESTS = [
     "test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule",
     "test_default_docks_at_most_ten_per_partner",
     "test_both_flexible_partners_dock",
+    "test_labelled_docking_argument_grammar",
     "test_a_dead_crest_does_not_blame_the_xtb_build",
     "test_poses_over_an_unfinished_docking",
     "test_a_timeout_leaves_a_docking_it_did_not_start",

@@ -82,7 +82,7 @@ from support.fixtures import (
     run_orcamon,
     screen_env,
     screen_standin,
-    xtb_dock_job,
+    pair_dock_job,
 )
 
 
@@ -581,8 +581,8 @@ def test_a_rerun_leaves_existing_pose_numbers():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dock = root / "dock"
-        xtb_dock_job(dock, 1, [(-41.0, _xtb_pool_atoms(1.0))])
-        xtb_dock_job(dock, 2, [(-41.5, _xtb_pool_atoms(3.0))])
+        pair_dock_job(dock, 1, 1, [(-41.0, _xtb_pool_atoms(1.0))])
+        pair_dock_job(dock, 2, 1, [(-41.5, _xtb_pool_atoms(3.0))])
         first = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
         second = [(pose.index, pose.label) for pose in expools.dock_pool(dock)]
         check("a second read gives every pose the same number and label",
@@ -2355,8 +2355,9 @@ def test_the_run_cores_reach_docking_and_crest():
             f"    open({str(env_log)!r}, 'a').write("
             "'dock ' + str(os.environ.get(\"OMP_NUM_THREADS\")) + chr(10))\n"
             "    print('   * xtb-docking algorithm 6.7.1 (fake, route)')\n"
-            "    host = open('host.xyz').read().splitlines()\n"
-            "    guest = open('guest.xyz').read().splitlines()\n"
+            "    where = args.index('dock') + 1\n"
+            "    host = open(args[where]).read().splitlines()\n"
+            "    guest = open(args[where + 1]).read().splitlines()\n"
             "    atoms = host[2:2 + int(host[0])] + guest[2:2 + int(guest[0])]\n"
             "    open('final_structures.xyz', 'w').write(\n"
             "        f\"{len(atoms)}\\n-41.0000000000\\n\" + \"\\n\".join(atoms) + \"\\n\")\n"
@@ -2649,17 +2650,17 @@ def test_a_stop_leaves_a_docking_it_did_not_start():
         slow = _plan_slow_xtb(root, marker)
         _prepare_two_dock_jobs(root, folder)
         started = run_orcamon(["--root", str(root), "--liveness", "mtime",
-                            "--no-cache", "run", str(folder / "dock/g2"),
+                            "--no-cache", "run", str(folder / "dock/a2-b1"),
                             "--no-focus", "--xtb", str(slow)])
         time.sleep(2)
-        alive_before = bool(_procs_under(folder / "dock/g2"))
+        alive_before = bool(_procs_under(folder / "dock/a2-b1"))
         process = _slow_plan(root, folder, standins, slow)
         try:
             time.sleep(8)
             process.terminate()
             out = process.communicate(timeout=40)[0]
             time.sleep(2)
-            alive_after = bool(_procs_under(folder / "dock/g2"))
+            alive_after = bool(_procs_under(folder / "dock/a2-b1"))
             check("the docking running before the plan outlives the plan's "
                   "stop",
                   started[0] == 0 and alive_before and alive_after,

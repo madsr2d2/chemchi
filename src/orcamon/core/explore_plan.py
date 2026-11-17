@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -122,6 +123,20 @@ def _plan_crew(document: Candidates | dict, view, cores: int,
         dock=explanning.docking_name(document, candidate), set_path="set.json",
         jobs=explanning.partner_jobs(document),
         conformers=conformers, supplied=supplied)
+
+
+def _named_crew(document: Candidates | dict, drafts: dict,
+                supplied) -> chain.Plan:
+    """A chain plan that only names the partners' jobs, from drafts already
+    read and no tree: the docking's upstream jobs, before anything is probed."""
+    document = as_candidates(document)
+    candidate = (document.candidates[0] if document.candidates
+                 else {"rank": 0, "changes": []})
+    return chain.Plan(
+        explanning.run_for(document, candidate),
+        explanning.entry_for(document, candidate), drafts, None, 1,
+        dock=explanning.docking_name(document, candidate),
+        jobs=explanning.partner_jobs(document), supplied=supplied)
 
 
 def _crest_names(plan: chain.Plan | _OneCrestPlan) -> list[str]:
@@ -406,31 +421,28 @@ def _finish_crest(pending: list, records: dict, reports: list, folder: Path,
 
 
 def _plan_dock_steps(plan: chain.Plan, poses: int | None = None) -> list:
-    """The xtb docking jobs: a dock line for the chosen conformers the folder
-    does not hold yet, then a run and a wait for each `g<N>` or `h<N>` job
-    that has not finished. A finished job docks nothing again, and a raised
+    """The xtb docking jobs: a dock line for the conformer pairs the folder
+    does not hold yet, then a run and a wait for each `a<N>-b<M>` job that has
+    not finished. A finished job docks nothing again, and a raised
     `--conformers` adds only the new ones."""
     folder = plan.tree
     if folder is None:  # a tier's plan always has a view's tree
         raise ExploreError("explore: the plan has no tree")
     base = folder / plan.dock
     lines: list = []
-    guest_points, host_points = plan.guest_points(), plan.host_points()
-    # The lowest pair always docks, even for a rigid guest; the other chosen
-    # conformers join it.
-    wanted = ["g1"] + [f"g{point}" for point in guest_points if point != 1]
-    wanted += [f"h{point}" for point in host_points]
-    missing = [name for name in wanted
+    # The lowest pair always docks, even for rigid partners; the other chosen
+    # conformers of either partner join it.
+    pairs = plan.pairs()
+    missing = [name for name in (pool.pair_name(a, b) for a, b in pairs)
                if not (base / name / "job.xtb").is_file()]
     if missing:
         lines.append(chain.Dock(
-            plan.dock_job(plan.host), plan.dock_job(plan.guest), plan.dock,
-            guest_points=tuple(guest_points), host_points=tuple(host_points),
+            plan.dock_job("A"), plan.dock_job("B"), plan.dock,
+            a_points=tuple(a for a, b in pairs if b == 1 and a != 1),
+            b_points=tuple(b for a, b in pairs if a == 1 and b != 1),
             solvent=plan.solvent, poses=poses, add=base.exists()))
-    jobs = [job for pattern in ("g*", "h*")
-            for job in sorted(base.glob(pattern)) if job.is_dir()]
-    for job in jobs:
-        if not (job / "job.xtb").is_file() or _xtb_dock_finished(job):
+    for job in _dock_jobs(folder, plan.dock):
+        if _xtb_dock_finished(job):
             continue
         name = str(job.relative_to(folder))
         lines.append(chain.Run(name))
@@ -447,11 +459,10 @@ def _xtb_dock_finished(job: Path) -> bool:
                for line in text.splitlines())
 
 
-def _docked_nfinal(base: Path) -> int | None:
+def _docked_nfinal(folder: Path, dock: str) -> int | None:
     """The `--nfinal` a finished docking's own job line asks for, or None."""
-    for job in [job for pattern in ("g*", "h*")
-                for job in sorted(base.glob(pattern))]:
-        if not (job / "job.xtb").is_file() or not _xtb_dock_finished(job):
+    for job in _dock_jobs(folder, dock):
+        if not _xtb_dock_finished(job):
             continue
         try:
             argv = shlex.split((job / "job.xtb").read_text().strip()
@@ -464,6 +475,32 @@ def _docked_nfinal(base: Path) -> int | None:
             except (IndexError, ValueError):
                 continue
     return None
+
+
+def _dock_partners(plan: chain.Plan) -> dict:
+    """The two upstream jobs the docking's `a<N>-b<M>` jobs are made from, as
+    the request records them: each partner's dock job, relative to the
+    Reaction folder and normalised."""
+    return {name: os.path.normpath(plan.dock_job(name)) for name in ("A", "B")}
+
+
+def _verify_dock_partners(folder: Path, plan: chain.Plan,
+                          request: exrecords.Request | None) -> None:
+    """Refuse to reuse docking work the request does not record as made from
+    these two partners' jobs: a folder with `a<N>-b<M>` jobs and no recorded
+    partners, or other ones, is not adopted (ADR 0060)."""
+    if not _dock_jobs(folder, plan.dock):
+        return
+    recorded = request.partners if request else None
+    expected = _dock_partners(plan)
+    if recorded == expected:
+        return
+    held = ("records no partners" if not isinstance(recorded, dict)
+            else f"was made from {recorded}")
+    raise ExploreError(
+        f"explore --plan: {plan.dock}/request.json {held}, not from "
+        f"{expected}: its a<N>-b<M> jobs are not reused; rerun the plan in a "
+        "fresh folder")
 
 
 def _above_ranks(document: Candidates | dict, ceiling,
@@ -493,11 +530,11 @@ def _nested_line(bound: int) -> str:
 
 
 def _dock_jobs(folder: Path, dock: str) -> list[Path]:
-    """Every written docking job under `folder/dock`."""
+    """Every written `a<N>-b<M>` docking job under `folder/dock`."""
     base = folder / dock
-    return [job for pattern in ("g*", "h*")
-            for job in sorted(base.glob(pattern))
-            if job.is_dir() and (job / "job.xtb").is_file()]
+    return [job for job in sorted(base.glob("a*-b*"))
+            if job.is_dir() and pool.PAIR_JOB.fullmatch(job.name)
+            and (job / "job.xtb").is_file()]
 
 
 def _running_dock_jobs(folder: Path, jobs: list) -> list:
@@ -1194,7 +1231,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                              or (old_plan.charged_concerted if old_plan else False))
     dock_jobs = _dock_jobs(folder, dock)
     any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
-    docked = _docked_nfinal(folder / dock)
+    docked = _docked_nfinal(folder, dock)
     if options.poses is not None and docked is not None and docked != options.poses:
         raise ExploreError(f"explore --plan: --poses {options.poses} differs from "
                          f"the finished docking's --nfinal {docked}; the "
@@ -1250,6 +1287,11 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                        for name in sorted(named)}
         state.changed_pool = any(_pool_differs(folder, name, search)
                                  for name, search in state.pools.items())
+        # Before a binary is probed or anything is written: the plan reuses
+        # the folder's docking only if it was made from these partners.
+        if not (rewrite_dock or state.changed_pool):
+            _verify_dock_partners(folder, _named_crew(
+                document, drafts, supplied), request)
         return _plan_binaries(options, crest=bool(derived))
 
     with _plan_session(options, folder, core_count, document,
@@ -1301,7 +1343,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             crestsearch.write_consent(folder, name,
                                       identity_digest)
         exrecords.write_request(folder / plan.dock, conformers,
-                              dock_poses, charged_concerted)
+                              dock_poses, charged_concerted,
+                              _dock_partners(plan))
         if crest_steps:
             failure = exroute.drive(arm, folder, job_env, view,
                                     crest_steps, preexisting,
@@ -1323,9 +1366,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                 + (f": {detail}" if detail else ""))
         _finish_crest(crest_pending, crest_records,
                       crest_reports, folder, view)
-        # The finished ensembles decide which partner is the
-        # guest and which conformers dock.
-        plan.refresh_roles()
         old_reference = exrecords.read_reference(folder)
         if changed_pool:
             # A different supplied pool is a different zero: the reference is

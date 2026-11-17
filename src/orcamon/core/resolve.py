@@ -100,9 +100,11 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
             f"{path} holds {len(refs)} jobs; name the file instead:\n"
             + _candidates(candidates)
         )
-    # A docking pool: a folder of `g<N>` xtb docking jobs, read as one path
-    # so `--point` addresses the poses by their pool number.
-    if any(path.glob("g*/final_structures.xyz")):
+    # A docking pool: a folder of `a<N>-b<M>` pair jobs or `g<N>` xtb docking
+    # jobs, read as one path so `--point` addresses the poses by their pool
+    # number.
+    if (any(path.glob("a*-b*/final_structures.xyz"))
+            or any(path.glob("g*/final_structures.xyz"))):
         return JobRef(path, "pool", label_for(root, path, "pool"), program="xtb")
     # A supplied pool: a finished search's conformers copied in beside their
     # provenance, read as one path so a docking takes them by frame number
