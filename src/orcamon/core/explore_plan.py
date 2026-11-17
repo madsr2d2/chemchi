@@ -252,12 +252,24 @@ def _how_ceiling(options: ExploreRequest, document: Candidates) -> str | None:
     return consent.DEFAULT if document.ceiling is None else None
 
 
-def _record_consent(document: Candidates, how: dict) -> None:
+def _accepted_searches(plan: chain.Plan | _OneCrestPlan, folder: Path) -> list[str]:
+    """The partners whose conformer search has a recorded acceptance for the
+    identity this plan would derive now, in A, B order. A rigid partner and a
+    supplied pool have no search to accept, and a missing, malformed or
+    stale-identity entry is not an acceptance (ADR 0059)."""
+    return [name for name in _crest_names(plan)
+            if crestsearch.consent_matches(
+                folder, name, crestsearch.digest(_crest_identity(plan, name)))]
+
+
+def _record_consent(document: Candidates, how: dict,
+                    accepted: list[str]) -> None:
     """Record what this plan knows of its inputs' provenance, `how` naming
     each of ceiling, poses and conformers as SUPPLIED, DEFAULT or None for no
-    new evidence. A document with no block is migrated either way (ADR
-    0059)."""
+    new evidence, and `accepted` the partners whose conformer search is
+    accepted. A document with no block is migrated either way (ADR 0059)."""
     consent.migrate(document)
+    consent.accept(document, accepted)
     for name, kind in how.items():
         if kind is not None:
             consent.note(document, name, kind)
@@ -835,7 +847,9 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             "ceiling": how_ceiling,
             "poses": (consent.SUPPLIED if options.poses is not None else None),
             "conformers": (consent.SUPPLIED if options.conformers is not None
-                           else None)})
+                           else None)},
+            _accepted_searches(_OneCrestPlan(draft, document.solvent, core_count),
+                               folder) if pool_source == "crest/A" else [])
         write_candidates(path, document)
         crossed = sorted(_above_ranks(document, ceiling, reference) - before)
         kept = exkept.chosen(document, ceiling,
@@ -889,6 +903,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
                   else [explanning.pool_line(record)])
     lines = [*pool_lines,
+             consent.line(consent.report(document)),
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted, {proton} proton-transfer) · "
              f"{_plan_pose_count(kept_plan, poses)} poses "
@@ -912,7 +927,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
              "charged_concerted": charged_concerted,
              "crossed_ceiling": crossed, "notes": notes,
              "pool": record, "crest": crest_records,
-             "nested_bound": bound}
+             "nested_bound": bound, "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
@@ -1342,7 +1357,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                       else None if stored_poses else consent.DEFAULT),
             "conformers": (consent.SUPPLIED if options.conformers is not None
                            else None if stored_conformers
-                           else consent.DEFAULT)})
+                           else consent.DEFAULT)},
+            _accepted_searches(plan, folder))
         write_candidates(path, document)
         crossed = sorted(_above_ranks(
             document, ceiling, reference) - before)
@@ -1428,6 +1444,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     pool_lines = [explanning.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
     lines = [*pool_lines, *crest_reports,
+             consent.line(consent.report(document)),
              f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
              f"concerted, {proton} proton-transfer) \u00b7 "
              f"{_plan_pose_count(kept_plan, poses)} poses "
@@ -1452,7 +1469,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
              "crossed_ceiling": crossed, "notes": notes,
              "pool": records,
              "crest": crest_records,
-             "nested_bound": bound}
+             "nested_bound": bound, "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra

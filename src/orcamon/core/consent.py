@@ -79,6 +79,35 @@ def note(document: candidates.Candidates, name: str, how: str) -> None:
                              held["crest_ok"])
 
 
+def accept(document: candidates.Candidates, partners: Iterable[str]) -> None:
+    """Record the partners whose conformer search has a current, recorded
+    acceptance: the plan recomputes the list on every write it makes."""
+    held = current(document)
+    document.consent = {**held, "crest_ok": list(partners)}
+
+
+def report(document: candidates.Candidates) -> dict | None:
+    """The block a command reports for this invocation: the document's block,
+    or None when the file it read had none (a schema-2 file), even though its
+    own write has migrated it since (ADR 0059)."""
+    if document.entered_unrecorded or not isinstance(document.consent, dict):
+        return None
+    return document.consent
+
+
+def line(block_: dict | None) -> str:
+    """The plan's one consent line for `report`'s answer."""
+    if block_ is None:
+        return "consent: not recorded"
+
+    def names(items: list) -> str:
+        return ", ".join(items) if items else "none"
+    return (f"consent: supplied {names(block_[SUPPLIED])}; "
+            f"defaults {names(block_[DEFAULT])}; "
+            f"unknown {names(block_[UNKNOWN])}; conformer search accepted "
+            f"for {names(block_['crest_ok'])}")
+
+
 def enumeration(prior: candidates.Candidates | None, *, bounds: bool,
                 region: bool) -> dict:
     """The block a new enumeration writes: `bounds` and `region` supplied or

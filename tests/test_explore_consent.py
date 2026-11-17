@@ -33,6 +33,7 @@ from support.fixtures import (
     one_molecule_rigid_folder,
     partner_drafts,
     route_xtb,
+    run_json,
     run_orcamon,
     screen_env,
     screen_standin,
@@ -62,6 +63,11 @@ def _lists(supplied, defaults):
     return (supplied, defaults,
             [name for name in NAMES
              if name not in supplied and name not in defaults])
+
+
+def _consent_line(out):
+    return next((line for line in out.splitlines()
+                 if line.startswith("consent:")), "")
 
 
 def _legacy(folder, name="candidates.json"):
@@ -456,6 +462,7 @@ def test_supplied_provenance_survives_reruns_and_reenumeration():
 
 
 def _plans_own_write_migrates():
+    import shutil
     import tempfile
     from pathlib import Path
 
@@ -482,6 +489,21 @@ def _plans_own_write_migrates():
               and _block(folder) == _lists([], ["ceiling", "poses",
                                                 "conformers"]),
               f"{code} {(out + err)[-300:]} {_document(folder)['consent']}")
+        check("that first plan prints `consent: not recorded`, though it "
+              "wrote schema 3",
+              _consent_line(out) == "consent: not recorded",
+              f"{_consent_line(out)}")
+        with _route_env(root, folder, prepared):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        # The fixture holds no request.json and no docking before the first
+        # plan, and the first plan wrote both: the next plan re-reads them,
+        # so the block stays as the first plan left it.
+        check("the next plan prints the explicit unknown state",
+              code == 0 and _consent_line(out) == (
+                  "consent: supplied none; defaults ceiling, poses, "
+                  "conformers; unknown bounds, region, starts, solvent; "
+                  "conformer search accepted for none"),
+              f"{code} {_consent_line(out)}")
 
     # The one-molecule plan's own write over schema 2: its poses and
     # conformers are not applied, so they stay unknown.
@@ -495,6 +517,33 @@ def _plans_own_write_migrates():
               code == 0 and _document(one)["schema"] == 3
               and _block(one) == _lists([], ["ceiling"]),
               f"{code} {(out + err)[-300:]} {_document(one)['consent']}")
+        check("the first one-molecule plan prints `consent: not recorded`",
+              _consent_line(out) == "consent: not recorded",
+              f"{_consent_line(out)}")
+        code, out, err = one_molecule_plan(root, one, xtb=route_xtb(root))
+        # The fixture's screen recorded a ceiling before the legacy edit, and
+        # the file holds no request.json: the first plan applied the default
+        # ceiling and no poses or conformers (a one-molecule plan applies
+        # neither).
+        check("the next one-molecule plan prints the explicit unknown state",
+              code == 0 and _consent_line(out) == (
+                  "consent: supplied none; defaults ceiling; unknown "
+                  "bounds, region, starts, solvent, poses, conformers; "
+                  "conformer search accepted for none"),
+              f"{code} {_consent_line(out)}")
+        again = root / "json" / "reaction"
+        shutil.copytree(one.parent, again.parent)
+        _legacy(again)
+        code, document, err = run_json([
+            "--root", str(again.parent), "--liveness", "mtime", "--no-cache",
+            "explore", str(again), "--plan", "--xtb", str(route_xtb(root)),
+            "--cores", "1"])
+        check("the --plan JSON of a schema-2 entry has consent null, and "
+              "the file it wrote is schema 3",
+              code == 0 and document is not None
+              and document["consent"] is None
+              and _document(again)["schema"] == 3,
+              f"{code} {(document or {}).get('consent')} {err[-200:]}")
 
 
 def test_schema_two_migration_does_not_invent_consent_history():
@@ -627,6 +676,18 @@ def test_a_mapped_pair_plan_writes_the_candidates_and_ignores_a_ceiling():
               code == 0 and got["schema"] == 3 and got["ceiling"] is None
               and _block(folder) == _lists([], ["poses", "conformers"]),
               f"{code} {(out + err)[-300:]} {got.get('consent')}")
+        check("the mapped plan's first line is `not recorded`",
+              _consent_line(out) == "consent: not recorded",
+              f"{_consent_line(out)}")
+        with _route_env(root, folder, prepared):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        check("the next mapped plan states the unknown state and accepts no "
+              "search",
+              code == 0 and _consent_line(out) == (
+                  "consent: supplied none; defaults poses, conformers; "
+                  "unknown bounds, region, starts, solvent, ceiling; "
+                  "conformer search accepted for none"),
+              f"{code} {_consent_line(out)}")
 
 
 def test_the_bound_flags_state_their_published_defaults():

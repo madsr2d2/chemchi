@@ -121,7 +121,8 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
     # A --ts from no plan carries the plan's notes, crossed Candidates and
     # charged skips in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
-    for key in ("crossed_ceiling", "charged_skipped", "charged_concerted"):
+    for key in ("crossed_ceiling", "charged_skipped", "charged_concerted",
+                "consent"):
         if key in plan_extra:
             extra[key] = plan_extra[key]
     return [*plan_lines, *lines], extra

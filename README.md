@@ -161,7 +161,9 @@ reader. `candidates.json` carries its own `schema`, currently 3: schema 2 added
 the Candidates' `starts`; schema 3 added `consent` (`supplied`, `defaults`,
 `unknown` and `crest_ok`: which inputs were supplied, are known defaults or are
 unknown, and which partners' conformer search is accepted), and a schema-2 file
-is still read. A Candidate row whose TS job runs also carries `imaginary_modes`,
+is still read. `explore --plan` and a planning `--ts` print it as a `consent:`
+line and return it under `consent`, which is `null` for the invocation that
+read a schema-2 file. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under
