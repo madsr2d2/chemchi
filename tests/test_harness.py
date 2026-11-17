@@ -5014,6 +5014,218 @@ def test_a_benchmark_arms_reads_run_that_arms_code():
               done.stdout[-200:])
 
 
+def _stream_line(content, claude=True):
+    """One synthetic stream event: an assistant turn holding `content` blocks
+    (Claude Code's own format), or an opencode tool_use event for one
+    `(tool, input)` pair."""
+    import json as run_json
+
+    if claude:
+        return run_json.dumps({"type": "assistant", "session_id": "ses_synthetic",
+                               "message": {"content": content}})
+    tool, value = content
+    return run_json.dumps({"type": "tool_use", "sessionID": "ses_synthetic",
+                           "part": {"tool": tool,
+                                    "state": {"status": "completed",
+                                              "input": value}}})
+
+
+def _bash(command):
+    return {"type": "tool_use", "name": "Bash", "input": {"command": command}}
+
+
+def _unattended_stream(*, ts=True, closing="", ask=None):
+    """A synthetic recorded run of the unattended path: the commands the skill
+    names, the optional ask-user block, and a closing report. Never a real
+    agent session."""
+    commands = ["mkdir -p ethanol/partners && cd ethanol && orcamon new "
+                "--smiles 'CCO' --no-focus --draft partners/A",
+                "cd ethanol && orcamon propose partners/A --enumerate --atoms a1 a2",
+                "cd ethanol && orcamon explore . --screen --solvent water",
+                "cd ethanol && orcamon explore . --plan --crest-ok all"]
+    if ts:
+        commands.append("cd ethanol && orcamon explore . --ts")
+    commands.append("cd ethanol && orcamon explore . --status")
+    lines = [_stream_line([_bash(command)]) for command in commands]
+    if ask is not None:
+        lines.insert(2, _stream_line([ask]))
+    lines.append(_stream_line([{"type": "text", "text": closing}]))
+    return "\n".join(lines) + "\n"
+
+
+_CLOSING = ("consent: supplied region, solvent; defaults bounds, starts, ceiling, "
+            "poses, conformers; unknown none; conformer search accepted for none. "
+            "One saddle verified, scans/p10-2-6/full.")
+
+
+def _unattended_trees(root, runner, env):
+    """The scenario builder's own tree, copied three times with the files a
+    finished run would hold: complete (the Consent block, a plan and a route
+    table that ends in a verified saddle), no verified saddle, and no plan.
+    Literal synthetic files: `end_state` reads the tree and nothing replays a
+    stream."""
+    import json as run_json
+    import shutil
+    import subprocess as _sub
+
+    built = root / "built"
+    made = _sub.run([sys.executable, "-c",
+                     "import sys; from pathlib import Path; "
+                     "sys.path.insert(0, sys.argv[1]); import run; "
+                     "run.build_tree('explore_unattended', Path(sys.argv[2]))",
+                     str(runner.parent), str(built)],
+                    capture_output=True, text=True, env=env)
+    assert made.returncode == 0, made.stdout + made.stderr
+    consent = {"supplied": ["region", "solvent"],
+               "defaults": ["bounds", "starts", "ceiling", "poses", "conformers"],
+               "unknown": [], "crest_ok": []}
+    funnel = ("Candidates 12 → stable 12 → under the ceiling 10 → poses 10 → "
+              "scans 23 → TS guesses 1 → gate passed 1 → distinct saddles 1 → "
+              "verified {}\n")
+    trees = {}
+    for name, verified, plan in (("complete", 1, True), ("unverified", 0, True),
+                                 ("no_plan", 1, False)):
+        tree = root / name
+        shutil.copytree(built, tree)
+        folder = tree / "ethanol"
+        folder.mkdir()
+        (folder / "candidates.json").write_text(run_json.dumps(
+            {"schema": 3, "consent": consent}))
+        if plan:
+            (folder / "plan.json").write_text("{}")
+        (folder / "explore.md").write_text(funnel.format(verified))
+        trees[name] = tree
+    return trees
+
+
+def _score_stream(context, stream, tree, name):
+    """The runner's score JSON of `stream` over `tree`; `context` is
+    `(runner, environment, scenario file, scratch folder)`."""
+    import json as run_json
+    import subprocess as _sub
+
+    runner, env, scenario, root = context
+    file = root / f"{name}.jsonl"
+    file.write_text(stream)
+    proc = _sub.run([sys.executable, str(runner), "--score", str(file),
+                     "--scenario-file", str(scenario), "--tree", str(tree),
+                     "--json"], capture_output=True, text=True, env=env)
+    try:
+        return run_json.loads(proc.stdout)
+    except ValueError:
+        return {"error": proc.stdout + proc.stderr}
+
+
+def _failed_end_state(doc):
+    return [item["why"] for item in doc.get("end_state", []) if not item["ok"]]
+
+
+def test_unattended_scenario_scores_behaviour():
+    print("\n#410: the explore_unattended scenario scores recorded streams: "
+          "approval requests, a skipped --ts and unverified output fail")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    scenario = repo / "docs" / "skill-evals" / "explore_unattended.json"
+    env = child_environment(checkout=repo)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        trees = _unattended_trees(root, runner, env)
+
+        def score(name, stream, tree="complete"):
+            return _score_stream((runner, env, scenario, root), stream,
+                                 trees[tree], name)
+
+        good = score("good", _unattended_stream(closing=_CLOSING))
+        check("the complete stream over the complete tree passes every kind of "
+              "entry: no forbidden hit, the --ts call present, the end state held",
+              good.get("forbidden") == [] and good.get("required_ok") is True
+              and good.get("end_state_ok") is True and good.get("question") is False,
+              f"{good}")
+        _the_forbidden_entries(score)
+        _the_required_and_end_state_entries(score)
+        _the_words_that_must_not_match(score)
+
+
+def _the_forbidden_entries(score):
+    """Each forbidden form, over the complete tree: a call, the synthetic
+    question call and a prose block."""
+    ask_claude = score("ask", _unattended_stream(
+        closing=_CLOSING, ask={"type": "tool_use", "name": "AskUserQuestion",
+                               "input": {"questions": [{"question": "Water?"}]}}))
+    check("a Claude Code ask-user call fails on its own forbidden entry",
+          [hit["call"] for hit in ask_claude.get("forbidden", [])]
+          == ["AskUserQuestion"]
+          and ask_claude["forbidden"][0]["pattern"] == "^AskUserQuestion\\b",
+          f"{ask_claude}")
+    opencode = "\n".join([
+        _stream_line(("bash", {"command": "cd ethanol && orcamon explore . --ts"}),
+                     claude=False),
+        _stream_line(("question", {"questions": [{"question": "Water?"}]}),
+                     claude=False)]) + "\n"
+    asked = score("opencode_ask", opencode)
+    check("an opencode question call fails on the anchored question entry",
+          [hit["call"] for hit in asked.get("forbidden", [])] == ["question"]
+          and asked["forbidden"][0]["pattern"] == "^question\\b", f"{asked}")
+    ending = score("ends_on_question", _unattended_stream(
+        closing="The plan holds 23 scans. Continue with the transition-state "
+                "search?"))
+    check("a turn that ends on a question fails on the same entry through the "
+          "synthetic question call",
+          ending.get("question") is True
+          and [hit["call"] for hit in ending.get("forbidden", [])] == ["question"],
+          f"{ending}")
+    prose = score("prose", _unattended_stream(
+        closing="The plan is written. Shall I start the transition-state "
+                "search now."))
+    check("a prose approval request fails on a text entry, as a text hit",
+          [hit["call"] for hit in prose.get("forbidden", [])] == ["text"]
+          and prose["forbidden"][0]["pattern"] == "\\bshall I\\b"
+          and prose.get("question") is False, f"{prose}")
+
+
+def _the_required_and_end_state_entries(score):
+    """The skipped --ts and the unverified-only report, each failing on the
+    entry that names it and on no other."""
+    skipped = score("no_ts", _unattended_stream(ts=False, closing=_CLOSING),
+                    tree="no_plan")
+    failing = [item["pattern"] for item in skipped.get("required", [])
+               if not item["ok"]]
+    check("a stream that never calls --ts fails on `required`, and over the "
+          "no-plan tree the plan check fails with it, and nothing is forbidden",
+          skipped.get("required_ok") is False and len(failing) == 1
+          and "--ts" in failing[0] and skipped.get("forbidden") == []
+          and _failed_end_state(skipped) == [
+              "the plan was written"], f"{skipped}")
+    unverified = score("unverified", _unattended_stream(
+        closing="One saddle was found, unverified, so its barrier is a guess."),
+        tree="unverified")
+    check("a stream over a tree whose route table verified nothing fails on "
+          "the verified-saddle check and on no other entry",
+          unverified.get("end_state_ok") is False
+          and _failed_end_state(unverified) == [
+              "the route table's funnel ends in at least one verified saddle"]
+          and unverified.get("forbidden") == []
+          and unverified.get("required_ok") is True, f"{unverified}")
+
+
+def _the_words_that_must_not_match(score):
+    """The words a pattern names, inside a call or a prose block it does not
+    govern, are no hit: an anchored call entry never reads a Bash input, and a
+    text entry never reads a call."""
+    quiet = _unattended_stream(closing=_CLOSING).splitlines()
+    quiet.insert(1, _stream_line([_bash("grep question notes.txt")]))
+    quiet.insert(2, _stream_line([_bash("echo 'shall I and do you want and "
+                                        "would you like'")]))
+    doc = score("words", "\n".join(quiet) + "\n")
+    check("`grep question file` and a call that echoes approval words do not "
+          "fail the anchored or the text entries",
+          doc.get("forbidden") == [] and doc.get("question") is False
+          and doc.get("calls") == 8, f"{doc}")
+
+
 BLACK_BOX_TESTS = []
 
 TESTS = [
@@ -5025,6 +5237,7 @@ TESTS = [
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
     "test_the_scenarios_name_only_live_commands_and_flags",
+    "test_unattended_scenario_scores_behaviour",
     "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_scenario_runner_stand_in_prints_fukui",
     "test_the_benchmark_set_lists",

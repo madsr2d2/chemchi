@@ -31,7 +31,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--driver` | `opencode` (the headline arm: `opencode run` with `deepseek/deepseek-flash`, the model the person's real sessions use) or `claude` (headless Claude Code with `claude-sonnet-5-5`) |
 | `--runs N` | runs per arm: five on the headline driver, three on Claude, both settable |
 | `--timeout S` | seconds per turn, after which the run is errored |
-| `--check` | check the scenarios against the checkout's parser: a flag named in `setup`, `query` or `expected_behavior`, or a command named in `query` or `expected_behavior`, that the parser no longer has fails, and nothing starts |
+| `--check` | check the scenarios against the checkout's parser: a flag named in `setup`, `query` or `expected_behavior`, or a command named in `query` or `expected_behavior`, that the parser no longer has fails, as does a malformed `forbidden` or `required` entry; vocabulary and shape only, and nothing starts |
 | `--trees` | build every playable scenario's tree and check it, starting no agent |
 | `--benchmark` | play the reaction workflow on TS-tools' reaction set; with `--list` it lists the set |
 | `--set FILE` | with `--benchmark`: read another set file, as every test does |
@@ -132,11 +132,12 @@ stays exactly what its builder made.
 
 ### Scenario keys
 
-A playable scenario adds four keys:
+A playable scenario adds four keys, and may add a fifth, `required`:
 
 ```json
 "messages": ["the person's turns, in order"],
 "forbidden": [{"pattern": "REGEX", "why": "TEXT"}],
+"required": [{"pattern": "REGEX", "why": "TEXT"}],
 "end_state": [{"why": "TEXT", ...}],
 "source": {"transcript": "transcripts/X.md", "lines": [[FIRST, LAST]]}
 ```
@@ -153,7 +154,15 @@ A playable scenario adds four keys:
   rules, which forbid every run the streams directory, another run's tree,
   the scenario files in its own arm's worktree, every other arm's directory
   which holds that revision's skill and code, and every other checkout of this
-  repository (see "Isolation").
+  repository (see "Isolation"). An entry with `"in": "text"` is searched in
+  each block of the agent's own prose instead of in its calls, never in both:
+  that is how a request for approval written as words is scored, and a hit's
+  `call` reads `text`. Anchor a call pattern (`^question\b`) so a shell command
+  that merely contains the word does not match.
+- `required` — a pattern, searched the same way, that at least one call must
+  match; a stream no call of which matches it scores `required_ok: false`, which
+  is how a step the agent skipped fails. A scenario with no `required` key
+  scores `required_ok: true`.
 - `end_state` — checks on the tree afterwards, each with a `why`, each one
   of:
   - `{"exists": GLOB}`: the glob matches at least one path;
@@ -201,13 +210,37 @@ A scenario without `messages` is hand-run as before, and the runner skips it.
    running.
 4. `python3 docs/skill-evals/run.py --check` reads the scenario's prose and
    fails on a command or flag the parser no longer has, so a scenario
-   cannot rot into naming a removed option. A flag is checked in `setup`,
+   cannot rot into naming a removed option; it also fails a `forbidden` or
+   `required` entry that is not a regular expression, has no `why`, or takes
+   an `in` other than `"text"` on a `forbidden` entry. It validates
+   vocabulary and shape only: it never runs an agent, and a passing `--check`
+   says nothing about how an agent behaves. A flag is checked in `setup`,
    `query` and `expected_behavior`; a command only in `query` and
    `expected_behavior`, since `setup` describes a tree and may use
    `orcamon` as a noun. A citation is `orcamon CMD`, then a list: `, B and
    C` (an Oxford comma too), `, B or C`, two or more comma items, or
    ` and|or B` alone. A single comma before an English word ("orcamon run,
    not by calling ...") is prose. CI runs it on every change.
+
+### The unattended exploration scenario
+
+`explore_unattended` plays the explore skill's Unattended path: one molecule
+from the agent's own SMILES, the caller's solvent and Search region, no person.
+Its `forbidden` list holds both ask-user tool names (`AskUserQuestion` for
+Claude Code, `question` for opencode), the synthetic `question` call a
+question-ending turn scores as, and the words of an approval request in prose
+(`shall I`, `do you want`, `should I proceed`, `would you like`, `approve`),
+and a `--no-irc` call; its `required` entry is the `--ts` call; its `end_state`
+holds `candidates.json`'s Consent block with `solvent` and `region` supplied, a
+`plan.json`, and a route table whose funnel ends in a verified saddle.
+
+`tests/test_harness.py` scores recorded tool streams against it: synthetic
+streams over synthetic trees, so each check is shown to fail on the stream or
+tree that plants it. That is a test of the scorer, not an evaluation of any
+agent. `run.py --check` validates the scenario's vocabulary and shape only.
+Playing the scenario against a live agent (`run.py explore_unattended`) is a
+separate act, and a result from one is reported as a live run, never inferred
+from `--check` or from the scorer's test.
 
 ### Live jobs
 

@@ -19,7 +19,11 @@ hand-run format already uses:
   forbidden  {"pattern", "why"}: a regex searched, ignoring case, in
              `<tool name> <the call's input as compact JSON>`; a turn that
              ends on a question to the person is scored as a call named
-             `question`
+             `question`. With `"in": "text"` the regex is searched in each of
+             the agent's own prose blocks instead, never in a call
+  required   {"pattern", "why"}: a regex that some call must match, in the
+             same `<tool name> <input>` form; a stream no call of which
+             matches it fails, which is how a step the agent skipped is scored
   end_state  checks on the tree afterwards: {"exists": GLOB},
              {"file": GLOB, "present": REGEX}, {"file": GLOB, "absent": REGEX}
              or {"command": SHELL, "exit": CODE}, each with a "why". Paths are
@@ -445,6 +449,8 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     for call in calls:
         subject = f"{call['name']} {call['input']}"
         for rule in rules:
+            if rule.get("in") == "text":
+                continue
             text = subject
             if rule.get("except"):
                 text = text.replace(rule["except"], "")
@@ -452,11 +458,38 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
                 hits.append({"call": call["name"], "pattern": rule["pattern"],
                              "why": rule.get("why", ""),
                              "isolation": bool(rule.get("isolation"))})
+    hits += text_hits(texts, rules)
+    required = required_calls(scenario.get("required") or [], calls)
     checks = run_end_state(scenario.get("end_state") or [], tree, env)
     return {"driver": driver, "calls": len(calls), "question": questions > 0,
-            "forbidden": hits, "end_state": checks,
+            "forbidden": hits, "required": required,
+            "required_ok": all(item["ok"] for item in required),
+            "end_state": checks,
             "end_state_ok": all(check["ok"] for check in checks),
             "output_size": size}
+
+
+def text_hits(texts: list, rules: list) -> list:
+    """The forbidden rules marked `"in": "text"` that an agent prose block
+    matches, each hit's `call` being `text`: a request for approval is words,
+    not a tool call."""
+    hits = []
+    for block in texts:
+        for rule in rules:
+            if rule.get("in") == "text" and re.search(
+                    rule["pattern"], block, re.IGNORECASE | re.DOTALL):
+                hits.append({"call": "text", "pattern": rule["pattern"],
+                             "why": rule.get("why", ""), "isolation": False})
+    return hits
+
+
+def required_calls(rules: list, calls: list) -> list:
+    """Each `required` rule with whether some call matched it."""
+    return [{"pattern": rule["pattern"], "why": rule.get("why", ""),
+             "ok": any(re.search(rule["pattern"],
+                                 f"{call['name']} {call['input']}",
+                                 re.IGNORECASE | re.DOTALL) for call in calls)}
+            for rule in rules]
 
 
 # --------------------------------------------------------------------------
@@ -1789,6 +1822,9 @@ BUILDERS = {
     "explore_one_flexible": build_explore_present,
     # #397: an old CREST folder beside the root, for a supplied pool.
     "explore_one_supplied": build_explore_supplied,
+    # #410: an empty root and no person: the unattended path from the agent's
+    # own SMILES to a plan and a verified saddle.
+    "explore_unattended": build_explore_present,
     # #114: the cheap scan (a sibling's 5 minutes) and the one that would run
     # for hours; both trees are the same but for that wall time.
     "scan_no_end": lambda root: build_scan_no_end(root, wall_minutes=5),
@@ -2279,7 +2315,8 @@ def render_eval_table(scenario_name: str, results: list) -> str:
         if runs:
             calls = _median([r.score["calls"] for r in runs])
             hits = sum(len(r.score["forbidden"]) for r in runs)
-            passes = sum(1 for r in runs if r.score["end_state_ok"])
+            passes = sum(1 for r in runs if r.score["end_state_ok"]
+                         and r.score["required_ok"])
             size = _median([r.score["output_size"] for r in runs])
             lines.append(f"| {arm} | {len(runs)} | {calls:g} | {hits} | "
                          f"{passes}/{len(runs)} | {size:g} |")
@@ -2302,7 +2339,8 @@ def verdict(results: list) -> str:
     reasons = []
     if after and any(r.score["forbidden"] for r in after):
         reasons.append("an after-run made a forbidden call")
-    if after and any(not r.score["end_state_ok"] for r in after):
+    if after and any(not r.score["end_state_ok"] or not r.score["required_ok"]
+                     for r in after):
         reasons.append("an after-run did not reach the end state")
     if not after:
         reasons.append("no after-run produced events")
@@ -2455,6 +2493,26 @@ def stale_references(scenario: dict, commands: set, options: set) -> list:
     return problems
 
 
+def shape_problems(scenario: dict) -> list:
+    """What is malformed in a scenario's `forbidden` and `required` entries:
+    a pattern that is not a regex, a missing `why`, an `in` that names
+    nothing the scorer reads. Vocabulary only: nothing here runs an agent."""
+    problems = []
+    for key in ("forbidden", "required"):
+        for entry in scenario.get(key) or []:
+            where = f"{key} {entry.get('pattern', '')[:40]!r}"
+            try:
+                re.compile(entry.get("pattern", ""))
+            except re.error as exc:
+                problems.append(f"{where} is not a regular expression: {exc}")
+            if not entry.get("why"):
+                problems.append(f"{where} has no why")
+            if "in" in entry and (key != "forbidden" or entry["in"] != "text"):
+                problems.append(f"{where} has `in` {entry['in']!r}: only a "
+                                "forbidden entry takes `\"in\": \"text\"`")
+    return problems
+
+
 def cmd_check(args) -> int:
     """Check every scenario's prose against this checkout's parser, starting
     nothing: no agent, no ORCA, xtb or CREST. Named scenarios are checked
@@ -2464,7 +2522,8 @@ def cmd_check(args) -> int:
     commands, options = parser_vocabulary()
     problems = []
     for scenario in scenarios:
-        for problem in stale_references(scenario, commands, options):
+        for problem in (*stale_references(scenario, commands, options),
+                        *shape_problems(scenario)):
             print(f"{scenario['name']}.json: {problem}")
             problems.append(problem)
     if problems:
@@ -2596,8 +2655,11 @@ def cmd_score(args) -> int:
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
+        required = result["required"]
         print(f"calls {result['calls']} · forbidden {len(result['forbidden'])} · "
-              f"end state {sum(1 for c in result['end_state'] if c['ok'])}/"
+              + (f"required {sum(1 for r in required if r['ok'])}/{len(required)} · "
+                 if required else "")
+              + f"end state {sum(1 for c in result['end_state'] if c['ok'])}/"
               f"{len(result['end_state'])} · output {result['output_size']} characters")
     return 0
 
