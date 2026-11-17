@@ -89,6 +89,8 @@ from support.fixtures import (
     _route_plan,
     _route_plan_run,
     _route_prepare,
+    _bridged_h_atoms,
+    _hh_pair_atoms,
     _route_saddle,
     _route_table_folder,
     _route_ts,
@@ -3983,25 +3985,6 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
               code == 0 and code2 == 0 and first["verified"] is True
               and second["verified"] is True,
               f"{code} {code2} {first['verified']} {second['verified']}")
-
-
-def _bridged_h_atoms():
-    """Ethane's carbons with H1 bridging them: a species neither the
-    reactants nor the first step's product."""
-    atoms = list(bench_pair_atoms(1.40))
-    atoms[1] = ("H", 0.70, 0.0, 0.0)
-    return atoms
-
-
-def _hh_pair_atoms(second_pair=False):
-    """Ethane with an H-H bond formed among C5's hydrogens, and with a second
-    H-H pair on C0's side when asked: two distinct intermediates."""
-    atoms = list(bench_pair_atoms(1.40))
-    atoms[6] = ("H", 1.40, 0.60, 0.0)
-    atoms[8] = ("H", 1.40, 0.0, 0.60)
-    if second_pair:
-        atoms[2] = ("H", 0.0, 1.50, 0.0)
-    return atoms
 
 
 def test_only_a_first_step_prints_a_partners_height():

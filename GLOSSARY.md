@@ -580,6 +580,15 @@ table prints its IRC-local barrier and no height from the partners, with
 `Not connected` as a mark.
 _Avoid_: unrelated reaction, side reaction
 
+**Ranked saddle**:
+A verified First step with a finite stored height, numbered from 1 by that
+height (ties by the barrier the table shows, then the TS energy, then the scan
+name). The number is its `ts`: `ts/1` is the lowest, a relative link
+`../scans/<scan>` in the Reaction folder's `ts/` beside `ts/index.json`, and the
+`ranked` list of `explore --status`. Later steps, Not connected, unverified,
+H-atom-lost and no-change saddles are listed in the index but take no number.
+_Avoid_: rank (a Candidate's), global saddle order
+
 **Reactant complex (RC)**:
 The minimum an IRC reaches in one direction from a transition state: the
 species the forward reaction starts from. The person says which endpoint is

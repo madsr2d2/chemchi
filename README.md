@@ -141,12 +141,20 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except `explore --status`: its document carries its own `schema`,
-currently 5. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 6. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy `explore` reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 `saddles`, `ts` and `imaginary_modes`; schema 5 adds `notes`, the scans whose
-held frame was no longer the pose's species and started from the pose.
+held frame was no longer the pose's species and started from the pose; schema 6
+adds `ranked`, the First-step saddles numbered `ts` from 1 by their stored
+height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`),
+`[]` for a folder with no ranked saddle. `explore --plan` and `--ts` also write
+`ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
+same projection (`schema`, `ranked`, `later_step`, `not_connected`,
+`unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
+table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
+is the view's own: one holding anything else is refused by name.
 `plan.json` is schema 6, with
 `schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `scans`,
 `charged_skipped`, `charged_concerted`, `conformers`, `crest` and

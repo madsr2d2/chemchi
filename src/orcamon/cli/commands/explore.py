@@ -52,7 +52,7 @@ CEILINGS = exshared.CEILINGS
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
 # `notes`, the scans whose held frame fell back to the pose.
-STATUS_SCHEMA = 5
+STATUS_SCHEMA = 6
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:

@@ -442,14 +442,14 @@ poses → scans → TS guesses → gate passed → distinct saddles → verified
 partners)`) and the reactions; ΔG‡ appears only if an ORCA `Opt Freq` ran, which the
 route never does.
 
-Each reaction is headed by its bond changes, its state, and `same graph` and `hit` or
-`not the set's reaction`. A `first step` keeps its lowest partners-relative height; a
-`Later step` or `Not connected` reaction shows its lowest IRC-local barrier and its state
-instead, and its saddles leave the height blank, so no height reads as a barrier from
-the partners. Every saddle lists its Candidate, `scan` kind, height, IRC-local barrier,
-end energies, imaginary modes, verification and reaction. `Unverified saddles
-(--no-irc)`, `H atom lost` and `No change of bonds` name their sections; a pose that
-reacted before a scan is listed once as `barrierless`. `## Known limits` closes the file.
+Each reaction is headed by its bond changes, its state, and `same graph` and `hit` or `not the set's reaction`. A
+`first step` keeps its lowest partners-relative height; a `Later step` or `Not connected` reaction shows its lowest
+IRC-local barrier and its state instead, and its saddles leave the height blank, so no height reads as a barrier from
+the partners. Every saddle lists its Candidate, `scan` kind, height, IRC-local barrier, end energies, imaginary modes,
+verification, reaction and `ts/N`: verified First-step saddles are numbered by stored height, `ts/1` the lowest, as
+`ts/<N>` links beside `ts/index.json` and `--status --json`'s `ranked`. `Unverified saddles (--no-irc)`, `H atom lost`
+and `No change of bonds` name their sections; a pose that reacted before a scan is listed once as `barrierless`. `##
+Known limits` closes the file.
 
 Every height and IRC-local barrier is a starting point, not a result: name
 `ts-multilevel.md`, a DFT `OptTS Freq` from the seed TS, and `barrier.md`'s single

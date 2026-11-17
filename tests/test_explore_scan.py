@@ -1882,7 +1882,7 @@ def test_a_held_frame_that_is_still_the_pose_is_used():
 
 def test_status_names_a_scan_that_fell_back():
     print("\n#451: --status reads the fallback marker into its text and into "
-          "schema 5's top-level notes")
+          "schema 6's top-level notes")
     import tempfile
     from pathlib import Path
 
@@ -1914,9 +1914,9 @@ def test_status_names_a_scan_that_fell_back():
         check("--status prints the fallback line",
               code == 0 and f"note: {note}" in out,
               f"{code} {out[-400:]} {(err or '')[:200]}")
-        check("--status --json carries it in notes under schema 5",
+        check("--status --json carries it in notes under schema 6",
               json_code == 0 and document is not None
-              and document["schema"] == 5 and document["notes"] == [note],
+              and document["schema"] == 6 and document["notes"] == [note],
               f"{json_code} {document and document.get('schema')} "
               f"{document and document.get('notes')} {(json_err or '')[:200]}")
 

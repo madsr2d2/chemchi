@@ -14,6 +14,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
 from . import explore_kept as exkept
+from . import explore_ranked as exranked
 from .explore_kept import scan_shared_with, chosen, every_kept, one_consent, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
@@ -301,6 +302,39 @@ def _scan_kind(record: dict) -> str:
         return "concerted"
     return "one-bond"
 
+def route_index(tree: Path | str, document: Candidates | dict,
+                plan: Plan | dict | None, saddles: list) -> dict:
+    """The ranked index of the saddles a route table lists, read as
+    `read_status` reads them: the table writer numbers `ts` from it and
+    `rebuild_view` shows it (ADR 0061)."""
+    plain = [_plain(record) for record in saddles]
+    kept = _kept(tree, document, plan)
+    answers = read_answers(tree, kept)
+    # A saddle's `hit` is not read: ranking needs only what its ends say.
+    marks = {record.get("scan"): route_marks(tree, document, record, answers,
+                                             set()) for record in plain}
+    stored = as_plan(plan)
+    return ranked_index(tree, document, plain, marks,
+                        ((stored.scans if stored else []) or [], answers))
+
+
+def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
+                 marks: dict, known: tuple) -> dict:
+    """The ranked index of a route's kept saddles, as `--status` reports its
+    `ranked` and the table writer numbers `ts` (ADR 0061): the same projection
+    over the same records, read from them and never from the view on disk.
+    `known` is the plan's scans and the answers its Candidates gave them."""
+    scans, answers = known
+    plain = [_plain(record) for record in saddles]
+    ranks = answer_ranks(document, [*scans, *({"scan": record.get("scan"),
+                                               "answer": record.get("answer")}
+                                              for record in plain)], answers)
+    plain = [{**record, "candidate": ranks.get(record.get("scan"))}
+             for record in plain]
+    return exranked.project(exranked.entries(
+        plain, marks, route_states(tree, document, plain)))
+
+
 def _folded_passes(saddles: list, passes: list) -> dict:
     """Each saddle's scan name mapped to the passes the merge folded into it,
     as `(scan name, pass record)`: a guess that is the same saddle as the
@@ -340,12 +374,13 @@ def _folded_lines(records: list, folded: dict) -> list:
                          f"{modes or 'none'} cm-1")
     return lines
 
-def _saddle_rows(records: list, images: dict | None = None) -> list:
+def _saddle_rows(records: list, images: dict | None = None,
+                 ts: dict | None = None) -> list:
     records = [_plain(record) for record in records]
     lines = ["| saddle | scan | candidate | height (kJ/mol) | "
              "IRC barrier (kJ/mol) | E(RC) (Eh) | E(PC) (Eh) | "
-             "imaginary (cm-1) | verified | reaction |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             "imaginary (cm-1) | verified | reaction | ts |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for record in records:
         shown = (record.get("reaction") or {})
         changes = shown.get("changes") or shown
@@ -376,8 +411,15 @@ def _saddle_rows(records: list, images: dict | None = None) -> list:
             f"{_number(record.get('barrier_kj'), '+')} | "
             f"{_number(record.get('rc_energy_eh'))} | "
             f"{_number(record.get('pc_energy_eh'))} | {modes} | "
-            f"{'yes' if record.get('verified') else 'no'} | {reaction} |")
+            f"{'yes' if record.get('verified') else 'no'} | {reaction} | "
+            f"{_ts_cell(record, ts)} |")
     return lines
+
+
+def _ts_cell(record: dict, ts: dict | None) -> str:
+    """A saddle's `ts` cell: `ts/N` when it is ranked, blank otherwise."""
+    number = (ts or {}).get(record.get("scan"))
+    return "" if number is None else f"ts/{number}"
 
 def render_screen_table(document: Candidates | dict,
                         reference: Reference | dict | None = None) -> str:
@@ -408,10 +450,12 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
                        plan: Plan | dict | None, saddles: list,
                        notes: list | None = None,
                        tree: Path | str | None = None,
-                       docking: list | None = None) -> str:
+                       docking: list | None = None,
+                       index: dict | None = None) -> str:
     """`explore.md` for the route: the funnel, every reaction its saddles'
     IRCs show, the unverified, H-atom-lost and no-change saddles, and the
-    route's known limits."""
+    route's known limits. With the ranked `index` (`route_index`) each ranked
+    saddle's `ts` cell and its reaction's heading carry its number."""
     document = as_candidates(document)
     stored = as_plan(plan)
     tree = Path(tree or ".")
@@ -437,6 +481,7 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
                  tree, document, record, answers,
                  members.get(record.get("scan")))
              for record in saddles}
+    ts = {row["scan"]: row["ts"] for row in (index or {}).get("ranked", [])}
     groups = route_groups(tree, document, saddles, precomputed=marks)
     linear_limit = _linear_limit(document, saddles, ranks, members, marks, tree)
     funnel = route_funnel(tree, document, stored, saddles=saddles)
@@ -491,27 +536,31 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
         if group["same_graph"]:
             heading += " \u00b7 same graph"
         heading += " \u00b7 hit" if group["hit"] else " \u00b7 not the set's reaction"
+        lowest = min((ts[record["scan"]] for record in group["saddles"]
+                      if record.get("scan") in ts), default=None)
+        if lowest is not None:
+            heading += f" \u00b7 ts/{lowest}"
         lines += [heading, ""]
-        lines += _saddle_rows(group["saddles"], images)
+        lines += _saddle_rows(group["saddles"], images, ts)
         lines += _folded_lines(group["saddles"], folded)
         lines.append("")
     if groups["unverified"]:
         lines += ["## Unverified saddles (--no-irc)", "",
                   "These ran both OptTS stages and stopped at the merge; no "
                   "IRC read their reactions.", ""]
-        lines += _saddle_rows(groups["unverified"], images)
+        lines += _saddle_rows(groups["unverified"], images, ts)
         lines += _folded_lines(groups["unverified"], folded)
         lines.append("")
     if groups["h_lost"]:
         lines += ["## H atom lost", "",
                   "These saddles' IRC ends hold a lone hydrogen, so they are "
                   "left out of the reactions.", ""]
-        lines += _saddle_rows(groups["h_lost"], images)
+        lines += _saddle_rows(groups["h_lost"], images, ts)
         lines += _folded_lines(groups["h_lost"], folded)
         lines.append("")
     if groups["no_change"]:
         lines += ["## No change of bonds", ""]
-        lines += _saddle_rows(groups["no_change"], images)
+        lines += _saddle_rows(groups["no_change"], images, ts)
         lines += _folded_lines(groups["no_change"], folded)
         lines.append("")
     if docking:
@@ -1025,7 +1074,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
         "open_shell": sum(1 for result in results if result["open_shell"]),
         "screened": bool(results),
         "kept": 0, "pushed": 0, "reached": 0, "searched": 0, "ts": 0,
-        "reactions": 0, "neb": 0, "notes": [],
+        "reactions": 0, "neb": 0, "notes": [], "ranked": [],
     }
     ceiling = document.ceiling
     reference = read_reference(tree, strict=strict)
@@ -1086,6 +1135,8 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
                  tree, document, record, answers,
                  members.get(record.scan))
              for record in saddles}
+    counts["ranked"] = ranked_index(tree, document, saddles, marks,
+                                    (all_scans, answers))["ranked"]
     _route_counts(tree, document, counts, saddles=saddles, marks=marks,
                   plan=plan)
     counts["crest"] = _status_crest(tree, plan, strict=strict)

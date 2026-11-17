@@ -3494,7 +3494,7 @@ def _route_end(tree, scan, side, atoms, energy=-20.0):
 
 
 def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: PLR0913
-                  verified=True):
+                  verified=True, height=40.0, barrier=30.0):
     from orcamon.core.geometry import bonds
 
     _route_end(tree, scan, "F", rc)
@@ -3508,18 +3508,37 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
         "scan": scan, "kind": "one-bond", "answer": 1,
         "job": f"scans/{scan}/full", "energy_eh": energy,
         "imaginary": imaginary, "imaginary_modes": [imaginary],
-        "height_kj": 40.0, "verified": verified, "no_irc": False,
+        "height_kj": height, "verified": verified, "no_irc": False,
         "reaction": None if reaction is None else {
             "formed": reaction["changes"]["formed"],
             "broken": reaction["changes"]["broken"]},
         "ends": {"rc": f"scans/{scan}/irc/minF.xtbopt",
                  "pc": f"scans/{scan}/irc/minB.xtbopt"},
-        "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": 30.0,
+        "rc_energy_eh": -20.0, "pc_energy_eh": -20.0, "barrier_kj": barrier,
     }
     path = tree / "scans" / scan / "saddle.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=1) + "\n")
     return record
+
+
+def _bridged_h_atoms():
+    """Ethane's carbons with H1 bridging them: a species neither the
+    reactants nor the first step's product."""
+    atoms = list(bench_pair_atoms(1.40))
+    atoms[1] = ("H", 0.70, 0.0, 0.0)
+    return atoms
+
+
+def _hh_pair_atoms(second_pair=False):
+    """Ethane with an H-H bond formed among C5's hydrogens, and with a second
+    H-H pair on C0's side when asked: two distinct intermediates."""
+    atoms = list(bench_pair_atoms(1.40))
+    atoms[6] = ("H", 1.40, 0.60, 0.0)
+    atoms[8] = ("H", 1.40, 0.0, 0.60)
+    if second_pair:
+        atoms[2] = ("H", 0.0, 1.50, 0.0)
+    return atoms
 
 
 def _route_plan(scans=3, poses=2):

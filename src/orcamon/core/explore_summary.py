@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from . import candidates, chain, explore_records as exrecords
+from . import explore_ranked as exranked
 from . import explore_route as exroute
 from . import explore_species as exspecies
 from . import explore_status as exstatus
@@ -52,7 +53,9 @@ def write_route_table(folder: Path, document: candidates.Candidates | dict,
             docking = exspecies.docking_reactions(engine, folder, document)
         except Exception:  # a pool that cannot be read is no reaction
             docking = []
+    index = exstatus.route_index(folder, document, plan, saddles)
     (folder / "explore.md").write_text(
         exstatus.render_route_table(document, plan, saddles, notes=notes,
-                                   tree=folder, docking=docking))
+                                   tree=folder, docking=docking, index=index))
+    exranked.rebuild_view(folder, index)
     return saddles

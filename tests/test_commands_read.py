@@ -2369,8 +2369,8 @@ def test_no_irc_reads_unverified():
               record["verified"] is False and record["no_irc"] is True
               and "## Unverified saddles (--no-irc)" in text,
               f"{record} {text[:500]}")
-        check("--status --json marks it unverified and uses schema 5",
-              code_status == 0 and status.get("schema") == 5
+        check("--status --json marks it unverified and uses schema 6",
+              code_status == 0 and status.get("schema") == 6
               and status["candidates"][0]["stage"] == "unverified",
               f"{code_status} {status} {err_status[-200:]}")
 
@@ -2466,8 +2466,8 @@ def test_status_marks_a_symmetry_image():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("STATUS_SCHEMA and the status row key set are unchanged",
-              code == 0 and status.get("schema") == 5
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 6",
+              code == 0 and status.get("schema") == 6
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")

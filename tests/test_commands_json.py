@@ -321,6 +321,7 @@ EXPECTED: dict[str, dict[tuple[str, ...], dict[str, tuple[tuple[str, ...], ...]]
                                                     'notes',
                                                     'open_shell',
                                                     'pushed',
+                                                    'ranked',
                                                     'reached',
                                                     'reactions',
                                                     'schema',
