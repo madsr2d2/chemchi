@@ -34,8 +34,8 @@ KEYS = {
     "schema", "target", "point", "atom_count", "charge", "mult",
     "charge_source", "mult_source", "headline", "formula", "fragments", "rings",
     "atoms", "bonds", "smiles", "smiles_explicit_h", "inchikey",
-    "inchikey_fixed_h", "stereocentres", "primitives", "perception", "why",
-    "warnings",
+    "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
+    "catalogue", "perception", "why", "warnings",
 }
 
 
@@ -483,7 +483,8 @@ def test_describe_keeps_connectivity_facts_when_bond_orders_fail():
                   "smiles", "smiles_explicit_h", "inchikey", "inchikey_fixed_h",
                   "stereocentres", "primitives"))
               and set(doc["why"]) == {"smiles", "smiles_explicit_h", "inchikey",
-                                      "inchikey_fixed_h", "stereocentres", "primitives"},
+                                      "inchikey_fixed_h", "stereocentres", "primitives",
+                                      "groups"},
               f"{ {name: doc[name] for name in ('smiles', 'primitives')} } {doc['why']}")
         check("a warning names the failed perception and the charge",
               any("bond orders cannot be perceived" in warning and "charge 1" in warning
@@ -817,6 +818,230 @@ def test_describe_numbers_atoms_from_zero():
               code == 0 and "atoms 0 1 2" in out, f"{out!r} {err!r}")
 
 
+
+# The schema-1 catalogue, written out from the spec, row for row.
+SPEC_CATALOGUE = (
+    ("dioxirane", "[OX2;r3]1[OX2;r3][CX4;r3]1", (0, 1, 2), (0, 1, 2)),
+    ("epoxide", "[OX2;r3]1[CX4;r3][CX4;r3]1", (0, 1, 2), (0, 1, 2)),
+    ("peroxy acid", "[CX3](=[OX1])[OX2][OX2H]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    ("peroxycarboxylate", "[CX3](=[OX1])[OX2][OX1-]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    ("hydroperoxide", "[OX2H][OX2]", (0, 1), (0, 1)),
+    ("peroxide anion", "[OX1-][OX2]", (0, 1), (0, 1)),
+    ("peroxide", "[OX2]-[OX2]", (0, 1), (0, 1)),
+    ("acyl halide", "[CX3](=[OX1])[F,Cl,Br,I]", (0, 1, 2), (0, 1, 2)),
+    ("carboxylic acid", "[CX3](=[OX1])[OX2H]", (0, 1, 2), (0, 1, 2)),
+    ("carboxylate", "[CX3](=[OX1])[OX1-]", (0, 1, 2), (0, 1, 2)),
+    ("carbonate", "[#6][OX2][CX3](=[OX1])[OX2][#6]", (1, 2, 3, 4), (1, 2, 3, 4)),
+    ("ester", "[CX3](=[OX1])[OX2][#6]", (0, 1, 2), (0, 1, 2)),
+    ("amide", "[CX3](=[OX1])[NX3]", (0, 1, 2), (0, 1, 2)),
+    ("aldehyde", "[CX3;H1,H2]=[OX1]", (0, 1), (0, 1)),
+    ("ketone", "[#6][CX3](=[OX1])[#6]", (1, 2), (1, 2)),
+    ("hemiacetal", "[CX4]([OX2H])[OX2][#6]", (0,), (0, 1, 2)),
+    ("acetal or ketal", "[CX4]([OX2][#6])[OX2][#6]", (0,), (0, 1, 3)),
+    ("phenol", "[OX2H]c", (0,), (0,)),
+    ("alcohol", "[OX2H][CX4]", (0,), (0,)),
+    ("alkoxide", "[OX1-][#6]", (0,), (0,)),
+    ("ether", "[OX2]([#6])[#6]", (0,), (0,)),
+    ("nitro", "[NX3+](=[OX1])[OX1-]", (0, 1, 2), (0, 1, 2)),
+    ("nitrile", "[CX2]#[NX1]", (0, 1), (0, 1)),
+    ("amine", "[NX3;+0;!$(N[#6,#16,#15]=[O,S,N])]", (0,), (0,)),
+    ("ammonium", "[NX4+]", (0,), (0,)),
+    ("sulfonate ester", "[SX4](=[OX1])(=[OX1])[OX2][#6]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    ("sulfone", "[SX4](=[OX1])(=[OX1])([#6])[#6]", (0, 1, 2), (0, 1, 2)),
+    ("sulfoxide", "[SX3](=[OX1])([#6])[#6]", (0, 1), (0, 1)),
+    ("thiol", "[SX2H]", (0,), (0,)),
+    ("thioether", "[SX2]([#6])[#6]", (0,), (0,)),
+    ("alkyl halide", "[CX4][F,Cl,Br,I]", (0, 1), (0, 1)),
+)
+
+# Positive and negative structure per row; the positive's atoms are read by
+# hand with the SMARTS positions.
+CATALOGUE_CASES = (
+    ("dioxirane", "C1OO1", [0, 1, 2], "C1CO1"),
+    ("epoxide", "C1CO1", [0, 1, 2], "C1OO1"),
+    ("peroxy acid", "CC(=O)OO", [1, 2, 3, 4], "CC(=O)OC"),
+    ("peroxycarboxylate", "CC(=O)O[O-]", [1, 2, 3, 4], "CC(=O)O"),
+    ("hydroperoxide", "COO", [1, 2], "CO"),
+    ("peroxide anion", "CO[O-]", [1, 2], "CC[O-]"),
+    ("peroxide", "COOC", [1, 2], "COC"),
+    ("acyl halide", "CC(=O)Cl", [1, 2, 3], "CC(=O)O"),
+    ("carboxylic acid", "CC(=O)O", [1, 2, 3], "CC(=O)OC"),
+    ("carboxylate", "CC(=O)[O-]", [1, 2, 3], "CC(=O)O"),
+    ("carbonate", "COC(=O)OC", [1, 2, 3, 4], "COC(C)=O"),
+    ("ester", "CC(=O)OC", [1, 2, 3], "CC(=O)O"),
+    ("amide", "CC(=O)N", [1, 2, 3], "CC(=O)O"),
+    ("aldehyde", "CC=O", [1, 2], "CC(=O)C"),
+    ("ketone", "CC(=O)C", [1, 2], "CC=O"),
+    ("hemiacetal", "COC(C)O", [1, 2, 4], "COC(C)OC"),
+    ("acetal or ketal", "COC(C)OC", [1, 2, 4], "COC(C)O"),
+    ("phenol", "Oc1ccccc1", [0], "OC1CCCCC1"),
+    ("alcohol", "CCO", [2], "COC"),
+    ("alkoxide", "CC[O-]", [2], "CCO"),
+    ("ether", "COC", [1], "CCO"),
+    ("nitro", "C[N+](=O)[O-]", [1, 2, 3], "CN"),
+    ("nitrile", "CC#N", [1, 2], "CC=N"),
+    ("amine", "CCN", [2], "CC[NH3+]"),
+    ("ammonium", "CC[NH3+]", [2], "CCN"),
+    ("sulfonate ester", "COS(=O)(=O)C", [1, 2, 3, 4], "CS(=O)(=O)C"),
+    ("sulfone", "CS(=O)(=O)C", [1, 2, 3], "CS(=O)C"),
+    ("sulfoxide", "CS(=O)C", [1, 2], "CSC"),
+    ("thiol", "CS", [1], "CSC"),
+    ("thioether", "CSC", [1], "CS"),
+    ("alkyl halide", "CCF", [1, 2], "CC(=O)F"),
+)
+
+
+def test_describe_catalogue_table_matches_the_spec():
+    print("\ndescribe: the catalogue is the spec's 31 rows, in order")
+    from chemchi.build.structure import CATALOGUE
+
+    rows = tuple((row.name, row.smarts, row.key, row.claims) for row in CATALOGUE)
+    check("the catalogue equals the spec row for row",
+          rows == SPEC_CATALOGUE, f"{[row[0] for row in rows]}")
+    swapped = list(rows)
+    swapped[11], swapped[20] = swapped[20], swapped[11]
+    check("the planted violation (swapping rows 12 and 21) fails the comparison",
+          tuple(swapped) != SPEC_CATALOGUE, "the swap was not seen")
+
+
+def test_describe_catalogue_matches_each_row_and_its_negative():
+    print("\ndescribe: 31 positives and 31 negatives, each on a synthetic SMILES")
+    from chemchi.build.sites import parse_smiles
+    from chemchi.build.structure import group_matches
+
+    for name, positive, atoms, negative in CATALOGUE_CASES:
+        found = [(group["name"], group["atoms"])
+                 for group in group_matches(parse_smiles(positive))]
+        check(f"{name}: {positive} matches with atoms {atoms}",
+              (name, atoms) in found, f"{found}")
+        missing = [group["name"] for group in group_matches(parse_smiles(negative))]
+        check(f"{name}: {negative} does not match", name not in missing,
+              f"{missing}")
+
+
+def test_describe_catalogue_resolves_overlapping_matches():
+    print("\ndescribe: an ester's O is not an ether, a ketal keeps both labels, ...")
+    from chemchi.build.sites import parse_smiles
+    from chemchi.build.structure import group_matches
+
+    def names(smiles):
+        return [group["name"] for group in group_matches(parse_smiles(smiles))]
+
+    cases = (
+        ("CC(=O)OC", (), ("ether",), "an ester's O is not also an ether"),
+        ("COO", (), ("alcohol",), "a hydroperoxide's O is not also an alcohol"),
+        ("COC(C)OC", (), ("ether",), "a ketal's O is not also an ether"),
+        ("CC(=O)OO", (), ("ester",), "a peroxy acid is not an ester"),
+        ("CC(=O)[O-]", (), ("alkoxide",), "a carboxylate's O- is not an alkoxide"),
+        ("COC(=O)OC", (), ("ester", "ether"),
+         "a carbonate is not an ester plus an ether"),
+        ("OC1(O)COCO1", ("hemiacetal", "acetal or ketal"), (),
+         "a ring ketal sharing an O with a hemiketal keeps both labels"),
+        ("COC(O)OC", ("hemiacetal", "ether"), (),
+         "a hemi-orthoester reads as hemiacetal plus ether"),
+    )
+    for smiles, required, forbidden, why in cases:
+        found = names(smiles)
+        check(f"{smiles}: {why}",
+              all(name in found for name in required)
+              and not any(name in found for name in forbidden),
+              f"{found}")
+
+
+def test_describe_prints_groups_and_says_the_catalogue_is_not_exhaustive():
+    print("\ndescribe: groups show name, SMARTS and atoms; the catalogue is a hint")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "CC(=O)OC", "ester")
+        code, doc, err = _describe(root, "ester")
+        ester = [group for group in (doc or {}).get("groups", [])
+                 if group["name"] == "ester"]
+        check("the ester group is name, SMARTS and atoms",
+              code == 0 and ester == [{"name": "ester",
+                                       "smarts": "[CX3](=[OX1])[OX2][#6]",
+                                       "atoms": [1, 2, 3]}],
+              f"{code} {ester} {err!r}")
+        check("the JSON names the catalogue version and that it is not exhaustive",
+              doc is not None and doc["catalogue"] == {"version": 1, "exhaustive": False},
+              f"{(doc or {}).get('catalogue')}")
+        code, text, err = _text(root, "ester")
+        check("the text shows the group's SMARTS and atoms and the non-exhaustive note",
+              code == 0 and "ester" in text and "[CX3](=[OX1])[OX2][#6]" in text
+              and "atoms 1 2 3" in text and "not exhaustive" in text,
+              f"{code} {text!r} {err!r}")
+
+        code, out, err = new_smiles_job(root, "C", "methane")
+        code, doc, err = _describe(root, "methane")
+        check("a molecule with no catalogue group says so without overclaiming",
+              code == 0 and doc is not None and doc["groups"] == [],
+              f"{code} {(doc or {}).get('groups')} {err!r}")
+        code, text, err = _text(root, "methane")
+        check("the text says no catalogue group matched and that the list is not exhaustive",
+              code == 0
+              and "no catalogue group matched; the catalogue is not exhaustive" in text
+              and "no functional group" not in text,
+              f"{code} {text!r} {err!r}")
+
+
+def test_describe_smarts_lists_every_match_and_refuses_a_bad_pattern():
+    print("\ndescribe: --smarts is a separate list, outside the claim rule")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "CC(=O)OC", "ester")
+        code, doc, err = _describe(root, "ester", "--smarts", "C=O", "--smarts", "CO")
+        check("the two patterns are listed in the order given",
+              code == 0 and doc is not None
+              and [entry["smarts"] for entry in doc["your_patterns"]] == ["C=O", "CO"],
+              f"{code} {(doc or {}).get('your_patterns')} {err!r}")
+        check("C=O matches the carbonyl carbon and oxygen",
+              doc is not None and doc["your_patterns"][0]["matches"] == [[1, 2]],
+              f"{(doc or {}).get('your_patterns')}")
+        check("every CO match is shown, including the ester's claimed oxygen",
+              doc is not None and [1, 3] in doc["your_patterns"][1]["matches"]
+              and [4, 3] in doc["your_patterns"][1]["matches"],
+              f"{(doc or {}).get('your_patterns')}")
+        code, text, err = _text(root, "ester", "--smarts", "C=O")
+        check("the text has a your-patterns block with the match",
+              code == 0 and "your patterns" in text and "atoms 1 2" in text,
+              f"{code} {text!r} {err!r}")
+
+        code, out, err = _text(root, "ester", "--smarts", "C[")
+        check("an invalid SMARTS exits 2 and names the pattern",
+              code == 2 and "C[" in err and "SMARTS" in err,
+              f"{code} {err!r}")
+
+
+def test_describe_groups_are_null_when_bond_orders_fail_but_smarts_still_runs():
+    print("\ndescribe: a failed perception nulls groups and still matches --smarts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+                 ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09)]
+        _write_xyz(root / "ch5.xyz", atoms)
+        code, doc, err = _describe(root, str(root / "ch5.xyz"), "--charge", "1",
+                                   "--smarts", "C")
+        check("groups is null with a why",
+              code == 0 and doc is not None and doc["groups"] is None
+              and "groups" in doc["why"],
+              f"{code} {(doc or {}).get('groups')} {(doc or {}).get('why')} {err!r}")
+        check("--smarts still runs on the connectivity-only molecule",
+              doc is not None and doc["your_patterns"] == [
+                  {"smarts": "C", "matches": [[0]]}],
+              f"{(doc or {}).get('your_patterns')}")
+        check("the catalogue is still named, so its version is readable",
+              doc is not None and doc["catalogue"] == {"version": 1, "exhaustive": False},
+              f"{(doc or {}).get('catalogue')}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -839,6 +1064,12 @@ TESTS = [
     "test_describe_prints_the_same_json_key_set_in_every_case",
     "test_describe_caps_the_text_at_max_lines",
     "test_describe_numbers_atoms_from_zero",
+    "test_describe_catalogue_table_matches_the_spec",
+    "test_describe_catalogue_matches_each_row_and_its_negative",
+    "test_describe_catalogue_resolves_overlapping_matches",
+    "test_describe_prints_groups_and_says_the_catalogue_is_not_exhaustive",
+    "test_describe_smarts_lists_every_match_and_refuses_a_bad_pattern",
+    "test_describe_groups_are_null_when_bond_orders_fail_but_smarts_still_runs",
 ]
 
 

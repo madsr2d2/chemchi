@@ -1553,6 +1553,7 @@ class DescribeRequest:
     charge: int | None = None
     mult: int | None = None
     load: LoadJob | None = None
+    smarts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1584,6 +1585,69 @@ def _primitive_line(name: str, entry: dict) -> str:
     return f"  {name}  {entry['count']}" + (f": {listed}" if listed else "")
 
 
+def _fragment_lines(document: dict) -> list[str]:
+    lines = ["fragments"]
+    if document["fragments"]:
+        for number, fragment in enumerate(document["fragments"]):
+            atoms = " ".join(str(index) for index in fragment["atoms"])
+            lines.append(f"  {number}: {fragment['formula']}  atoms {atoms}")
+    else:
+        lines.append("  none")
+    return lines
+
+
+def _ring_lines(document: dict) -> list[str]:
+    lines = ["rings"]
+    if document["rings"]:
+        for ring in document["rings"]:
+            lines.append(f"  {len(ring)}-membered  "
+                         + " ".join(str(index) for index in ring))
+    else:
+        lines.append("  none")
+    return lines
+
+
+def _stereo_lines(document: dict) -> list[str]:
+    lines = ["stereocentres"]
+    centres = document["stereocentres"]
+    if centres is None:
+        lines.append(f"  {_shown(None, document['why'], 'stereocentres')}")
+    elif not centres:
+        lines.append("  none")
+    else:
+        for centre in centres:
+            label = centre["cip"] if centre["cip"] is not None else "no confident label"
+            lines.append(f"  {centre['atom']}  {label}")
+    return lines
+
+
+def _group_lines(document: dict) -> list[str]:
+    lines = ["groups (catalogue schema 1; not exhaustive)"]
+    if document["groups"] is None:
+        lines.append(f"  {_shown(None, document['why'], 'groups')}")
+    elif not document["groups"]:
+        lines.append("  none: no catalogue group matched; the catalogue is not exhaustive")
+    else:
+        for group in document["groups"]:
+            atoms = " ".join(str(index) for index in group["atoms"])
+            lines.append(f"  {group['name']}  {group['smarts']}  atoms {atoms}")
+    return lines
+
+
+def _pattern_lines(document: dict) -> list[str]:
+    lines = ["your patterns"]
+    if not document["your_patterns"]:
+        lines.append("  none")
+        return lines
+    for entry in document["your_patterns"]:
+        lines.append(f"  {entry['smarts']}")
+        if not entry["matches"]:
+            lines.append("    no match")
+        for match in entry["matches"]:
+            lines.append("    atoms " + " ".join(str(index) for index in match))
+    return lines
+
+
 def _describe_lines(document: dict) -> list[str]:
     """The short text report: the headline first, then each section in the
     document's order, with the warnings last."""
@@ -1591,39 +1655,22 @@ def _describe_lines(document: dict) -> list[str]:
     lines = [f"{headline['formula']}  charge {_signed_charge(document['charge'])} "
              f"({document['charge_source']})  fragments {headline['fragments']}  "
              f"rings {headline['rings']}{_ring_sizes_text(headline['ring_sizes'])}"]
-    lines.append("fragments")
-    if document["fragments"]:
-        for number, fragment in enumerate(document["fragments"]):
-            atoms = " ".join(str(index) for index in fragment["atoms"])
-            lines.append(f"  {number}: {fragment['formula']}  atoms {atoms}")
-    else:
-        lines.append("  none")
-    lines.append("rings")
-    if document["rings"]:
-        for ring in document["rings"]:
-            lines.append(f"  {len(ring)}-membered  "
-                         + " ".join(str(index) for index in ring))
-    else:
-        lines.append("  none")
+    lines += _fragment_lines(document)
+    lines += _ring_lines(document)
     why = document["why"]
     lines.append(f"smiles      {_shown(document['smiles'], why, 'smiles')}")
     lines.append(f"smiles (H)  {_shown(document['smiles_explicit_h'], why, 'smiles_explicit_h')}")
     lines.append(f"inchikey    {_shown(document['inchikey'], why, 'inchikey')}")
     lines.append(f"inchikey (fixed-H)  {_shown(document['inchikey_fixed_h'], why, 'inchikey_fixed_h')}")
-    lines.append("stereocentres")
-    if document["stereocentres"]:
-        for centre in document["stereocentres"]:
-            label = centre["cip"] if centre["cip"] is not None else "no confident label"
-            lines.append(f"  {centre['atom']}  {label}")
-    else:
-        lines.append(f"  {_shown(None if document['stereocentres'] is None else [], why, 'stereocentres')}"
-                     if document["stereocentres"] is None else "  none")
+    lines += _stereo_lines(document)
     lines.append("primitives")
     if document["primitives"] is None:
         lines.append(f"  {_shown(None, why, 'primitives')}")
     else:
         for name, entry in document["primitives"].items():
             lines.append(_primitive_line(name, entry))
+    lines += _group_lines(document)
+    lines += _pattern_lines(document)
     lines.append(f"bonds  {len(document['bonds'])} by the one bond rule")
     perception = document["perception"]
     orders = perception["bond_orders"] if perception["bond_orders"] is not None else "none"
@@ -1631,7 +1678,6 @@ def _describe_lines(document: dict) -> list[str]:
                  f"RDKit {perception['rdkit_version']}")
     lines += [f"warning: {warning}" for warning in document["warnings"]]
     return lines
-
 
 def read_describe(request: DescribeRequest) -> DescribeAnswer:
     """One structure's constitution: its formula, fragments, rings, SMILES,
@@ -1649,7 +1695,11 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
 
     from ..build import structure as chemistry
 
-    facts = chemistry.constitution(request.atoms, charge, smiles_text, warnings)
+    try:
+        facts = chemistry.constitution(request.atoms, charge, smiles_text, warnings,
+                                       smarts=request.smarts)
+    except ValueError as exc:
+        raise UsageError(f"--smarts {exc}") from None
     fields = facts.document
     sizes = [len(ring) for ring in fields["rings"]]
     document = {
@@ -1674,6 +1724,9 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "inchikey_fixed_h": fields["inchikey_fixed_h"],
         "stereocentres": fields["stereocentres"],
         "primitives": fields["primitives"],
+        "groups": fields["groups"],
+        "your_patterns": fields["your_patterns"],
+        "catalogue": fields["catalogue"],
         "perception": fields["perception"],
         "why": facts.why,
         "warnings": warnings,

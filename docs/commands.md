@@ -962,7 +962,8 @@ options:
 ```
 usage: chemchi describe [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--point N | --step S]
-                        [--charge N] [--mult M] [--json] [--max-lines N]
+                        [--charge N] [--mult M] [--smarts PATTERN] [--json]
+                        [--max-lines N]
                         TARGET
 
 what one structure is: constitution, perception and warnings
@@ -991,6 +992,8 @@ options:
                         otherwise; a .xyz file needs this)
   --mult M              the structure's multiplicity (a job's input multiplicity is used
                         otherwise, then one assumed from the electron count)
+  --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
+                        several motifs
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```

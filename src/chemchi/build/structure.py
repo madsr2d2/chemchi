@@ -325,7 +325,8 @@ def _charge_warnings(molecule: Chem.Mol | None, atoms: list) -> list[str]:
 
 
 def constitution(atoms: list, charge: int, smiles_text: str | None = None,
-                 warnings: list[str] | None = None) -> Constitution:
+                 warnings: list[str] | None = None,
+                 smarts: tuple[str, ...] = ()) -> Constitution:
     """The constitution's plain fields. `warnings` is a list the caller owns;
     the reader appends to it and also returns it, so both a caller gathering
     several sections and one reading this alone see the same warnings."""
@@ -371,8 +372,110 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
                                     "geometry at charge " + str(charge))
         result.document["flexibility"] = (flexibility(molecule)
                                           if ordered and molecule is not None else None)
+        result.document["groups"] = (group_matches(molecule)
+                                     if ordered and molecule is not None else None)
+        result.document["your_patterns"] = extra_matches(molecule, smarts)
+        result.document["catalogue"] = {"version": 1, "exhaustive": False}
+    if not ordered:
+        result.why["groups"] = ("the bond orders could not be perceived from the "
+                                "geometry at charge " + str(charge))
     if result.document.get("flexibility") is None and ordered:
         result.why["flexibility"] = "the bond orders were perceived, but no molecule was made"
     warnings.extend(_geometry_warnings(atoms, bond_list, molecule, ordered))
     warnings.extend(_charge_warnings(molecule, atoms))
     return result
+
+
+@dataclass(frozen=True)
+class Group:
+    """One catalogue row: its name, SMARTS, the positions a match must still
+    own, and the positions it claims."""
+
+    name: str
+    smarts: str
+    key: tuple[int, ...]
+    claims: tuple[int, ...]
+
+
+# The schema-1 catalogue, in the order the rows are tried. Key positions are
+# the match's centre: for a hemiacetal or an acetal only the central carbon,
+# because one oxygen can belong to two acetal centres (a ring ketal beside a
+# hemiketal). Every other row's key is the whole group.
+CATALOGUE: tuple[Group, ...] = (
+    Group("dioxirane", "[OX2;r3]1[OX2;r3][CX4;r3]1", (0, 1, 2), (0, 1, 2)),
+    Group("epoxide", "[OX2;r3]1[CX4;r3][CX4;r3]1", (0, 1, 2), (0, 1, 2)),
+    Group("peroxy acid", "[CX3](=[OX1])[OX2][OX2H]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    Group("peroxycarboxylate", "[CX3](=[OX1])[OX2][OX1-]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    Group("hydroperoxide", "[OX2H][OX2]", (0, 1), (0, 1)),
+    Group("peroxide anion", "[OX1-][OX2]", (0, 1), (0, 1)),
+    Group("peroxide", "[OX2]-[OX2]", (0, 1), (0, 1)),
+    Group("acyl halide", "[CX3](=[OX1])[F,Cl,Br,I]", (0, 1, 2), (0, 1, 2)),
+    Group("carboxylic acid", "[CX3](=[OX1])[OX2H]", (0, 1, 2), (0, 1, 2)),
+    Group("carboxylate", "[CX3](=[OX1])[OX1-]", (0, 1, 2), (0, 1, 2)),
+    Group("carbonate", "[#6][OX2][CX3](=[OX1])[OX2][#6]", (1, 2, 3, 4), (1, 2, 3, 4)),
+    Group("ester", "[CX3](=[OX1])[OX2][#6]", (0, 1, 2), (0, 1, 2)),
+    Group("amide", "[CX3](=[OX1])[NX3]", (0, 1, 2), (0, 1, 2)),
+    Group("aldehyde", "[CX3;H1,H2]=[OX1]", (0, 1), (0, 1)),
+    Group("ketone", "[#6][CX3](=[OX1])[#6]", (1, 2), (1, 2)),
+    Group("hemiacetal", "[CX4]([OX2H])[OX2][#6]", (0,), (0, 1, 2)),
+    Group("acetal or ketal", "[CX4]([OX2][#6])[OX2][#6]", (0,), (0, 1, 3)),
+    Group("phenol", "[OX2H]c", (0,), (0,)),
+    Group("alcohol", "[OX2H][CX4]", (0,), (0,)),
+    Group("alkoxide", "[OX1-][#6]", (0,), (0,)),
+    Group("ether", "[OX2]([#6])[#6]", (0,), (0,)),
+    Group("nitro", "[NX3+](=[OX1])[OX1-]", (0, 1, 2), (0, 1, 2)),
+    Group("nitrile", "[CX2]#[NX1]", (0, 1), (0, 1)),
+    Group("amine", "[NX3;+0;!$(N[#6,#16,#15]=[O,S,N])]", (0,), (0,)),
+    Group("ammonium", "[NX4+]", (0,), (0,)),
+    Group("sulfonate ester", "[SX4](=[OX1])(=[OX1])[OX2][#6]", (0, 1, 2, 3), (0, 1, 2, 3)),
+    Group("sulfone", "[SX4](=[OX1])(=[OX1])([#6])[#6]", (0, 1, 2), (0, 1, 2)),
+    Group("sulfoxide", "[SX3](=[OX1])([#6])[#6]", (0, 1), (0, 1)),
+    Group("thiol", "[SX2H]", (0,), (0,)),
+    Group("thioether", "[SX2]([#6])[#6]", (0,), (0,)),
+    Group("alkyl halide", "[CX4][F,Cl,Br,I]", (0, 1), (0, 1)),
+)
+
+SMARTS_ERROR = "is not SMARTS"
+
+
+def _compile(smarts: str):
+    from rdkit import Chem
+
+    with rdBase.BlockLogs():
+        pattern = Chem.MolFromSmarts(smarts)
+    if pattern is None:
+        raise ValueError(f"{smarts!r} {SMARTS_ERROR}")
+    return pattern
+
+
+def group_matches(mol: Chem.Mol) -> list[dict]:
+    """The catalogue's matches: one entry per match, in table order and atom
+    order. A match counts only when every key atom is still unclaimed, and
+    then its claim atoms join the claimed set."""
+    claimed: set[int] = set()
+    found = []
+    for row in CATALOGUE:
+        pattern = _compile(row.smarts)
+        matches = sorted(tuple(int(atom) for atom in match)
+                         for match in mol.GetSubstructMatches(pattern, uniquify=True))
+        for match in matches:
+            keys = [match[position] for position in row.key]
+            if any(atom in claimed for atom in keys):
+                continue
+            atoms = sorted({match[position] for position in row.claims})
+            claimed.update(atoms)
+            found.append({"name": row.name, "smarts": row.smarts, "atoms": atoms})
+    return found
+
+
+def extra_matches(mol: Chem.Mol, patterns: tuple[str, ...]) -> list[dict]:
+    """The caller's `--smarts` patterns, in the order given, with every match
+    and no claim rule: a motif the catalogue does not hold is checked against
+    the same molecule."""
+    found = []
+    for text in patterns:
+        pattern = _compile(text)
+        matches = sorted([int(atom) for atom in match]
+                         for match in mol.GetSubstructMatches(pattern, uniquify=True))
+        found.append({"smarts": text, "matches": matches})
+    return found

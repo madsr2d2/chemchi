@@ -43,6 +43,9 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--mult", type=int, metavar="M",
                    help="the structure's multiplicity (a job's input multiplicity is "
                         "used otherwise, then one assumed from the electron count)")
+    p.add_argument("--smarts", action="append", default=[], metavar="PATTERN",
+                   help="also match this SMARTS against the structure; repeat it to "
+                        "check several motifs")
     output(p)
 
 
@@ -101,7 +104,8 @@ def _read(args, job: Job | None) -> DescribeRequest:
         target, atoms, job, point, product = _job_target(args, job)
     return DescribeRequest(target=target, atoms=atoms, job=job,
                            where=read_address(args), point=point, product=product,
-                           charge=args.charge, mult=args.mult, load=load)
+                           charge=args.charge, mult=args.mult, load=load,
+                           smarts=tuple(args.smarts))
 
 
 def _render(answer) -> Result:
