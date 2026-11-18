@@ -20,7 +20,12 @@ from ...core.geometry import read_structure, structure_suffix
 from ...core.job import Job
 from ...core.parser import Program
 from ...core.points import requested_point
-from ...core.reads import DescribeRequest, crest_input_geometry, read_describe
+from ...core.reads import (
+    DescribeRequest,
+    crest_ensemble,
+    crest_input_geometry,
+    read_describe,
+)
 from ..constants import EXIT_OK
 from ._shared import (
     Command, Kind, Result, UsageError, geometry_address, load_job, output, read_address,
@@ -70,9 +75,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     output(p)
 
 
-def _target(args) -> tuple[str, list, object | None, bool]:
-    """The target's label, atoms, point and whether the point is a product.
-    A `.xyz` file has no job; its charge is the flag's."""
+def _target(args) -> tuple[str, list, object | None, bool, list | None, str | None]:
+    """The target's label, atoms, point, product flag and -- for a CREST
+    ensemble -- its frames and file. A `.xyz` file has no job; its charge is
+    the flag's."""
     if not isinstance(args.job, str):
         raise UsageError("describe takes one TARGET")
     path = Path(args.job).expanduser()
@@ -85,18 +91,28 @@ def _target(args) -> tuple[str, list, object | None, bool]:
             raise UsageError(f"{args.job}: no atoms in the structure file")
         if structure_suffix(path) != ".xyz":
             raise UsageError(f"{args.job}: describe reads a .xyz structure file")
-        return args.job, atoms, None, False
+        return args.job, atoms, None, False, None, None
     raise UsageError(f"{args.job}: no atoms in the structure file")
 
 
-def _job_target(args, job: Job) -> tuple[str, list, Job, object, bool]:
+def _job_target(args, job: Job) -> tuple[str, list, Job, object, bool,
+                                           list | None, str | None]:
+    """The target's label, atoms, job, point, product flag, and for a CREST
+    job given without --point its ensemble frames and file. An ensemble with
+    frames is a product point for the charge rule and for the map; a CREST
+    job whose ensemble file is not there describes its input geometry."""
     where = read_address(args)
     if (job.state.program == Program.CREST and where.point is None
             and where.step is None):
-        point = crest_input_geometry(job)
-        return job.label, point.atoms, job, point, False
+        found = crest_ensemble(job)
+        if found is not None:
+            frames, name = found
+            if frames:
+                return job.label, frames[0][1], job, None, True, frames, name
+            point = crest_input_geometry(job)
+            return job.label, point.atoms, job, point, False, None, name
     point = requested_point(job, where)
-    return job.label, point.atoms, job, point, where.point is not None
+    return job.label, point.atoms, job, point, where.point is not None, None, None
 
 
 def _ref_target(args, opts):
@@ -131,9 +147,9 @@ def _read(args, job: Job | None) -> DescribeRequest:
         return load_job(opts, ref, exclude=tuple(glob.escape(name) for name in exclude))
 
     if job is None:
-        target, atoms, point, product = _target(args)
+        target, atoms, point, product, frames, ensemble_file = _target(args)
     else:
-        target, atoms, job, point, product = _job_target(args, job)
+        target, atoms, job, point, product, frames, ensemble_file = _job_target(args, job)
     ref, ref_atoms, ref_job, ref_point, ref_product = _ref_target(args, opts)
     return DescribeRequest(target=target, atoms=atoms, job=job,
                            where=read_address(args), point=point, product=product,
@@ -141,6 +157,7 @@ def _read(args, job: Job | None) -> DescribeRequest:
                            smarts=tuple(args.smarts), root=opts.root,
                            environment=dict(os.environ), fukui=args.fukui,
                            pairs=args.pairs, xtb=args.xtb,
+                           ensemble=frames, ensemble_file=ensemble_file,
                            ref=ref, ref_atoms=ref_atoms,
                            ref_job=ref_job, ref_where=read_address(args, "ref"),
                            ref_point=ref_point, ref_product=ref_product,

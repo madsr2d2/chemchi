@@ -28,7 +28,7 @@ from . import graph, legacy, paths, rings, selection, vibrations
 from . import runner
 from .envfile import root_environment
 from .errors import UsageError
-from .geometry import FileGeometry, bonds
+from .geometry import FileGeometry, bonds, read_xyz_frames
 from .job import Job
 from .orca_input import describe_spin
 from .parser import HISTORY_LEN, Program
@@ -1414,6 +1414,8 @@ class DescribeRequest:
     fukui: bool = False
     pairs: bool = False
     xtb: str | None = None
+    ensemble: list | None = None
+    ensemble_file: str | None = None
     ref: str | None = None
     ref_atoms: list = field(default_factory=list)
     ref_job: Job | None = None
@@ -1443,6 +1445,18 @@ def crest_input_geometry(job: Job) -> FileGeometry:
         if atoms:
             return FileGeometry(atoms, f"input geometry, {name}")
     raise UsageError(f"{job.label}: no input geometry to describe")
+
+
+def crest_ensemble(job: Job) -> tuple[list, str] | None:
+    """A CREST job's ensemble frames and the file its runtype writes, or None
+    for a job that is not CREST. An empty list means the file is not there
+    yet; the caller then describes the input geometry."""
+    if job.state.program != Program.CREST or job.input is None:
+        return None
+    label = next((run for run in reversed(job.input.run_types)
+                  if run in cresttoml.ENSEMBLE_FILES), None)
+    name = cresttoml.ENSEMBLE_FILES.get(label or "", "crest_conformers.xyz")
+    return read_xyz_frames(job.state.path / name), name
 
 
 def _same_geometry(one: list, other: list, tolerance: float = 1e-4) -> bool:
@@ -1830,6 +1844,183 @@ def _read_reference(request: DescribeRequest) -> tuple:
     return facts, resolved, warnings
 
 
+def _headline(fields: dict, charge: int) -> dict:
+    """The one-line headline: formula, charge, fragments, rings and sizes,
+    the sites per role and the heavy atoms with no role."""
+    sizes = [len(ring) for ring in fields["rings"]]
+    return {"formula": fields["formula"], "charge": charge,
+            "fragments": len(fields["fragments"]),
+            "rings": len(fields["rings"]), "ring_sizes": sizes,
+            "sites": fields["site_counts"],
+            "no_role": (None if fields["no_role"] is None
+                        else len(fields["no_role"]))}
+
+
+def _ensemble_group(number: int, charge: int, fields: dict,
+                    atoms: list) -> dict:
+    """One species' internal group: its points, identity and the
+    representative's fields, which the caller drops from the document."""
+    headline = _headline(fields, charge)
+    key = ((fields["inchikey_fixed_h"], charge)
+           if fields["inchikey_fixed_h"] is not None else ("point", number))
+    return {"key": key,
+            "points": [number], "charge": charge,
+            "identity": fields["inchikey_fixed_h"],
+            "inchikey": fields["inchikey"], "headline": headline,
+            "verdict": None, "why": {}, "fields": fields, "atoms": atoms}
+
+
+def _ensemble_lines(document: dict) -> list[str]:
+    """The short ensemble report: one line per species with its point
+    numbers and the representative's headline, then its verdict. No energy."""
+    ensemble = document["ensemble"]
+    total = sum(len(group["points"]) for group in ensemble["groups"])
+    lines = [f"{document['formula']}  charge "
+             f"{_signed_charge(document['charge'])} "
+             f"({document['charge_source']})  "
+             f"{len(ensemble['groups'])} species in {total} points  "
+             f"{ensemble['file']}"]
+    for number, group in enumerate(ensemble["groups"], 1):
+        headline = group["headline"]
+        sites = headline.get("sites") or {}
+        role_text = ", ".join(f"{role} {count}" for role, count in sites.items()
+                              if count)
+        line = (f"  group {number}  points "
+                + " ".join(str(point) for point in group["points"])
+                + f"  {headline['formula']}  charge "
+                + _signed_charge(group["charge"])
+                + f"  fragments {headline['fragments']}  rings {headline['rings']}"
+                + _ring_sizes_text(headline["ring_sizes"])
+                + (f"  sites {sum(sites.values())} ({role_text})"
+                   if role_text else ""))
+        lines.append(line)
+        if group["verdict"] is not None:
+            lines.append(f"    verdict  {group['verdict']['name']}  "
+                         f"({group['verdict']['reason']})")
+        elif "verdict" in group["why"]:
+            lines.append(f"    verdict  null ({group['why']['verdict']})")
+    lines += [f"warning: {warning}" for warning in document["warnings"]]
+    return lines
+
+
+def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
+    """A CREST ensemble given without --point: its species by fixed-H InChIKey
+    plus charge, each group's 1-based point numbers, one representative's
+    headline and, with --ref, the group's verdict. No energy is reported."""
+    from .describe import ChargeFlags, resolve_charge
+
+    from ..build import structure as chemistry
+
+    job = request.job
+    frames = request.ensemble or []
+    warnings: list[str] = []
+    first = frames[0][1]
+    charge, mult, charge_source, mult_source = resolve_charge(
+        job, first, ChargeFlags(request.charge, request.mult, True), warnings)
+    reference = None
+    ref_fields = None
+    resolved = None
+    if request.ref is not None:
+        ref_facts, resolved, ref_warnings = _read_reference(request)
+        ref_fields = ref_facts.document
+        for entry in ref_fields["atoms"]:
+            entry["ref"] = entry["index"]
+        reference = _reference_document(request, ref_fields, resolved, ref_warnings)
+
+    groups: list[dict] = []
+    for number, (_comment, atoms) in enumerate(frames, 1):
+        local: list[str] = []
+        facts = chemistry.constitution(atoms, charge, None, local,
+                                      chemistry.AnalysisOptions(
+                                          reactivity=True, pairs=request.pairs))
+        fields = facts.document
+        key = ((fields["inchikey_fixed_h"], charge)
+               if fields["inchikey_fixed_h"] is not None else ("point", number))
+        group = next((entry for entry in groups if entry["key"] == key), None)
+        if group is None:
+            group = _ensemble_group(number, charge, fields, atoms)
+            groups.append(group)
+        else:
+            group["points"].append(number)
+    groups.sort(key=lambda entry: entry["points"][0])
+
+    for group in groups:
+        if request.ref is None:
+            group["why"]["verdict"] = "no reference was given"
+            continue
+        assert ref_fields is not None and resolved is not None
+        mapping = _map(request, group["atoms"], request.ref_atoms, warnings)
+        mapping_document = _mapping_document(mapping, group["atoms"],
+                                             request.ref_atoms)
+        target_doc = {**group["fields"], "charge": charge}
+        ref_doc = {**ref_fields, "charge": resolved[0]}
+        verdict, verdict_warnings, verdict_why = diff.read_verdict(
+            target_doc, ref_doc, mapping_document)
+        warnings.extend(verdict_warnings)
+        group["verdict"] = verdict
+        if verdict_why is not None:
+            group["why"]["verdict"] = verdict_why
+
+    representative = groups[0]
+    fields = representative["fields"]
+    why = {"fukui": "not computed for an ensemble",
+           "mapping": "an ensemble carries one verdict per group",
+           "diff": "an ensemble carries one verdict per group"}
+    if request.ref is not None:
+        why["verdict"] = "an ensemble carries one verdict per group"
+    document = {
+        "target": request.target,
+        "point": None,
+        "atom_count": fields["atom_count"],
+        "charge": charge,
+        "mult": mult,
+        "charge_source": charge_source,
+        "mult_source": mult_source,
+        "headline": representative["headline"],
+        "formula": fields["formula"],
+        "fragments": fields["fragments"],
+        "rings": fields["rings"],
+        "atoms": fields["atoms"],
+        "bonds": fields["bonds"],
+        "bond_orders": fields["bond_orders"],
+        "smiles": fields["smiles"],
+        "smiles_explicit_h": fields["smiles_explicit_h"],
+        "inchikey": fields["inchikey"],
+        "inchikey_fixed_h": fields["inchikey_fixed_h"],
+        "stereocentres": fields["stereocentres"],
+        "primitives": fields["primitives"],
+        "groups": fields["groups"],
+        "your_patterns": fields["your_patterns"],
+        "catalogue": fields["catalogue"],
+        "flexibility": fields["flexibility"],
+        "sites": fields["sites"],
+        "role_atoms": fields["role_atoms"],
+        "no_role": fields["no_role"],
+        "site_counts": fields["site_counts"],
+        "fukui": None,
+        "pairs": fields["pairs"],
+        "three_membered": fields["three_membered"],
+        "perception": fields["perception"],
+        "reference": reference,
+        "mapping": None,
+        "diff": None,
+        "verdict": None,
+        "ensemble": {
+            "file": request.ensemble_file,
+            "groups": [{"points": group["points"], "charge": group["charge"],
+                        "identity": group["identity"],
+                        "inchikey": group["inchikey"],
+                        "headline": group["headline"],
+                        "verdict": group["verdict"],
+                        "why": group["why"]}
+                       for group in groups],
+        },
+        "why": why,
+        "warnings": warnings,
+    }
+    return DescribeAnswer(document=document, lines=_ensemble_lines(document))
+
+
 def read_describe(request: DescribeRequest) -> DescribeAnswer:
     """One structure's constitution: its formula, fragments, rings, SMILES,
     InChIKeys, stereocentres and objective primitives, with the perception
@@ -1838,7 +2029,13 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
     runs."""
     from .describe import ChargeFlags, resolve_charge
 
+    if request.ensemble is not None:
+        return read_ensemble(request)
+
     warnings: list[str] = []
+    if request.ensemble_file is not None and request.ensemble is None:
+        warnings.append(f"no ensemble file ({request.ensemble_file}): its input "
+                        "geometry is described")
     charge, mult, charge_source, mult_source = resolve_charge(
         request.job, request.atoms,
         ChargeFlags(request.charge, request.mult, request.product), warnings)
@@ -1881,7 +2078,6 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         if verdict_why is not None:
             facts.why["verdict"] = verdict_why
         reference = _reference_document(request, ref_fields, resolved, ref_warnings)
-    sizes = [len(ring) for ring in fields["rings"]]
     document = {
         "target": request.target,
         "point": point_doc(request.point) if request.point is not None else None,
@@ -1890,12 +2086,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "mult": mult,
         "charge_source": charge_source,
         "mult_source": mult_source,
-        "headline": {"formula": fields["formula"], "charge": charge,
-                     "fragments": len(fields["fragments"]),
-                     "rings": len(fields["rings"]), "ring_sizes": sizes,
-                     "sites": fields["site_counts"],
-                     "no_role": (None if fields["no_role"] is None
-                                 else len(fields["no_role"]))},
+        "headline": _headline(fields, charge),
         "formula": fields["formula"],
         "fragments": fields["fragments"],
         "rings": fields["rings"],
@@ -1924,6 +2115,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "mapping": mapping_document,
         "diff": diff_document,
         "verdict": verdict,
+        "ensemble": None,
         "why": facts.why,
         "warnings": warnings,
     }

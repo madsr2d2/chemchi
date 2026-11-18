@@ -37,8 +37,8 @@ KEYS = {
     "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
     "catalogue", "flexibility", "sites", "role_atoms", "no_role", "site_counts",
-    "fukui", "pairs", "three_membered", "perception", "reference", "mapping",
-    "diff", "verdict", "why", "warnings",
+    "fukui", "pairs", "three_membered", "ensemble", "perception", "reference",
+    "mapping", "diff", "verdict", "why", "warnings",
 }
 
 
@@ -90,6 +90,33 @@ def _crest_product(root, name, runtype, charge, input_atoms, output_atoms,  # no
              + "\n".join(f"{element} {x!r} {y!r} {z!r}"
                           for element, x, y, z in output_atoms) + "\n")
     (folder / CREST_ENSEMBLES[runtype]).write_text(frame * 2)
+    if order is not None:
+        (folder / "original.atomorder").write_text(
+            "".join(f"{was} {now}\n" for was, now in order))
+    return folder
+
+
+def _crest_ensemble(root, name, runtype, charge, input_smiles, frames,  # noqa: PLR0913
+                    order=None):
+    """A finished CREST screen whose ensemble file holds `frames`, one
+    (SMILES, energy) pair per point, on an input geometry from `input_smiles`."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    _write_xyz(folder / "job.xyz", _smiles_atoms(input_smiles))
+    (folder / "job.toml").write_text(
+        acetate_toml(runtype=runtype, charge=charge, geometry="job.xyz"))
+    (folder / "job.out").write_text(
+        "Conformer-Rotamer Ensemble Sampling Tool\n"
+        "Command line input:\n"
+        " $ crest job.toml\n"
+        "CREST terminated normally.\n")
+    blocks = []
+    for smiles, energy in frames:
+        atoms = _smiles_atoms(smiles)
+        blocks.append(str(len(atoms)) + "\n" + f"{energy:.6f}\n"
+                      + "\n".join(f"{element} {x!r} {y!r} {z!r}"
+                                   for element, x, y, z in atoms) + "\n")
+    (folder / CREST_ENSEMBLES[runtype]).write_text("".join(blocks))
     if order is not None:
         (folder / "original.atomorder").write_text(
             "".join(f"{was} {now}\n" for was, now in order))
@@ -652,11 +679,13 @@ def test_describe_reads_a_crest_runtype_charge():
               f"{code} {(doc or {}).get('charge')} "
               f"{(doc or {}).get('charge_source')} {(doc or {}).get('warnings')} {err!r}")
 
+        (root / "proton" / "protonated.xyz").unlink()
         code, doc, err = _describe(root, "proton")
-        check("a CREST job with no point reads its input charge, with no inference",
+        check("a CREST job with no ensemble reads its input charge, with no inference",
               code == 0 and doc is not None and doc["charge"] == -1
               and doc["charge_source"] == "job input"
-              and (doc["point"] or {}).get("source") == "input geometry, job.xyz",
+              and (doc["point"] or {}).get("source") == "input geometry, job.xyz"
+              and any("protonated.xyz" in warning for warning in doc["warnings"]),
               f"{code} {(doc or {}).get('charge')} "
               f"{(doc or {}).get('charge_source')} {(doc or {}).get('point')} {err!r}")
 
@@ -1185,7 +1214,9 @@ def test_describe_maps_a_crest_product_through_the_atom_order():
               doc is not None and doc["diff"]["hydrogens"]["per_heavy"]
               == [{"atom": 0, "delta": -1, "ambiguous": False}],
               f"{(doc or {}).get('diff')}")
-        code, doc, err = _describe(root, "loss", "--ref", "loss", "--ref-point", "1")
+        _write_xyz(root / "loss_input.xyz", water)
+        code, doc, err = _describe(root, str(root / "loss_input.xyz"), "--charge", "0",
+                                   "--ref", "loss", "--ref-point", "1")
         check("the reverse direction maps too, with the H gained",
               code == 0 and doc is not None
               and doc["mapping"]["method"] == "crest-atomorder"
@@ -1215,7 +1246,10 @@ def test_describe_maps_a_crest_product_through_the_atom_order():
               and doc["diff"]["bonds"]["formed"] == []
               and doc["diff"]["bonds"]["broken"] == [],
               f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('diff')} {err!r}")
-        code, doc, err = _describe(root, "sorted", "--ref", "sorted", "--ref-point", "1")
+        _write_xyz(root / "sorted_input.xyz", water)
+        code, doc, err = _describe(root, str(root / "sorted_input.xyz"),
+                                   "--charge", "0", "--ref", "sorted",
+                                   "--ref-point", "1")
         check("the reverse direction is also clean",
               code == 0 and doc is not None
               and doc["mapping"]["method"] == "crest-atomorder"
@@ -2091,8 +2125,12 @@ def test_describe_sites_read_a_smiles_through_every_lineage():
               f"{[(code, (out + err)[-120:]) for code, out, err in made if code]}")
 
         got = bonds_from("ba-crest")
-        check("a CREST job of a new --smiles draft reads its parent's SMILES",
-              got[0] == 0 and got[1] == "from SMILES" and got[2] == [], f"{got}")
+        check("a CREST job of a new --smiles draft reads its parent's SMILES, "
+              "and says its ensemble is not there yet",
+              got[0] == 0 and got[1] == "from SMILES"
+              and got[2] == ["no ensemble file (crest_conformers.xyz): its "
+                             "input geometry is described"],
+              f"{got}")
         got = bonds_from("ba-orca")
         check("an ORCA job derived from a CREST child of a SMILES draft reads it",
               got[0] == 0 and got[1] == "from SMILES" and got[2] == [], f"{got}")
@@ -2397,6 +2435,135 @@ def test_describe_sites_keep_aromatic_electrophiles_and_ring_flexibility():
               f"{code} {code2} {doc['flexibility']} {err2!r}")
 
 
+
+def test_describe_summarises_a_crest_ensemble_by_species():
+    print("\ndescribe: a CREST ensemble without --point is its species, by "
+          "fixed-H InChIKey plus charge, with no energy")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        frames = [("[OH2+]CC", -10.0), ("C[OH+]C", -10.1),
+                  ("CC=[OH+]", -9.4), ("[OH2+]CC", -10.2),
+                  ("C[OH+]C", -10.3), ("CC=[OH+]", -9.6)]
+        _crest_ensemble(root, "screen", "protonate", 0, "CCO", frames)
+        code, doc, err = _describe(root, "screen")
+        groups = (doc or {}).get("ensemble", {}).get("groups", [])
+        check("the six points make three species, in lowest-point order",
+              code == 0 and len(groups) == 3
+              and [group["points"] for group in groups]
+              == [[1, 4], [2, 5], [3, 6]], f"{code} {groups} {err!r}")
+        check("each group is one fixed-H identity at the runtype's charge",
+              code == 0 and len({group["identity"] for group in groups}) == 3
+              and all(group["charge"] == 1 for group in groups)
+              and [group["headline"]["formula"] for group in groups]
+              == ["C2H7O", "C2H7O", "C2H5O"],
+              f"{code} {[(g['identity'], g['headline']) for g in groups]} {err!r}")
+        check("the charge is inferred from the protonate runtype",
+              doc["charge"] == 1 and doc["charge_source"] == "inferred from runtype",
+              f"{doc['charge']} {doc['charge_source']}")
+        code, text, err = _text(root, "screen")
+        check("the text names the species, their points and a representative "
+              "headline",
+              code == 0 and "3 species in 6 points  protonated.xyz" in text
+              and "group 1  points 1 4  C2H7O  charge +1" in text
+              and "group 3  points 3 6  C2H5O  charge +1" in text,
+              f"{code} {text!r} {err!r}")
+        check("no energy appears in the text or the JSON",
+              "energy" not in json.dumps(doc).lower()
+              and "energy" not in text.lower()
+              and "Eh" not in text and "kcal" not in text,
+              f"{[key for key in doc if 'energy' in key.lower()]} {text!r}")
+
+        code2, pointed, err2 = _describe(root, "screen", "--point", "4")
+        check("a group's point number is one --point accepts",
+              code2 == 0 and pointed["ensemble"] is None
+              and pointed["point"] is not None
+              and pointed["formula"] == "C2H7O",
+              f"{code2} {pointed and pointed.get('ensemble')} "
+              f"{pointed and pointed.get('point')} {err2!r}")
+
+
+def test_describe_ensemble_groups_carry_their_verdict_against_the_reference():
+    print("\ndescribe --ref: each ensemble group carries its own verdict, and "
+          "the standard InChIKey does not separate tautomers")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        frames = [("CC(=O)N", -10.0), ("CC(O)=N", -10.1),
+                  ("CC(=O)N", -10.2)]
+        _crest_ensemble(root, "tauto", "tautomerize", 0, "CC(=O)N", frames)
+        code, doc, err = _describe(root, "tauto", "--ref", "tauto")
+        groups = (doc or {}).get("ensemble", {}).get("groups", [])
+        check("the acetamide and acetimidic acid frames are two species",
+              code == 0 and [group["points"] for group in groups]
+              == [[1, 3], [2]], f"{code} {groups} {err!r}")
+        check("the standard InChIKeys are equal and the fixed-H ones differ",
+              len(groups) == 2 and groups[0]["inchikey"] == groups[1]["inchikey"]
+              and groups[0]["identity"] != groups[1]["identity"],
+              f"{[(g['inchikey'], g['identity']) for g in groups]}")
+        check("the unchanged structure is same species and the other a tautomer",
+              len(groups) == 2
+              and groups[0]["verdict"] is not None
+              and groups[0]["verdict"]["name"] == "same species"
+              and groups[1]["verdict"] is not None
+              and groups[1]["verdict"]["name"] == "tautomer",
+              f"{[(g['points'], g['verdict']) for g in groups]}")
+        check("the top-level verdict is null with a why naming the groups",
+              doc["verdict"] is None
+              and "ensemble" in doc["why"].get("verdict", ""),
+              f"{doc['verdict']} {doc['why']}")
+        code, text, err = _text(root, "tauto", "--ref", "tauto")
+        check("the text prints each group's verdict",
+              code == 0 and "verdict  same species" in text
+              and "verdict  tautomer" in text,
+              f"{code} {text!r} {err!r}")
+
+
+def test_describe_describes_a_non_crest_multi_point_job_by_default():
+    print("\ndescribe: an IRC without --point describes its default geometry, "
+          "not an ensemble")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        irc_tree(root / "irc")
+        code, doc, err = _describe(root, "irc")
+        check("the IRC prints one structure and no ensemble",
+              code == 0 and doc is not None and doc["ensemble"] is None
+              and doc["atom_count"] > 0 and doc["formula"],
+              f"{code} {doc and doc.get('ensemble')} {err!r}")
+        check("its document says no ensemble was read",
+              "ensemble" not in doc["why"], f"{doc['why']}")
+
+
+def test_describe_describes_the_input_when_a_crest_ensemble_is_missing():
+    print("\ndescribe: a CREST job with no ensemble file yet describes its input "
+          "geometry with a warning")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _crest_ensemble(root, "running", "protonate", 0, "CCO",
+                        [("[OH2+]CC", -10.0)])
+        (root / "running" / "protonated.xyz").unlink()
+        code, doc, err = _describe(root, "running")
+        check("it describes the input geometry and says the ensemble is absent",
+              code == 0 and doc["ensemble"] is None
+              and doc["headline"]["formula"] == "C2H6O"
+              and any("no ensemble file" in warning and "protonated.xyz" in warning
+                      and "input geometry" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {doc and doc.get('headline')} "
+              f"{doc and doc.get('warnings')} {err!r}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -2455,6 +2622,10 @@ TESTS = [
     "test_describe_sites_skip_the_class_search_when_no_row_needs_it",
     "test_describe_sites_text_lists_classes_and_says_when_there_is_none",
     "test_describe_sites_keep_aromatic_electrophiles_and_ring_flexibility",
+    "test_describe_summarises_a_crest_ensemble_by_species",
+    "test_describe_ensemble_groups_carry_their_verdict_against_the_reference",
+    "test_describe_describes_a_non_crest_multi_point_job_by_default",
+    "test_describe_describes_the_input_when_a_crest_ensemble_is_missing",
 ]
 
 
