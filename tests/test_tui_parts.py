@@ -34,7 +34,6 @@ from support.fixtures import (
     _coords,
     _cursor_row_key,
     _drawn_border,
-    _fake_xtb_on_path,
     _first_pass_over,
     _follows_pass_tree,
     _freqs,
@@ -64,10 +63,6 @@ from support.fixtures import (
     irc_tree,
     multilayer_job,
     neb_tree,
-    new_smiles_job,
-    run_json,
-    run_chemchi,
-    sites_cli,
 )
 import os
 import subprocess
@@ -4454,55 +4449,11 @@ def test_a_failed_first_sync_opens_on_the_mirror_and_retires_the_opening():
         asyncio.run(failing(t))
 
 
-def test_sites_bounds_the_text_and_says_when_there_is_no_candidate():
-    print("\nsites: the text shows 5 per role and counts the rest; He has none")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        root, binaries = base / "root", base / "bin"
-        root.mkdir()
-        code, out, err = new_smiles_job(root, "COCCOC", "ether")
-        check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
-        with _fake_xtb_on_path(binaries):
-            code, doc, err = run_json([*sites_cli(root), "sites", "ether", "--no-fukui"])
-            h_donors = [row for row in doc["sites"] if row["role"] == "H donor"]
-            check("--json lists all 10 H donors of COCCOC",
-                  code == 0 and len(h_donors) == 10
-                  and [row["atom"] for row in h_donors] == list(range(6, 16)),
-                  f"{code} {len(h_donors)} {err!r}")
-            code, out, err = run_chemchi([*sites_cli(root), "sites", "ether",
-                                       "--no-fukui"])
-            lines = out.splitlines()
-            numbers = {str(i) for i in range(6, 16)}
-            shown = [line for line in lines
-                     if len(line.split()) >= 2 and line.split()[0] in numbers
-                     and line.split()[1] == "H"]
-            check("the text shows 5 H donors and says 5 more are in --json",
-                  code == 0 and len(shown) == 5 and "5 more H donor" in out
-                  and any(line == "H donor" for line in lines),
-                  f"{code} {shown} {lines} {err!r}")
-
-            (root / "he.xyz").write_text("1\n\nHe 0 0 0\n")
-            code, out, err = run_chemchi([*sites_cli(root), "new", str(root / "he.xyz"),
-                                       "--charge", "0", "--mult", "1",
-                                       "--draft", str(root / "he"), "--no-focus"])
-            code2, doc, err2 = run_json([*sites_cli(root), "sites", "he", "--no-fukui"])
-            code3, out3, err3 = run_chemchi([*sites_cli(root), "sites", "he",
-                                          "--no-fukui"])
-            check("[He] has no candidate: an empty sites list, a line saying so, "
-                  "and exit 0",
-                  code == 0 and code2 == 0 and code3 == 0 and doc["sites"] == []
-                  and "no candidate reacting atoms" in out3,
-                  f"{code} {code2} {code3} {doc['sites']} {out3!r} {err3!r}")
-
 BLACK_BOX_TESTS = [
     'test_a_running_multi_guest_docker_job_lists_the_poses_it_has',
     'test_a_running_docker_job_lists_its_poses_without_a_complete_section',
     'test_derive_irc_refuses_without_irc_keywords_or_hessian',
     'test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening',
-    'test_sites_bounds_the_text_and_says_when_there_is_no_candidate',
 ]
 
 SLOW_TESTS = []
@@ -4573,7 +4524,6 @@ TESTS = [
     "test_clicks_land_whatever_the_terminal_reports",
     "test_derive_irc_refuses_without_irc_keywords_or_hessian",
     "test_a_one_molecule_run_enumerates_cyclobutenes_ring_opening",
-    "test_sites_bounds_the_text_and_says_when_there_is_no_candidate",
 ]
 
 

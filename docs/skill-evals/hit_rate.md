@@ -8,6 +8,9 @@
 - runs per pair per condition: 3
 
 The `sites` condition puts the two `chemchi sites` listings in the prompt;
+the command was later replaced by `chemchi describe`, whose site listing and
+`--pairs` block carry the same roles, classes and reachability. The condition's
+name and its measured numbers are kept as they were measured.
 the `bare` condition gives only the SMILES and the numbered atom lists.
 A hit is a `PAIR i j` answer whose pair is in the entry's `accept`; a
 missing or malformed answer is a miss.

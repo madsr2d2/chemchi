@@ -1193,14 +1193,14 @@ def propose_product(root, product, *extra, out="set.json"):
                      *extra, "--out", str(root / out)])
 
 
-def sites_cli(root):
+def describe_cli(root):
     """The common arguments of a `sites` test: this root, no cache."""
     return ["--root", str(root), "--liveness", "mtime", "--no-cache"]
 
 
 def new_smiles_job(root, smiles, name, *extra):
     """`chemchi new --smiles` in `root`, with a draft named `name`."""
-    return run_chemchi([*sites_cli(root), "new", "--smiles", smiles,
+    return run_chemchi([*describe_cli(root), "new", "--smiles", smiles,
                      "--draft", str(root / name), "--no-focus", *extra])
 
 

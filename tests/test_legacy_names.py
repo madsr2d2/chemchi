@@ -42,8 +42,8 @@ def _spelled(text, name):
     return text.replace(f"# {NEW} ", f"# {name} ")
 
 
-def test_sites_and_propose_read_a_legacy_new_header():
-    print("\nsites and propose: `# orcamon new: smiles …` names the same SMILES as `# chemchi new: …`")
+def test_describe_and_propose_read_a_legacy_new_header():
+    print("\ndescribe and propose: `# orcamon new: smiles …` names the same SMILES as `# chemchi new: …`")
     import json
     import tempfile
     from pathlib import Path
@@ -56,11 +56,11 @@ def test_sites_and_propose_read_a_legacy_new_header():
             (root / "w" / "job.inp").write_text(
                 f"# {name} new: smiles O · canonical O\n"
                 f"! B97-3c\n* xyz 0 1\n{WATER}*\n")
-            code, doc, err = run_json([*_legacy_argv(root), "sites", "w", "--no-fukui"])
+            code, doc, err = run_json([*_legacy_argv(root), "describe", "w"])
             docs[name] = (code, doc, err)
-        check("sites reads the SMILES from the legacy header, so the bonds come from it",
+        check("describe reads the SMILES from the legacy header, so the bonds come from it",
               docs[OLD][0] == 0 and docs[OLD][1] is not None
-              and docs[OLD][1]["bonds_from"] == "smiles"
+              and docs[OLD][1]["perception"]["bond_orders"] == "from SMILES"
               and docs[OLD][1]["warnings"] == [],
               f"{docs[OLD]}")
         check("and its document is the one the new spelling gives",
@@ -315,7 +315,7 @@ def test_the_old_state_directory_is_not_read():
 
 
 BLACK_BOX_TESTS = [
-    "test_sites_and_propose_read_a_legacy_new_header",
+    "test_describe_and_propose_read_a_legacy_new_header",
     "test_derive_keeps_a_legacy_lineage_spelled_as_chemchi",
     "test_edit_does_not_add_a_second_replace_header",
     "test_a_legacy_crest_flags_line_reaches_check_and_run",

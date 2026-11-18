@@ -196,7 +196,7 @@ raise SystemExit(main(sys.argv[1:]))
 
 def arm_python() -> str:
     """The interpreter the arm's `chemchi` runs under: one that can import
-    RDKit for `new --smiles` and `sites`. The checkout's `.venv` comes first,
+    RDKit for `new --smiles` and `describe`. The checkout's `.venv` comes first,
     then the caller's interpreter; the probe refuses the user site, because
     the arm runs with a scratch HOME and cannot see the person's. The arm's
     `src` is put first on the interpreter's path, so it still runs that arm's

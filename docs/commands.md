@@ -57,8 +57,8 @@ positional arguments:
                         it as XYZ
     check               what in a job's input would fail or mislead before it runs
     connectivity        the bonds a run formed and broke
-    sites               the candidate reacting atoms of a job, by role and Fukui index
-    describe            what one structure is: constitution, perception and warnings
+    describe            what one structure is: constitution, perception, sites and
+                        warnings
     propose             write a reaction's Bond-change set
     explore             run one tier of a Reaction folder's exploration, or report where
                         it stands
@@ -962,12 +962,13 @@ options:
 ```
 usage: chemchi describe [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--point N | --step S]
-                        [--charge N] [--mult M] [--smarts PATTERN] [--ref REF]
+                        [--charge N] [--mult M] [--smarts PATTERN] [--fukui]
+                        [--xtb PATH] [--pairs] [--ref REF]
                         [--ref-point N | --ref-step S] [--ref-charge N] [--ref-mult M]
                         [--json] [--max-lines N]
                         TARGET
 
-what one structure is: constitution, perception and warnings
+what one structure is: constitution, perception, sites and warnings
 
 example: chemchi describe partners/benzyl-alcohol
 
@@ -995,6 +996,11 @@ options:
                         otherwise, then one assumed from the electron count)
   --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
                         several motifs
+  --fukui               also run xtb (GFN2) for each site's condensed Fukui index
+  --xtb PATH            the xtb binary --fukui runs (default: $CHEMCHI_XTB, or the env
+                        file, else xtb on PATH)
+  --pairs               also list candidate forming pairs between sites within 4.5 Å (at
+                        most 12 per group), with the ring a formed bond would close
   --ref REF             a second structure to compare with: a job, a job file, (part of)
                         a label, or an .xyz file
   --ref-point N         a point on an IRC or NEB path, a CREST ensemble or an ORCA-
@@ -1006,45 +1012,6 @@ options:
   --ref-mult M          the reference's multiplicity (its own input is used otherwise)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
-```
-
-### `chemchi sites`
-
-```
-usage: chemchi sites [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
-                     [--quiet-after S] [--no-cache] [--point N | --step S] [--no-fukui]
-                     [--pairs] [--xtb PATH] [--json]
-                     JOB
-
-the candidate reacting atoms of a job, by role and Fukui index
-
-example: chemchi sites partners/benzyl-alcohol
-
-positional arguments:
-  JOB                   a job directory, a .inp/.out file, or (part of) a job's label
-
-options:
-  -h, --help            show this help message and exit
-  --root DIR            where jobs are looked for (default: $CHEMCHI_ROOT or .)
-  --liveness {auto,process,slurm,mtime}
-                        how a job is known to be running (default: auto)
-  --quiet-after S       seconds without output before a job of unknown liveness is
-                        called quiet (default: 1800)
-  --no-cache            parse every output from scratch; neither read nor write the
-                        state cache
-  --point N             a point on an IRC or NEB path, a CREST ensemble or an ORCA-
-                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
-                        backward), the NEB image, the conformer (1 is the lowest), or
-                        the DOCKER pose (1 is the lowest by energy)
-  --step S              scan step (its last cycle)
-  --no-fukui            skip the xtb Fukui calculation: list the roles, ordered by atom
-                        number
-  --pairs               also list candidate forming pairs within 4.5 Å (at most 12 per
-                        group), with each pair's distance and the ring a formed bond
-                        would close
-  --xtb PATH            the xtb binary (default: $CHEMCHI_XTB, or the env file, else xtb
-                        on PATH)
-  --json                print one JSON document instead of text
 ```
 
 ### `chemchi propose`

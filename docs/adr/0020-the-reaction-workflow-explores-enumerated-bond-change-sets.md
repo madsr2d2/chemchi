@@ -19,7 +19,7 @@ A single reaction is a restricted exploration, not a separate workflow. A given 
 
 No Candidate is skipped because another Candidate's IRC already reached its reaction: its own Aligned EC and Target complex can lead to a lower saddle. Saddles are merged by the existing duplicate rule. The table has one row per observed reaction, listing each distinct TS by barrier.
 
-The product screen runs xtb as an internal calculation in a temporary folder, as `chemchi sites` already does for its Fukui indices. It writes no job, so the decision that chemchi writes no xtb jobs stands. Its solvent is the run's ALPB solvent, or none in the gas phase, so one solvation model runs through every tier (ADR 0017).
+The product screen runs xtb as an internal calculation in a temporary folder, as `chemchi describe --fukui` already does for its Fukui indices. (Amended 2026-11-18: `chemchi sites` is replaced by `chemchi describe`, ADR 0063.) It writes no job, so the decision that chemchi writes no xtb jobs stands. Its solvent is the run's ALPB solvent, or none in the gas phase, so one solvation model runs through every tier (ADR 0017).
 
 The reasons are measured on the TS-tools set, whose 59 two-partner reactions come from only 14 pairs, with up to twelve reference reactions per pair:
 - **Coverage.** The nine named classes reproduce 6 of the 59, because every in-scope reaction changes at least two bonds. Thirteen SMIRKS templates reproduce 38. Generic enumeration at two and two reaches 49, and all 27 one-molecule reactions.

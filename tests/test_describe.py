@@ -26,7 +26,8 @@ from support.fixtures import (
     new_smiles_job,
     run_chemchi,
     run_json,
-    sites_cli,
+    _fake_xtb_on_path,
+    describe_cli,
 )
 
 # The top-level key set `describe` prints in every case, this ticket's shape.
@@ -35,8 +36,9 @@ KEYS = {
     "charge_source", "mult_source", "headline", "formula", "fragments", "rings",
     "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
-    "catalogue", "perception", "reference", "mapping", "diff", "verdict", "why",
-    "warnings",
+    "catalogue", "flexibility", "sites", "role_atoms", "no_role", "site_counts",
+    "fukui", "pairs", "three_membered", "perception", "reference", "mapping",
+    "diff", "verdict", "why", "warnings",
 }
 
 
@@ -95,11 +97,11 @@ def _crest_product(root, name, runtype, charge, input_atoms, output_atoms,  # no
 
 
 def _describe(root, *argv):
-    return run_json([*sites_cli(root), "describe", *argv])
+    return run_json([*describe_cli(root), "describe", *argv])
 
 
 def _text(root, *argv):
-    return run_chemchi([*sites_cli(root), "describe", *argv])
+    return run_chemchi([*describe_cli(root), "describe", *argv])
 
 
 def _first_line(out):
@@ -132,6 +134,9 @@ def test_describe_is_registered_with_help_arguments_and_a_matrix_row():
     check("compare_trees has describe in its matrix and read commands",
           "describe" in compare_matrix()[0] and "describe" in compare_matrix()[1],
           f"{compare_matrix()[0].get('describe')}")
+    code, out, err = run_chemchi(["sites", "nothing"])
+    check("chemchi sites is an unknown command, with no alias",
+          code == 2 and "error:" in err, f"{code} {(out + err)!r}")
 
 
 def compare_matrix():
@@ -158,9 +163,16 @@ def test_describe_headline_holds_formula_charge_fragments_and_rings():
               f"{code} {err!r}")
         if doc is None:
             return
-        check("the headline is C4H10O3, charge 0, 2 fragments, no ring",
-              doc["headline"] == {"formula": "C4H10O3", "charge": 0, "fragments": 2,
-                                  "rings": 0, "ring_sizes": []},
+        check("the headline is C4H10O3, charge 0, 2 fragments, no ring, with "
+              "its role counts",
+              {name: doc["headline"][name] for name in
+               ("formula", "charge", "fragments", "rings", "ring_sizes")}
+              == {"formula": "C4H10O3", "charge": 0, "fragments": 2,
+                  "rings": 0, "ring_sizes": []}
+              and set(doc["headline"]["sites"]) == {
+                  "strong nucleophile", "weak nucleophile", "electrophile",
+                  "H donor", "H acceptor", "radical"}
+              and isinstance(doc["headline"]["no_role"], int),
               f"{doc['headline']}")
         check("the first text line holds the same facts",
               _first_line(_text(root, "mix")[1]).startswith(
@@ -408,7 +420,7 @@ def test_describe_uses_the_one_bond_rule():
         root = Path(tmp)
         _water_job(root)
         code, doc, err = _describe(root, "water")
-        code2, connectivity, err2 = run_json([*sites_cli(root), "connectivity",
+        code2, connectivity, err2 = run_json([*describe_cli(root), "connectivity",
                                               "water", "--list"])
         check("describe's bond list is connectivity's current bond list",
               code == 0 and code2 == 0 and doc is not None and connectivity is not None
@@ -440,7 +452,7 @@ def test_describe_uses_the_one_bond_rule():
         _write_xyz(root / "b.xyz", moved)
         _, a, err_a = _describe(root, str(root / "a.xyz"), "--charge", "0")
         _, b, err_b = _describe(root, str(root / "b.xyz"), "--charge", "0")
-        code_c, changed, err_c = run_json([*sites_cli(root), "changes",
+        code_c, changed, err_c = run_json([*describe_cli(root), "changes",
                                            str(root / "a.xyz"), str(root / "b.xyz")])
         if None in (a, b, changed):
             check("the pair is read", False, f"{err_a!r} {err_b!r} {err_c!r}")
@@ -523,7 +535,8 @@ def test_describe_keeps_connectivity_facts_when_bond_orders_fail():
                   "stereocentres", "primitives"))
               and set(doc["why"]) == {"smiles", "smiles_explicit_h", "inchikey",
                                       "inchikey_fixed_h", "stereocentres", "primitives",
-                                      "bond_orders", "groups"},
+                                      "bond_orders", "groups", "sites", "role_atoms",
+                                      "no_role", "flexibility", "fukui"},
               f"{ {name: doc[name] for name in ('smiles', 'primitives')} } {doc['why']}")
         check("a warning names the failed perception and the charge",
               any("bond orders cannot be perceived" in warning and "charge 1" in warning
@@ -945,7 +958,7 @@ def test_describe_catalogue_table_matches_the_spec():
 
 def test_describe_catalogue_matches_each_row_and_its_negative():
     print("\ndescribe: 31 positives and 31 negatives, each on a synthetic SMILES")
-    from chemchi.build.sites import parse_smiles
+    from chemchi.build.reactivity import parse_smiles
     from chemchi.build.structure import group_matches
 
     for name, positive, atoms, negative in CATALOGUE_CASES:
@@ -960,7 +973,7 @@ def test_describe_catalogue_matches_each_row_and_its_negative():
 
 def test_describe_catalogue_resolves_overlapping_matches():
     print("\ndescribe: an ester's O is not an ether, a ketal keeps both labels, ...")
-    from chemchi.build.sites import parse_smiles
+    from chemchi.build.reactivity import parse_smiles
     from chemchi.build.structure import group_matches
 
     def names(smiles):
@@ -1573,6 +1586,817 @@ def test_describe_verdict_is_null_when_the_bond_orders_are_missing():
               f"{code} {(doc or {}).get('verdict')} {(doc or {}).get('why')} {err!r}")
 
 
+
+def test_describe_sites_lists_each_class_once_and_keeps_every_atom():
+    print("\ndescribe: one site per symmetry class, its atoms, roles and environment")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "COOC", "peroxide")
+        check("the peroxide job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "peroxide")
+        check("the document is printed", code == 0 and doc is not None,
+              f"{code} {err!r}")
+        if doc is None:
+            return
+        sites = doc["sites"]
+        # COOC: C0 O1 O2 C3 then six H. The two O are one class, named 1.
+        check("the two peroxide O are one site named by its lowest atom",
+              len(sites) == 2 and sites[0]["name"] == 1
+              and sites[0]["atoms"] == [1, 2],
+              f"{[(site['name'], site['atoms']) for site in sites]}")
+        site = sites[0]
+        check("the site lists its roles, environments, group and charge",
+              site["roles"] == ["electrophile", "H acceptor"]
+              and site["environments"] == ["peroxide O", "lone-pair O"]
+              and site["group"] == "peroxide" and site["charge"] == 0
+              and site["flags"] == [] and site["fukui"] is None,
+              f"{site}")
+        check("the JSON keeps every atom-role row",
+              [(row["atom"], row["role"]) for row in doc["role_atoms"]]
+              == [(1, "electrophile"), (2, "electrophile"),
+                  (4, "H donor"), (5, "H donor"), (6, "H donor"),
+                  (7, "H donor"), (8, "H donor"), (9, "H donor"),
+                  (1, "H acceptor"), (2, "H acceptor")],
+              f"{doc['role_atoms']}")
+        check("heavy atoms with no role are listed in the JSON",
+              doc["no_role"] == [0, 3], f"{doc['no_role']}")
+        code, text, err = _text(root, "peroxide")
+        check("the text names each site once with its roles and group",
+              code == 0 and "reacting sites (2)" in text
+              and "site 1  atoms 1 2  roles electrophile (peroxide O), "
+                  "H acceptor (lone-pair O)  group peroxide  charge 0" in text,
+              f"{code} {text!r} {err!r}")
+
+
+def test_describe_sites_flags_weak_nucleophile_and_h_acceptor_only():
+    print("\ndescribe: the flag rule names a weak-only nucleophile and an "
+          "H-acceptor-only site, and keeps both in the JSON")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "CC(=O)C", "acetone")
+        code, doc, err = _describe(root, "acetone")
+        carbonyl = next(site for site in (doc or {}).get("sites", [])
+                        if "H acceptor" in site["roles"])
+        check("acetone's carbonyl O is H acceptor only, with its reason",
+              code == 0 and carbonyl["roles"] == ["H acceptor"]
+              and [flag["name"] for flag in carbonyl["flags"]]
+              == ["H acceptor only"]
+              and carbonyl["flags"][0]["reason"],
+              f"{code} {carbonyl} {err!r}")
+        check("its two methyl carbons are counted as heavy atoms with no role",
+              doc["no_role"] == [0, 3] and doc["headline"]["no_role"] == 2,
+              f"{doc['no_role']} {doc['headline']}")
+
+        code, out, err = new_smiles_job(root, "[O-]O", "hoo")
+        code, doc, err = _describe(root, "hoo")
+        weak = next(site for site in (doc or {}).get("sites", [])
+                    if "weak nucleophile" in site["roles"])
+        check("the neutral peroxide O is a weak nucleophile only, flagged",
+              code == 0 and "strong nucleophile" not in weak["roles"]
+              and [flag["name"] for flag in weak["flags"]]
+              == ["weak nucleophile only"], f"{code} {weak} {err!r}")
+        strong = next(site for site in doc["sites"]
+                      if "strong nucleophile" in site["roles"])
+        check("the anion is a strong nucleophile with no weak-only flag",
+              strong["flags"] == [], f"{strong}")
+
+
+def test_describe_sites_headline_counts_distinct_sites_per_role():
+    print("\ndescribe: the headline carries one count per role and the no-role total")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "COOC", "peroxide")
+        code, doc, err = _describe(root, "peroxide")
+        expected = {"strong nucleophile": 0, "weak nucleophile": 0,
+                    "electrophile": 1, "H donor": 1, "H acceptor": 1,
+                    "radical": 0}
+        check("the JSON headline counts one class per role",
+              code == 0 and doc["headline"]["sites"] == expected
+              and doc["headline"]["no_role"] == 2,
+              f"{code} {(doc or {}).get('headline')} {err!r}")
+        code, text, err = _text(root, "peroxide")
+        first = text.splitlines()[0] if text.splitlines() else ""
+        check("the first text line names the site total, its role counts and "
+              "the heavy atoms with no role",
+              code == 0 and first.endswith(
+                  "sites 2 (electrophile 1, H donor 1, H acceptor 1)  "
+                  "no role 2 heavy atoms"),
+              f"{code} {first!r} {err!r}")
+
+
+def test_describe_sites_fukui_fills_each_site_from_the_stand_in_xtb():
+    print("\ndescribe --fukui: each site takes the highest index of its role; "
+          "the JSON keeps every atom's values")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = new_smiles_job(root, "COOC", "peroxide")
+        check("the peroxide job is written", code == 0, f"{code} {(out + err)!r}")
+        # COOC: C0 O1 O2 C3, H4-H9. The two O are electrophiles; atom 2's
+        # f(+) is the higher, so its value is the site's index.
+        values = [[0.0, 0.0, 0.0] for _ in range(10)]
+        values[1] = [0.15, 0.05, 0.0]
+        values[2] = [0.31, 0.07, 0.0]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _describe(root, "peroxide", "--fukui")
+            code2, text, err2 = _text(root, "peroxide", "--fukui")
+        site = next(site for site in (doc or {}).get("sites", [])
+                    if site["name"] == 1)
+        electrophiles = [row for row in (doc or {}).get("role_atoms", [])
+                         if row["role"] == "electrophile"]
+        check("the site carries its electrophile's highest f(+)",
+              code == 0 and site["fukui"] == {"role": "electrophile",
+                                              "index": 0.31},
+              f"{code} {site} {err!r}")
+        check("the per-atom rows keep every atom's index and rank",
+              [(row["atom"], row["rank"]) for row in electrophiles]
+              == [(2, 1), (1, 2)]
+              and abs(electrophiles[1]["index"] - 0.15) < 1e-9,
+              f"{electrophiles}")
+        check("the Fukui table says GFN2 and is in atom order",
+              doc["fukui"]["method"] == "GFN2"
+              and len(doc["fukui"]["f_plus"]) == 10
+              and abs(doc["fukui"]["f_plus"][2] - 0.31) < 1e-9,
+              f"{doc['fukui']}")
+        check("the text prints the site's index and the provenance line",
+              code2 == 0 and "fukui f(+) 0.310" in text
+              and "fukui: GFN2 gas phase, this geometry · bonds: from SMILES" in text,
+              f"{code2} {text!r} {err2!r}")
+
+
+def test_describe_sites_keep_roles_when_the_fukui_indices_are_absent():
+    print("\ndescribe --fukui: a failed, missing, timed-out or skipped xtb leaves "
+          "the roles in place with a warning")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core import reads as reads_core
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        code, out, err = new_smiles_job(root, "COCCOC", "ether")
+        check("the ether job is written", code == 0, f"{code} {(out + err)!r}")
+        values = [[0.0, 0.1, 0.05] for _ in range(16)]
+
+        def absent(label, argv, warning):
+            code, doc, err = _describe(root, "ether", *argv)
+            doc = doc or {}
+            h_donors = [row for row in doc.get("role_atoms", [])
+                        if row["role"] == "H donor"]
+            check(f"{label}: exit 0, roles kept, index and rank null",
+                  code == 0 and doc.get("fukui") is None
+                  and len(doc.get("sites") or []) > 0
+                  and len(h_donors) == 10
+                  and all(row["index"] is None and row["rank"] is None
+                          for row in doc.get("role_atoms", [])),
+                  f"{code} {doc.get('fukui')} {doc.get('site_counts')} {err!r}")
+            check(f"{label}: {'a warning says why' if warning else 'a why says it'}",
+                  (bool(doc.get("warnings")) and warning in " ".join(doc["warnings"]))
+                  if warning else "fukui" in doc.get("why", {}),
+                  f"{doc.get('warnings')} {doc.get('why')}")
+
+        with _fake_xtb_on_path(binaries, values, fail=True):
+            absent("the stand-in fails", ["--fukui"], "exited with status 1")
+        with _fake_xtb_on_path(binaries, values):
+            absent("--fukui is off", [], "")
+        with _fake_xtb_on_path(binaries, values):
+            absent("--xtb /nonexistent", ["--fukui", "--xtb", "/nonexistent"],
+                   "is not an executable file")
+        saved = reads_core.FUKUI_TIMEOUT_S
+        reads_core.FUKUI_TIMEOUT_S = 0.5
+        try:
+            with _fake_xtb_on_path(binaries, values, hang=True):
+                absent("a lowered timeout", ["--fukui"], "did not finish within 0.5 s")
+        finally:
+            reads_core.FUKUI_TIMEOUT_S = saved
+
+
+def test_describe_sites_pairs_lists_candidate_forming_pairs():
+    print("\ndescribe --pairs: within 4.5 A, not bonded, ring size from the graph, "
+          "ranked and capped")
+    import math
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        root.mkdir()
+        # 3-hydroxypropanoate anion: O0 is the alkoxide, C3 the acyl carbon,
+        # O5 the alcohol O. The bond graph has O0-C1-C2-C3, so forming O0-C3
+        # closes a 4-membered ring. O5-C3 is already bonded.
+        code, out, err = new_smiles_job(root, "[O-]CCC(=O)O", "chain")
+        check("the chain job is written", code == 0, f"{code} {(out + err)!r}")
+        atoms = read_xyz(root / "chain" / "job.xyz")
+        code, doc, err = _describe(root, "chain", "--pairs")
+        code2, text, err2 = _text(root, "chain", "--pairs")
+        code3, plain, err3 = _text(root, "chain")
+        pairs = (doc or {}).get("pairs", [])
+        distance = math.dist(atoms[0][1:], atoms[3][1:])
+        entry = next((pair for pair in pairs
+                      if pair["first"][0] == 0 and pair["second"][0] == 3), None)
+        check("a nucleophile and electrophile within the cutoff are one pair, "
+              "with the geometry's distance, the 4-membered ring and its sites",
+              code == 0 and entry is not None
+              and entry["group"] == "nucleophile -> electrophile"
+              and abs(entry["distance_a"] - distance) <= 0.01
+              and entry["ring_size"] == 4 and entry["distance_informative"] is True
+              and entry["kind"] is None and entry["sites"] == [0, 3],
+              f"{code} {entry} expected distance {distance} {err!r}")
+        check("both groups appear and an already-bonded pair is absent",
+              code == 0 and {pair["group"] for pair in pairs}
+              == {"nucleophile -> electrophile", "H donor -> H acceptor"}
+              and all(not (pair["first"][0] == 5 and pair["second"][0] == 3)
+                      for pair in pairs),
+              f"{ {pair['group'] for pair in pairs} }")
+        check("the text line names both atoms and elements, the distance and "
+              "the ring",
+              code2 == 0 and f"0 O -> 3 C  {distance:.2f} A  4-membered" in text,
+              f"{code2} {[line for line in text.splitlines() if '->' in line]} "
+              f"{err2!r}")
+        check("without --pairs there is no block and the JSON list is empty",
+              code3 == 0 and plain and "forming pairs" not in plain
+              and " -> " not in plain and doc is not None
+              and _describe(root, "chain")[1]["pairs"] == [],
+              f"{code3} {plain!r} {err3!r}")
+
+        code, out, err = new_smiles_job(root, "[O-]CCCCC(=O)O", "long")
+        long_atoms = read_xyz(root / "long" / "job.xyz")
+        far = math.dist(long_atoms[0][1:], long_atoms[5][1:])
+        code2, far_doc, err2 = _describe(root, "long", "--pairs")
+        check("a pair beyond 4.5 A is absent",
+              code == 0 and code2 == 0 and far > 4.5
+              and all(not (pair["first"][0] == 0 and pair["second"][0] == 5)
+                      for pair in far_doc["pairs"]),
+              f"{code} {code2} {far:.2f} {err2!r}")
+
+        fragments = root / "frag"
+        fragments.mkdir()
+        coords = [
+            ("C", 0.0, 0.0, 0.0), ("H", 0.63, 0.89, 0.0),
+            ("H", 0.63, -0.45, 0.77), ("H", 0.63, -0.45, -0.77),
+            ("O", -1.42, 0.0, 0.0), ("C", -1.42, 0.0, 3.0),
+            ("O", -1.42, 0.0, 4.22), ("H", -0.90, 0.85, 3.45),
+            ("H", -0.50, -0.60, 3.20),
+        ]
+        (fragments / "job.xyz").write_text(
+            str(len(coords)) + "\nfragments\n"
+            + "\n".join(f"{e} {x} {y} {z}" for e, x, y, z in coords) + "\n")
+        (fragments / "job.inp").write_text(
+            "# chemchi new: fragments.xyz\n! XTB Opt\n* xyzfile -1 1 job.xyz\n")
+        code, frag_doc, err = _describe(root, "frag", "--pairs")
+        code2, frag_text, err2 = _text(root, "frag", "--pairs")
+        frag_entry = next((pair for pair in (frag_doc or {}).get("pairs", [])
+                           if pair["first"][0] == 4 and pair["second"][0] == 5),
+                          None)
+        check("a pair with no path in the bond graph reads no ring",
+              code == 0 and code2 == 0 and frag_entry is not None
+              and frag_entry["ring_size"] is None
+              and "4 O -> 5 C  3.00 A  no ring" in frag_text,
+              f"{code} {code2} {frag_entry} {frag_text!r} {(err + err2)!r}")
+
+
+def test_describe_sites_pairs_collapse_per_class_and_cap_each_group():
+    print("\ndescribe --pairs: one pair per class pair, 12 per group, and the "
+          "3-membered block uncapped")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "[O-]CCC(=O)OCCOCCOC", "crowd")
+        check("the crowded job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "crowd", "--pairs")
+        pairs = (doc or {}).get("pairs", [])
+        three = (doc or {}).get("three_membered", [])
+        keys = [(pair["group"], tuple(sorted(pair["sites"]))) for pair in pairs]
+        check("each class pair appears once, at its shortest distance",
+              code == 0 and len(keys) == len(set(keys)), f"{keys}")
+        by_group = {}
+        for pair in pairs:
+            by_group.setdefault(pair["group"], []).append(pair)
+        h_pairs = by_group.get("H donor -> H acceptor", [])
+        nucleophiles = by_group.get("nucleophile -> electrophile", [])
+        check("each group is capped at 12 and ordered by distance then atom",
+              len(h_pairs) == 12
+              and [(p["distance_a"], p["first"][0], p["second"][0]) for p in h_pairs]
+              == sorted((p["distance_a"], p["first"][0], p["second"][0])
+                        for p in h_pairs)
+              and any(pair["first"][0] == 0 and pair["second"][0] == 3
+                      for pair in nucleophiles),
+              f"{len(h_pairs)} {by_group}")
+        check("every JSON pair carries ring_size and distance_informative, and "
+              "the 3-membered block is unranked",
+              all("ring_size" in pair and "distance_informative" in pair
+                  for pair in pairs + three)
+              and all(pair["ring_size"] == 3
+                      and pair["distance_informative"] is False
+                      and pair["kind"] is not None for pair in three),
+              f"{three[:2]}")
+
+        from chemchi.cli import build_parser, subcommands
+        from chemchi.cli.commands import describe as describe_command
+
+        parser = build_parser()
+        commands = subcommands(parser)
+        saved = os.environ.get("COLUMNS")
+        os.environ["COLUMNS"] = "90"
+        try:
+            help_text = commands["describe"].format_help()
+        finally:
+            if saved is None:
+                os.environ.pop("COLUMNS", None)
+            else:
+                os.environ["COLUMNS"] = saved
+        check("the 4.5 A cutoff is a module constant named in --pairs' help",
+              describe_command.PAIR_CUTOFF_A == 4.5 and "--pairs" in help_text
+              and "4.5" in help_text,
+              f"{getattr(describe_command, 'PAIR_CUTOFF_A', None)} "
+              f"{[line for line in help_text.splitlines() if '--pairs' in line]}")
+
+
+def test_describe_sites_three_membered_block_names_the_closure():
+    print("\ndescribe --pairs: a pair sharing a bonded neighbour closes a "
+          "3-membered ring, unranked, with a kind phrase")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "[O-]C(OO)", "peroxol")
+        code2, doc, err2 = _describe(root, "peroxol", "--pairs")
+        code3, text, err3 = _text(root, "peroxol", "--pairs")
+        three = (doc or {}).get("three_membered", [])
+        dioxirane = next((pair for pair in three
+                          if pair["kind"] is not None
+                          and "dioxirane-type" in pair["kind"]), None)
+        check("an alkoxide O and a peroxide O on the same C name the "
+              "dioxirane-type closure",
+              code == 0 and code2 == 0 and dioxirane is not None
+              and dioxirane["first"] == [0, "O"]
+              and dioxirane["second"] == [2, "O"]
+              and dioxirane["kind"]
+              == "alkoxide O → peroxide O on the same C (dioxirane-type)",
+              f"{code} {code2} {dioxirane} {err2!r}")
+        check("the pair is not in the ranked block, and the text has its own block",
+              code2 == 0 and all(pair not in (doc or {}).get("pairs", [])
+                                 for pair in three)
+              and code3 == 0
+              and "3-membered closures (not ranked by distance)" in text
+              and "(dioxirane-type)" in text,
+              f"{code3} {text!r} {err3!r}")
+
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        code2, doc, err2 = _describe(root, "benzyl", "--pairs")
+        shift = next((pair for pair in (doc or {}).get("three_membered", [])
+                      if pair["kind"] is not None and "1,2-H shift" in pair["kind"]),
+                     None)
+        check("a C-H and an O on the same C name a 1,2-H shift",
+              code == 0 and code2 == 0 and shift is not None
+              and shift["ring_size"] == 3
+              and shift["distance_informative"] is False
+              and "on the same C (1,2-H shift)" in shift["kind"],
+              f"{code} {code2} {shift} {err2!r}")
+
+
+def test_describe_sites_perceive_from_the_one_bond_rule_and_the_smiles():
+    print("\ndescribe: the reactivity reads the same bonds the constitution does: "
+          "the SMILES when it matches, the geometry otherwise")
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from chemchi.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        root.mkdir()
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "from_smiles")
+        check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
+        mol = Chem.AddHs(Chem.MolFromSmiles("OCc1ccccc1"))
+        AllChem.EmbedMolecule(mol, randomSeed=7)
+        conformer = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), "benzyl alcohol"]
+        for atom in mol.GetAtoms():
+            position = conformer.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
+                         f"{position.z!r}")
+        (root / "benzyl.xyz").write_text("\n".join(lines) + "\n")
+        code, out, err = run_chemchi([*describe_cli(root), "new", str(root / "benzyl.xyz"),
+                                      "--charge", "0", "--mult", "1",
+                                      "--draft", str(root / "from_file"), "--no-focus"])
+        check("the FILE job is written", code == 0, f"{code} {(out + err)!r}")
+        code, geometry, err = _describe(root, "from_file")
+        code2, smiles, err2 = _describe(root, "from_smiles")
+        pairs = lambda doc: sorted((row["atom"], row["role"])
+                                   for row in doc["role_atoms"])
+        check("the FILE job's bonds come from the geometry and its (atom, role) "
+              "pairs are the SMILES job's",
+              code == 0 and code2 == 0
+              and geometry["perception"]["bond_orders"] == "perceived from geometry"
+              and geometry["warnings"] == []
+              and pairs(geometry) == pairs(smiles),
+              f"{code} {code2} {geometry['perception']} {geometry['warnings']} "
+              f"{pairs(geometry)} != {pairs(smiles)} {err!r} {err2!r}")
+
+        # A derived job with a slightly displaced geometry still reads its SMILES.
+        code, out, err = run_chemchi([*describe_cli(root), "derive", "from_smiles",
+                                      "--draft", str(root / "derived"), "--no-focus"])
+        atoms = read_xyz(root / "derived" / "job.xyz")
+        from chemchi.core.draft import xyz_text
+        (root / "derived" / "job.xyz").write_text(
+            xyz_text([(element, x + 0.001, y + 0.001, z + 0.001)
+                      for element, x, y, z in atoms], "derived"))
+        code2, doc, err2 = _describe(root, "derived")
+        check("a derived job with a slightly displaced geometry reads its SMILES",
+              code == 0 and code2 == 0
+              and doc["perception"]["bond_orders"] == "from SMILES"
+              and doc["warnings"] == [], f"{code} {code2} {doc} {err2!r}")
+
+        # A permuted atom order disagrees with the SMILES.
+        lines = (root / "from_smiles" / "job.xyz").read_text().splitlines()
+        head, body = lines[:2], lines[2:]
+        body[0], body[1] = body[1], body[0]
+        (root / "permuted").mkdir()
+        (root / "permuted" / "job.xyz").write_text("\n".join(head + body) + "\n")
+        (root / "permuted" / "job.inp").write_text(
+            (root / "from_smiles" / "job.inp").read_text())
+        code, doc, err = _describe(root, "permuted")
+        check("a hand-permuted job disagrees with its SMILES, so the geometry "
+              "gives the bonds with a warning",
+              code == 0 and doc["perception"]["bond_orders"] == "perceived from geometry"
+              and any("elements in order" in warning
+                      and "geometry" in warning for warning in doc["warnings"]),
+              f"{code} {doc['perception']} {doc['warnings']} {err!r}")
+
+        # Two hydrogens 0.9 A apart: the one H-H exception makes the SMILES agree.
+        h2 = root / "h2"
+        h2.mkdir()
+        (h2 / "job.inp").write_text(
+            "# chemchi new: smiles [H][H] · canonical [H][H]\n"
+            "! B97-3c\n* xyz 0 1\nH 0 0 0\nH 0.9 0 0\n*\n")
+        code, doc, err = _describe(root, "h2")
+        check("the one bond rule's H-H exception makes the SMILES's bond the "
+              "geometry's",
+              code == 0 and doc["perception"]["bond_orders"] == "from SMILES"
+              and doc["warnings"] == [], f"{code} {doc} {err!r}")
+
+
+def test_describe_sites_read_a_smiles_through_every_lineage():
+    print("\ndescribe: a SMILES is found through a CREST job, an ORCA child and a "
+          "--like draft, and a broken lineage says why not")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    def bonds_from(label):
+        code, doc, err = _describe(root, label)
+        return (code, doc and doc["perception"]["bond_orders"],
+                doc and doc["warnings"], err[-200:])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        made = [new_smiles_job(root, "OCc1ccccc1", "ba"),
+                new_smiles_job(root, "OCc1ccccc1", "tmpl",
+                               "--keywords", "! r2SCAN-3c Opt")]
+        for args in (["derive", "ba", "--crest", "imtd-gc", "--method", "gfn2",
+                      "--draft", str(root / "ba-crest"), "--no-focus"],
+                     ["derive", "ba-crest", "--keywords", "r2SCAN-3c Opt",
+                      "--draft", str(root / "ba-orca"), "--no-focus"],
+                     ["derive", "ba", "--like", "tmpl",
+                      "--draft", str(root / "ba-like"), "--no-focus"]):
+            made.append(run_chemchi([*describe_cli(root), *args]))
+        check("the lineage is written", all(code == 0 for code, _, _ in made),
+              f"{[(code, (out + err)[-120:]) for code, out, err in made if code]}")
+
+        got = bonds_from("ba-crest")
+        check("a CREST job of a new --smiles draft reads its parent's SMILES",
+              got[0] == 0 and got[1] == "from SMILES" and got[2] == [], f"{got}")
+        got = bonds_from("ba-orca")
+        check("an ORCA job derived from a CREST child of a SMILES draft reads it",
+              got[0] == 0 and got[1] == "from SMILES" and got[2] == [], f"{got}")
+        got = bonds_from("ba-like")
+        check("a --like draft of a SMILES draft reads the SMILES",
+              got[0] == 0 and got[1] == "from SMILES" and got[2] == [], f"{got}")
+
+        shutil.rmtree(root / "ba")
+        for label in ("ba-crest", "ba-orca", "ba-like"):
+            got = bonds_from(label)
+            check(f"{label}: with ba gone the bonds come from the geometry, and a "
+                  "warning names ba",
+                  got[0] == 0 and got[1] == "perceived from geometry"
+                  and any("ba" in warning and "geometry" in warning
+                          for warning in got[2] or []), f"{got}")
+
+
+def test_describe_sites_follow_the_protomer_and_the_aromatic_roles():
+    print("\ndescribe: nucleophiles split by protomer, anionic peroxide O, and the "
+          "aromatic ring roles survive the move")
+    import tempfile
+    from pathlib import Path
+
+    cases = [
+        ("CCO", "O", {"weak nucleophile"}, {"strong nucleophile"}),
+        ("CC[O-]", "O", {"strong nucleophile"}, {"weak nucleophile"}),
+        ("CN", "N", {"strong nucleophile"}, {"weak nucleophile"}),
+        ("COC", "O", {"weak nucleophile"}, {"strong nucleophile"}),
+        ("CCS", "S", {"strong nucleophile"}, {"weak nucleophile"}),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        for n, (smiles, element, must, must_not) in enumerate(cases):
+            code, out, err = new_smiles_job(root, smiles, f"n{n}")
+            code2, doc, err2 = _describe(root, f"n{n}")
+            rows = (doc or {}).get("role_atoms", [])
+            by_atom = {}
+            element_of = {}
+            for row in rows:
+                by_atom.setdefault(row["atom"], set()).add(row["role"])
+                element_of[row["atom"]] = row["element"]
+            found = [atom for atom, roles in by_atom.items()
+                     if element_of[atom] == element
+                     and roles & {"strong nucleophile", "weak nucleophile"}]
+            have = by_atom[found[0]] if found else set()
+            check(f"{smiles}: the {element} is {' and '.join(sorted(must))} and "
+                  f"not {' or '.join(sorted(must_not))}",
+                  code == 0 and code2 == 0 and bool(found)
+                  and must <= have and not (must_not & have),
+                  f"{code} {code2} {by_atom} {(err + err2)!r}")
+
+        code, out, err = new_smiles_job(root, "[O-]O", "hoo")
+        code2, doc, err2 = _describe(root, "hoo")
+        by_atom = {}
+        for row in (doc or {}).get("role_atoms", []):
+            by_atom.setdefault(row["atom"], set()).add(row["role"])
+        check("the anion O is a strong nucleophile; the other O is an electrophile",
+              code == 0 and code2 == 0
+              and "strong nucleophile" in by_atom.get(0, set())
+              and "electrophile" not in by_atom.get(0, set())
+              and "electrophile" in by_atom.get(1, set()),
+              f"{code} {code2} {by_atom} {(err + err2)!r}")
+
+        # Aromatic N, O and S roles, an acidic N-H, and activated rings.
+        aromatic = [
+            ("c1ccncc1", {3: {"H acceptor", "strong nucleophile"}}, {}),
+            ("[H]n1cccc1", {0: {"H donor"}},
+             {1: {"H acceptor", "strong nucleophile"}}),
+            ("c1cc[nH+]cc1", {}, {3: {"H acceptor", "strong nucleophile"}}),
+            ("o1cccc1", {0: {"H acceptor"}}, {}),
+            ("s1cccc1", {0: {"H acceptor"}}, {}),
+        ]
+        for n, (smiles, must, must_not) in enumerate(aromatic):
+            code, out, err = new_smiles_job(root, smiles, f"r{n}")
+            code2, doc, err2 = _describe(root, f"r{n}")
+            rows = (doc or {}).get("role_atoms", [])
+            have = {atom: {row["role"] for row in rows if row["atom"] == atom}
+                    for atom in {*must, *must_not}}
+            check(f"{smiles}: the named roles are present and the excluded absent",
+                  code == 0 and code2 == 0
+                  and all(roles <= have[atom] for atom, roles in must.items())
+                  and all(not (roles & have[atom]) for atom, roles in must_not.items()),
+                  f"{code} {code2} {have} {(err + err2)!r}")
+        activated = [("COc1cccs1", [2, 3, 4, 5]), ("Nc1ccco1", [1, 2, 3, 4]),
+                     ("COc1ccccc1", [2, 3, 4, 5, 6, 7]), ("c1ccsc1", [])]
+        for n, (smiles, expected) in enumerate(activated):
+            code, out, err = new_smiles_job(root, smiles, f"a{n}")
+            code2, doc, err2 = _describe(root, f"a{n}")
+            found = sorted(row["atom"] for row in (doc or {}).get("role_atoms", [])
+                           if row["environment"] == "activated aromatic C")
+            check(f"{smiles}: the activated aromatic C are {expected}",
+                  code == 0 and code2 == 0 and found == expected,
+                  f"{code} {code2} {found} {(err + err2)!r}")
+
+        # Dimethyl dioxirane: both ring O are electrophiles, in one class.
+        code, out, err = new_smiles_job(root, "CC1(C)OO1", "dmdo")
+        code2, doc, err2 = _describe(root, "dmdo")
+        electrophiles = [row for row in (doc or {}).get("role_atoms", [])
+                         if row["role"] == "electrophile"]
+        check("DMDO's two ring O are electrophiles of one site",
+              code == 0 and code2 == 0
+              and sorted(row["atom"] for row in electrophiles) == [3, 4]
+              and len({row["class"] for row in electrophiles}) == 1,
+              f"{code} {code2} {electrophiles} {(err + err2)!r}")
+        check("DMDO is rigid",
+              doc["flexibility"] == {"rotatable_bonds": 0, "flexible_rings": [],
+                                     "rigid": True}, f"{doc['flexibility']}")
+
+
+def test_describe_sites_are_null_when_the_bonds_cannot_be_perceived():
+    print("\ndescribe: a metal complex whose bond orders fail keeps the Fukui "
+          "table and nulls the roles with a why")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries = base / "root", base / "bin"
+        root.mkdir()
+        job = root / "pdcl4"
+        job.mkdir()
+        (job / "job.xyz").write_text(
+            "5\n\nPd 0 0 0\nCl 2.3 0 0\nCl -2.3 0 0\n"
+            "Cl 0 2.3 0\nCl 0 -2.3 0\n")
+        (job / "job.inp").write_text(
+            "# chemchi new: pdcl4.xyz\n! XTB Opt\n* xyzfile -2 1 job.xyz\n")
+        values = [[0.1, 0.2, 0.3] for _ in range(5)]
+        with _fake_xtb_on_path(binaries, values):
+            code, doc, err = _describe(root, "pdcl4", "--fukui")
+            code2, text, err2 = _text(root, "pdcl4", "--fukui")
+        check("exit 0 with sites, role rows and flexibility null, saying why",
+              code == 0 and doc["sites"] is None and doc["role_atoms"] == []
+              and doc["no_role"] is None and doc["flexibility"] is None
+              and "sites" in doc["why"] and "flexibility" in doc["why"]
+              and any("has no valences defined" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {doc} {err!r}")
+        check("the Fukui indices are still given",
+              doc["fukui"] is not None and doc["fukui"]["method"] == "GFN2"
+              and len(doc["fukui"]["f_plus"]) == 5
+              and abs(doc["fukui"]["f_plus"][0] - 0.1) < 1e-9,
+              f"{doc['fukui']}")
+        check("the text says the sites are null and carries the warning",
+              code2 == 0 and "reacting sites" in text and "null" in text
+              and "warning:" in text and "no valences defined" in text,
+              f"{code2} {text!r} {err2!r}")
+
+
+def test_describe_sites_leave_the_root_and_its_temporary_folder_clean():
+    print("\ndescribe --fukui: the root is untouched and the temporary folder is "
+          "deleted")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root, binaries, scratch = base / "root", base / "bin", base / "scratch"
+        root.mkdir()
+        scratch.mkdir()
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        check("the job is written", code == 0, f"{code} {(out + err)!r}")
+        before = sorted((str(path.relative_to(root)), path.stat().st_mtime_ns,
+                         path.stat().st_size)
+                        for path in root.rglob("*") if path.is_file())
+        saved_env = os.environ.get("TMPDIR")
+        saved_tempdir = tempfile.tempdir
+        os.environ["TMPDIR"] = str(scratch)
+        tempfile.tempdir = str(scratch)
+        try:
+            with _fake_xtb_on_path(binaries, [[0.0, 0.0, 0.0] for _ in range(16)]):
+                code, out, err = _text(root, "benzyl", "--fukui")
+        finally:
+            tempfile.tempdir = saved_tempdir
+            if saved_env is None:
+                os.environ.pop("TMPDIR", None)
+            else:
+                os.environ["TMPDIR"] = saved_env
+        after = sorted((str(path.relative_to(root)), path.stat().st_mtime_ns,
+                        path.stat().st_size)
+                       for path in root.rglob("*") if path.is_file())
+        check("describe exits 0 and the root's files and mtimes are unchanged",
+              code == 0 and before == after, f"{code} {before} != {after} {err!r}")
+        check("TMPDIR is empty afterwards: the temporary folder is gone",
+              list(scratch.iterdir()) == [], f"{list(scratch.iterdir())}")
+
+
+def test_describe_sites_skip_the_class_search_when_no_row_needs_it():
+    print("\ndescribe: a large molecule with no role does not pay for the orbit "
+          "search")
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        root.mkdir()
+        mol = Chem.AddHs(Chem.MolFromSmiles("C" * 60))
+        AllChem.EmbedMolecule(mol, randomSeed=7)
+        conformer = mol.GetConformer()
+        lines = [str(mol.GetNumAtoms()), "big alkane"]
+        for atom in mol.GetAtoms():
+            position = conformer.GetAtomPosition(atom.GetIdx())
+            lines.append(f"{atom.GetSymbol()} {position.x!r} {position.y!r} "
+                         f"{position.z!r}")
+        (root / "big.xyz").write_text("\n".join(lines) + "\n")
+        code, out, err = run_chemchi([*describe_cli(root), "new", str(root / "big.xyz"),
+                                      "--charge", "0", "--mult", "1",
+                                      "--draft", str(root / "big"), "--no-focus"])
+        start = time.monotonic()
+        code2, doc, err2 = _describe(root, "big")
+        elapsed = time.monotonic() - start
+        check("a 182-atom alkane's job is written and describes with no site",
+              code == 0 and code2 == 0 and doc is not None
+              and doc["atom_count"] == 182 and doc["sites"] == []
+              and doc["role_atoms"] == [] and elapsed < 15.0,
+              f"{code} {code2} {elapsed:.1f} s {doc and doc.get('sites')} "
+              f"{(err + err2)!r}")
+
+
+def test_describe_sites_text_lists_classes_and_says_when_there_is_none():
+    print("\ndescribe: the text lists classes, not atoms, and says there is no "
+          "candidate")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        root = base / "root"
+        root.mkdir()
+        code, out, err = new_smiles_job(root, "COCCOC", "ether")
+        check("the COCCOC job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "ether")
+        code2, text, err2 = _text(root, "ether")
+        h_donors = [row for row in (doc or {}).get("role_atoms", [])
+                    if row["role"] == "H donor"]
+        sites = [site for site in (doc or {}).get("sites", [])
+                 if "H donor" in site["roles"]]
+        check("--json keeps all 10 H donor atoms but the text lists their classes",
+              code == 0 and code2 == 0 and len(h_donors) == 10
+              and [row["atom"] for row in h_donors] == list(range(6, 16))
+              and len(sites) == 2
+              and sum(len(site["atoms"]) for site in sites) == 10
+              and "site 6  atoms 6 7 8 13 14 15" in text,
+              f"{code} {code2} {len(h_donors)} {sites} {err!r} {err2!r}")
+
+        code, out, err = new_smiles_job(root, "C", "methane")
+        code2, doc, err2 = _describe(root, "methane")
+        code3, text, err3 = _text(root, "methane")
+        check("methane has no candidate: an empty sites list, the line, and exit 0",
+              code == 0 and code2 == 0 and code3 == 0 and doc["sites"] == []
+              and doc["role_atoms"] == [] and doc["no_role"] == [0]
+              and "no candidate reacting atoms" in text,
+              f"{code} {code2} {code3} {doc} {text!r} {err3!r}")
+
+
+
+def test_describe_sites_keep_aromatic_electrophiles_and_ring_flexibility():
+    print("\ndescribe: an electron-poor ring's leaving-group C stays an "
+          "electrophile, and flexibility tells the rings apart")
+    import tempfile
+    from pathlib import Path
+
+    cases = [("Clc1ccc([N+](=O)[O-])s1", 1), ("Clc1nccs1", 1),
+             ("Clc1ccccn1", 1), ("Clc1ccc([N+](=O)[O-])cc1", 1),
+             ("Clc1ccc[nH]1", None), ("Clc1cccn1C", None),
+             ("Clc1ccccc1", None)]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        for n, (smiles, expected) in enumerate(cases):
+            code, out, err = new_smiles_job(root, smiles, f"e{n}")
+            code2, doc, err2 = _describe(root, f"e{n}")
+            found = [row["atom"] for row in (doc or {}).get("role_atoms", [])
+                     if row["role"] == "electrophile"
+                     and row["environment"] == "aromatic C bearing a leaving group"]
+            check(f"{smiles}: the aromatic electrophile is "
+                  f"{'atom %d' % expected if expected is not None else 'absent'}",
+                  code == 0 and code2 == 0
+                  and found == ([expected] if expected is not None else []),
+                  f"{code} {code2} {found} {(err + err2)!r}")
+
+        code, out, err = new_smiles_job(root, "C1CCCCC1", "cyclohexane")
+        code2, doc, err2 = _describe(root, "cyclohexane")
+        check("cyclohexane has 0 rotatable bonds, one six-atom flexible ring, "
+              "and is not rigid",
+              code == 0 and code2 == 0
+              and doc["flexibility"] == {"rotatable_bonds": 0,
+                                         "flexible_rings": [[0, 1, 2, 3, 4, 5]],
+                                         "rigid": False},
+              f"{code} {code2} {doc['flexibility']} {err2!r}")
+        code, out, err = new_smiles_job(root, "O=C1C=CC(=O)C=C1", "benzoquinone")
+        code2, doc, err2 = _describe(root, "benzoquinone")
+        check("benzoquinone has no sp3 ring atom, so it is rigid",
+              code == 0 and code2 == 0
+              and doc["flexibility"] == {"rotatable_bonds": 0,
+                                         "flexible_rings": [], "rigid": True},
+              f"{code} {code2} {doc['flexibility']} {err2!r}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1615,6 +2439,22 @@ TESTS = [
     "test_describe_verdict_order_and_predicates",
     "test_describe_verdict_compares_handedness_not_cip_labels",
     "test_describe_verdict_is_null_when_the_bond_orders_are_missing",
+    "test_describe_sites_lists_each_class_once_and_keeps_every_atom",
+    "test_describe_sites_flags_weak_nucleophile_and_h_acceptor_only",
+    "test_describe_sites_headline_counts_distinct_sites_per_role",
+    "test_describe_sites_fukui_fills_each_site_from_the_stand_in_xtb",
+    "test_describe_sites_keep_roles_when_the_fukui_indices_are_absent",
+    "test_describe_sites_pairs_lists_candidate_forming_pairs",
+    "test_describe_sites_pairs_collapse_per_class_and_cap_each_group",
+    "test_describe_sites_three_membered_block_names_the_closure",
+    "test_describe_sites_perceive_from_the_one_bond_rule_and_the_smiles",
+    "test_describe_sites_read_a_smiles_through_every_lineage",
+    "test_describe_sites_follow_the_protomer_and_the_aromatic_roles",
+    "test_describe_sites_are_null_when_the_bonds_cannot_be_perceived",
+    "test_describe_sites_leave_the_root_and_its_temporary_folder_clean",
+    "test_describe_sites_skip_the_class_search_when_no_row_needs_it",
+    "test_describe_sites_text_lists_classes_and_says_when_there_is_none",
+    "test_describe_sites_keep_aromatic_electrophiles_and_ring_flexibility",
 ]
 
 

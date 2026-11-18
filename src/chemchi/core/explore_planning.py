@@ -121,8 +121,8 @@ def drafts_for(arm: chain.ArmLike, tree: Path | str,
         if not atoms:
             raise ExploreError(f"{job}: the partner's geometry cannot be read")
         data = (reader.input(job) or {}).get("input") or {}
-        sites = reader.sites(job) or {}
-        rigid = bool((sites.get("flexibility") or {}).get("rigid", True))
+        reactivity = reader.reactivity(job) or {}
+        rigid = bool((reactivity.get("flexibility") or {}).get("rigid", True))
         found[name] = chain.Draft(name, partner.get("smiles") or "",
                                   data.get("charge"), data.get("mult"), atoms,
                                   bonds(atoms), rigid)

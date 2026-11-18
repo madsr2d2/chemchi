@@ -27,7 +27,7 @@ inside it, where `FOLDER` is `.`; the reference below owns each rule in full.
 ```sh sequence
 mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES' --no-focus --draft partners/A
-chemchi sites partners/A
+chemchi describe partners/A
 chemchi propose partners/A --enumerate --atoms ...
 chemchi explore FOLDER --screen --solvent NAME
 chemchi explore FOLDER --status
@@ -37,8 +37,8 @@ chemchi explore FOLDER --status
 mkdir -p REACTION/partners && cd REACTION
 chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A
 chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B
-chemchi sites partners/PARTNER_A
-chemchi sites partners/PARTNER_B
+chemchi describe partners/PARTNER_A
+chemchi describe partners/PARTNER_B
 chemchi propose partners/PARTNER_A partners/PARTNER_B --enumerate --atoms ...
 chemchi explore FOLDER --screen --solvent NAME
 chemchi explore FOLDER --status
@@ -110,7 +110,7 @@ differences:
 - `--mapped` and `--product` stay two-partner; a one-molecule mapped reaction is a
   follow-up.
 
-A molecule is flexible when `chemchi sites` says so: it has at least one strict
+A molecule is flexible when `chemchi describe JOB` says so: it has at least one strict
 rotatable bond or a flexible ring. A flexible molecule needs one conformer search,
 `crest/A`, through the same identity and consent as a partner's; a rigid one starts no
 search and asks for no search approval.
@@ -140,7 +140,7 @@ nothing run between them: no `ls`, no `connectivity`, no reading back what you w
 The structures only need to be recognisable; the conformer search comes later.
 
 For one molecule there is one partner, A, and one draft: write its SMILES yourself, with
-no atom-map numbers, run the short path's `new` and `sites` lines, then `chemchi focus
+no atom-map numbers, run the short path's `new` and `describe` lines, then `chemchi focus
 partners/A`. The rules below apply to it.
 
 **Turn 1: show.** Write each partner's SMILES yourself, one molecule each, with no
@@ -148,8 +148,8 @@ atom-map numbers. The SMILES is where your choices live: the protonation state a
 project's conditions, the tautomer, and the stereochemistry the person named or the
 common form. Use a job in the root instead only when the person points at one. Then run
 one command line:
-`mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B && chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A && chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B && chemchi sites partners/PARTNER_A && chemchi sites partners/PARTNER_B; chemchi focus partners/PARTNER_A --beside partners/PARTNER_B`. `chemchi focus` comes last, after a `;`, so the sites are
-listed even when there is no TUI. Run every later command from inside
+`mkdir -p PARTNER_A-PARTNER_B/partners && cd PARTNER_A-PARTNER_B && chemchi new --smiles 'SMILES_A' --no-focus --draft partners/PARTNER_A && chemchi new --smiles 'SMILES_B' --no-focus --draft partners/PARTNER_B && chemchi describe partners/PARTNER_A && chemchi describe partners/PARTNER_B; chemchi focus partners/PARTNER_A --beside partners/PARTNER_B`. `chemchi focus` comes last, after a `;`, so the structures are
+described even when there is no TUI. Run every later command from inside
 `PARTNER_A-PARTNER_B`.
 
 `chemchi new` embeds the SMILES with RDKit, cleans it with MMFF and takes the charge and
@@ -160,12 +160,12 @@ message, as for a multiplicity that is not the one you meant. Never write coordi
 yourself. A partner a SMILES describes badly (a metal complex, a macrocycle whose ring
 shape matters) comes from a structure file the person gives, with `chemchi new FILE
 --charge C --mult M --draft partners/PARTNER`. These two drafts are the only files
-written before the first consent, and they are never run; `chemchi sites`'s xtb
+written before the first consent, and they are never run; `chemchi describe JOB --fukui`'s xtb
 calculation is analysis, not a job.
 
 **Turn 2: propose the Search region.** A weak nucleophile (a neutral alcohol or ether O)
 needs deprotonation or activation this workflow never does: prefer a strong one, or run
-`sites` on the deprotonated protomer. A **Search region** is a list of partner atoms,
+`describe` on the deprotonated protomer. A **Search region** is a list of partner atoms,
 each as a partner letter and a 0-based number (`a3 b5`); it keeps a large molecule's
 search small, and a marked heavy atom brings its own hydrogens. Start with the atoms you
 suspect and widen later if the result is thin: a wider region is a new `propose

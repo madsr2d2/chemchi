@@ -163,7 +163,6 @@ MATRIX: dict[str, Entry] = {
     "check": Entry(jobs=("opt_done", "ts/final", "scan_done")),
     "connectivity": Entry(jobs=("opt_done", "ts/final", "bo_first")),
     "describe": Entry(jobs=("water", "sel")),
-    "sites": Entry(args=(("--no-fukui",),), jobs=("water", "sel")),
     "propose": Entry(args=(("water", "water", "--enumerate", "--out", "set.json"),),
                      writer=True,
                      missing=(("water", "no-such-job", "--enumerate", "--out", "set.json"),)),
@@ -374,7 +373,7 @@ def matrix_cases(selected: set[str] | None = None) -> list[Case]:
 # something else, and a read that refuses is not a successful read.
 READ_COMMANDS = (
     "ls", "show", "files", "conv", "energies", "barrier", "geom", "measure",
-    "compare", "select", "check", "connectivity", "describe", "sites", "changes", "freqs",
+    "compare", "select", "check", "connectivity", "describe", "changes", "freqs",
     "input", "notes", "errors", "tail", "wait", "skill",
 )
 

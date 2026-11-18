@@ -12,7 +12,7 @@ from . import (
     barrier, build, changes, check, clean, compare, connect, connectivity, conv, derive,
     describe, displace, dock, edit, energies, errors, explore, files, focus,
     freqs, geom, input, ls,
-    measure, new, notes, propose, run, select, show, sites, skill as skill_command,
+    measure, new, notes, propose, run, select, show, skill as skill_command,
     snapshot, stop, tail, tui, view, wait,
 )
 from ._shared import Command, add_command, attach_remote, common
@@ -38,7 +38,6 @@ COMMANDS: list[Command] = [
     displace.COMMAND,
     check.COMMAND,
     connectivity.COMMAND,
-    sites.COMMAND,
     describe.COMMAND,
     propose.COMMAND,
     explore.COMMAND,

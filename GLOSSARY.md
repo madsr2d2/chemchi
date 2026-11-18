@@ -396,7 +396,7 @@ Two atoms of a geometry closer than 1.2 times the sum of their covalent radii
 (Cordero 2008), except two hydrogens, which are bonded under 1.0 Å. An element
 outside the radii table takes part in no bond, and every cutoff is strict.
 One rule (`geometry.bonds`) gives the bonds the geometry pane draws, a
-selection walks, and `connectivity`, `check`, `sites` and the exploration read.
+selection walks, and `connectivity`, `check`, `describe` and the exploration read.
 _Avoid_: contact, connection
 
 **Bond-change set**:
@@ -608,13 +608,16 @@ than one found by a host search.
 _Avoid_: adduct, product
 
 **Candidate site**:
-an atom `sites` lists with a role (strong nucleophile, weak nucleophile,
-electrophile, H donor, H acceptor, radical), that role's Fukui index, its
-symmetry class (the atom's orbit in the bond graph, named by its smallest atom
-— the enumeration's own class) and its formal charge. A strong nucleophile can
-act in the protomer as drawn; a weak one (a neutral alcohol or ether O) needs
-deprotonation or activation first, which a workflow that never changes the
-protomer cannot do.
+a symmetry class `describe` lists (the atom's orbit in the bond graph, named by
+its smallest atom — the enumeration's own class): every atom of the class, all
+its roles (strong nucleophile, weak nucleophile, electrophile, H donor, H
+acceptor, radical) with their environment phrases, its catalogue group, its
+formal charge, its role's Fukui index when `--fukui` runs xtb, and each flag
+with its reason. A strong nucleophile can act in the protomer as drawn; a weak
+one (a neutral alcohol or ether O) needs deprotonation or activation first,
+which a workflow that never changes the protomer cannot do, so it is flagged
+"weak nucleophile only". A site with no role but H acceptor is flagged "H
+acceptor only".
 _Avoid_: reactive centre, hot spot
 
 **Condensed graph of reaction (CGR)**:

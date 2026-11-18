@@ -14,7 +14,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/build/screen.py` | `_conformers` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
 | `src/chemchi/build/screen.py` | `module` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md), [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/build/screen.py` | `species_forms` | [0052](0052-the-product-screen-embeds-in-the-pool-under-a-budget.md) |
-| `src/chemchi/build/sites.py` | `module` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
+| `src/chemchi/build/reactivity.py` | `module` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/build/smiles.py` | `module` | [0058](0058-rdkit-is-a-dependency-and-one-bond-rule.md) |
 | `src/chemchi/cli/commands/__init__.py` | `build_parser` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/cli/commands/_shared.py` | `root_environment` | [0009](0009-the-per-root-env-file-also-resolves-chemchis-own-binary.md), [0025](0025-the-env-file-is-found-from-the-root-upward.md) |

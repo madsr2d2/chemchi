@@ -58,7 +58,7 @@ _SKILL_EXCLUDED = {
         "barrier", "build", "check", "clean", "compare", "connectivity",
         "derive", "dock", "edit", "energies", "errors", "files", "focus", "freqs",
         "geom", "input", "ls", "measure", "new", "notes", "run", "select",
-        "show", "sites", "snapshot", "stop", "view", "wait")},
+        "show", "snapshot", "stop", "view", "wait")},
     "tui": "it draws over the pane it runs in and blocks",
     "derive --note": "an option reference, not an invocation",
     "derive --scan-distance": "an option reference, not an invocation",
@@ -1559,7 +1559,7 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
     turn_one_commands = _skill_inline_commands(f"`{turn_one}`")
     check("the extractor splits explore.md's turn-1 line into its five commands",
           [command.split()[0] for command in turn_one_commands]
-          == ["new", "new", "sites", "sites", "focus"],
+          == ["new", "new", "describe", "describe", "focus"],
           f"{turn_one_commands}")
     redirected = _skill_inline_commands(
         "`mkdir -p out && chemchi show JOB > geometry.xyz; chemchi tail JOB --grep REGEX`")
@@ -1801,7 +1801,7 @@ def _check_the_unattended_run(name, outputs):
     plan = next((text for line, text in outputs if "--plan" in line), "")
     status = next((text for line, text in outputs if "--status" in line), "")
     # The block plays the one-molecule path on the placeholder molecule, which
-    # `sites` calls rigid (ethanol, no rotatable bond): its plan runs no
+    # `describe` calls ethanol rigid (no rotatable bond): its plan runs no
     # conformer search, so none is accepted. A flexible molecule would end the
     # line `accepted for A`.
     line = ("consent: supplied region, solvent; defaults bounds, starts, "
@@ -1878,10 +1878,10 @@ def test_a_sequence_missing_its_setup_line_fails():
 
 def test_a_sequence_line_states_its_exit_code():
     print("\na sequence line marked `# exit 2` passes on exit 2 and fails on exit 0")
-    refused = _play_sequence(["chemchi sites nowhere # exit 2"])
+    refused = _play_sequence(["chemchi frobnicate nowhere # exit 2"])
     check("a line that exits 2 passes when it states exit 2", refused is None,
           _sequence_report(refused) if refused else "")
-    unmarked = _play_sequence(["chemchi sites nowhere"])
+    unmarked = _play_sequence(["chemchi frobnicate nowhere"])
     check("the same line without the mark fails with exit 2",
           unmarked is not None and unmarked[2] == 2 and unmarked[3] == 0,
           _sequence_report(unmarked) if unmarked else "the player passed")
@@ -1889,7 +1889,7 @@ def test_a_sequence_line_states_its_exit_code():
     check("a line that exits 0 fails when it states exit 2",
           wrong is not None and wrong[2] == 0 and wrong[3] == 2,
           _sequence_report(wrong) if wrong else "the player passed")
-    leftover = _play_sequence(["chemchi sites JOB_NAMED_NOWHERE"])
+    leftover = _play_sequence(["chemchi frobnicate JOB_NAMED_NOWHERE"])
     check("a placeholder with no value fails before the line runs",
           leftover is not None and leftover[2] is None, f"{leftover}")
 
@@ -1913,14 +1913,14 @@ def test_a_sequence_line_keeps_its_literals():
     filled, _, unbound = _sequence_command('chemchi new --smiles "C#C" --draft partners/A')
     check("a double-quoted literal reaches the command unchanged",
           '"C#C"' in filled and not unbound, f"{filled} unbound={unbound}")
-    reason = "chemchi sites nowhere # exit 2 (it doesn't exist)"
+    reason = "chemchi frobnicate nowhere # exit 2 (it doesn't exist)"
     check("argument checking reads a line whose comment holds a quote",
           _skill_inline_commands(f"```{_SEQUENCE_INFO}\n{reason}\n```")
-          == ["sites nowhere"], "")
+          == ["frobnicate nowhere"], "")
     filled, _, _ = _sequence_command("chemchi notes partners/A --add 'try # 2 later'")
     check("a # inside quotes stays in the command", filled.endswith("'try # 2 later'"),
           filled)
-    refused = _play_sequence(["chemchi sites nowhere  # exit 2 (no such job)"])
+    refused = _play_sequence(["chemchi frobnicate nowhere  # exit 2 (no such job)"])
     check("an `# exit 2` followed by a reason states exit 2", refused is None,
           _sequence_report(refused) if refused else "")
 
@@ -3778,25 +3778,25 @@ def test_the_docs_name_the_pair_view():
           "the focus block is stale")
 
 
-def test_sites_is_registered_after_connectivity_and_named_in_the_skill():
-    print("\nsites: registered after connectivity, named in SKILL.md within 300 lines")
+def test_describe_is_registered_after_connectivity_and_named_in_the_skill():
+    print("\ndescribe: registered after connectivity, named in SKILL.md within 285 lines")
 
     from chemchi.cli import skill
     from chemchi.cli.commands import COMMANDS
 
     names = [command.name for command in COMMANDS]
-    check("sites is in COMMANDS directly after connectivity",
-          names.index("sites") == names.index("connectivity") + 1,
-          f"{names[max(0, names.index('sites') - 1):names.index('sites') + 2]}")
+    check("describe is in COMMANDS directly after connectivity",
+          names.index("describe") == names.index("connectivity") + 1,
+          f"{names[max(0, names.index('describe') - 1):names.index('describe') + 2]}")
     body = skill.skill_md()
-    check("SKILL.md names sites in its prose and is at most 300 lines",
-          "chemchi sites" in body and len(body.splitlines()) <= 300,
-          f"{len(body.splitlines())} lines; named={'chemchi sites' in body}")
+    check("SKILL.md names describe in its prose and is at most 285 lines",
+          "chemchi describe" in body and len(body.splitlines()) <= 285,
+          f"{len(body.splitlines())} lines; named={'chemchi describe' in body}")
     manual = _doc("docs/commands.md")
-    check("the manual pastes the sites --help block with its own flags",
-          "### `chemchi sites`" in manual and "--no-fukui" in manual
-          and "--point N | --step S" in manual,
-          "the manual's sites block is missing")
+    check("the manual pastes the describe --help block with its reactivity flags",
+          "### `chemchi describe`" in manual and "--fukui" in manual
+          and "--pairs" in manual and "--point N | --step S" in manual,
+          "the manual's describe block is missing")
 
 
 def test_the_docs_name_the_reacting_pair():
@@ -4517,7 +4517,7 @@ TESTS = [
     "test_the_package_source_can_fetch_no_orca",
     "test_the_built_distribution_carries_the_licence_and_no_job_output",
     "test_the_docs_name_the_pair_view",
-    "test_sites_is_registered_after_connectivity_and_named_in_the_skill",
+    "test_describe_is_registered_after_connectivity_and_named_in_the_skill",
     "test_the_docs_name_the_reacting_pair",
     "test_the_docs_name_the_start_pool",
 ]

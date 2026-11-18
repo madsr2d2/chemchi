@@ -3,7 +3,7 @@ Superseded by ADR 0049: the chain reads in-process, with the working folder and 
 
 `core.chain.Reader` used to read a run's tree by starting `chemchi` for every
 read: `show`, `input`, `connectivity --list`, `geom`, `freqs`, `freqs --mode`,
-`energies`, `measure`, `changes`, `sites --no-fukui` and `barrier`. A full
+`energies`, `measure`, `changes`, `sites --no-fukui` and `barrier`. (Amended 2026-11-18: `chemchi sites` is replaced by `chemchi describe`; its chain read is `read_reactivity`. ADR 0063.) A full
 `--ts` exploration made about 1,600 of those processes, and each cost about
 122 ms under load, almost all of it importing the CLI again.
 

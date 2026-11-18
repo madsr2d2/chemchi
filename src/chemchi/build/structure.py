@@ -27,7 +27,8 @@ from ..core.geometry import COVALENT_RADII, bond_limit, bonds
 from ..core.selection import formula, is_metal
 from . import BuildError, rdkit_version
 from .molecule import supplied_bond_mol
-from .sites import agrees_with_geometry, flexibility, parse_smiles
+from .reactivity import (agrees_with_geometry, analyse, flexibility,
+                          parse_smiles, site_counts)
 
 # A tetrahedral centre with 1.45 A bonds sits 0.48 A from the plane of any
 # three substituents. The measurement behind the constant: moving a synthetic
@@ -55,6 +56,52 @@ class Constitution:
     document: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     why: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AnalysisOptions:
+    """What beyond the constitution the caller asks the one perception for:
+    the caller's SMARTS, the reactivity fields, the Fukui indices to attach,
+    and whether the candidate pairs are wanted."""
+
+    smarts: tuple[str, ...] = ()
+    reactivity: bool = False
+    fukui: dict | None = None
+    pairs: bool = False
+
+
+def _reactivity_fields(molecule: Chem.Mol | None, atoms: list,  # noqa: PLR0913
+                       bond_list: list[tuple[int, int]], groups: list[dict] | None,
+                       options: AnalysisOptions, why: dict[str, str]) -> dict:
+    """The reactivity fields, or the null block with a `why` when the bond
+    orders failed. The roles and sites need a perceived molecule; the Fukui
+    table does not, so it is kept either way."""
+    found = (analyse(molecule, atoms, bond_list, groups or (), fukui=options.fukui,
+                     pairs=options.pairs)
+             if molecule is not None and groups is not None
+             else None)
+    block = {
+        "flexibility": (flexibility(molecule)
+                        if molecule is not None and groups is not None else None),
+        "sites": found.sites if found is not None else None,
+        "role_atoms": found.role_atoms if found is not None else [],
+        "no_role": found.no_role if found is not None else None,
+        "pairs": found.pairs if found is not None else [],
+        "three_membered": found.three_membered if found is not None else [],
+        "fukui": options.fukui,
+        "site_counts": (site_counts(found.sites)
+                        if found is not None else None),
+    }
+    if found is None:
+        reason = ("the bond orders could not be perceived from the geometry, "
+                  "so the roles and sites are not read")
+        why["sites"] = reason
+        why["role_atoms"] = reason
+        why["no_role"] = reason
+        why["flexibility"] = reason
+    if options.fukui is None:
+        why.setdefault("fukui", "not computed: --fukui is off")
+    return block
 
 
 def _components(bond_list: list[tuple[int, int]], count: int) -> list[list[int]]:
@@ -369,11 +416,12 @@ def _charge_warnings(molecule: Chem.Mol | None, atoms: list) -> list[str]:
 
 def constitution(atoms: list, charge: int, smiles_text: str | None = None,
                  warnings: list[str] | None = None,
-                 smarts: tuple[str, ...] = ()) -> Constitution:
+                 options: AnalysisOptions | None = None) -> Constitution:
     """The constitution's plain fields. `warnings` is a list the caller owns;
     the reader appends to it and also returns it, so both a caller gathering
     several sections and one reading this alone see the same warnings."""
     warnings = [] if warnings is None else warnings
+    options = AnalysisOptions() if options is None else options
     bond_list = bonds(atoms)
     molecule, bond_orders_source, route = _molecule(atoms, charge, smiles_text, warnings)
     ordered = bond_orders_source is not None
@@ -419,13 +467,17 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
                                           if ordered and molecule is not None else None)
         result.document["groups"] = (group_matches(molecule)
                                      if ordered and molecule is not None else None)
-        result.document["your_patterns"] = extra_matches(molecule, smarts)
+        result.document["your_patterns"] = extra_matches(molecule, options.smarts)
         result.document["catalogue"] = {"version": 1, "exhaustive": False}
     if not ordered:
         result.why["groups"] = ("the bond orders could not be perceived from the "
                                 "geometry at charge " + str(charge))
     if result.document.get("flexibility") is None and ordered:
         result.why["flexibility"] = "the bond orders were perceived, but no molecule was made"
+    if options.reactivity:
+        result.document.update(_reactivity_fields(
+            molecule if ordered else None, atoms, bond_list,
+            result.document["groups"] if ordered else None, options, result.why))
     warnings.extend(_geometry_warnings(atoms, bond_list, molecule, ordered))
     warnings.extend(_charge_warnings(molecule, atoms))
     return result
@@ -524,3 +576,19 @@ def extra_matches(mol: Chem.Mol, patterns: tuple[str, ...]) -> list[dict]:
                          for match in mol.GetSubstructMatches(pattern, uniquify=True))
         found.append({"smarts": text, "matches": matches})
     return found
+
+
+def reactivity(atoms: list, charge: int, smiles_text: str | None,  # noqa: PLR0913
+               warnings: list[str], *, fukui: dict | None = None,
+               pairs: bool = False) -> Constitution:
+    """The reactivity read the chain calls in-process: the flexibility, sites,
+    per-atom rows, no-role atoms and optionally the candidate pairs, from one
+    perception and no constitution fields the chain does not read."""
+    result = constitution(atoms, charge, smiles_text, warnings,
+                          AnalysisOptions(reactivity=True, fukui=fukui,
+                                          pairs=pairs))
+    wanted = ("atom_count", "bonds", "perception", "flexibility", "sites",
+              "role_atoms", "no_role", "pairs", "three_membered", "fukui",
+              "site_counts")
+    result.document = {name: result.document[name] for name in wanted}
+    return result

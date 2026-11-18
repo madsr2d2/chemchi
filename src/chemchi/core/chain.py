@@ -132,14 +132,15 @@ class Reader:
         return self._read(job, lambda found: reads.EnergiesRequest(job=found),
                           reads.read_energies)
 
-    def sites(self, job: str):
-        """`sites --no-fukui`: the flexibility, which needs no xtb."""
+    def reactivity(self, job: str):
+        """`describe`'s reactivity read with no engine: the flexibility, sites
+        and flags, which need no xtb."""
         def load(ref: str, exclude: tuple) -> Job:
             return self._job(ref, tuple(glob.escape(name) for name in exclude))
 
-        return self._read(job, lambda found: reads.SitesRequest(
-            job=found, root=self._where, environment=dict(self.env), load=load,
-            no_fukui=True), reads.read_sites)
+        return self._read(job, lambda found: reads.ReactivityRequest(
+            job=found, root=self._where, environment=dict(self.env), load=load),
+            reads.read_reactivity)
 
     def exists(self, job: str) -> bool:
         return (self.tree / job / "job.inp").is_file()
@@ -340,7 +341,7 @@ class Pick(Step):
 
 class Draft:
     """One partner's draft: what `new --smiles` wrote, its geometry's bonds
-    and what `sites --no-fukui` says of its flexibility."""
+    and what `describe`'s reactivity read says of its flexibility."""
 
     def __init__(self, name: str, smiles: str, charge: object,  # noqa: PLR0913
                  mult: object, atoms: list, bonds: list, rigid: object):

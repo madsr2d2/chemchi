@@ -3,7 +3,7 @@ Supersedes ADR 0021.
 
 `core.chain.Reader` answers each of the chain's reads by calling that
 command's core function with a typed request: `core.reads.read_show`,
-`read_input`, `read_geom`, `read_freqs`, `read_energies` and `read_sites`.
+`read_input`, `read_geom`, `read_freqs`, `read_energies` and `read_reactivity`. (Amended 2026-11-18: `sites` is replaced by `describe`, and its chain read is `read_reactivity`; ADR 0063.)
 The request carries what the work may look at. The jobs are loaded under the
 tree by `core.jobload`, which the command tier uses too. The tree and the
 environment an env-file `XTBEXE` is resolved in are fields of the request, not

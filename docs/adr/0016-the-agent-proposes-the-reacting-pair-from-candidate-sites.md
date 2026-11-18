@@ -1,9 +1,13 @@
 # The agent proposes the reacting pair from candidate sites
 Superseded by ADR 0023: the Reacting pair is retired; a Candidate starts from the Start pool and pushes a shortlist of its poses.
 
+Amended 2026-11-18: `chemchi sites` is replaced by `chemchi describe`, which
+lists the candidate sites with the constitution and the candidate pairs (ADR
+0063). The references to `chemchi sites` below are that command's.
+
 The reaction workflow's first step is now **Present the partners**. The agent
 writes each partner's SMILES, builds the two drafts, lists each partner's
-candidate reacting atoms with `chemchi sites`, shows the two jobs side by side
+candidate reacting atoms with `chemchi describe`, shows the two jobs side by side
 in the pair view, and proposes one atom on each partner as the reacting pair.
 The person confirms the molecules and the pair in one answer. This reverses
 #169's out-of-scope item, which left the reacting atoms to the person: the
@@ -18,7 +22,7 @@ geometry or names one: the IRC from the found transition state names the
 product, as #169 already decided.
 
 A sub-second property calculation in a temporary folder is analysis, not a
-job, and may run before consent. `chemchi sites` runs `xtb` on a copy of the
+job, and may run before consent. `chemchi describe --fukui` runs `xtb` on a copy of the
 geometry in a fresh temporary folder that is deleted afterwards; it writes
 nothing into the root and leaves no job there. An xtb or ORCA calculation that
 writes into the root is still a job, and still waits for the person's consent.

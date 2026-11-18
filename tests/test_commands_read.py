@@ -238,7 +238,6 @@ def test_the_chains_reads_answer_what_the_commands_print():
             ("freqs of a mode", ("freqs", "opt", "--mode", "6"),
              reader.freqs("opt", mode=6)),
             ("energies", ("energies", "scan"), reader.energies("scan")),
-            ("sites", ("sites", "opt", "--no-fukui"), reader.sites("opt")),
         ]
         for name, argv, document in cases:
             code, printed, err = run_json(["--root", str(tree), *argv])
@@ -248,6 +247,13 @@ def test_the_chains_reads_answer_what_the_commands_print():
                   document is not None and document == printed,
                   f"exit {code} {err[-200:]}\nreader {str(document)[:300]}\n"
                   f"printed {str(printed)[:300]}")
+        code, printed, err = run_json(["--root", str(tree), "describe", "opt"])
+        reactivity = reader.reactivity("opt")
+        check("describe: the chain's reactivity read answers the command's flexibility",
+              printed is not None and reactivity is not None
+              and reactivity["flexibility"] == printed["flexibility"],
+              f"exit {code} {err[-200:]}\nreader {reactivity and reactivity.get('flexibility')}\n"
+              f"printed {printed and printed.get('flexibility')}")
         check("a job the tree does not hold reads as None",
               reader.show("nothing here") is None
               and reader.freqs("nothing here", mode=7) is None,

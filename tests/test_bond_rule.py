@@ -88,8 +88,8 @@ def test_connectivity_reads_an_h_h_pair_as_a_bond_against_the_bond_orders():
               f"{code} {doc} {err!r}")
 
 
-def test_sites_agrees_a_smiles_with_an_h_h_bond():
-    print("\nsites: the SMILES of H2 agrees with a geometry whose H-H is 0.9 Å")
+def test_describe_agrees_a_smiles_with_an_h_h_bond():
+    print("\ndescribe: the SMILES of H2 agrees with a geometry whose H-H is 0.9 Å")
     import tempfile
     from pathlib import Path
 
@@ -99,9 +99,10 @@ def test_sites_agrees_a_smiles_with_an_h_h_bond():
         (root / "h2" / "job.inp").write_text(
             "# chemchi new: smiles [H][H] · canonical [H][H]\n"
             "! B97-3c\n* xyz 0 1\nH 0 0 0\nH 0.9 0 0\n*\n")
-        code, doc, err = run_json([*_argv(root), "sites", "h2", "--no-fukui"])
+        code, doc, err = run_json([*_argv(root), "describe", "h2"])
         check("the SMILES's one bond is the geometry's, so the bonds come from the SMILES",
-              code == 0 and doc is not None and doc["bonds_from"] == "smiles"
+              code == 0 and doc is not None
+              and doc["perception"]["bond_orders"] == "from SMILES"
               and doc["warnings"] == [],
               f"{code} {doc} {err!r}")
 
@@ -188,7 +189,7 @@ BLACK_BOX_TESTS = [
     "test_select_walks_across_an_h_h_pair",
     "test_check_sees_an_h_h_cut_at_the_qm_boundary",
     "test_connectivity_reads_an_h_h_pair_as_a_bond_against_the_bond_orders",
-    "test_sites_agrees_a_smiles_with_an_h_h_bond",
+    "test_describe_agrees_a_smiles_with_an_h_h_bond",
 ]
 
 SLOW_TESTS = []
@@ -197,7 +198,7 @@ TESTS = [
     "test_select_walks_across_an_h_h_pair",
     "test_check_sees_an_h_h_cut_at_the_qm_boundary",
     "test_connectivity_reads_an_h_h_pair_as_a_bond_against_the_bond_orders",
-    "test_sites_agrees_a_smiles_with_an_h_h_bond",
+    "test_describe_agrees_a_smiles_with_an_h_h_bond",
     "test_an_irc_end_reads_an_h_h_pair_as_bonded",
     "test_the_pane_and_snapshot_draw_an_h_h_bond",
     "test_the_conformer_pool_drops_a_member_whose_h_h_bond_formed",

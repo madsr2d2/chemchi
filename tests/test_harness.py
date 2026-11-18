@@ -4620,39 +4620,6 @@ def _bench_plan_runs(text):
     return runs
 
 
-def _bench_sites_rigidity(repo, smiles):
-    """`sites --no-fukui`'s reading of each partner, built once per SMILES."""
-    import json
-    import subprocess
-    import tempfile
-    from pathlib import Path
-
-    found = {}
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        with bench_chemchi_on_path(repo, root) as env:
-            for index, text in enumerate(dict.fromkeys(smiles)):
-                folder = root / f"draft-{index}"
-                (folder / "partners").mkdir(parents=True)
-                subprocess.run(["chemchi", "new", "--smiles", text, "--no-focus",
-                                "--draft", "partners/A"], cwd=folder, env=env,
-                               capture_output=True, text=True, timeout=180)
-                shown = subprocess.run(["chemchi", "sites", "partners/A",
-                                        "--no-fukui", "--json"], cwd=folder,
-                                       env=env, capture_output=True, text=True,
-                                       timeout=180)
-                try:
-                    found[text] = bool(json.loads(shown.stdout)["flexibility"]["rigid"])
-                except (ValueError, KeyError):
-                    found[text] = None
-    return found
-
-
-
-
-
-
-
 def test_the_benchmark_record_counts_limits_and_failed_jobs():
     print("\n#265: the record counts limit and job failed, and the funnel reads "
           "the stage the scorer saw")

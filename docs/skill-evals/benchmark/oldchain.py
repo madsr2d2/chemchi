@@ -1,9 +1,9 @@
 """The replaced chain's own drafts, for the benchmark's arm.
 
 The package's exploration no longer writes drafts the replaced chain ran: its
-`Drafts` cache reads what `chemchi new`, `input` and `sites` wrote, and only
+`Drafts` cache reads what `chemchi new`, `input` and `describe` wrote, and only
 the benchmark's arm still builds partners that way. `Draft` and the
-bond rule (`geometry.bonds`) stay in the package, where `sites` and the
+bond rule (`geometry.bonds`) stay in the package, where `describe` and the
 xtb-scan route read them.
 """
 from __future__ import annotations
@@ -103,9 +103,9 @@ class Drafts:
             data = (json.loads(shown.stdout).get("input") or {})
         except ValueError:
             raise ArmError(f"{job}: its charge and multiplicity cannot be read") from None
-        sites = self._run(Path(tree), "sites", job, "--no-fukui", "--json")
+        described = self._run(Path(tree), "describe", job, "--json")
         try:
-            flexibility = json.loads(sites.stdout).get("flexibility") or {}
+            flexibility = json.loads(described.stdout).get("flexibility") or {}
         except ValueError:
             flexibility = {}
         return Draft(name, smiles, data.get("charge"), data.get("mult"), atoms,

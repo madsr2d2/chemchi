@@ -4,7 +4,7 @@ The SMILES is the agent's statement of the molecule: the protonation state,
 the tautomer and the stereochemistry are in the string, so the charge and the
 multiplicity are read from the structure rather than guessed. The SMILES is
 parsed with its explicit hydrogens kept (`removeHs = False`), so the atom
-order is the written `.xyz`'s order and a later `sites` reads the same order.
+order is the written `.xyz`'s order and a later `describe` reads the same order.
 ETKDGv3 embeds one conformer with a fixed seed and a force field cleans it up;
 the structure is meant to be recognisable, not to be the lowest conformer,
 because CREST searches the conformers afterwards.

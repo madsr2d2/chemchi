@@ -24,7 +24,7 @@ from support.fixtures import (
     new_smiles_job,
     run_json,
     run_chemchi,
-    sites_cli,
+    describe_cli,
 )
 import os
 import subprocess
@@ -939,8 +939,8 @@ def test_describe_refuses_a_remote_root():
               f"{[(code, err) for code, out, err in results]}")
 
 
-def test_sites_refuses_a_bad_point_and_a_remote_root():
-    print("\nsites: an unreachable --point and a remote root are refused before work")
+def test_describe_refuses_a_bad_point_and_a_remote_root():
+    print("\ndescribe: an unreachable --point and a remote root are refused before work")
     import tempfile
     from pathlib import Path
 
@@ -950,13 +950,13 @@ def test_sites_refuses_a_bad_point_and_a_remote_root():
         root.mkdir()
         code, out, err = new_smiles_job(root, "CCO", "ethanol")
         check("the ethanol job is written", code == 0, f"{code} {(out + err)!r}")
-        code, out, err = run_chemchi([*sites_cli(root), "sites", "ethanol",
+        code, out, err = run_chemchi([*describe_cli(root), "describe", "ethanol",
                                    "--point", "99"])
         check("an out-of-range --point exits 2", code == 2, f"{code} {(out + err)!r}")
 
     with _Remote() as t:
         results = []
-        for argv in (["--root", t.spec, "--liveness", "mtime", "sites", "opt_done"],):
+        for argv in (["--root", t.spec, "--liveness", "mtime", "describe", "opt_done"],):
             results.append(run_chemchi(argv))
         check("a remote root is refused before ssh, naming the local-root rule",
               all(code == 2 and "works only on a local root" in err
@@ -982,7 +982,7 @@ TESTS = [
     "test_the_tui_watches_a_remote_root",
     "test_new_and_build_refuse_a_remote_root",
     "test_describe_refuses_a_remote_root",
-    "test_sites_refuses_a_bad_point_and_a_remote_root",
+    "test_describe_refuses_a_bad_point_and_a_remote_root",
 ]
 
 
