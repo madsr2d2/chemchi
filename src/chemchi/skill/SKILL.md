@@ -90,6 +90,7 @@ ask them before reporting it stopped.
 | `qm2_errors` | the low-level (QM2) region's calculation reported errors | `chemchi errors JOB` |
 | `hessian_incomplete` | a numerical frequency did not finish: no frequencies were produced | `chemchi errors JOB` |
 | `docker_topology` | DOCKER kept no pose because its topology check rejected every optimisation, as when the pair reacts as it docks | `chemchi dock --no-topology-check` (docking.md) |
+| `crest_charge_mismatch` | a TOML CREST run whose log prints a molecular charge other than the job's (CREST 3.0.2's `tautomerize` runs at charge 0 whatever `chrg` says); not raised for `protonate` or `deprotonate` | `chemchi show JOB`, `chemchi input JOB` |
 | `no_log` | an xtb or CREST run found without a log: its status comes from its process and file ages | `chemchi show JOB` |
 
 Imaginary modes are counted, and every one is reported, however small. Whether a
@@ -274,9 +275,8 @@ Before changing anything:
   for their explicit yes to that list. Then change only those paths with
   `mv` or `rm`, each path named exactly as you listed it. When the person is
   unsure, offer to move rather than delete. That yes is for the person's own
-  job files: a draft you have just written and not
-  run is yours and holds no result, so replacing or removing it needs no
-  confirmation.
+  job files: a draft you have just written and not run is yours and holds no
+  result, so replacing or removing it needs no confirmation.
 - `chemchi` warns on stderr when the installed skill differs from the running
   chemchi (the TUI at start); `CHEMCHI_NO_SKILL_CHECK=1` silences it, `chemchi skill --check` is the detailed form.
 - Name a method in full when you report it: GFN2-xTB, not "GFN2", "XTB2"

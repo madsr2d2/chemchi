@@ -13,6 +13,7 @@ from support.runner import (
 )
 from support.fixtures import (
     skill_body,
+    ACETATE_XYZ,
     BENCH_CREST_LOG,
     CREST_CONFORMERS_XYZ,
     CREST_DONE_LOG,
@@ -68,6 +69,7 @@ from support.fixtures import (
     _water_job,
     _with_prepared_crest,
     _xtb_pool_atoms,
+    acetate_toml,
     bench_arm_standins,
     bench_job,
     bench_pair_at,
@@ -1308,6 +1310,37 @@ def test_run_reads_a_per_root_environment():  # noqa: PLR0915
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+            still = [p for p in started if p and runner.alive(p)]
+            if still:
+                runner.stop_tree(still, 1.0)
+
+
+def test_run_starts_a_charged_tautomerize_and_carries_the_warning():
+    print("\nrun: a tautomerize at charge -1 is not refused, and its answer carries the warning")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core import runner
+
+    started = []
+    with tempfile.TemporaryDirectory(prefix="chemchi_cli_charged_taut_") as tmp:
+        root = Path(tmp)
+        fake = _fake_program(root / "crest_bin", "crest")
+        job = root / "anion"
+        job.mkdir()
+        (job / "job.xyz").write_text(ACETATE_XYZ)
+        (job / "job.toml").write_text(acetate_toml() + "# FAKE_DONE\n")
+        base = ["--root", str(root), "--liveness", "process", "--no-cache"]
+        try:
+            code, doc, err = run_json([*base, "run", "anion", "--crest", str(fake),
+                                       "--settle", "0.5", "--no-focus"])
+            started.append((doc or {}).get("pid") or 0)
+            codes = [w["code"] for w in (doc or {}).get("warnings", [])]
+            check("run --json starts the job and its warnings hold crest_charged_tautomerize",
+                  code == 0 and doc is not None and "crest_charged_tautomerize" in codes
+                  and (job / "job.out").is_file(),
+                  f"{code} {doc} {err!r}")
+        finally:
             still = [p for p in started if p and runner.alive(p)]
             if still:
                 runner.stop_tree(still, 1.0)
@@ -3863,6 +3896,7 @@ BLACK_BOX_TESTS = [
     'test_the_rerun_hint_names_the_job',
     'test_barrier_refuses_a_freq_job_without_thermochemistry',
     'test_barrier_refuses_a_job_that_did_not_finish',
+    'test_run_starts_a_charged_tautomerize_and_carries_the_warning',
     'test_show_says_whether_the_run_had_xtbexe',
     'test_run_with_an_env_file_is_reported_by_show',
     'test_clean_removes_only_scratch',
@@ -3913,6 +3947,7 @@ TESTS = [
     "test_barrier_refuses_a_job_that_did_not_finish",
     "test_the_runner_finds_orca_and_stops_what_it_started",
     "test_run_reads_a_per_root_environment",
+    "test_run_starts_a_charged_tautomerize_and_carries_the_warning",
     "test_show_says_whether_the_run_had_xtbexe",
     "test_run_with_an_env_file_is_reported_by_show",
     "test_a_launched_job_with_a_dead_pid_is_stopped",

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
-from . import runner
+from . import logtext, runner
 from .liveness import QUIET_AFTER_S, Liveness
 from .orca_input import JobInput
 from .parser import JobState, Program
@@ -127,7 +127,8 @@ class Flag:
 FLAG_CODES = (
     "failed", "stopped", "quiet", "opt_not_converged", "scan_incomplete",
     "irc_not_converged", "ts_hessian", "ts_imaginary", "minimum_imaginary", "freq_missing",
-    "qm2_errors", "hessian_incomplete", "docker_topology", "no_log",
+    "qm2_errors", "hessian_incomplete", "docker_topology", "crest_charge_mismatch",
+    "no_log",
 )
 
 
@@ -149,6 +150,28 @@ def _lost_image_reason(state: JobState) -> str | None:
     except OSError:
         return None
     return lines[-1] if lines else None
+
+
+def _crest_charge_mismatch(state: JobState, inp: JobInput | None) -> Flag | None:
+    """The flag for a TOML CREST run whose log printed a charge other than its
+    first level's. The log's charge is the last `Molecular charge` line, the
+    final level's. A protonation or deprotonation prints its products' charge
+    by design, a command-line run's charge is read from that log in the first
+    place, and an xtb log fills the same field, so none of those can
+    disagree with themselves."""
+    if state.program != Program.CREST or inp is None or state.command_line is None:
+        return None
+    tokens = logtext.tokens(state.command_line)
+    if len(tokens) < 2 or not tokens[1].endswith(".toml"):
+        return None
+    if {r.lower() for r in inp.run_types} & {"protonate", "deprotonate"}:
+        return None
+    if state.log_charge is None or inp.charge is None or state.log_charge == inp.charge:
+        return None
+    return Flag("crest_charge_mismatch",
+                f"CREST's log prints molecular charge {state.log_charge}, but the job "
+                f"asked for charge {inp.charge}: the structures it wrote are not at "
+                "the charge asked for")
 
 
 def attention(  # noqa: C901, PLR0912
@@ -249,6 +272,8 @@ def attention(  # noqa: C901, PLR0912
                           "DOCKER kept no pose: its topology check rejected the "
                           "optimisations, as when the pair reacts as it docks; "
                           "`chemchi dock --no-topology-check` keeps them"))
+    if (mismatch := _crest_charge_mismatch(state, inp)) is not None:
+        flags.append(mismatch)
     return flags
 
 

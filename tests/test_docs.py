@@ -3706,6 +3706,33 @@ def test_the_built_distribution_carries_the_licence_and_no_job_output():
           f"{found}")
 
 
+def test_the_charge_mismatch_flag_is_in_order_and_documented():
+    print("\ncrest_charge_mismatch sits between docker_topology and no_log, and is documented")
+    from chemchi.core.report import RED_FLAGS
+    from chemchi.core.status import FLAG_CODES
+    from chemchi.shared import skillcheck
+
+    index = FLAG_CODES.index("crest_charge_mismatch") if "crest_charge_mismatch" in FLAG_CODES else -1
+    check("FLAG_CODES holds it directly after docker_topology and directly before no_log",
+          index > 0 and FLAG_CODES[index - 1] == "docker_topology"
+          and FLAG_CODES[index + 1] == "no_log",
+          f"{FLAG_CODES}")
+    check("it is a yellow flag, not a red one", "crest_charge_mismatch" not in RED_FLAGS,
+          f"{RED_FLAGS}")
+    contract = _doc("docs/json-contract.md")
+    code_list = contract.partition("Flag codes are part of the JSON contract:")[2].split("\n\n", 1)[0]
+    check("docs/json-contract.md's code list names it between docker_topology and no_log",
+          "`docker_topology`, `crest_charge_mismatch`, `no_log`" in " ".join(code_list.split()),
+          f"{code_list!r}")
+    skill_flags = skillcheck.files()["SKILL.md"].partition("## Attention flags")[2].split("\n## ", 1)[0]
+    rows = [line for line in skill_flags.splitlines() if line.startswith("| `crest_charge_mismatch`")]
+    check("the SKILL.md flag table has its row, between docker_topology and no_log",
+          len(rows) == 1
+          and skill_flags.index("| `docker_topology`") < skill_flags.index(rows[0])
+          < skill_flags.index("| `no_log`"),
+          f"{rows}")
+
+
 def test_the_docs_describe_running_xtb_and_crest():
     print("\nthe manual points at the skill, which says how to write, hold, run and stop a job")
 
@@ -3727,7 +3754,7 @@ def test_the_docs_describe_running_xtb_and_crest():
           "the job file or the block is missing")
     missing = [word for word in ("--method orca", "--orca-input", "job.orcatemplate",
                                  "crest_orca_cost", "first line", "closed-shell",
-                                 "crest_orca_spin")
+                                 "crest_orca_spin", "crest_charged_tautomerize")
                if word not in crest]
     stale = [word for word in ("(`check` refuses it", "--orca-memory", "--orca-threads",
                                "--orca-template", "%cpcm")
@@ -4485,6 +4512,7 @@ TESTS = [
     "test_the_docs_name_displace",
     "test_the_workflow_sections_point_at_the_skill",
     "test_the_docs_describe_running_xtb_and_crest",
+    "test_the_charge_mismatch_flag_is_in_order_and_documented",
     "test_the_docs_record_the_orca_licence_reading",
     "test_the_package_source_can_fetch_no_orca",
     "test_the_built_distribution_carries_the_licence_and_no_job_output",

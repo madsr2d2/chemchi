@@ -23,9 +23,9 @@ from . import legacy
 from .orca_input import JobInput
 
 if TYPE_CHECKING:
-    # Annotation-only. `check_crest_job` still imports Finding and InputCheck
-    # at runtime; this only settles the return annotation without a cycle.
-    from .inputcheck import InputCheck
+    # Annotation-only. The checks import Finding and InputCheck at runtime;
+    # this only settles the return annotations without a cycle.
+    from .inputcheck import Finding, InputCheck
     from .jobface import JobLike
 
 # Every runtype name CREST's own parser accepts, mapped to the label chemchi
@@ -350,6 +350,39 @@ def toml_input(doc: dict) -> JobInput:
     )
 
 
+def _charged_tautomerize(rt: str, tables: list[dict]) -> Finding | None:
+    """The warning a tautomerize run at a charge other than 0 earns. CREST 3.0.2
+    protonates and then deprotonates, and its last stage does not restore the
+    input's charge, so the tautomers come back at charge 0 as radicals. The
+    recipe is the pair of runs CREST does carry out right: tautomerize the
+    neutral form, then move the protons with the runtype that changes the
+    charge by design."""
+    from .inputcheck import Finding
+
+    if rt != "tautomerize":
+        return None
+    first = tables[0] if tables else {}
+    charge = first.get("chrg", first.get("charge"))
+    if not isinstance(charge, int) or isinstance(charge, bool) or charge == 0:
+        return None
+    n = abs(charge)
+    protons = f"{n} proton{'' if n == 1 else 's'}"
+    times = "once" if n == 1 else f"{n} times"
+    if charge < 0:
+        recipe = (f"tautomerize the neutral form instead, adding {protons} "
+                  f"(charge 0), then deprotonate the tautomers "
+                  f"(`--crest deprotonate`, {times})")
+    else:
+        recipe = (f"tautomerize the neutral form instead, removing {protons} "
+                  f"(charge 0), then protonate the tautomers "
+                  f"(`--crest protonate`, {times})")
+    return Finding(
+        "crest_charged_tautomerize",
+        f"tautomerize at charge {charge}: CREST 3.0.2 runs tautomerize at "
+        f"charge 0 whatever chrg says, so the structures are neutral radicals; "
+        f"{recipe}")
+
+
 def check_crest_job(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     """What in a CREST TOML would fail or mislead before CREST starts.
 
@@ -365,7 +398,9 @@ def check_crest_job(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     first level's charge and `uhf` are counted exactly as
     `commandjob.check_command_job` counts a one-line job's; a missing
     constraint or ensemble file, a method chemchi does not name, absent
-    threads, an unreadable geometry and an existing output are reported too."""
+    threads, an unreadable geometry and an existing output are reported too. A
+    tautomerize run at a charge other than 0 draws a warning from the TOML
+    alone, whether or not the geometry is read."""
     from .geometry import ATOMIC_NUMBERS, read_xyz
     from .inputcheck import Finding, InputCheck
 
@@ -415,6 +450,9 @@ def check_crest_job(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
         errors.append(Finding("crest_runtype", f"runtype {rt!r}: CREST does not know it"))
 
     tables = levels(doc)
+    tautomer_warning = _charged_tautomerize(rt, tables)
+    if tautomer_warning is not None:
+        warnings.append(tautomer_warning)
     for level in tables:
         if not is_orca_level(level):
             continue

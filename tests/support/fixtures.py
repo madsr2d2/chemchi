@@ -346,6 +346,36 @@ H    -0.240000     0.927000     0.000000
 '''
 
 
+ACETATE_XYZ = '''7
+acetate
+C     0.000000     0.000000     0.000000
+C     1.520000     0.000000     0.000000
+O     2.100000     1.100000     0.000000
+O     2.100000    -1.100000     0.000000
+H    -0.400000     1.000000     0.000000
+H    -0.400000    -0.500000     0.900000
+H    -0.400000    -0.500000    -0.900000
+'''
+
+
+def acetate_toml(runtype="tautomerize", charge=-1, uhf=0, geometry="job.xyz"):
+    """A CREST TOML job over acetate (31 electrons neutral, so its charge and
+    `uhf` must keep the electron count's parity), at GFN2."""
+    return (
+        "# chemchi crest job: test\n"
+        f'input = "{geometry}"\n'
+        f'runtype = "{runtype}"\n'
+        "threads = 2\n"
+        "\n"
+        "[calculation]\n"
+        "\n"
+        "[[calculation.level]]\n"
+        'method = "gfn2"\n'
+        f"chrg = {charge}\n"
+        f"uhf = {uhf}\n"
+    )
+
+
 DIOL_XYZ = '''26
 
 O     -2.963638    1.297439    0.005651

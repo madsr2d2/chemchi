@@ -17,10 +17,13 @@ Part of the chemchi manual; the front door is [README.md](../README.md).
 Flag codes are part of the JSON contract: `failed`, `stopped`, `quiet`,
 `opt_not_converged`, `scan_incomplete`, `irc_not_converged`,
 `ts_hessian`, `ts_imaginary`, `minimum_imaginary`, `freq_missing`, `qm2_errors`,
-`hessian_incomplete`, `docker_topology`, `no_log`.
+`hessian_incomplete`, `docker_topology`, `crest_charge_mismatch`, `no_log`.
 A docking job that kept no pose because DOCKER's topology check rejected every
 optimisation raises `docker_topology`; `dock --no-topology-check` keeps such a
 pose, for a pair that reacts as it docks.
+A TOML CREST run whose log prints a molecular charge other than its first
+level's raises `crest_charge_mismatch`, except a `protonate` or `deprotonate`
+run, whose log prints the products' charge by design.
 A finished job that asked for frequencies but produced no final frequency
 block raises `freq_missing`: the negative-eigenvalue count it printed is the
 optimizer's, not a frequency result.

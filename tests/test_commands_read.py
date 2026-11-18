@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    ACETATE_XYZ,
     CREST_DONE_LOG,
     CREST_HEAD,
     CREST_KILLED_LOG,
@@ -84,6 +85,7 @@ from support.fixtures import (
     _wait_for_jobs,
     _water_job,
     _xtb_pool_atoms,
+    acetate_toml,
     bench_arm_standins,
     bench_pair_at,
     bench_pair_atoms,
@@ -3387,6 +3389,131 @@ def test_new_keeps_the_multiplicity_it_is_given():
               f"{code} {out!r} {err!r}")
 
 
+def test_check_warns_of_a_charged_tautomerize():
+    print("\ncheck: a tautomerize run at a charge other than 0 is warned about")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory(prefix="chemchi_cli_tautomer_check_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+
+        def run(name, text, geometry="job.xyz"):
+            d = root / name
+            d.mkdir()
+            (d / geometry).write_text(ACETATE_XYZ)
+            (d / "job.toml").write_text(text)
+            return run_json([*argv, "check", name])
+
+        def messages(doc):
+            return [f["message"] for f in doc["warnings"]
+                    if f["code"] == "crest_charged_tautomerize"] if doc else []
+
+        code, doc, err = run("anion", acetate_toml())
+        anion = messages(doc)
+        check("a tautomerize job at chrg -1 warns and still exits 0",
+              code == 0 and len(anion) == 1 and doc["errors"] == [],
+              f"{code} {doc} {err!r}")
+        check("the -1 message names charge -1, CREST's charge 0, adding 1 proton and deprotonate",
+              len(anion) == 1 and "charge -1" in anion[0]
+              and "charge 0 whatever chrg says" in anion[0]
+              and "adding 1 proton " in anion[0] and "deprotonate" in anion[0]
+              and "protons" not in anion[0],
+              f"{anion}")
+
+        code, doc, err = run("neutral", acetate_toml(charge=0, uhf=1))
+        check("the same job at chrg 0 has no such warning",
+              code == 0 and doc["errors"] == [] and messages(doc) == [],
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = run("proton", acetate_toml(runtype="protonate"))
+        check("a protonate job at chrg -1 has no such warning",
+              code == 0 and messages(doc) == [],
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = run("unread", acetate_toml(geometry="job.pdb"), geometry="job.pdb")
+        check("a charged tautomerize job whose geometry is not an .xyz still warns",
+              code == 0 and len(messages(doc)) == 1
+              and any(f["code"] == "geometry_unread" for f in doc["warnings"]),
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = run("dianion", acetate_toml(charge=-2, uhf=1))
+        dianion = messages(doc)
+        check("the -2 message names adding 2 protons and 2 deprotonations",
+              code == 0 and len(dianion) == 1 and "adding 2 protons" in dianion[0]
+              and "deprotonate" in dianion[0] and "2 times" in dianion[0],
+              f"{code} {doc} {err!r}")
+
+        code, doc, err = run("cation", acetate_toml(charge=1))
+        cation = messages(doc)
+        check("the +1 message names removing 1 proton and protonate, not deprotonate",
+              code == 0 and len(cation) == 1 and "removing 1 proton " in cation[0]
+              and "`--crest protonate`" in cation[0] and "deprotonate" not in cation[0],
+              f"{code} {doc} {err!r}")
+
+
+def test_show_flags_a_crest_log_whose_charge_is_not_the_jobs():
+    print("\nshow: a TOML CREST run whose log prints another charge raises crest_charge_mismatch")
+    import tempfile
+    from pathlib import Path
+
+    def toml_log(runtype, chrg, printed):
+        return (CREST_TOML_OPT_LOG
+                .replace('* runtype = "ancopt"', f'* runtype = "{runtype}"')
+                .replace("* chrg = 0", f"* chrg = {chrg}")
+                .replace(" :   Molecular charge    : 0",
+                         f" :   Molecular charge    : {printed}"))
+
+    def cli_log(flag, chrg, printed):
+        return (CREST_DONE_LOG.replace("--chrg 1 -nci", f"--chrg {chrg} {flag}")
+                .replace("Molecular charge    : 1", f"Molecular charge    : {printed}"))
+
+    with tempfile.TemporaryDirectory(prefix="chemchi_cli_charge_flag_") as tmp:
+        root = Path(tmp)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        jobs = {
+            "taut_zero": toml_log("tautomerize", -1, 0),
+            "taut_kept": toml_log("tautomerize", -1, -1),
+            "search_zero": toml_log("imtd-gc", 1, 0),
+            "protonate": toml_log("protonate", -1, 0),
+            "deprotonate": toml_log("deprotonate", 1, 0),
+            "cli_protonate": cli_log("--protonate", 0, 1),
+            "cli_tautomerize": cli_log("--tautomerize", -1, 0),
+            "xtb": XTB_OPT_LOG.replace("--chrg -1", "--chrg 0"),
+        }
+        for name, text in jobs.items():
+            (root / name).mkdir()
+            (root / name / "job.out").write_text(text)
+
+        def codes(name):
+            code, doc, err = run_json([*argv, "show", name])
+            flags = (doc or {}).get("job", {}).get("attention", [])
+            return [f["code"] for f in flags], flags, f"{code} {err!r}"
+
+        got, flags, detail = codes("taut_zero")
+        message = next((f["message"] for f in flags
+                        if f["code"] == "crest_charge_mismatch"), "")
+        check("a tautomerize at chrg -1 whose log prints 0 is flagged, naming both charges",
+              got == ["crest_charge_mismatch"] and "0" in message and "-1" in message
+              and "log" in message,
+              f"{got} {message!r} {detail}")
+        code, out, err = run_chemchi([*argv, "show", "taut_zero"])
+        bang = [line for line in out.splitlines() if line.lstrip().startswith("!")]
+        check("plain show prints one ! line with the same message",
+              code == 0 and len(bang) == 1 and message in bang[0],
+              f"{code} {bang} {err!r}")
+
+        got, _, detail = codes("taut_kept")
+        check("the same job whose log prints -1 has no such flag", got == [], f"{got} {detail}")
+        got, _, detail = codes("search_zero")
+        check("any other TOML runtype is flagged too: a search at chrg 1 whose log prints 0",
+              got == ["crest_charge_mismatch"], f"{got} {detail}")
+        for name in ("protonate", "deprotonate", "cli_protonate", "cli_tautomerize", "xtb"):
+            got, _, detail = codes(name)
+            check(f"{name} has no such flag", "crest_charge_mismatch" not in got,
+                  f"{got} {detail}")
+
+
 def test_input_describes_a_crest_toml():
     print("\ninput: a CREST TOML job says what it asks CREST to do")
     import tempfile
@@ -4100,6 +4227,8 @@ BLACK_BOX_TESTS = [
     'test_an_xtb_optimisation_has_geometries',
     'test_check_reads_an_xtb_or_crest_job',
     'test_check_reads_a_crest_toml',
+    'test_check_warns_of_a_charged_tautomerize',
+    'test_show_flags_a_crest_log_whose_charge_is_not_the_jobs',
     'test_input_describes_a_crest_toml',
     'test_new_keeps_the_multiplicity_it_is_given',
     'test_input_reads_the_log_and_every_line',
@@ -4193,6 +4322,8 @@ TESTS = [
     "test_an_xtb_optimisation_has_geometries",
     "test_check_reads_an_xtb_or_crest_job",
     "test_check_reads_a_crest_toml",
+    "test_check_warns_of_a_charged_tautomerize",
+    "test_show_flags_a_crest_log_whose_charge_is_not_the_jobs",
     "test_new_keeps_the_multiplicity_it_is_given",
     "test_input_describes_a_crest_toml",
     "test_input_reads_the_log_and_every_line",

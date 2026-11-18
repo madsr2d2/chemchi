@@ -12,6 +12,7 @@ from support.runner import (
     suite_tmpdir,
 )
 from support.fixtures import (
+    ACETATE_XYZ,
     BRIDGE,
     DIOL_XYZ,
     DONE,
@@ -3661,6 +3662,44 @@ def test_derive_writes_a_crest_job():  # noqa: PLR0915
               f"{code} {doc} {err}")
 
 
+def test_derive_crest_tautomerize_warns_on_a_charged_source():
+    print("\nderive --crest tautomerize: a charged source gets the charge warning, a neutral one none")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "acetate.xyz").write_text(ACETATE_XYZ)
+        argv = ["--root", str(root), "--liveness", "mtime", "--no-cache"]
+        # Acetate has 31 electrons, so the neutral source is a doublet.
+        for name, charge, mult in (("anion", -1, 1), ("neutral", 0, 2)):
+            run_chemchi([*argv, "new", str(root / "acetate.xyz"), "--charge", str(charge),
+                         "--mult", str(mult), "--draft", str(root / name), "--no-focus"])
+
+        def derive(name):
+            target = root / f"{name}_taut"
+            code, out, err = run_chemchi([
+                *argv, "derive", name, "--crest", "tautomerize", "--method", "gfn2",
+                "--draft", str(target), "--no-focus"])
+            code_json, doc, err_json = run_json([
+                *argv, "derive", name, "--crest", "tautomerize", "--method", "gfn2",
+                "--draft", str(root / f"{name}_taut_json"), "--no-focus"])
+            codes = [f["code"] for f in ((doc or {}).get("draft", {}).get("check", {})
+                                         .get("warnings", []))]
+            return code, out + err, code_json, codes, err_json
+
+        code, text, code_json, codes, err_json = derive("anion")
+        check("a source at charge -1 prints the warning and its JSON check holds the code",
+              code == 0 and code_json == 0 and "warning: tautomerize at charge -1" in text
+              and "crest_charged_tautomerize" in codes,
+              f"{code} {text!r} {code_json} {codes} {err_json!r}")
+        code, text, code_json, codes, err_json = derive("neutral")
+        check("a neutral source prints no such warning and its JSON check lacks the code",
+              code == 0 and code_json == 0 and "tautomerize at charge" not in text
+              and "crest_charged_tautomerize" not in codes,
+              f"{code} {text!r} {code_json} {codes} {err_json!r}")
+
+
 def test_derive_crest_dynamics_level_and_bounded_search():  # noqa: PLR0915
     print("\nderive --crest: --md-method writes a second level; --quick-mode reaches CREST")
     import shutil
@@ -4597,6 +4636,7 @@ BLACK_BOX_TESTS = [
     'test_added_jobs_keep_the_dockings_poses',
     'test_derive_writes_a_crest_job',
     'test_derive_crest_dynamics_level_and_bounded_search',
+    'test_derive_crest_tautomerize_warns_on_a_charged_source',
     'test_sites_ranks_benzyl_alcohols_candidates',
     'test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites',
     'test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring',
@@ -4675,6 +4715,7 @@ TESTS = [
     "test_build_replaces_only_across_a_single_bond",
     "test_derive_writes_a_crest_job",
     "test_derive_crest_dynamics_level_and_bounded_search",
+    "test_derive_crest_tautomerize_warns_on_a_charged_source",
     "test_sites_ranks_benzyl_alcohols_candidates",
     "test_sites_finds_dmdo_cyclohexane_and_benzoquinone_sites",
     "test_sites_finds_the_aromatic_electrophile_in_any_electron_poor_ring",
