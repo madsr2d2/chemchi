@@ -2624,13 +2624,13 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
             "T1", BENCH_ATOMS, BENCH_BONDS, smiles=("CO", "[H][H]"),
             forming=[[1, 5]])])
         out = base / "out"
-        (out / "records" / "aad5591").mkdir(parents=True)
-        aad = old_record("aad5591", "2026-10-26",
+        (out / "records" / "d5d6dcf").mkdir(parents=True)
+        aad = old_record("d5d6dcf", "2026-10-26",
                          {"in scope": 59, "built": 58, "a coarse barrier": 33,
                           "a passing TS": 29, "hit": 2},
                          {"hit": 2, "no barrier": 25, "another reaction": 6})
         aad_bytes = json.dumps(aad, indent=1).encode()
-        (out / "records" / "aad5591" / "record.json").write_bytes(aad_bytes)
+        (out / "records" / "d5d6dcf" / "record.json").write_bytes(aad_bytes)
         abc = old_record("abc1234", "2026-10-27",
                          {"in scope": 59, "built": 58, "a coarse barrier": 34,
                           "a passing TS": 32, "hit": 9},
@@ -2649,13 +2649,13 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
               and (out / "records" / "abc1234" / "record.md").read_bytes()
               == b"the record abc1234 wrote\n", "moved file differs")
         check("the older record under records/ is untouched",
-              (out / "records" / "aad5591" / "record.json").read_bytes() == aad_bytes,
-              "aad5591 changed")
+              (out / "records" / "d5d6dcf" / "record.json").read_bytes() == aad_bytes,
+              "d5d6dcf changed")
         text = (out / "record.md").read_text()
         section = text.split("## Earlier records", 1)[1].split("\n## ", 1)[0]
         header = next(line for line in section.splitlines() if line.startswith("|"))
-        check("the table has this record then abc1234 then aad5591",
-              header == "| row | this record | abc1234 | aad5591 |", header)
+        check("the table has this record then abc1234 then d5d6dcf",
+              header == "| row | this record | abc1234 | d5d6dcf |", header)
         row = next(line for line in section.splitlines()
                    if line.startswith("| no barrier |"))
         check("a row an old record has and the new one lacks shows an em dash",
@@ -2671,11 +2671,11 @@ def test_the_benchmark_record_keeps_and_renders_earlier_records():
               done.returncode == 0
               and not (out / "records" / "def5678").exists()
               and sorted(path.name for path in (out / "records").iterdir())
-              == ["aad5591", "abc1234"],
+              == ["abc1234", "d5d6dcf"],
               f"{sorted(path.name for path in (out / 'records').iterdir())}")
 
 
-def test_the_benchmark_record_shows_0ab3690_before_aad5591():
+def test_the_benchmark_record_shows_8902737_before_d5d6dcf():
     print("\n#279: the earlier-records table renders the repository's own two records "
           "in commit order")
     import json
@@ -2689,26 +2689,26 @@ def test_the_benchmark_record_shows_0ab3690_before_aad5591():
     from benchmark import listing, record
 
     folder = repo / "docs" / "skill-evals" / "benchmark"
-    zero = folder / "records" / "0ab3690" / "record.json"
+    zero = folder / "records" / "8902737" / "record.json"
     source = zero if zero.is_file() else folder / "record.json"
     document = json.loads(source.read_text())
-    check("the 0ab3690 record was found, top-level or under records/",
-          (document.get("header") or {}).get("chemchi revision") == "0ab3690",
+    check("the 8902737 record was found, top-level or under records/",
+          (document.get("header") or {}).get("chemchi revision") == "8902737",
           f"{source} {(document.get('header') or {}).get('chemchi revision')}")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out"
-        (out / "records" / "0ab3690").mkdir(parents=True)
-        (out / "records" / "aad5591").mkdir(parents=True)
-        shutil.copy(source, out / "records" / "0ab3690" / "record.json")
-        shutil.copy(folder / "records" / "aad5591" / "record.json",
-                    out / "records" / "aad5591" / "record.json")
+        (out / "records" / "8902737").mkdir(parents=True)
+        (out / "records" / "d5d6dcf").mkdir(parents=True)
+        shutil.copy(source, out / "records" / "8902737" / "record.json")
+        shutil.copy(folder / "records" / "d5d6dcf" / "record.json",
+                    out / "records" / "d5d6dcf" / "record.json")
         current = record.build(listing.load_set(), [], {})
         headers, rows = record.earlier_table(current, record.earlier_records(out))
-        check("0ab3690's column comes before aad5591's, the same date and a later "
-              "commit", headers == ["row", "this record", "0ab3690", "aad5591"],
+        check("8902737's column comes before d5d6dcf's, the same date and a later "
+              "commit", headers == ["row", "this record", "8902737", "d5d6dcf"],
               f"{headers}")
         table = {row[0]: row for row in rows}
-        check("hit is 0 here, 9 from 0ab3690 and 2 from aad5591",
+        check("hit is 0 here, 9 from 8902737 and 2 from d5d6dcf",
               table["hit"][1:] == [0, 9, 2], f"{table.get('hit')}")
         check("no barrier is 0 here, 24 and 25",
               table["no barrier"][1:] == [0, 24, 25], f"{table.get('no barrier')}")
@@ -2745,7 +2745,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         headline = benchmark / "record.md"
         headline.write_text("the headline record\n")
         headline_json = benchmark / "record.json"
-        headline_json.write_text(json.dumps({"header": {"chemchi revision": "aad5591"}}))
+        headline_json.write_text(json.dumps({"header": {"chemchi revision": "d5d6dcf"}}))
         records = benchmark / "records"
         records_before = sorted(str(path.relative_to(records))
                                 for path in records.rglob("*"))
@@ -2772,7 +2772,7 @@ def test_the_benchmark_solution_record_has_its_own_folder():
         check("and the headline record and its earlier records are untouched",
               headline.read_text() == "the headline record\n"
               and headline_json.read_text()
-              == json.dumps({"header": {"chemchi revision": "aad5591"}})
+              == json.dumps({"header": {"chemchi revision": "d5d6dcf"}})
               and sorted(str(path.relative_to(records))
                          for path in records.rglob("*")) == records_before,
               f"{sorted(str(path.relative_to(records)) for path in records.rglob('*'))}")
@@ -5307,7 +5307,7 @@ TESTS = [
     "test_the_benchmark_record_counts_the_new_stages",
     "test_the_benchmark_record_funnel_counts_a_stable_target",
     "test_the_benchmark_record_keeps_and_renders_earlier_records",
-    "test_the_benchmark_record_shows_0ab3690_before_aad5591",
+    "test_the_benchmark_record_shows_8902737_before_d5d6dcf",
     "test_the_benchmark_record_holds_no_orca_data",
     "test_the_benchmark_record_shows_the_gap_between_the_arms",
     "test_the_benchmark_scores_a_sibling_reaction",

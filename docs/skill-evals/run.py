@@ -4,8 +4,8 @@ agent on a synthetic tree, and score the result mechanically.
 
     python3 docs/skill-evals/run.py --list
     python3 docs/skill-evals/run.py --trees
-    python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
-    python3 docs/skill-evals/run.py --env 56ebf27          # shell exports for one arm
+    python3 docs/skill-evals/run.py --before 9d87486 --after HEAD --runs 1 scan_endpoint
+    python3 docs/skill-evals/run.py --env 9d87486          # shell exports for one arm
     python3 docs/skill-evals/run.py --score recorded.jsonl --scenario-file s.json --tree DIR
 
 Standard library only, run by hand: nothing in the package or in the two test

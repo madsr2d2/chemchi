@@ -1,8 +1,8 @@
 # The benchmark record
 
 - date: 2026-10-30
-- chemchi revision: e833a9d
-- reaction.md revision: e833a9d
+- chemchi revision: 6acea08
+- reaction.md revision: 6acea08
 - the set's commit: c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc
 - ORCA: 6.1.1
 - xtb: 6.7.1
@@ -257,7 +257,7 @@ the agent arm was not run, so there is no gap to show
 
 ## Earlier records
 
-| row | this record | 0ab3690 | aad5591 |
+| row | this record | 8902737 | d5d6dcf |
 | --- | --- | --- | --- |
 | in scope | 59 | 59 | 59 |
 | built | 59 | 58 | 58 |

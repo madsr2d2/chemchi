@@ -12,11 +12,11 @@ the `bare` condition gives only the SMILES and the numbered atom lists.
 A hit is a `PAIR i j` answer whose pair is in the entry's `accept`; a
 missing or malformed answer is a miss.
 
-Measured at `96b6e7e`. The review's fixes to the role table changed the
+Measured at `1e4d49d`. The review's fixes to the role table changed the
 `sites` listing of one of the set's 34 molecules: in
 `snar-fluoronitrobenzene-methoxide`, partner B's atom 3 (the C bearing the
 nitro group) is no longer listed as an "aromatic C bearing a leaving
-group" (`c831baa`). The other 33 listings are unchanged; that pair's
+group" (`872e7d7`). The other 33 listings are unchanged; that pair's
 `sites` answers below were given with the extra, wrong candidate in the
 prompt.
 

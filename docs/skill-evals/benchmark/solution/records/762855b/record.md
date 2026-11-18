@@ -1,8 +1,8 @@
 # The benchmark record
 
 - date: 2026-10-30
-- chemchi revision: b6d0332
-- reaction.md revision: e833a9d
+- chemchi revision: 762855b
+- reaction.md revision: 6acea08
 - the set's commit: unknown
 - ORCA: 6.1.1
 - xtb: 6.7.1

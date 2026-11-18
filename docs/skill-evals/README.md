@@ -21,7 +21,7 @@ starts an agent or a real ORCA. It is standard library only, except
 python3 docs/skill-evals/run.py --list
 python3 docs/skill-evals/run.py --check            # scenarios name only live commands and flags
 python3 docs/skill-evals/run.py --trees            # build every playable tree, no agent
-python3 docs/skill-evals/run.py --before 56ebf27 --after HEAD --runs 1 scan_endpoint
+python3 docs/skill-evals/run.py --before 9d87486 --after HEAD --runs 1 scan_endpoint
 python3 docs/skill-evals/run.py --driver claude scan_endpoint
 ```
 
@@ -52,7 +52,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--xtb PATH` | the procedure arm's xtb (default: `$CHEMCHI_XTB`) |
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
-| `--env REV` | print shell exports that make `chemchi` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 56ebf27)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
+| `--env REV` | print shell exports that make `chemchi` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 9d87486)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
 | `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/chemchi-scenarios` |
 
 ### Isolation
@@ -355,8 +355,8 @@ a `barrierless: false` entry is a hit only through a TS whose IRC matches (its
 ends at an exploratory Seed set as every run does. The record of this set
 goes to `benchmark/solution/`, names ALPB(water) in its header, has no
 TS-tools figure and lists no out-of-scope entries. Its first record is the
-plain line on b6d0332 (#294), the set's first run and its held-out
-measurement, now `benchmark/solution/records/b6d0332/`;
+plain line on 762855b (#294), the set's first run and its held-out
+measurement, now `benchmark/solution/records/762855b/`;
 `benchmark/solution-peak-guess/` is the retired `--peak-guess` experiment's line on
 the same revision beside it, which is not the record. Every later record of
 this set is a development line (`--development`, #297).
@@ -450,11 +450,11 @@ dash there.
 `record.md` then carries an "Earlier records" table: one row per funnel row and
 stage, one column for this record and one for each record under `records/`,
 newest first by the header's date and then by the revision's commit time, and
-an em dash wherever a record has no such row. `records/aad5591/` is the first
-run, before the chain's `MaxIter 400` (#270); `records/0ab3690/` is the run
+an em dash wherever a record has no such row. `records/d5d6dcf/` is the first
+run, before the chain's `MaxIter 400` (#270); `records/8902737/` is the run
 before #294's fixes (a NEB-TS whose IRC is another reaction goes to the push
 fallback; an endpoint with no frequencies is re-optimised once);
-`records/e833a9d/` is the run before #297's fixes (a guest with no docked
+`records/6acea08/` is the run before #297's fixes (a guest with no docked
 pose, a pair that reacts as it docks, the endpoint's own Hessian for its
 displaced retry, and the `the level's answer` row).
 

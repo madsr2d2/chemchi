@@ -1,8 +1,8 @@
 # The benchmark record
 
 - date: 2026-10-30
-- chemchi revision: 1d6c1da
-- explore.md revision: 7c8caf9
+- chemchi revision: 19e89a5
+- explore.md revision: 3ad4cee
 - the set's commit: c1ba9cdd124f1fc4bbef4fee8cdd410e5703cfdc
 - ORCA: 6.1.1
 - xtb: 6.7.1
@@ -329,7 +329,7 @@ the agent arm was not run, so there is no gap to show
 
 ## Earlier records
 
-| row | this record | e833a9d | 0ab3690 | aad5591 |
+| row | this record | 6acea08 | 8902737 | d5d6dcf |
 | --- | --- | --- | --- | --- |
 | in scope | 86 | 59 | 59 | 59 |
 | built | 59 | 59 | 58 | 58 |

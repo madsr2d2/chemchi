@@ -2382,7 +2382,7 @@ def test_a_stale_rank_set_shares_no_scan():
 def test_a_died_scan_reads_job_failed_while_the_route_runs_on():
     """Every scan of the Candidate ended in an xtb error; the route is alive
     (running other work). Gate 63 makes `running` the read of a scan with no
-    termination line; a scan that died is `job failed`, as at 1205a0a."""
+    termination line; a scan that died is `job failed`, as at fb665eb."""
     from pathlib import Path
     print("\n#358 review 5: a died scan while the route lives")
     with tempfile.TemporaryDirectory() as tmp:
