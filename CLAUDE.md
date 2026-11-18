@@ -215,6 +215,10 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   tier. It may cite an ADR whose record holds the reason, and
   `test_adr_citations_and_numbers_are_sound` holds every citation to exactly
   one ADR file.
+- **Before changing code that `docs/adr/INDEX.md` lists, read the ADR it
+  names.** The index maps each code site that cited an ADR before citations left
+  the code to that ADR, and `test_the_adr_index_points_at_code_that_exists` fails
+  on a row whose file, symbol or ADR file is gone.
 - The `--help` blocks in `docs/commands.md` are pasted at `COLUMNS=90` under
   Python 3.11 or 3.12 (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a

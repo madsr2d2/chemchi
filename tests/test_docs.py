@@ -433,6 +433,77 @@ def _public_tier_files(root):
                               for part in path.parts))
 
 
+_INDEX_ROW = re.compile(r"^\| `([^`]+)` \| `([^`]+)` \| (.+) \|$")
+_INDEX_LINK = re.compile(r"\[[0-9]{4}\]\(([^)\s]+)\)")
+
+
+def defined_symbols(source):
+    """The dotted path of every class and function `source` defines, nested and
+    async definitions included: `func`, `Class`, `Class.method`,
+    `Class.method.inner`."""
+    import ast
+
+    found = set()
+
+    def walk(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                found.add(".".join([*prefix, child.name]))
+                walk(child, [*prefix, child.name])
+            else:
+                walk(child, prefix)
+
+    walk(ast.parse(source), [])
+    return found
+
+
+def _index_row_problems(root, index, name, where, links):
+    """The problems of one index row: its file, its symbol and its ADR links."""
+    where_row = f"INDEX.md (`{name}` `{where}`)"
+    path = root / name
+    problems = []
+    if not path.is_file():
+        problems.append(f"{where_row}: the file does not exist")
+    elif where != "module":
+        try:
+            symbols = defined_symbols(path.read_text(encoding="utf-8")) \
+                if path.suffix == ".py" else set()
+        except SyntaxError:
+            problems.append(f"{where_row}: the file does not parse")
+        else:
+            if where not in symbols:
+                problems.append(f"{where_row}: the file defines no {where}")
+    targets = _INDEX_LINK.findall(links)
+    if not targets:
+        problems.append(f"{where_row}: the row links no ADR")
+    problems.extend(f"{where_row}: {target} is not an ADR file"
+                    for target in targets if not (index.parent / target).is_file())
+    return problems
+
+
+def adr_index_problems(root):
+    """The problems with `docs/adr/INDEX.md` under `root`, each naming its row: a
+    file that does not exist, a symbol the file does not define at that dotted
+    path (a `module` row names no symbol), an ADR link that reaches no file, and
+    a row that does not read as `` | `file` | `where` | links | ``."""
+    from pathlib import Path
+
+    root = Path(root)
+    index = root / "docs" / "adr" / "INDEX.md"
+    if not index.is_file():
+        return ["docs/adr/INDEX.md does not exist"]
+    problems = []
+    for number, line in enumerate(index.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.startswith("| `"):
+            continue
+        row = _INDEX_ROW.match(line)
+        if row is None:
+            problems.append(f"INDEX.md line {number}: the row is malformed")
+        else:
+            problems.extend(_index_row_problems(root, index, *row.groups()))
+    return problems
+
+
 def _plan_code_grammar():
     """`tools/issue_references.py`, loaded by path: the one grammar both gates
     read."""
@@ -4192,6 +4263,86 @@ def test_contributing_holds_the_development_notes():
     check("removing any one of them fails the check", not missed, f"missed: {missed}")
 
 
+_INDEX_SOURCE = """\
+def func():
+    def inner_of_func():
+        class InFunction:
+            def method(self): ...
+
+
+class Outer:
+    def method(self):
+        def flush(): ...
+    async def run(self): ...
+
+
+async def fetch(): ...
+"""
+
+
+def _index_tree(tree, rows, source=_INDEX_SOURCE):
+    table = "".join(f"| `{name}` | `{where}` | {links} |\n"
+                    for name, where, links in rows)
+    _plant(tree, {"docs/adr/INDEX.md": "# Index\n\n| File | Where | ADR |\n|---|---|---|\n" + table,
+                  "docs/adr/0005-x.md": "# x\n", "src/pkg/mod.py": source,
+                  "src/pkg/skill/topic.md": "text\n"})
+    return adr_index_problems(tree)
+
+
+def test_the_adr_index_points_at_code_that_exists():
+    print("\nevery row of docs/adr/INDEX.md names an existing file, a symbol it defines "
+          "and ADR files that exist")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    problems = adr_index_problems(root)
+    check("the checkout's index holds only rows that point at code that exists",
+          not problems, f"{len(problems)}: " + "; ".join(problems[:5]))
+    index = root / "docs" / "adr" / "INDEX.md"
+    rows = [line for line in (index.read_text().splitlines() if index.is_file() else [])
+            if line.startswith("| `")]
+    check("the index holds its 163 rows", len(rows) == 163, f"{len(rows)}")
+
+    link = "[0005](0005-x.md)"
+    passing = {"a module row on an existing file": ("src/pkg/mod.py", "module"),
+               "a module row on a Markdown file": ("src/pkg/skill/topic.md", "module"),
+               "a top-level function": ("src/pkg/mod.py", "func"),
+               "a class": ("src/pkg/mod.py", "Outer"),
+               "a nested Class.method": ("src/pkg/mod.py", "Outer.method"),
+               "a function nested in a method": ("src/pkg/mod.py", "Outer.method.flush"),
+               "a class nested in a function": ("src/pkg/mod.py", "func.inner_of_func.InFunction"),
+               "a method of a class nested in a function":
+                   ("src/pkg/mod.py", "func.inner_of_func.InFunction.method"),
+               "an async method": ("src/pkg/mod.py", "Outer.run"),
+               "an async function": ("src/pkg/mod.py", "fetch")}
+    failing = {"a row naming a missing file": ("src/pkg/gone.py", "module"),
+               "a symbol the file does not define": ("src/pkg/mod.py", "missing"),
+               "a method the class lacks": ("src/pkg/mod.py", "Outer.absent"),
+               "a method named on the wrong class": ("src/pkg/mod.py", "func.method"),
+               "a symbol named in a Markdown file": ("src/pkg/skill/topic.md", "Outer")}
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for form, (name, where) in passing.items():
+            found = _index_tree(tree, [(name, where, link)])
+            check(f"{form} passes", found == [], f"{found}")
+        for form, (name, where) in failing.items():
+            found = _index_tree(tree, [(name, where, link)])
+            check(f"{form} fails, named by its row",
+                  len(found) == 1 and f"(`{name}` `{where}`)" in found[0], f"{found}")
+        found = _index_tree(tree, [("src/pkg/mod.py", "func", "[0099](0099-gone.md)")])
+        check("a link to a missing ADR file fails, named by its row",
+              len(found) == 1 and "0099-gone.md" in found[0], f"{found}")
+        found = _index_tree(tree, [("src/pkg/mod.py", "func", link)],
+                            source="def func(:\n")
+        check("a source that does not parse fails, named by its row",
+              len(found) == 1 and "does not parse" in found[0], f"{found}")
+        (tree / "docs" / "adr" / "INDEX.md").unlink()
+        check("an absent INDEX.md fails and says so",
+              adr_index_problems(tree) == ["docs/adr/INDEX.md does not exist"],
+              f"{adr_index_problems(tree)}")
+
+
 # What the newly public set must not hold, case-insensitive: a home or install
 # path, the old name, the research system's host and the thesis. The words are
 # assembled so this file spells none of them.
@@ -4269,6 +4420,7 @@ SLOW_TESTS = [
 TESTS = [
     "test_adr_citations_and_numbers_are_sound",
     "test_the_newly_public_documents_are_redacted",
+    "test_the_adr_index_points_at_code_that_exists",
     "test_the_public_tier_cites_no_plan_code",
     "test_the_readme_is_a_front_door",
     "test_the_manual_pages_exist_and_the_old_licence_page_does_not",
