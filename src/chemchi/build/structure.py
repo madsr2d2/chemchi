@@ -119,6 +119,30 @@ def _flatness(mol: Chem.Mol, index: int) -> float | None:
     return best
 
 
+def _handedness(mol: Chem.Mol, index: int, neighbours: list[int]) -> int | None:
+    """The sign of the tetrahedron the four `neighbours` make around `index`,
+    in their given order: +1 or -1, and None when the arrangement is flat."""
+    if len(neighbours) != 4:
+        return None
+    conformer = mol.GetConformer()
+    centre = conformer.GetAtomPosition(index)
+    vectors = []
+    for other in neighbours:
+        position = conformer.GetAtomPosition(other)
+        vectors.append((position.x - centre.x, position.y - centre.y,
+                        position.z - centre.z))
+    a, b, c, d = vectors
+    first = (a[0] - d[0], a[1] - d[1], a[2] - d[2])
+    second = (b[0] - d[0], b[1] - d[1], b[2] - d[2])
+    third = (c[0] - d[0], c[1] - d[1], c[2] - d[2])
+    determinant = (first[0] * (second[1] * third[2] - second[2] * third[1])
+                   - first[1] * (second[0] * third[2] - second[2] * third[0])
+                   + first[2] * (second[0] * third[1] - second[1] * third[0]))
+    if abs(determinant) < 1e-9:
+        return None
+    return 1 if determinant > 0 else -1
+
+
 def _stereocentres(mol: Chem.Mol, warnings: list[str]) -> list[dict]:
     """Every stereocentre with its CIP label, and a warning for one whose
     substituents are too nearly coplanar to carry a confident handedness.
@@ -139,7 +163,12 @@ def _stereocentres(mol: Chem.Mol, warnings: list[str]) -> list[dict]:
             warnings.append(f"atom {index} is a near-planar stereocentre: "
                             "no confident handedness")
             label = None
-        found.append({"atom": int(index), "cip": label if label in ("R", "S") else None})
+        neighbours = sorted(other.GetIdx() for other in mol.GetAtomWithIdx(index).GetNeighbors())
+        handedness = _handedness(mol, index, neighbours)
+        if flatness is not None and flatness < NEAR_PLANAR_A:
+            handedness = None
+        found.append({"atom": int(index), "cip": label if label in ("R", "S") else None,
+                      "neighbours": neighbours, "handedness": handedness})
     return found
 
 

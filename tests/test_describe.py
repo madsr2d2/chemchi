@@ -35,7 +35,8 @@ KEYS = {
     "charge_source", "mult_source", "headline", "formula", "fragments", "rings",
     "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
-    "catalogue", "perception", "reference", "mapping", "diff", "why", "warnings",
+    "catalogue", "perception", "reference", "mapping", "diff", "verdict", "why",
+    "warnings",
 }
 
 
@@ -257,13 +258,15 @@ def test_describe_reports_cip_stereocentres_and_no_confident_flat_centre():
         code, doc, err = _describe(root, "one")
         check("one centre at atom 2 labelled R",
               code == 0 and doc is not None
-              and doc["stereocentres"] == [{"atom": 2, "cip": "R"}],
+              and [(centre["atom"], centre["cip"])
+                   for centre in doc["stereocentres"]] == [(2, "R")],
               f"{code} {(doc or {}).get('stereocentres')} {err!r}")
         code, out, err = new_smiles_job(root, "CC[C@H](C)O", "other")
         code, doc, err = _describe(root, "other")
         check("the mirror image reports S at the same atom",
               code == 0 and doc is not None
-              and doc["stereocentres"] == [{"atom": 2, "cip": "S"}],
+              and [(centre["atom"], centre["cip"])
+                   for centre in doc["stereocentres"]] == [(2, "S")],
               f"{code} {(doc or {}).get('stereocentres')} {err!r}")
 
         # CHBrClF: four distinct substituents. At z = 0.2 A out of the plane
@@ -288,11 +291,13 @@ def test_describe_reports_cip_stereocentres_and_no_confident_flat_centre():
         code2, tetra, err2 = _describe(root, str(root / "tetra.xyz"), "--charge", "0")
         check("the tetrahedral CHBrClF is labelled S",
               code2 == 0 and tetra is not None
-              and tetra["stereocentres"] == [{"atom": 0, "cip": "S"}],
+              and [(centre["atom"], centre["cip"])
+                   for centre in tetra["stereocentres"]] == [(0, "S")],
               f"{code2} {(tetra or {}).get('stereocentres')} {err2!r}")
         check("the flattened centre has no label and a warning names atom 0",
               code == 0 and flat is not None
-              and flat["stereocentres"] == [{"atom": 0, "cip": None}]
+              and [(centre["atom"], centre["cip"])
+                   for centre in flat["stereocentres"]] == [(0, None)]
               and any("atom 0" in warning and "near-planar" in warning
                       for warning in flat["warnings"]),
               f"{code} {(flat or {}).get('stereocentres')} "
@@ -1427,6 +1432,147 @@ def test_the_diff_reader_imports_no_rdkit():
           f"{done.returncode} {done.stdout!r} {done.stderr[-400:]!r}")
 
 
+
+def test_describe_verdict_is_one_of_the_seven():
+    print("\ndescribe: one verdict per pair, in the spec's names")
+    import tempfile
+    from pathlib import Path
+
+    from support.fixtures import new_smiles_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def pair(name, a, ca, b, cb):
+            _write_xyz(root / f"{name}_a.xyz", _smiles_atoms(a))
+            _write_xyz(root / f"{name}_b.xyz", _smiles_atoms(b))
+            return _describe(root, str(root / f"{name}_a.xyz"), "--charge", str(ca),
+                             "--ref", str(root / f"{name}_b.xyz"),
+                             "--ref-charge", str(cb))
+
+        cases = (
+            ("same", "CCO", 0, "CCO", 0, "same species"),
+            ("stereo", "CC[C@@H](C)O", 0, "CC[C@H](C)O", 0, "stereo change"),
+            ("protomer", "CC(=O)O", 0, "CC(=O)[O-]", -1, "protomer"),
+            ("tautomer", "CC(=O)N", 0, "CC(O)=N", 0, "tautomer"),
+        )
+        for name, a, ca, b, cb, expected in cases:
+            code, doc, err = pair(name, a, ca, b, cb)
+            check(f"a {name} pair reports {expected}",
+                  code == 0 and doc is not None
+                  and doc["verdict"] is not None
+                  and doc["verdict"]["name"] == expected,
+                  f"{code} {(doc or {}).get('verdict')} {err!r}")
+
+        new_smiles_job(root, "O=C=O", "co2")
+        new_smiles_job(root, "[O-][C+]=O", "co2_resonance")
+        code, doc, err = _describe(root, "co2", "--ref", "co2_resonance")
+        check("a charge-separated resonance form is not a new species",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] == "resonance form"
+              and "not a new species" in doc["verdict"]["reason"],
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+
+        _write_xyz(root / "epoxide_a.xyz", _smiles_atoms("C=C"))
+        _write_xyz(root / "epoxide_b.xyz", _smiles_atoms("C1CO1"))
+        code, doc, err = _describe(root, str(root / "epoxide_a.xyz"), "--charge", "0",
+                                   "--ref", str(root / "epoxide_b.xyz"),
+                                   "--ref-charge", "0")
+        check("an epoxidation is a constitution change or a partial map, never a species",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] in ("constitution change", "partial map"),
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+
+        ethanol = _smiles_atoms("CCO")
+        water = [(element, x + 12.0, y, z)
+                 for element, x, y, z in _smiles_atoms("O")]
+        _write_xyz(root / "partial_a.xyz", ethanol + water)
+        _write_xyz(root / "partial_b.xyz", ethanol)
+        code, doc, err = _describe(root, str(root / "partial_a.xyz"), "--charge", "0",
+                                   "--ref", str(root / "partial_b.xyz"),
+                                   "--ref-charge", "0")
+        check("an unmapped fragment reports partial map",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] == "partial map",
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+        code, text, err = _text(root, str(root / "partial_a.xyz"), "--charge", "0",
+                                "--ref", str(root / "partial_b.xyz"),
+                                "--ref-charge", "0")
+        check("the text carries one verdict line",
+              code == 0 and sum(1 for line in text.splitlines()
+                                if line.startswith("verdict  ")) == 1,
+              f"{code} {text!r} {err!r}")
+
+
+def test_describe_verdict_order_and_predicates():
+    print("\ndescribe: the fixed order, dehydrogenation and redox")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def compare(a, ca, b, cb):
+            _write_xyz(root / "a.xyz", _smiles_atoms(a))
+            _write_xyz(root / "b.xyz", _smiles_atoms(b))
+            return _describe(root, str(root / "a.xyz"), "--charge", str(ca),
+                             "--ref", str(root / "b.xyz"), "--ref-charge", str(cb))
+
+        code, doc, err = compare("C[C@@H](O)C(=O)O", 0, "C[C@H](O)C(=O)[O-]", -1)
+        check("a protomer with a changed centre reports the protomer, not constitution",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] == "protomer",
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+
+        code, doc, err = compare("CCO", 0, "CC=O", 0)
+        check("a dehydrogenation is a constitution change",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] == "constitution change",
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+        code, doc, err = compare("[CH3]", 0, "[CH3+]", 1)
+        check("a redox pair (same H, charge changed) is a constitution change",
+              code == 0 and doc is not None and doc["verdict"] is not None
+              and doc["verdict"]["name"] == "constitution change",
+              f"{code} {(doc or {}).get('verdict')} {err!r}")
+
+
+def test_describe_verdict_compares_handedness_not_cip_labels():
+    print("\ndescribe: a CIP label that flips with the substituent is not a stereo change")
+    from chemchi.core.diff import _stereo_same
+
+    target = {"atoms": [{"index": i, "element": element, "formal_charge": 0}
+                        for i, element in enumerate(("O", "C", "C", "F", "C"))],
+              "stereocentres": [{"atom": 1, "cip": "R", "neighbours": [0, 2, 3, 4],
+                                 "handedness": 1}]}
+    reference = {"atoms": [{"index": i, "element": element, "formal_charge": 0}
+                           for i, element in enumerate(("C", "C", "O", "C", "F"))],
+                 "stereocentres": [{"atom": 1, "cip": "S", "neighbours": [0, 2, 3, 4],
+                                    "handedness": 1}]}
+    mapping = {0: 2, 1: 1, 2: 0, 3: 4, 4: 3}
+    same, warnings = _stereo_same(target, reference, mapping)
+    check("different CIP labels with the same handedness are not a stereo change",
+          same is True and warnings == [], f"{same} {warnings}")
+
+
+def test_describe_verdict_is_null_when_the_bond_orders_are_missing():
+    print("\ndescribe: a same-shape pair with no orders cannot get the order-dependent verdicts")
+    import tempfile
+    from pathlib import Path
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+             ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09)]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_xyz(root / "a.xyz", atoms)
+        _write_xyz(root / "b.xyz", atoms)
+        code, doc, err = _describe(root, str(root / "a.xyz"), "--charge", "1",
+                                   "--ref", str(root / "b.xyz"), "--ref-charge", "1")
+        check("the verdict is null with a why naming the bond orders",
+              code == 0 and doc is not None and doc["verdict"] is None
+              and "bond orders" in doc["why"].get("verdict", ""),
+              f"{code} {(doc or {}).get('verdict')} {(doc or {}).get('why')} {err!r}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1465,6 +1611,10 @@ TESTS = [
     "test_describe_reference_addressing_charge_and_numbering",
     "test_describe_connectivity_diff_when_bond_orders_fail",
     "test_the_diff_reader_imports_no_rdkit",
+    "test_describe_verdict_is_one_of_the_seven",
+    "test_describe_verdict_order_and_predicates",
+    "test_describe_verdict_compares_handedness_not_cip_labels",
+    "test_describe_verdict_is_null_when_the_bond_orders_are_missing",
 ]
 
 

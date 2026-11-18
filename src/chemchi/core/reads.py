@@ -1885,6 +1885,15 @@ def _ring_diff_lines(rings: dict) -> list[str]:
     return lines
 
 
+def _verdict_lines(document: dict) -> list[str]:
+    if document.get("reference") is None:
+        return []
+    verdict = document["verdict"]
+    if verdict is None:
+        return [f"verdict  null ({document['why'].get('verdict', 'not decided')})"]
+    return [f"verdict  {verdict['name']}  ({verdict['reason']})"]
+
+
 def _diff_lines(document: dict) -> list[str]:
     found = document["diff"]
     if found is None:
@@ -1929,6 +1938,7 @@ def _describe_lines(document: dict) -> list[str]:
                  f"RDKit {perception['rdkit_version']}")
     lines += _mapping_lines(document)
     lines += _diff_lines(document)
+    lines += _verdict_lines(document)
     lines += [f"warning: {warning}" for warning in document["warnings"]]
     return lines
 
@@ -1976,7 +1986,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
     except ValueError as exc:
         raise UsageError(f"--smarts {exc}") from None
     fields = facts.document
-    reference = mapping_document = diff_document = None
+    reference = mapping_document = diff_document = verdict = None
     if request.ref is not None:
         ref_facts, resolved, ref_warnings = _read_reference(request)
         ref_fields = ref_facts.document
@@ -1986,7 +1996,14 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         mapping_document = _mapping_document(mapping, request.atoms, request.ref_atoms)
         for entry in fields["atoms"]:
             entry["ref"] = mapping.mapping.get(entry["index"])
-        diff_document = diff.read_diff(fields, ref_fields, mapping_document)
+        target_doc = {**fields, "charge": charge}
+        ref_doc = {**ref_fields, "charge": resolved[0]}
+        diff_document = diff.read_diff(target_doc, ref_doc, mapping_document)
+        verdict, verdict_warnings, verdict_why = diff.read_verdict(
+            target_doc, ref_doc, mapping_document)
+        warnings.extend(verdict_warnings)
+        if verdict_why is not None:
+            facts.why["verdict"] = verdict_why
         reference = _reference_document(request, ref_fields, resolved, ref_warnings)
     sizes = [len(ring) for ring in fields["rings"]]
     document = {
@@ -2019,6 +2036,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "reference": reference,
         "mapping": mapping_document,
         "diff": diff_document,
+        "verdict": verdict,
         "why": facts.why,
         "warnings": warnings,
     }
