@@ -31,11 +31,11 @@ over the tree, rather than a pass per Job":
   share this directory?" is a lookup rather than a scan of the list.
 - Discovery opens the folder of every new Job from the one listing it already
   builds. The folder above a file row is that tree path's own directory
-  (`jobtree.folder_of`): D7's merging only collapses chains of folders, so a
+  (`jobtree.folder_of`): the tree's merging only collapses chains of folders, so a
   merged folder keeps the deepest path, and the trie walk `ancestors` does to
   answer the same question must not run once per Job.
 - The pane rebuilds at most once per scan pass. A Job that gains its log
-  names another file mid-pass (D9), and that waited for the pass to end
+  names another file mid-pass, and that waited for the pass to end
   rather than rebuilding every row on each batch a pass pushes.
 - A batch recomputes the folders' rollups only when a Job's fact actually
   moved, since the rollups are derived from those facts.
@@ -50,7 +50,7 @@ over the tree, rather than a pass per Job":
 Rejected: throttling the scan tick or the batch interval, which leaves the
 work quadratic and only makes the pane repaint less often; caching the rows
 between rebuilds, which does not help a fold or a search key, the very
-actions that change them; dropping D10's auto-open so a new Job's folder stays
+actions that change them; dropping the auto-open so a new Job's folder stays
 folded, where the cost was the per-Job tree build, not the opening; and
 marking a removed Job's row dim instead of dropping it (ADR-0002).
 

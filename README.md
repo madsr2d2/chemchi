@@ -88,3 +88,5 @@ for chemchi to watch, steer and check each step.
 | [docs/agents-guide.md](docs/agents-guide.md) | the shipped skill and how it stays current |
 | [docs/licence-and-scope.md](docs/licence-and-scope.md) | what is not included, and the ORCA licence reading |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | tests, gates, labels and issue rules |
+
+Design decisions are recorded in [docs/adr/](docs/adr/).

@@ -7,12 +7,12 @@ is used only when the log is the same inode and at least as long, and
 module, so a change to any of them invalidates every entry by itself.
 
 The measured tree was 64 jobs and 667 MB of output whose full parse takes
-seconds; without the cache every `orcamon ls` and every TUI start paid that
+seconds; without the cache every `chemchi ls` and every TUI start paid that
 again for outputs that had not changed in days. A version number would need
 everyone to remember to bump it, and the failure is silent: an entry read by a
 parser that no longer matches its fields. The source hash cannot be forgotten,
 and an entry that fails to read, unpickle or check is "no entry", never an
-error -- the cache can make orcamon faster, never make it fail.
+error -- the cache can make chemchi faster, never make it fail.
 
 Rejected: a cache version constant (forgotten on the first parser edit); a
 timed expiry (the output does not change with the clock).

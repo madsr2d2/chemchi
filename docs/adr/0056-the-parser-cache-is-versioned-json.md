@@ -7,7 +7,7 @@ at least as long as the entry's offset -- a re-run replaces or truncates it.
 The entry itself is the parsed record as JSON, with a tag for what JSON cannot
 hold (a `Path`, an `array`, a tuple, a set, a deque and a dataclass). Any
 failure to read, decode or check an entry is "no entry": the log is parsed from
-zero and the entry replaced silently, so the cache can make orcamon faster but
+zero and the entry replaced silently, so the cache can make chemchi faster but
 never make it fail.
 
 ADR 0037's source hash made an entry depend on the source text of every parser

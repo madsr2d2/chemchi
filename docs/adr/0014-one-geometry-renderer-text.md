@@ -1,6 +1,6 @@
 # One geometry renderer: text
 
-orcamon draws a molecule one way: as text, `tui/geometry_text.py` -- depth-ordered braille dots and filled `●` atoms in 256 colours. The pixel path is gone whole: the rasteriser (`raster.py`), its PNG wrapper (`geometry_render.py`), the Kitty transport (`kitty.py`), the pixel pane widget, the graphics chooser (`graphics_probe.py`), the `--graphics` option, the `P` toggle and the `images` extra (numpy and Pillow). `P` is left unbound and no setting replaces it, so the pane starts text on every terminal.
+chemchi draws a molecule one way: as text, `tui/geometry_text.py` -- depth-ordered braille dots and filled `●` atoms in 256 colours. The pixel path is gone whole: the rasteriser (`raster.py`), its PNG wrapper (`geometry_render.py`), the Kitty transport (`kitty.py`), the pixel pane widget, the graphics chooser (`graphics_probe.py`), the `--graphics` option, the `P` toggle and the `images` extra (numpy and Pillow). `P` is left unbound and no setting replaces it, so the pane starts text on every terminal.
 
 The pane is the faster of the two renderers and the one that fits the person the tool is for: an ssh session, tmux, a slow link. Measured before the deletion, with the then-current `tests/bench_geometry.py` (which still had its pixel case), on its 133-atom fixture at 100x40 cells for text and 1000x800 px for pixels (best of five for text, median of five for pixels). The figures are the record of that measurement; today's script keeps only the text cases:
 
@@ -23,7 +23,7 @@ Distance labels, the one drawing rule the text pane lacked, are ported from the 
 
 ## The dependency removal
 
-`images` is gone from the package metadata, and no module of the pane imports numpy or Pillow. Installing orcamon with `tui` no longer pulls a scientific stack for a pane that was removed (amended 2026-11-16, below).
+`images` is gone from the package metadata, and no module of the pane imports numpy or Pillow. Installing chemchi with `tui` no longer pulls a scientific stack for a pane that was removed (amended 2026-11-16, below).
 
 ## Rejected
 

@@ -25,7 +25,7 @@ reached every reaction site. Free re-optimisation of all 48 poses moved under
 
 ## Decision
 
-- **One docking, no bias.** A Reaction folder holds the `orcamon dock` jobs
+- **One docking, no bias.** A Reaction folder holds the `chemchi dock` jobs
   under `dock/`, in the run's solvent, with each flexible partner's chosen
   conformers (ADR 0024 amends this to `xtb dock`, and #377 to `--conformers`
   spread through the ensemble, N from each side). Exploration never passes

@@ -25,7 +25,7 @@ The risk accepted is that ORCA keeps running with its open files unlinked on
 Linux, so its later writes go to inodes nothing can reach, and the process may
 keep consuming cores until it ends or the person stops it. The warning is the
 whole guard; the TUI does not stop the job for the person, because stopping is
-`orcamon stop`, a separate act on a job they may want to keep watching.
+`chemchi stop`, a separate act on a job they may want to keep watching.
 
 Rejected: a second typed confirmation (the person already read the warning,
 and a typed word in a row action is friction without a new fact); keeping the

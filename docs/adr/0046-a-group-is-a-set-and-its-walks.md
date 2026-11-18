@@ -6,10 +6,10 @@ A range `a:b` is ORCA's own, inclusive, and read backwards when written that
 way (`3:1` is 1, 2, 3).
 
 Beyond the walks, the module names the bonds a group would cut when it is
-used as a QM or xtb layer, with D8's reasons (a `ring` cut is a bond on a
+used as a QM or xtb layer, with its reasons (a `ring` cut is a bond on a
 ring of at most `SMALL_RING` atoms; a macrocycle's backbone is not one), and
 says what the group holds: its Hill formula, its electron count with one
-hydrogen cap per cut (D9), and how many pieces it makes.
+hydrogen cap per cut, and how many pieces it makes.
 
 Everything here returns a NEW `frozenset`; a walk never mutates the set it
 starts from, so a caller can keep its group while it tries one. Errors a

@@ -6,7 +6,7 @@ measured 249,401-line output, the cycle banner matched 85 times and the
 crash, QM2-error and eigenvalue markers not at all, yet every pattern was
 tried on every line -- about 13 `re.search` calls a line, 3.2 million to
 parse 16.6 MB. A pattern whose literal is missing from its prefilter stops
-matching silently, so `orcamon.validate` drives the whole path, prefilter
+matching silently, so `chemchi.validate` drives the whole path, prefilter
 included, over one marker per field.
 
 A multilayer job prints three identically headed coordinate blocks per cycle:

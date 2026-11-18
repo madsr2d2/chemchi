@@ -30,7 +30,7 @@ run and `g1` of the next could hold different molecules under one name.
   comment line. A pose's atoms follow the operands, as they always did with a
   guest-first pose, and the duplicate rule and the set's resolution read it
   through the mapping, not the order.
-- **`orcamon dock --labels A B`** writes this tree for the two jobs given, in
+- **`chemchi dock --labels A B`** writes this tree for the two jobs given, in
   that order. Only `A B` is read, only with the xtb form, and
   `--host-points` and `--guest-points` are then A's and B's conformers. A
   repeated, zero or missing point is refused before a folder exists; a point is

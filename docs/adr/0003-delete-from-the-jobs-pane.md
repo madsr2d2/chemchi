@@ -3,15 +3,15 @@
 _Amended by ADR 0053: a job that may still be running is warned about but can
 still be deleted, once the person insists._
 
-orcamon's commands never delete a job's results -- `clean` removes only a job's
+chemchi's commands never delete a job's results -- `clean` removes only a job's
 own scratch files -- and the skill tells an agent to delete job files only
 after listing exactly which paths and getting the person's explicit yes. Adding
 `d` to the jobs pane lets a person remove a selected row outright, which
-retires the blanket rule that orcamon never deletes job files. We judged a
+retires the blanket rule that chemchi never deletes job files. We judged a
 person pointing at one row and confirming it to be a different act from an
 agent running a command: the command-side rule stands unchanged, the TUI
 deletes only the selected file or folder after a confirmation popup, and no
-`orcamon rm` command is added, so the agent-facing contract is untouched.
+`chemchi rm` command is added, so the agent-facing contract is untouched.
 
 The deletion is permanent rather than a move to a trash: the rescan and the
 remote mirror understand only the tree they walk, and a hidden trash would

@@ -3,7 +3,7 @@ Superseded by ADR 0023: the Reacting pair is retired; a Candidate starts from th
 
 The reaction workflow's first step is now **Present the partners**. The agent
 writes each partner's SMILES, builds the two drafts, lists each partner's
-candidate reacting atoms with `orcamon sites`, shows the two jobs side by side
+candidate reacting atoms with `chemchi sites`, shows the two jobs side by side
 in the pair view, and proposes one atom on each partner as the reacting pair.
 The person confirms the molecules and the pair in one answer. This reverses
 #169's out-of-scope item, which left the reacting atoms to the person: the
@@ -18,7 +18,7 @@ geometry or names one: the IRC from the found transition state names the
 product, as #169 already decided.
 
 A sub-second property calculation in a temporary folder is analysis, not a
-job, and may run before consent. `orcamon sites` runs `xtb` on a copy of the
+job, and may run before consent. `chemchi sites` runs `xtb` on a copy of the
 geometry in a fresh temporary folder that is deleted afterwards; it writes
 nothing into the root and leaves no job there. An xtb or ORCA calculation that
 writes into the root is still a job, and still waits for the person's consent.
@@ -30,7 +30,7 @@ that judgement. The pane is read-only apart from the picks, and the two picked
 atoms are turned to face each other so the proposed contact is visible at a
 glance.
 
-Partner structures may come from the agent's SMILES. `orcamon new --smiles`
+Partner structures may come from the agent's SMILES. `chemchi new --smiles`
 embeds one conformer with RDKit and cleans it with MMFF, and the structures
 need only be recognisable, because CREST searches the conformers afterwards.
 The person confirms the molecule, not the coordinates: a partner that a SMILES
@@ -38,7 +38,7 @@ describes badly, such as a metal complex or a macrocycle whose ring shape
 matters, still comes from a structure file the person gives.
 
 `new --smiles` derives the charge and multiplicity from the SMILES. This
-relaxes `new`'s D9 rule that orcamon does not guess them: they are read from
+relaxes `new`'s rule that chemchi does not guess them: they are read from
 the structure the person or the agent wrote, not guessed, and a `--charge`
 that disagrees with the SMILES is refused while a disagreeing `--mult` is used
 with a warning.

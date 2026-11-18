@@ -41,6 +41,9 @@ runs the parser over a real tree, for a person to read against the outputs.
 
 ## Changing the code
 
+- The project's rules for contributors and agents are in [CLAUDE.md](CLAUDE.md);
+  the agent workflow's pages (the tracker, the labels, the domain docs) are in
+  [docs/agents/](docs/agents/).
 - A command is one module in `src/chemchi/cli/commands/`, registered in
   `COMMANDS`, with an entry in `tests/compare_trees.py`, named in the skill's
   prose and pasted into [docs/commands.md](docs/commands.md).

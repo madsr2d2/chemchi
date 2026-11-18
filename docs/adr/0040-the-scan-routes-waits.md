@@ -1,6 +1,6 @@
 # The scan route's waits are short
 
-A step's `orcamon run` uses `--settle 1`, and a chunked conformer search is
+A step's `chemchi run` uses `--settle 1`, and a chunked conformer search is
 waited on in one-hour chunks with no total cap.
 
 The replaced chain's 3 s settle and 15 s poll were most of the 12.9 s it

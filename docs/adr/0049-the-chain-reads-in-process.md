@@ -18,7 +18,7 @@ an imported parent cost 25 ms, and calling the handler in-process cost 13 ms
 (ADR 0021's measurements). An in-process call does not import the command
 tier at all, so the cost the fork avoided is not paid, and the helper, its
 request protocol, its fallback to a real process and the
-`ORCAMON_READ_HELPER_PID` marker its tests used are removed.
+`CHEMCHI_READ_HELPER_PID` marker its tests used are removed.
 
 ADR 0021 rejected calling the handler in-process for two reasons: the chain's
 worker threads share a `Reader`, so a working-folder change in one is not safe
@@ -38,14 +38,14 @@ The core does not import the command tier. The read functions live in
 request and render the answer.
 
 A step is a typed value. `chain.Run`, `Wait`, `Stop`, `Dock`, `DeriveCrest` and
-`Pick` render to the `orcamon ...` line the plan prints, and `chain.execute`
-runs the same words as a process: `[sys.executable, "-P", "-m", "orcamon",
+`Pick` render to the `chemchi ...` line the plan prints, and `chain.execute`
+runs the same words as a process: `[sys.executable, "-P", "-m", "chemchi",
 ...]`, the interpreter that runs the exploration, with this checkout's source
 on `PYTHONPATH` (`explore_route.step_environment`). `-P` keeps the tree the
 step runs in off `sys.path`, as the launcher script's directory did. The
 temporary launcher script the exploration wrote is removed. A benchmark arm is
 a separate installed tree, so its `Arm` still names its own `bin` and a step
-runs that arm's `orcamon`; the benchmark scorer reads an arm through the arm's
+runs that arm's `chemchi`; the benchmark scorer reads an arm through the arm's
 command line (`benchmark.scorer.ProcessReader`), so an arm is scored by its own
 code and never by the code of the session that scores it.
 
@@ -54,7 +54,7 @@ steps that write but do not start one (`derive`, `dock`, `propose --pick`). A
 stopped job must see the signal it always did, a `wait` has a job to follow
 rather than a tree to read, and keeping the writers as processes keeps every
 file they write identical to before. A test starts the stand-in ORCA through
-the chain, stops it through the chain, and asserts that an `orcamon stop`
+the chain, stops it through the chain, and asserts that an `chemchi stop`
 process ended the stand-in's own pid.
 
 Rejected:

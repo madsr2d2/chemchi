@@ -404,11 +404,21 @@ def adr_problems(root):
     return problems
 
 
+def _newly_public_files(root):
+    """The newly public set under `root`: `CLAUDE.md`, `GLOSSARY.md` and every
+    file under `docs/adr/` and `docs/agents/`."""
+    found = [root / name for name in ("CLAUDE.md", "GLOSSARY.md")]
+    for folder in ("adr", "agents"):
+        found.extend((root / "docs" / folder).rglob("*"))
+    return sorted(path for path in found if path.is_file())
+
+
 def _public_tier_files(root):
     """The files the public tier holds under `root`: every `*.py` and `*.md`
     under `src/`, `tests/` and `tools/` (the skill's `.md` files included),
-    everything under `docs/skill-evals/`, and `README.md`, `CONTRIBUTING.md`
-    and the top-level `docs/*.md`. Build and cache folders are left out."""
+    everything under `docs/skill-evals/`, `README.md`, `CONTRIBUTING.md`, the
+    top-level `docs/*.md` and the newly public set. Build and cache folders are
+    left out."""
     found = []
     for tier in ("src", "tests", "tools"):
         for pattern in ("*.py", "*.md"):
@@ -417,6 +427,7 @@ def _public_tier_files(root):
                  if path.is_file())
     found.extend(root / name for name in ("README.md", "CONTRIBUTING.md"))
     found.extend((root / "docs").glob("*.md"))
+    found.extend(_newly_public_files(root))
     return sorted(path for path in set(found) if path.is_file()
                   and not any(part == "__pycache__" or part.endswith(".egg-info")
                               for part in path.parts))
@@ -460,24 +471,55 @@ def _doc(*names):
     return "\n".join((root / name).read_text(encoding="utf-8") for name in names)
 
 
-def _public_pages(root):
+def _manual_pages(root):
     """`README.md`, `CONTRIBUTING.md` and the top-level `docs/*.md`: the pages an
-    absence guard over the documentation reads together."""
+    absence guard over what the documentation says today reads together. A
+    decision record is left out, since it describes the state it replaced."""
     return [root / "README.md", root / "CONTRIBUTING.md",
             *sorted((root / "docs").glob("*.md"))]
 
 
+def _public_pages(root):
+    """The pages under `root` the link and pointer guards read: the manual pages
+    and the Markdown files of the newly public set. A page the tree lacks is
+    left out, so a planted tree holds only the pages it plants."""
+    pages = [*_manual_pages(root),
+             *(path for path in _newly_public_files(root) if path.suffix == ".md")]
+    return [page for page in pages if page.is_file()]
+
+
 # The private set: what part B moves out of the public tree. A link into it,
 # or a pointer to it in prose, is a defect of the public pages.
-PRIVATE_SET = ("docs/adr", "docs/agents", "docs/plans", "GLOSSARY.md", "LANDSCAPE.md",
-               "CLAUDE.md", "research_notes", "reports", "prototypes", "transcripts")
+PRIVATE_SET = ("docs/plans", "LANDSCAPE.md", "research_notes", "reports",
+               "prototypes", "transcripts")
 
-# What a pointer into the private set looks like in prose. `docs/agents-guide.md`
-# is a public page; only the folder `docs/agents` is private.
+# What a pointer into the private set looks like in prose.
+ABSOLUTE_ENERGY = re.compile(r"-[0-9]+\.[0-9]{5,} *(?:Eh|E_h|hartree)")
+
 PRIVATE_POINTER = re.compile(
-    r"ADRs?[- ]?[0-9]{4}|docs/(?:adr|plans)(?![\w-])|docs/agents(?![\w-])"
-    r"|GLOSSARY\.md|LANDSCAPE\.md|CLAUDE\.md|transcripts/|research_notes|prototypes/"
+    r"docs/plans(?![\w-])|LANDSCAPE\.md|transcripts/|research_notes|prototypes/"
     r"|reports/")
+
+# What a skill page must not point at besides the private set: the skill installs
+# outside the repository, where a link into `docs/` or an ADR dangles.
+_SKILL_POINTER = re.compile(
+    r"docs/(?:adr|agents)(?![\w-])|GLOSSARY\.md|CLAUDE\.md")
+
+
+def private_pointer_lines(root):
+    """`path:line: text` for every line of the public pages under `root` that
+    points into the private set, and of the skill's files that point into it,
+    cite an ADR or name `docs/adr`, `docs/agents`, `CLAUDE.md` or `GLOSSARY.md`."""
+    skill = sorted((root / "src" / "chemchi" / "skill").glob("*.md"))
+    found = []
+    for page in (*_public_pages(root), *skill):
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
+            if PRIVATE_POINTER.search(line) or (
+                    page in skill and (_SKILL_POINTER.search(line)
+                                       or ADR_CITE.search(line))):
+                found.append(f"{page.relative_to(root)}:{number}: {line.strip()[:80]}")
+    return found
+
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[ \t]*$", re.M | re.S)
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1", re.S)
@@ -575,11 +617,11 @@ _FRONT_DOOR_NEEDLES = (
     ("exit 0", "the agent path's exit code"),
     ("chemchi skill install", "the shipped skill"),
     ("(docs/licence-and-scope.md)", "the licence link"),
+    ("](docs/adr/)", "the link to the design decisions"),
     ("YARP", "the YARP paragraph"), ("Chemoton", "the Chemoton paragraph"))
 
-# Patterns the front door must not hold: a docs/adr link, a star count, an image.
+# Patterns the front door must not hold: a star count, an image.
 _FRONT_DOOR_FORBIDDEN = (
-    (re.compile(r"docs/adr"), "a docs/adr link"),
     (re.compile(r"\u2605|\bstars?\b", re.I), "a star count"),
     (re.compile(r"!\[[^\]]*\]\(|<img"), "an image"))
 
@@ -615,6 +657,9 @@ def contributing_problems(text, gates):
     for command in ("tests/run_all.py --harness", *gates):
         if command not in text:
             problems.append(f"CONTRIBUTING.md lacks the command {command}")
+    for link in ("](CLAUDE.md)", "](docs/agents/)"):
+        if link not in text:
+            problems.append(f"CONTRIBUTING.md lacks the link {link[1:]}")
     for label in ("ready-for-agent", "ready-for-human", "needs-triage", "needs-info",
                   "wayfinder:"):
         if label not in text:
@@ -2599,7 +2644,7 @@ def test_rdkit_is_a_dependency_and_the_extras_are_the_declared_three():
 
     claim = re.compile(r"\[build\]|build.{0,20}extra|optional extra|starts without it",
                        re.IGNORECASE)
-    live = [*_public_pages(root), root / "pyproject.toml",
+    live = [*_manual_pages(root), root / "pyproject.toml",
             *sorted((root / "src").rglob("*.py")), *sorted((root / "src").rglob("*.md"))]
     found = [(path.name, line.strip()) for path in live
              for line in path.read_text(encoding="utf-8").splitlines() if claim.search(line)]
@@ -3183,7 +3228,7 @@ def test_the_skill_states_the_unattended_path():
           words[:200])
     stale = []
     for base in ("src", "docs/skill-evals", *(page.relative_to(root).as_posix()
-                                              for page in _public_pages(root))):
+                                              for page in _manual_pages(root))):
         target = root / base
         for file in ([target] if target.is_file() else sorted(target.rglob("*"))):
             if not file.is_file() or file.suffix in (".pyc", ".json") and (
@@ -3665,7 +3710,7 @@ def test_the_docs_name_the_reacting_pair():
     check("new-jobs.md still names new --smiles beside new FILE",
           "new --smiles" in new_jobs and "new FILE" in new_jobs, new_jobs[:300])
     pages = {page.relative_to(root).as_posix(): page.read_text(encoding="utf-8")
-             for page in (*_public_pages(root), root / "docs" / "skill-evals" / "README.md")}
+             for page in (*_manual_pages(root), root / "docs" / "skill-evals" / "README.md")}
     stale = [name for name, text in pages.items() if "Agree the partners" in text]
     check("no public page, nor the eval README, says anything of the old first step",
           not stale, f"{stale}")
@@ -3834,22 +3879,26 @@ def test_the_public_tier_cites_no_plan_code():
         "CONTRIBUTING.md": f"{planted}\n",
         "docs/page.md": f"{planted}\n",
         "docs/adr/0001-private.md": f"{planted}\n",
+        "docs/agents/x.md": f"{planted}\n",
+        "CLAUDE.md": f"{planted}\n",
+        "GLOSSARY.md": f"{planted}\n",
         "docs/sub/page.md": f"{planted}\n",
         "tests/data/records/sample.txt": f"{planted}\n",
         "tests/clean.py": "VALUE = 1\n",
     }
     named = scan(where)
     check("it names each planted citation in a test file, a skill file, a tool, "
-          "a skill eval, the README, CONTRIBUTING and a top-level page",
+          "a skill eval, the README, CONTRIBUTING, a top-level page and the newly "
+          "public set",
           named == sorted(["tests/test_planted.py", "src/pkg/skill/topic.md",
                            "tools/tool.py", "docs/skill-evals/scenario.json",
-                           "README.md", "CONTRIBUTING.md", "docs/page.md"]),
+                           "README.md", "CONTRIBUTING.md", "docs/page.md",
+                           "docs/adr/0001-private.md", "docs/agents/x.md",
+                           "CLAUDE.md", "GLOSSARY.md"]),
           f"{named}")
-    check("it skips the private ADR folder, subfolders of docs, other test "
-          "data and a clean file",
-          not any(name in ("docs/adr/0001-private.md", "docs/sub/page.md",
-                           "tests/data/records/sample.txt", "tests/clean.py")
-                  for name in named), f"{named}")
+    check("it skips subfolders of docs, other test data and a clean file",
+          not any(name in ("docs/sub/page.md", "tests/data/records/sample.txt",
+                           "tests/clean.py") for name in named), f"{named}")
     wrapped = [text for text in yes if "\n" in text.replace("\\n", "")]
     check("the table holds a wrapped group",
           len(wrapped) == 1, f"{wrapped}")
@@ -3881,7 +3930,7 @@ def test_the_readme_is_a_front_door():
           "command, shows a TUI path and an agent path with its exit code and the "
           "skill, says the licence in two lines, holds one YARP and Chemoton "
           "paragraph with no star count, links every manual page, and has no "
-          "docs/adr link and no image", not problems, "; ".join(problems))
+          "link to docs/adr/ and no image", not problems, "; ".join(problems))
     flat = " ".join(readme.split())
     paragraph = flat.split("## How this differs from YARP and Chemoton", 1)[-1] \
         .split("## ", 1)[0]
@@ -3896,7 +3945,7 @@ def test_the_readme_is_a_front_door():
         "no exit code": readme.replace("exit 0", "exits"),
         "no licence link": readme.replace("(docs/licence-and-scope.md)", "(licence)"),
         "no page link": readme.replace("(docs/remote-jobs.md)", "(remote)"),
-        "a docs/adr link": readme + "\n[x](docs/adr/0001.md)\n",
+        "no docs/adr link": readme.replace("](docs/adr/)", "](docs/)"),
         "a star": readme + "\n12 ★\n",
         "an image": readme + "\n![demo](docs/demo.gif)\n",
     }
@@ -3918,7 +3967,7 @@ def test_the_manual_pages_exist_and_the_old_licence_page_does_not():
     check("every manual page exists", not absent, f"missing: {absent}")
     check("docs/orca-licence.md is gone", not (root / "docs" / "orca-licence.md").exists(),
           "it still exists")
-    stale = [str(page.relative_to(root)) for page in _public_pages(root)
+    stale = [str(page.relative_to(root)) for page in _manual_pages(root)
              if "orca-licence" in page.read_text(encoding="utf-8")]
     check("no public page links the removed licence page", not stale, f"{stale}")
 
@@ -3940,30 +3989,14 @@ def test_every_readme_section_has_a_home():
               len(heading_problems(removed)) == 1, f"{heading_problems(removed)}")
 
 
-def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
-    print("\nevery relative link of README, CONTRIBUTING and the top-level docs pages "
-          "reaches a file outside the private set")
-    import tempfile
-    from pathlib import Path
+def _planted_links(tree, text, page="README.md"):
+    (tree / page).parent.mkdir(parents=True, exist_ok=True)
+    (tree / page).write_text(text)
+    return link_problems(tree, _public_pages(tree))
 
-    root = Path(__file__).resolve().parents[1]
-    problems = link_problems(root, _public_pages(root))
-    check("the public pages' links all resolve", not problems, "; ".join(problems[:5]))
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp)
-        (tree / "docs" / "adr").mkdir(parents=True)
-        (tree / "docs" / "adr" / "0001.md").write_text("private\n")
-        (tree / "docs" / "good.md").write_text("good\n")
-        (tree / "docs" / "with space.md").write_text("good\n")
-        (tree / "GLOSSARY.md").write_text("private\n")
-
-        def planted(text):
-            page = tree / "README.md"
-            page.write_text(text)
-            return link_problems(tree, [page])
-
-        checked = {
+def _check_missing_targets_fail(tree):
+    for form, text in {
             "inline": "[x](docs/missing.md)",
             "inline with a fragment": "[x](docs/missing.md#part)",
             "angle brackets": "[x](<docs/missing page.md>)",
@@ -3971,49 +4004,151 @@ def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
             "reference definition": "[x]: docs/missing.md",
             "link text wrapped onto the next line": "[the command\nreference](docs/missing.md)",
             "link text holding a bracket pair": "See [the [1] page](docs/missing.md).",
-        }
-        for form, text in checked.items():
-            check(f"{form}: a missing target fails",
-                  len(planted(text)) == 1 and "missing" in planted(text)[0],
-                  f"{planted(text)}")
-        for form, text in {
-                "inline": "[x](docs/good.md)",
-                "inline with a fragment": "[x](docs/good.md#part)",
-                "angle brackets": "[x](<docs/with space.md>)",
-                "reference definition": "[x]: docs/good.md",
-                "a bare fragment": "[x](#part)",
-                "http": "[x](http://example.com/missing)",
-                "https": "[x](https://example.com/missing)",
-                "mailto": "[x](mailto:a@example.com)",
-                "a code span": "`[x](docs/missing.md)`",
-                "a fenced block": "```\n[x](docs/missing.md)\n```\n"}.items():
-            check(f"{form}: an existing or ignored target passes",
-                  planted(text) == [], f"{planted(text)}")
-        for form, text in {"a docs/adr link": "[x](docs/adr/0001.md)",
-                           "a docs/adr link to a missing file": "[x](docs/adr/9999.md)",
-                           "a private file": "[x](GLOSSARY.md)"}.items():
-            found = planted(text)
-            check(f"{form} fails as private", len(found) == 1 and "private set" in found[0],
-                  f"{found}")
+    }.items():
+        found = _planted_links(tree, text)
+        check(f"{form}: a missing target fails",
+              len(found) == 1 and "missing" in found[0], f"{found}")
 
 
-def test_the_public_pages_point_at_nothing_private():
-    print("\nREADME, CONTRIBUTING, the top-level docs pages and the skill's files name no private file")
+def _check_existing_targets_pass(tree):
+    for form, text in {
+            "inline": "[x](docs/good.md)",
+            "inline with a fragment": "[x](docs/good.md#part)",
+            "angle brackets": "[x](<docs/with space.md>)",
+            "reference definition": "[x]: docs/good.md",
+            "a bare fragment": "[x](#part)",
+            "http": "[x](http://example.com/missing)",
+            "https": "[x](https://example.com/missing)",
+            "mailto": "[x](mailto:a@example.com)",
+            "a code span": "`[x](docs/missing.md)`",
+            "a fenced block": "```\n[x](docs/missing.md)\n```\n",
+            "a link to the newly public set": "[a](docs/adr/0001.md) [b](docs/agents/domain.md) "
+                                              "[c](GLOSSARY.md) [d](CLAUDE.md)"}.items():
+        found = _planted_links(tree, text)
+        check(f"{form}: an existing or ignored target passes", found == [], f"{found}")
+
+
+def _check_the_private_set_fails(tree):
+    for name in PRIVATE_SET_LINKS:
+        found = _planted_links(tree, f"[x]({name})")
+        check(f"a link to {name} fails as private",
+              len(found) == 1 and "private set" in found[0], f"{found}")
+    for name in ("docs/adr/9999.md", "docs/agents/9999.md", "GLOSSARY-MAP.md"):
+        found = _planted_links(tree, f"[x]({name})")
+        check(f"a link to the missing {name} fails as missing",
+              len(found) == 1 and "does not exist" in found[0], f"{found}")
+
+
+def _check_the_link_scope(tree):
+    _planted_links(tree, "fine\n")
+    for page, text, want in (
+            ("docs/adr/0001-x.md", "[x](../missing.md)", "does not exist"),
+            ("docs/agents/sub/x.md", "[x](../../missing.md)", "does not exist"),
+            ("CLAUDE.md", "[x](research_notes/a.md)", "private set"),
+            ("GLOSSARY.md", "[x](reports/a.md)", "private set")):
+        found = _planted_links(tree, text, page)
+        check(f"a bad link in {page} is named: {want}",
+              any(want in problem and problem.startswith(page) for problem in found),
+              f"{found}")
+        (tree / page).unlink()
+
+
+# A link to each of these fails, whether the target exists or not.
+PRIVATE_SET_LINKS = ("docs/plans/archive/x.md", "LANDSCAPE.md", "research_notes/x.md",
+                     "reports/x.md", "prototypes/x.md", "transcripts/x.md")
+
+
+def test_the_public_pages_have_no_broken_link_and_none_into_the_private_set():
+    print("\nevery relative link of README, CONTRIBUTING, the top-level docs pages and "
+          "the newly public set reaches a file outside the private set")
+    import tempfile
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    pages = [*_public_pages(root), *sorted((root / "src" / "chemchi" / "skill").glob("*.md"))]
-    found = [f"{page.relative_to(root)}:{number}: {line.strip()[:80]}"
-             for page in pages
-             for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1)
-             if PRIVATE_POINTER.search(line)]
-    check("no line points into the private set", not found, "; ".join(found[:5]))
-    check("the pattern flags each private path and not the public agents guide",
+    problems = link_problems(root, _public_pages(root))
+    check("the public pages' links all resolve", not problems, "; ".join(problems[:5]))
+    check("the private set is the six paths part B removes",
+          sorted(PRIVATE_SET) == sorted(("docs/plans", "LANDSCAPE.md", "research_notes",
+                                         "reports", "prototypes", "transcripts")), "")
+    check("the page list holds the README, CONTRIBUTING.md, CLAUDE.md, GLOSSARY.md, "
+          "an ADR and an agents page",
+          {"README.md", "CONTRIBUTING.md", "CLAUDE.md", "GLOSSARY.md",
+           "docs/adr/0054-the-packages-layers.md", "docs/agents/domain.md"}
+          <= {page.relative_to(root).as_posix() for page in _public_pages(root)}, "")
+
+    for planted in (_check_missing_targets_fail, _check_existing_targets_pass,
+                    _check_the_private_set_fails, _check_the_link_scope):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for name in ("docs/adr/0001.md", "docs/agents/domain.md", "GLOSSARY.md",
+                         "CLAUDE.md", "docs/good.md", "docs/with space.md"):
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_text("good\n")
+            for name in PRIVATE_SET_LINKS:
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_text("private\n")
+            planted(tree)
+
+
+def _plant_pointers(tree, files):
+    _plant(tree, files)
+    return sorted({line.split(":", 1)[0] for line in private_pointer_lines(tree)})
+
+
+def _check_the_pointer_regex():
+    check("the pattern flags each private path",
           all(PRIVATE_POINTER.search(text) for text in (
-              "docs/adr/0001.md", "docs/plans/archive/x.md", "docs/agents/domain.md",
-              "see GLOSSARY.md", "LANDSCAPE.md", "CLAUDE.md", "transcripts/a.md",
-              "research_notes/x", "prototypes/x", "reports/x"))
-          and not PRIVATE_POINTER.search("[guide](docs/agents-guide.md)"), "")
+              "docs/plans/archive/x.md", "LANDSCAPE.md", "transcripts/a.md",
+              "research_notes/x", "prototypes/x", "reports/x")), "")
+    check("the pattern flags none of the newly public set and not the agents guide",
+          not any(PRIVATE_POINTER.search(text) for text in (
+              "docs/adr/0001.md", "docs/agents/domain.md", "see GLOSSARY.md",
+              "CLAUDE.md", "(AD" "R 0054)", "[guide](docs/agents-guide.md)")), "")
+
+
+def _check_the_pointer_scope(tree):
+    pointer = "docs/plans/x.md"
+    named = _plant_pointers(tree, {
+        "docs/agents/x.md": f"see {pointer}\n", "docs/adr/0001-x.md": f"see {pointer}\n",
+        "CLAUDE.md": f"see {pointer}\n", "GLOSSARY.md": f"see {pointer}\n",
+        "README.md": f"see {pointer}\n", "CONTRIBUTING.md": f"see {pointer}\n",
+        "docs/page.md": f"see {pointer}\n", "docs/sub/page.md": f"see {pointer}\n",
+        "docs/adr/0002-clean.md": "see docs/agents/x.md and GLOSSARY.md\n"})
+    check("a pointer into the private set is named in each public page, "
+          "the newly public set included",
+          named == sorted(["docs/agents/x.md", "docs/adr/0001-x.md", "CLAUDE.md",
+                           "GLOSSARY.md", "README.md", "CONTRIBUTING.md", "docs/page.md"]),
+          f"{named}")
+
+
+def _check_the_skill_stays_barred(tree):
+    forms = ("(AD" "R 0054)", "docs/adr/x.md", "docs/agents/x.md", "CLAUDE.md",
+             "GLOSSARY.md", "docs/plans/x.md", "research_notes/x", "reports/x.md",
+             "prototypes/x", "transcripts/x.md", "LANDSCAPE.md")
+    for form in forms:
+        named = _plant_pointers(tree, {"src/chemchi/skill/topic.md": f"see {form}\n",
+                                       "README.md": "fine\n"})
+        check(f"a skill page holding {form} is refused",
+              named == ["src/chemchi/skill/topic.md"], f"{named}")
+    for form in forms[:5]:
+        named = _plant_pointers(tree, {"src/chemchi/skill/topic.md": "fine\n",
+                                       "README.md": f"see {form}\n"})
+        check(f"a README line holding {form} passes", named == [], f"{named}")
+
+
+def test_the_public_pages_point_at_nothing_private():
+    print("\nthe public pages, the newly public set and the skill's files name no private "
+          "file, and the skill's files name no project document either")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    found = private_pointer_lines(root)
+    check("no line points into the private set", not found, "; ".join(found[:5]))
+    _check_the_pointer_regex()
+    for planted in (_check_the_pointer_scope, _check_the_skill_stays_barred):
+        with tempfile.TemporaryDirectory() as tmp:
+            planted(Path(tmp))
 
 
 def test_the_public_pages_quote_no_real_energy():
@@ -4022,9 +4157,9 @@ def test_the_public_pages_quote_no_real_energy():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    pattern = re.compile(r"-[0-9]+\.[0-9]{5,} *(?:Eh|E_h|hartree)")
+    pattern = ABSOLUTE_ENERGY
     found = [f"{page.relative_to(root)}:{number}: {line.strip()[:80]}"
-             for page in _public_pages(root)
+             for page in _manual_pages(root)
              for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1)
              if pattern.search(line)]
     check("no line quotes an absolute energy", not found, "; ".join(found[:5]))
@@ -4049,11 +4184,77 @@ def test_contributing_holds_the_development_notes():
                                                  "needs-triage", "needs-info", "wayfinder:")],
                 ("agent loop", "agent  loop"), ("thesis numbers", "numbers"),
                 ("unpublished systems", "systems"), ("home paths", "paths"),
-                ("host names", "names")]
+                ("host names", "names"), ("](CLAUDE.md)", "(CLAUDE.md)"),
+                ("](docs/agents/)", "](docs/agents)")]
     missed = [what for what, replacement in removals
               if what not in text
               or not contributing_problems(text.replace(what, replacement), gates)]
     check("removing any one of them fails the check", not missed, f"missed: {missed}")
+
+
+# What the newly public set must not hold, case-insensitive: a home or install
+# path, the old name, the research system's host and the thesis. The words are
+# assembled so this file spells none of them.
+_REDACTED = re.compile(r"/home/|/opt/|orca" "mon|cyclo" "dextrin|\\bthe" "sis\\b", re.I)
+
+
+def redaction_problems(root):
+    """`path: what` for every file of the newly public set under `root` whose
+    name or text holds a refused form, one per line."""
+    found = []
+    for path in _newly_public_files(root):
+        rel = path.relative_to(root).as_posix()
+        if _REDACTED.search(rel):
+            found.append(f"{rel}: the file name")
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for number, line in enumerate(text.splitlines(), 1):
+            if _REDACTED.search(line) or ABSOLUTE_ENERGY.search(line):
+                found.append(f"{rel}:{number}: {line.strip()[:80]}")
+    return found
+
+
+def test_the_newly_public_documents_are_redacted():
+    print("\nthe newly public set holds no home path, install path, old name, research "
+          "system or absolute energy")
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    found = redaction_problems(root)
+    check("the checkout's newly public set is redacted", not found,
+          f"{len(found)}: " + "; ".join(found[:5]))
+
+    old, system = "orca" "mon", "cyclo" "dextrin"
+    refused = {"a home path": "/home/x", "an install path": "/opt/orca",
+               "the old name": old, "the old name capitalised": old.capitalize(),
+               "the old prefix": f"{old.upper()}_X", "the research host": system,
+               "the thesis": "The" "sis", "an absolute energy": "E = -76.12345678 Eh"}
+    allowed = {"hypothesis": "a hypo" "thesis", "a relative energy": "-12.5 kJ/mol",
+               "a positive energy": "0.12345678 Eh barrier"}
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        for form, text in refused.items():
+            _plant(tree, {"docs/adr/0001-x.md": f"see {text} here\n"})
+            check(f"{form} fails in the set", redaction_problems(tree)
+                  == [f"docs/adr/0001-x.md:1: see {text} here"], f"{redaction_problems(tree)}")
+        for place in ("CLAUDE.md", "GLOSSARY.md", "docs/agents/x.md"):
+            _plant(tree, {"docs/adr/0001-x.md": "clean\n", place: f"{old}\n"})
+            check(f"the old name fails in {place}", len(redaction_problems(tree)) == 1,
+                  f"{redaction_problems(tree)}")
+            (tree / place).unlink()
+        _plant(tree, {f"docs/adr/0099-{old}-x.md": "clean\n"})
+        check("a file named for the old name fails by its name",
+              redaction_problems(tree) == [f"docs/adr/0099-{old}-x.md: the file name"],
+              f"{redaction_problems(tree)}")
+        (tree / f"docs/adr/0099-{old}-x.md").unlink()
+        for form, text in allowed.items():
+            _plant(tree, {"docs/adr/0001-x.md": f"see {text} here\n"})
+            check(f"{form} passes", redaction_problems(tree) == [],
+                  f"{redaction_problems(tree)}")
+        _plant(tree, {"docs/page.md": f"{old}\n", "README.md": f"/home/{old}\n",
+                      "src/mod.py": f"# {old}\n"})
+        check("a file outside the set passes", redaction_problems(tree) == [],
+              f"{redaction_problems(tree)}")
 
 
 BLACK_BOX_TESTS = [
@@ -4067,6 +4268,7 @@ SLOW_TESTS = [
 
 TESTS = [
     "test_adr_citations_and_numbers_are_sound",
+    "test_the_newly_public_documents_are_redacted",
     "test_the_public_tier_cites_no_plan_code",
     "test_the_readme_is_a_front_door",
     "test_the_manual_pages_exist_and_the_old_licence_page_does_not",

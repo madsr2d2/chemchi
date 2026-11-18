@@ -1,9 +1,9 @@
 # RDKit is a dependency, and the package has one bond rule
 
-RDKit is a declared dependency of orcamon (`dependencies = ["rdkit>=2024.3"]`),
+RDKit is a declared dependency of chemchi (`dependencies = ["rdkit>=2024.3"]`),
 not an extra. The machine that runs the jobs is a computational-chemistry
 machine, and RDKit sits beside the ORCA, xtb and CREST the person supplies;
-orcamon ships none of those engines, and RDKit is a BSD Python package.
+chemchi ships none of those engines, and RDKit is a BSD Python package.
 
 ## Decision
 
@@ -22,7 +22,7 @@ orcamon ships none of those engines, and RDKit is a BSD Python package.
   `test_remote_helper_imports_only_the_standard_library` holds that by reading
   every import in the file, at any depth.
 - The client mirror installs nothing; the compute machine has the chemistry
-  stack. A light client runs a chemistry command over SSH. orcamon builds no
+  stack. A light client runs a chemistry command over SSH. chemchi builds no
   automatic remote dispatch for that.
 - One bond rule: `core.geometry.bonds`, with its one radii table, and two
   hydrogens bonded under 1.0 Å (see the amendment below).
@@ -65,7 +65,7 @@ and missed them.
 
 `build/molecule.py`'s `supplied_bond_mol(symbols, bonds, coordinates=None)`
 builds a fresh unsanitised RDKit molecule from an explicit atom inventory and
-the bond pairs orcamon read: atom order kept, every atom explicit, the pairs as
+the bond pairs chemchi read: atom order kept, every atom explicit, the pairs as
 single bonds, disconnected fragments kept, a 3D conformer only when
 coordinates are given. It initialises the property cache
 (`UpdatePropertyCache(strict=False)`) and the ring information

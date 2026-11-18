@@ -1,15 +1,15 @@
 # The chain reads through a forking helper, and steps stay real processes
 Superseded by ADR 0049: the chain reads in-process, with the working folder and the environment passed as request fields, so the read helper and its fork protocol are gone. Steps that start, wait on or stop a job stay processes.
 
-`core.chain.Reader` used to read a run's tree by starting `orcamon` for every
+`core.chain.Reader` used to read a run's tree by starting `chemchi` for every
 read: `show`, `input`, `connectivity --list`, `geom`, `freqs`, `freqs --mode`,
 `energies`, `measure`, `changes`, `sites --no-fukui` and `barrier`. A full
 `--ts` exploration made about 1,600 of those processes, and each cost about
 122 ms under load, almost all of it importing the CLI again.
 
 The read now goes to one helper per `Reader`: `core.readhelper`, a package
-module started as a child (`python -m orcamon.core.readhelper`). It imports
-`orcamon.cli` once, then forks a fresh child for each request. The request
+module started as a child (`python -m chemchi.core.readhelper`). It imports
+`chemchi.cli` once, then forks a fresh child for each request. The request
 carries the command's argv, its working folder and its environment; the child
 applies all three and calls the CLI's own `main`, and the reply is the exit
 status and the captured stdout and stderr, exactly what `subprocess.run` with
@@ -58,7 +58,7 @@ the chain without being declared and covered by the identity test.
 Import-time values were the stated risk of importing once. The audit found:
 
 - `core.cache.CACHE_KEY` is a hash of the parser modules' source. The helper
-  imports `orcamon` from the arm's own source (the shebang interpreter and
+  imports `chemchi` from the arm's own source (the shebang interpreter and
   the environment that names it), so the key is the arm's code's, and the
   cache folder is read from the request's environment at each call.
 - `core.chain.Children()` is the run's table of live step processes. Reads
@@ -66,7 +66,7 @@ Import-time values were the stated risk of importing once. The audit found:
   carry back.
 - No core or CLI module reads `os.environ` or the working folder in an
   assignment at import. The one environment-dependent default, the parser's
-  `--root` from `ORCAMON_ROOT`, is read when `main` builds the parser, which
+  `--root` from `CHEMCHI_ROOT`, is read when `main` builds the parser, which
   every request does after applying its own environment.
 
 This reverses the package's assumption that the chain starts every step as a

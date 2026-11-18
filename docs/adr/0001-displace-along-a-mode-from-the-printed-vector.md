@@ -1,7 +1,7 @@
 # Displace along a mode from ORCA's printed vector, not an IRC
 
 To move a geometry along one of a Hessian's normal modes -- for example to push
-a transition state off its saddle before optimizing -- orcamon applies the
+a transition state off its saddle before optimizing -- chemchi applies the
 mode's own printed displacement pattern directly, undoing the mass factor ORCA
 writes into the `NORMAL MODES` block, rather than starting an IRC job with a
 large initial step. The direct displacement is instant, standard-library only,
