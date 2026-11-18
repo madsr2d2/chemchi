@@ -612,7 +612,7 @@ def test_a_plateau_raises_no_event():
 
 
 def test_v_cycles_the_three_representations():
-    print("\nD7: v cycles CPK -> vdW -> wireframe -> CPK in the pane")
+    print("\nv cycles CPK -> vdW -> wireframe -> CPK in the pane")
     import asyncio
     import tempfile
     import time as _time
@@ -687,7 +687,7 @@ def test_the_cell_size_comes_from_the_winsize():
 
 
 def test_the_side_column_resizes():
-    print("\n< and > resize the side column and the job name with it (D5)")
+    print("\n< and > resize the side column and the job name with it")
     import asyncio
     import tempfile
     import time as _time
@@ -757,7 +757,7 @@ def test_the_side_column_resizes():
 
 
 def test_a_step_computes_the_bonds_once():  # noqa: PLR0915
-    print("\na + on an edit computes the bonds of the geometry it moves exactly once (D12)")
+    print("\na + on an edit computes the bonds of the geometry it moves exactly once")
     import asyncio
     import tempfile
     import time as _time
@@ -948,7 +948,7 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
         pane.set_selection(())
         pane.set_group(frozenset({7, 8, 9}))
         await press("G")
-        # SP3: with the group and the picks cleared, the picture itself
+        # With the group and the picks cleared, the picture itself
         # must show the pending layer change -- not only the title.
         width, height = pane.content_size.width, pane.content_size.height
         atoms = pane.session.atoms_for(pane.session.job, pane.session.point)
@@ -1049,7 +1049,7 @@ async def _drive_g_draft(root, hold_read_s=0):  # noqa: PLR0915
 
 
 def test_g_moves_atoms_between_the_layers():
-    print("\nG toggles the group or the picks between the QM region and the environment (D5-D7)")
+    print("\nG toggles the group or the picks between the QM region and the environment")
     import asyncio
     import tempfile
     from pathlib import Path
@@ -1073,7 +1073,7 @@ def test_g_refuses_after_a_slow_draft_read():
 
 
 def test_escape_backs_out_one_step():
-    print("\nescape backs out one step: the newest edit first, then the picks (D1, D4)")
+    print("\nescape backs out one step: the newest edit first, then the picks")
     import asyncio
     import tempfile
     import time as _time
@@ -1102,7 +1102,7 @@ def test_escape_backs_out_one_step():
 
             await pilot.press("d")
             await pilot.pause(0.2)
-            check("d is no longer a geometry key, and pressing it shows no distances (D4)",
+            check("d is no longer a geometry key, and pressing it shows no distances",
                   not any(key == "d" or action == "toggle_distances"
                           for key, action, _ in GEOMETRY_BINDINGS)
                   and geometry.show_distances is False,
@@ -1120,7 +1120,7 @@ def test_escape_backs_out_one_step():
             await pick("1 0 2")
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("with no edit escape clears the picks and the title (D1)",
+            check("with no edit escape clears the picks and the title",
                   geometry.session.picks == () and "angle" not in title(),
                   f"{geometry.session.picks} {title()!r}")
 
@@ -1136,7 +1136,7 @@ def test_escape_backs_out_one_step():
             kept = not geometry.session.edits and geometry.session.picks == (1, 0, 2)
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape removes the live edit and keeps the picks, then clears them (D1)",
+            check("escape removes the live edit and keeps the picks, then clears them",
                   edited and kept and geometry.session.picks == (),
                   f"{edited} {kept} {geometry.session.picks} {title()!r}")
 
@@ -1281,7 +1281,7 @@ def test_note_refusals():
 
 
 def test_single_point_leaves_no_dangling_block():
-    print("\nderive --single-point: a nested block goes whole, tail and all (D18)")
+    print("\nderive --single-point: a nested block goes whole, tail and all")
     import tempfile
     from pathlib import Path
 
@@ -1352,7 +1352,7 @@ def test_single_point_leaves_no_dangling_block():
 
 
 def test_boundary_hydrogens_are_one_warning():
-    print("\ncheck: every bond to hydrogen the QM boundary cuts is one warning (D4)")
+    print("\ncheck: every bond to hydrogen the QM boundary cuts is one warning")
     import tempfile
     from pathlib import Path
 
@@ -1762,7 +1762,7 @@ def test_ordinary_commands_answer_for_every_program():
         saved = os.environ.get("XDG_CACHE_HOME")
         os.environ["XDG_CACHE_HOME"] = str(Path(tmp) / "cache")
         try:
-            # RX5 gives run and stop their own path for an xtb or CREST job:
+            # `run` and `stop` have their own path for an xtb or CREST job:
             # with no job file they answer rather than refuse as ORCA-only.
             refused = {command: run_chemchi([*argv, command, "xtb_slurm"])
                        for command in ("check", "input", "errors")}

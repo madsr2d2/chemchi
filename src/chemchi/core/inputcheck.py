@@ -7,7 +7,7 @@ ORCA has no keyword for, more processes than this machine's physical cores
 or more memory than it has, or an output a re-run would overwrite.
 Everything here is read-only.
 
-The electron count checked is the WHOLE system's (D6): on a multilayer job
+The electron count checked is the WHOLE system's: on a multilayer job
 the QM region's count depends on the link atoms ORCA inserts, so
 `Charge_Total`/`Mult_Total` are what is compared. A multilayer job that sets
 neither is a warning, not an error. The QM region's own `qm_parity` warning
@@ -36,7 +36,7 @@ from .orca_input import (
     OPTIMIZER_RUN_TYPES, COMMENT_RE, PAL_RE, atom_references, initial_hessian, qm_atoms,
 )
 
-# The NEB end file a `%neb` block names (D19): `NEB_End_XYZFile
+# The NEB end file a `%neb` block names: `NEB_End_XYZFile
 # "product.xyz"`, in the letter case the input writes it.
 _NEB_END_RE = re.compile(r'^\s*NEB_End_XYZFile\s+"([^"\n]+)"', re.IGNORECASE | re.MULTILINE)
 
@@ -53,8 +53,8 @@ _DOCKER_GUEST_RE = re.compile(r'\bGUEST\s+"([^"\n]+)"', re.IGNORECASE)
 # through `atom_references`, which knows only the input's own geometry.
 _DOCKER_BIAS_RE = re.compile(r"\{\s*B\s+([^{}]*)\}", re.IGNORECASE)
 
-# The `%` names that open a multi-line block ORCA reads with its own `end`
-# (D18). A name the checker cannot place is never the reason for a finding: a
+# The `%` names that open a multi-line block ORCA reads with its own `end`.
+# A name the checker cannot place is never the reason for a finding: a
 # false error would make `run` refuse a valid job, so only these are examined.
 _BLOCK_NAMES = frozenset({"geom", "irc", "neb", "qmmm", "coords", "basis"})
 # ORCA's one-line settings: complete on their own line, so a later `end` is
@@ -79,7 +79,7 @@ class InputCheck:
     mult: int | None
     errors: list
     warnings: list
-    # The displaced gradients ORCA computes for a numerical Hessian (D7):
+    # The displaced gradients ORCA computes for a numerical Hessian:
     # the seed (`Calc_Hess`) and the final frequencies, separately, or None
     # where that Hessian is analytic or read from a file.
     seed_hessian_displacements: int | None = None
@@ -133,7 +133,7 @@ def _block_end(lines: list, i: int) -> tuple[int | None, int]:
 
 
 def _unbalanced_blocks(text: str) -> list:  # noqa: C901
-    """The two certain block errors (D18): an `end` line that closes no
+    """The two certain block errors: an `end` line that closes no
     block, and a block ORCA reads with an `end` still open at the geometry
     line or the end of the file. A `%compound` script, and everything after
     its opener, is not examined."""
@@ -448,7 +448,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
     errors: list[Finding] = []
     warnings: list[Finding] = []
 
-    # D18: an input whose blocks do not balance would not run; the two
+    # An input whose blocks do not balance would not run; the two
     # certain cases are an error, so `check` exits 1 and `run` refuses.
     errors += _unbalanced_blocks(text)
     # A `PALn` ORCA has no keyword for would stop the job at its input line.
@@ -479,7 +479,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
             errors.append(Finding("hessian_file",
                                   f"{hess['file']}: the Hessian this input reads does not exist"))
 
-    # D19: the path's other end, which ORCA reads as this input's own system.
+    # The path's other end, which ORCA reads as this input's own system.
     # The file has to exist; its atoms are compared with the input's geometry
     # only where that geometry is read at all (`%coords` is not). The NEB-TS
     # TS guess is read the same way, from a `TS` line inside `%neb`.
@@ -547,7 +547,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
         numhess = re.search(r"^\s*NumHess\s+true\b",
                             COMMENT_RE.sub("", text), re.I | re.M) is not None
         runs = {r.lower() for r in inp.run_types}
-        # D7: `Calc_Hess` is read by the optimizer only; a frequency-only job
+        # `Calc_Hess` is read by the optimizer only; a frequency-only job
         # computes its one Hessian whatever `%geom` says.
         if hess == {"kind": "Calc_Hess", "value": True} and (inp.multilayer or numhess) \
                 and runs & OPTIMIZER_RUN_TYPES:
@@ -571,7 +571,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
             if atoms[q][0] == "H" or atoms[e][0] == "H":
                 d = math.dist(atoms[q][1:], atoms[e][1:])
                 boundary_h.append((q, e, d))
-        # D4: one bond keeps the exact finding; several become one warning,
+        # One bond keeps the exact finding; several become one warning,
         # so a QM region around the heavy atoms is not 19 near-identical lines.
         if len(boundary_h) == 1:
             q, e, d = boundary_h[0]
@@ -586,7 +586,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
             warnings.append(Finding(
                 "qm_boundary_h", f"{len(boundary_h)} bonds to hydrogen cross the "
                                  f"QM boundary: {listed}{more}"))
-        # D7: a cut bond that is not a plain C-C one gets a link atom where
+        # A cut bond that is not a plain C-C one gets a link atom where
         # it fits least. An out-of-range QM index is already an `index_range`
         # error; `cuts` cannot walk past the geometry's end.
         if all(0 <= i < len(atoms) for i in qm):
@@ -600,7 +600,7 @@ def check_input(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
                         f"the QM boundary cuts {c.inside} {atoms[c.inside][0]}-"
                         f"{c.outside} {atoms[c.outside][0]} ({c.distance:.2f} Å): "
                         f"{reason_text}; a link atom fits a single C-C bond best"))
-            # D6: the QM region's electrons, one hydrogen cap per cut bond
+            # The QM region's electrons, one hydrogen cap per cut bond
             # (chemchi's reading), against the `*` line's multiplicity.
             if inp.charge is not None and inp.mult is not None:
                 z = selection.electrons(atoms, qm, 0)

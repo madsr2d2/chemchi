@@ -56,7 +56,7 @@ def _render(answer: CleanAnswer) -> Result:
 
 
 def clean_scratch(request: CleanRequest) -> CleanAnswer:
-    """Delete the job's own scratch files (D9): the displaced-gradient,
+    """Delete the job's own scratch files: the displaced-gradient,
     cosmo, gbw and tmp files directly in its directory, never `<stem>.gbw`,
     the final wavefunction a restart reads, and never its input, output,
     Hessian, geometry or another job's files. `--dry-run` names what would go

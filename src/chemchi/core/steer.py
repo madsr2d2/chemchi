@@ -20,7 +20,7 @@ STEER_SCHEMA = 1
 
 def state_dir() -> Path:
     """`$XDG_STATE_HOME/chemchi`, or `~/.local/state/chemchi` when the
-    variable is unset or empty (D3). Not `mkdir`ed here: a reader must not
+    variable is unset or empty. Not `mkdir`ed here: a reader must not
     create the directory just by looking."""
     root = os.environ.get("XDG_STATE_HOME")
     if root:
@@ -29,24 +29,24 @@ def state_dir() -> Path:
 
 
 def host_name() -> str:
-    """The host component of every state file name (D4): the machine's name
+    """The host component of every state file name: the machine's name
     with anything that could complicate a file name -- or a glob -- replaced
     by `_`, and a fallback for a hostname that is empty."""
     return re.sub(r"[^A-Za-z0-9._-]", "_", socket.gethostname()) or "localhost"
 
 
 def view_path(pid: int | None = None) -> Path:
-    """This TUI's view file, or another pid's when one is given (D3)."""
+    """This TUI's view file, or another pid's when one is given."""
     return state_dir() / f"view-{host_name()}-{pid or os.getpid()}.json"
 
 
 def focus_path(pid: int) -> Path:
-    """The focus file the CLI writes for the TUI with `pid` (D3)."""
+    """The focus file the CLI writes for the TUI with `pid`."""
     return state_dir() / f"focus-{host_name()}-{pid}.json"
 
 
 def scan_path(pid: int | None = None) -> Path:
-    """This TUI's scan-cost file, or another pid's when one is given (D3).
+    """This TUI's scan-cost file, or another pid's when one is given.
 
     A TUI writes it after each scan pass, so an agent can answer "why is the
     TUI slow?" by reading the newest live TUI's file and naming the jobs with
@@ -56,7 +56,7 @@ def scan_path(pid: int | None = None) -> Path:
 
 def write_json(path: Path, doc: object) -> None:
     """Write `doc` at `path` atomically: a temporary file beside it, then
-    rename (D3). A reader never sees a half-written document, and a crash
+    rename. A reader never sees a half-written document, and a crash
     leaves the previous one in place."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -76,7 +76,7 @@ def read_json(path: Path) -> dict | None:
 
 def alive(pid: int) -> bool:
     """Whether the process `pid` exists. Signal 0 delivers nothing; it only
-    asks the kernel whether the pid does (D4). A process owned by another
+    asks the kernel whether the pid does. A process owned by another
     user is live but unsignallable, hence the PermissionError."""
     try:
         os.kill(pid, 0)
@@ -89,7 +89,7 @@ def alive(pid: int) -> bool:
 
 def live_views() -> list[dict]:
     """Every live TUI's view document on this host, most recently updated
-    first (D4). A file whose name does not carry an integer pid, whose
+    first. A file whose name does not carry an integer pid, whose
     document is not a dict or whose pid does not match the name is not a
     view; another host's files are never read."""
     prefix = f"view-{host_name()}-"
@@ -109,7 +109,7 @@ def live_views() -> list[dict]:
 
 def current_view() -> dict | None:
     """The live TUI the CLI talks to: the one updated most recently, or None
-    when no TUI is running on this host (D4)."""
+    when no TUI is running on this host."""
     views = live_views()
     return views[0] if views else None
 
@@ -119,7 +119,7 @@ def write_focus(view: dict, file: object,  # noqa: PLR0913
                 step: int | None = None, cycle: int | None = None,
                 mode: object = None, group: list | tuple | None = None,
                 beside: object = None) -> str:
-    """Write one focus request for `view`'s TUI and return its id (D3, D9).
+    """Write one focus request for `view`'s TUI and return its id.
 
     The request's keys, its id's form and the steering schema number live
     here, beside `take_focus`, which reads the request back. The caller has
@@ -161,7 +161,7 @@ def take_focus(pid: int) -> dict | None:
 
 def remove_stale() -> int:
     """Remove this host's view, focus and scan files whose pid no longer
-    exists, and say how many went (D4). A dead TUI cannot clean up after
+    exists, and say how many went. A dead TUI cannot clean up after
     itself, and another host's files are never touched."""
     removed = 0
     for kind in ("view", "focus", "scan"):

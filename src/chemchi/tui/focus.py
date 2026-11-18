@@ -17,7 +17,7 @@ from pathlib import Path
 from ..core.geometry import parse_atom_list
 
 # How long a request naming a job that is not parsed yet is kept while one
-# rescan runs (D9): a focus is taken without confirmation, and `b` returns the
+# rescan runs: a focus is taken without confirmation, and `b` returns the
 # person to where they were before the agent's last one.
 FOCUS_WAIT_S = 10.0
 
@@ -184,9 +184,9 @@ def message(label: str, other_label: str | None, notes: list[str]) -> str:
 
 
 def answer(doc: dict, ok: bool, text: str, beside_label: str | None) -> dict | None:
-    """The answer `chemchi focus` waits for in the view file (D9), or None for
-    a draft the TUI showed by its own focus: that never answers an agent
-    (D10), so a person's `w` cannot consume the agent's answer. A pair
+    """The answer `chemchi focus` waits for in the view file, or None for
+    a draft the TUI showed by its own focus: that never answers an agent,
+    so a person's `w` cannot consume the agent's answer. A pair
     request's answer echoes `beside`: the second job's label, or its file when
     no job by that name was found; `focus --beside` refuses a TUI that does
     not echo it."""

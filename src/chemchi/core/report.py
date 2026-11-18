@@ -109,7 +109,7 @@ class JobReport:
     # phase banner was read.
     phase: str | None = None
     # Which program wrote the log, and -- for a CREST run -- the number of
-    # unique conformers its ensemble ended with (D9).
+    # unique conformers its ensemble ended with.
     program: str = "orca"
     conformers: int | None = None
     # ORCA printed that a numerical Hessian did not finish; defaulted so a
@@ -130,8 +130,8 @@ class JobReport:
     _converged_reason: str | None = field(default=None, repr=False)
     _path_summary: str | None = field(default=None, repr=False)
     _path_progress: str | None = field(default=None, repr=False)
-    # What the input sets up, for the summary pane before the output exists
-    # (D3): every QM/layer region as (name, count), the frozen-atom count,
+    # What the input sets up, for the summary pane before the output exists:
+    # every QM/layer region as (name, count), the frozen-atom count,
     # where the coordinates come from, and the resources asked for.
     _regions: list = field(default_factory=list, repr=False)
     _frozen_atoms: int | None = field(default=None, repr=False)
@@ -291,7 +291,7 @@ def escape_markup(text: str) -> str:
 def status_style_for(status: Status, flagged: bool) -> str:
     """The style a status takes, given whether its job carries Attention
     flags: a finished job with something to look at is not shown in success
-    green. One rule for the report and the jobs pane (D5)."""
+    green. One rule for the report and the jobs pane."""
     if status is Status.FINISHED and flagged:
         return FINISHED_WITH_FLAGS_STYLE
     return STATUS_STYLE[status]
@@ -462,7 +462,7 @@ def render_plain(report: JobReport) -> str:
     return _plain(report_lines(report))
 
 
-# --- the summary pane (D2) --------------------------------------------------
+# --- the summary pane --------------------------------------------------
 #
 # The TUI's summary, not `chemchi show`: one labelled row per fact, so what
 # the job IS -- run, level, solvent, system -- reads at a glance. The dense
@@ -506,7 +506,7 @@ def _level_parts(method: str) -> tuple[list[str], list[str], list[str]]:
 
 
 def summary_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0915
-    """The summary pane's labelled rows (D2), one fact per line.
+    """The summary pane's labelled rows, one fact per line.
 
     TUI-only: `chemchi show` keeps `report_lines`, whose identity block and
     criteria lists are for a reader with the whole screen. Here the run, the
@@ -515,7 +515,7 @@ def summary_lines(report: JobReport) -> list[Line]:  # noqa: C901, PLR0912, PLR0
     `threads` for xtb/CREST) is shown whenever the input set them.
 
     The label is not a row: the geometry pane's bottom border and the job
-    list carry it (D3)."""
+    list carry it."""
     def row(label: str, segs: list[Segment]) -> Line:
         return (label.strip(), [(f"{label:<9}", None), *segs])
 
@@ -790,7 +790,7 @@ def describe_point(point: GeometryPoint | FileGeometry | PathPoint | None) -> st
 
 
 def external_xtb(root: Path | str, environment: dict[str, str], job: Job) -> dict | None:
-    """The environment ORCA would give a job's external xtb (D11): `{"value",
+    """The environment ORCA would give a job's external xtb: `{"value",
     "source"}` -- the request's `XTBEXE`, or the root's `.chemchi.env` one
     (`source` its path), or `{"value": None, "source": None}` when neither
     sets it. None when the job has no ORCA input or does not call xtb, so the

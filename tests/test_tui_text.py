@@ -425,7 +425,7 @@ def test_the_tui_starts_one_text_pane():
 
 
 def test_the_text_pane_draws_with_the_cells_dot_aspect():
-    print("\nD13: the text pane reads the terminal's cell and hands its dot aspect "
+    print("\nthe text pane reads the terminal's cell and hands its dot aspect "
           "to the render")
     import asyncio
     import tempfile

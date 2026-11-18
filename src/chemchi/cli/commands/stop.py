@@ -46,7 +46,7 @@ def _render(answer: StopAnswer) -> Result:
 
 
 def stop_job(request: StopRequest) -> StopAnswer:
-    """End a job's ORCA, xtb or CREST run on this machine (D6, D7): the
+    """End a job's ORCA, xtb or CREST run on this machine: the
     `orca` driver running that job's input, or the `xtb`/`crest` processes
     on the coordinate file its command names, and their whole process trees,
     and nothing else -- SIGTERM to all of them, then SIGKILL to whatever
@@ -67,7 +67,7 @@ def stop_job(request: StopRequest) -> StopAnswer:
     else:
         # An xtb or CREST job file names the coordinate file directly; a run
         # found from its log alone says it in the log, and one whose first
-        # output is not written yet keeps the fixed name `run` writes (D6).
+        # output is not written yet keeps the fixed name `run` writes.
         tokens = commandjob.read_job_file(
             commandjob.job_file(job.state.path, job.state.file_stem, program), program)
         coordinate = tokens[1] if tokens is not None else (

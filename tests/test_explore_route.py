@@ -1519,7 +1519,7 @@ def test_a_full_history_names_its_oldest_geometry_kept():
 
 
 def test_each_job_opens_in_its_defaults():
-    print("\nevery job opens in its display defaults, multilayer see-through (D4, D5)")
+    print("\nevery job opens in its display defaults, multilayer see-through")
     import asyncio
     import tempfile
     import time as _time
@@ -1550,7 +1550,7 @@ def test_each_job_opens_in_its_defaults():
                 await pilot.press(key)
                 await pilot.pause(0.2)
 
-            # D5: qmx carries only an input, but its `%qmmm` block makes it
+            # Qmx carries only an input, but its `%qmmm` block makes it
             # multilayer.
             await show(qmx_job)
             check("the multilayer job opens CPK, fog and see-through",
@@ -1861,7 +1861,7 @@ def test_edit_drafts_a_job():
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         # The whole body steers a TUI of this process: its state must not be
-        # the person's own (§ Conventions).
+        # the person's own.
         os.environ["XDG_STATE_HOME"] = tmp
         try:
             root = Path(tmp) / "tree"
@@ -2571,7 +2571,7 @@ def test_an_irc_from_an_neb_ts_drops_the_neb_block():
 
 
 def test_check_reports_an_unbalanced_block():
-    print("\ncheck: an end that closes no block, and a block left open (D18)")
+    print("\ncheck: an end that closes no block, and a block left open")
     import tempfile
     from pathlib import Path
 
@@ -2658,7 +2658,7 @@ def test_check_reports_an_unbalanced_block():
 
 
 def test_check_counts_the_seed_hessian_of_an_optimization():
-    print("\ncheck: the seed Hessian is counted only when the job optimizes (D7)")
+    print("\ncheck: the seed Hessian is counted only when the job optimizes")
     import tempfile
     from pathlib import Path
 
@@ -4896,11 +4896,11 @@ def test_a_stop_marker_beats_a_fresh_file_under_mtime():
         (job / "start.xyz").write_text("2\n\nH 0 0 0\nH 0 0 0.74\n")
         (job / "job.xtb").write_text("xtb start.xyz --opt\n")
         # The job file predates the run's files, so the fresh file below is
-        # this run's (D4), and mtime liveness reads it as running.
+        # this run's, and mtime liveness reads it as running.
         old = __import__("time").time() - 30
         os.utime(job / "start.xyz", (old, old))
         os.utime(job / "job.xtb", (old, old))
-        # A run's fixed-name files carry its stem as namespace (D2).
+        # A run's fixed-name files carry its stem as namespace.
         (job / "job.xtbrestart").write_text("restart\n")
         runner.stopped_marker_path(job, "job").write_text("")
         code, document, err = run_json(["--root", str(root), "--liveness", "mtime",
@@ -5524,7 +5524,7 @@ def test_derive_push_holds_a_broken_bond_past_its_target():
 
 
 def test_connectivity_names_a_ring_that_left_its_chair():
-    print("\nconnectivity: a six-ring that flipped out of its chair (D11)")
+    print("\nconnectivity: a six-ring that flipped out of its chair")
     import tempfile
     from pathlib import Path
 
@@ -5763,7 +5763,7 @@ def test_ring_reading_warning_preserves_its_scope_and_keys():
 
 
 def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
-    print("\na growing xtb optimisation keeps each cycle's own frame (D1)")
+    print("\na growing xtb optimisation keeps each cycle's own frame")
     import tempfile
     from pathlib import Path
 
@@ -5778,7 +5778,7 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
                         and all(abs(a - b) <= 1e-6 for a, b in zip(row[1:], atom[1:]))
                         for row, atom in zip(got, want)))
 
-    # Cycles 1-2 only, and the two frames the first refresh can see (D1).
+    # Cycles 1-2 only, and the two frames the first refresh can see.
     cut = XTB_OPT_LOG.index("........................................................................\n"
                              ".............................. CYCLE    3")
     head, tail = XTB_OPT_LOG[:cut], XTB_OPT_LOG[cut:]
@@ -5797,7 +5797,7 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
             f.write(xtbopt_frame(RING_BOAT, -5.085))
         job.refresh(Liveness(False, "process"))
         by_cycle = {p.cycle: p.atoms for p in job.state.points}
-        check("cycle 3 takes frame 2 and cycle 1 keeps frame 0 as the log grows (D1)",
+        check("cycle 3 takes frame 2 and cycle 1 keeps frame 0 as the log grows",
               first == [(1, 6), (2, 6)]
               and same(by_cycle.get(3, []), RING_BOAT)
               and same(by_cycle.get(1, []), RING_CHAIR),
@@ -5823,7 +5823,7 @@ def test_an_xtb_optimisation_keeps_its_frames_as_it_grows():
                 f.write(xtbopt_frame(RING_BOAT, -5.085))
 
             code, doc, err = run_json([*argv, "connectivity", "ring"])
-            check("a cycle read after a cached parse is its own frame: the ring left its chair (D1)",
+            check("a cycle read after a cached parse is its own frame: the ring left its chair",
                   cached and code == 0 and doc is not None
                   and doc["rings"] == [{"atoms": [0, 1, 2, 3, 4, 5],
                                         "before": "heuristic chair reading: yes",
@@ -5922,7 +5922,7 @@ def test_the_runner_starts_and_stops_xtb_and_crest():  # noqa: PLR0915
             except OSError:
                 comm = ""
             out = (d / "job.out").read_text()
-            check("start_program leaves xtb detached and running, with the D5 "
+            check("start_program leaves xtb detached and running, with the "
                   "environment and its command in job.out",
                   code is None and runner.alive(pid) and comm == "xtb"
                   and "program call               : xtb job.xyz --opt -P 4" in out

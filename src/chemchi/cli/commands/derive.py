@@ -231,7 +231,7 @@ SCAN_KINDS = (("scan_distance", "B", 2), ("scan_angle", "A", 3), ("scan_dihedral
 
 
 def _scan_spec(args, point):
-    """The scan `derive` writes (D1) as {"kind", "letter", "atoms", "start",
+    """The scan `derive` writes as {"kind", "letter", "atoms", "start",
     "end", "steps"}, or None. The start is --scan-from, else the coordinate's
     value in the chosen geometry (measured). Every refusal is before anything
     is written."""
@@ -264,7 +264,7 @@ def _scan_spec(args, point):
 
 
 def _scan_needs_an_optimizer(keywords: str | None, template) -> None:
-    """Refuse a scan whose written `!` line runs no optimizer (D2): ORCA reads
+    """Refuse a scan whose written `!` line runs no optimizer: ORCA reads
     `%geom Scan` only in an optimization, so a scan derived from a frequency
     job without --keywords would not scan."""
     from ...core.orca_input import OPTIMIZER_RUN_TYPES
@@ -332,7 +332,7 @@ def _docker_complex_qm(job, point) -> tuple | None:
 
 
 def _neb_ends_match(reactant, atoms, end_job, end_atoms) -> None:
-    """Refuse an NEB end that is not the reactant's own system (D19, the same
+    """Refuse an NEB end that is not the reactant's own system (the same
     rule `--like` applies): a different atom count, or an element at an index
     the reactant has another element at. The message names the first such
     atom, so a scrambled path is caught before ORCA is given it."""
@@ -349,7 +349,7 @@ def _neb_ends_match(reactant, atoms, end_job, end_atoms) -> None:
 
 
 def _end_is_relaxed(member) -> bool:
-    """Whether an NEB end's job holds an optimised geometry (D19): an ORCA or
+    """Whether an NEB end's job holds an optimised geometry: an ORCA or
     xtb job whose optimisation converged, or a CREST run that finished, whose
     conformers CREST optimised. Anything else -- a single point, a scan step,
     an optimisation that hit MaxIter, a killed run -- is what ORCA's own
@@ -386,7 +386,7 @@ def _neb_guess(path: str, job, atoms) -> list:
 
 def _neb_end(job, point, end_job, written_keywords, stem: str,  # noqa: PLR0913
              images: int | None = None, guess_atoms=None) -> tuple:
-    """The `--neb-ts PRODUCT` request (D19): the end geometry to write beside
+    """The `--neb-ts PRODUCT` request: the end geometry to write beside
     the draft, its file name and comment, and the document, the text line and
     the warnings it earns. `product.xyz` is the name the written `%neb` block
     gives, so the draft's `stem` -- the input it is written from, the
@@ -425,8 +425,8 @@ def _neb_end(job, point, end_job, written_keywords, stem: str,  # noqa: PLR0913
 
 
 def _same_system(template, job, atoms, source_qm=None) -> None:
-    """Refuse a `--like` template that is not the same system as the source
-    (D3): the template's size, element order and total charge and
+    """Refuse a `--like` template that is not the same system as the source:
+    the template's size, element order and total charge and
     multiplicity must match the source geometry's. `source_qm` is the
     geometry's own charge and multiplicity where that differs from the
     source input's -- a docked complex's."""
@@ -739,7 +739,7 @@ def _read_orca(args, opts: Common, job, loader) -> DeriveOrcaRequest:  # noqa: C
     neb_lines: list[str] = []
     neb_warnings: list[str] = []
     if args.neb_ts is not None:
-        # D19: an NEB-TS is its own kind of path job, and needs the whole
+        # An NEB-TS is its own kind of path job, and needs the whole
         # input to itself. Every refusal comes before a directory exists.
         if args.replace:
             raise UsageError("--neb-ts writes a new job: use it with --draft, not --replace")
@@ -881,7 +881,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
                                           inhess=req.inhess, qm_atoms=req.after, scan=req.scan_tuple)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        # A replaced seed queues nothing today, and that stays (D5).
+        # A replaced seed queues nothing today, and that stays.
         outcome = draft.finish_draft(written, loader, None)
         found = outcome.findings
         out_path = job.out_path
@@ -974,7 +974,7 @@ def _work_orca(req: DeriveOrcaRequest) -> DeriveAnswer:  # noqa: C901, PLR0915
 
 
 def _read_crest(args, opts, job, loader) -> DeriveCrestRequest:  # noqa: C901, PLR0912, PLR0915
-    """Step one for `--crest RUNTYPE` (D7-D10): read and validate the flags."""
+    """Step one for `--crest RUNTYPE`: read and validate the flags."""
     rt = args.crest
     if args.replace or args.keywords is not None or args.inhess is not None \
             or args.qm_atoms is not None or args.add_qm is not None \
@@ -1142,29 +1142,29 @@ def _render(answer) -> Result:
 
 
 def handler(args: argparse.Namespace, job: Job) -> Result:
-    """Write a NEW job from one of the job's geometries (D6): the source
+    """Write a NEW job from one of the job's geometries: the source
     input's text with its `!` lines optionally replaced by --keywords and its
     geometry replaced by the requested point's. It is checked like
     `chemchi check` and shown in the person's TUI; a check error exits 1 but
     keeps the files. Every refusal (an existing directory, a `%coords` source,
     an unreadable input) leaves nothing behind.
 
-    With `--replace` (D15) the source job's own seed is overwritten instead:
+    With `--replace` the source job's own seed is overwritten instead:
     it needs an explicit `--yes`, refuses a job that may still be running,
     keeps the old input and geometry as `.bak` (the first `.bak` is never
     replaced) and names the `--rerun` the old output needs.
 
-    `--inhess HJOB` (D17) starts the written job from HJOB's finished Hessian:
+    `--inhess HJOB` starts the written job from HJOB's finished Hessian:
     its `inhess Read`/`InHessName` lines go into the input's `%geom` block and
     its `Calc_Hess` line goes, both for a draft and for a replace. HJOB must
     have a `<stem>.hess`; nothing is written without it.
 
-    `--qm-atoms`, `--add-qm` and `--remove-qm` (D5) rewrite the atoms of the
+    `--qm-atoms`, `--add-qm` and `--remove-qm` rewrite the atoms of the
     input's existing `QMAtoms { }` list; an input without one is refused. A
     changed list warns that the `*` line's charge and multiplicity are the QM
     region's and must be checked again.
 
-    `--like JOB` (D2, D3) takes the new job's input from JOB, a job of the
+    `--like JOB` takes the new job's input from JOB, a job of the
     same system -- e.g. a multilayer job's `%qmmm` block for a single-layer
     job's geometry: its `!` lines (unless `--keywords`), its blocks and its
     `*` line's charge and multiplicity, with the source's geometry. JOB's
@@ -1172,7 +1172,7 @@ def handler(args: argparse.Namespace, job: Job) -> Result:
     order, total charge or multiplicity) is refused before a
     directory exists. It works with `--draft` only.
 
-    `--neb-ts PRODUCT` (D19) writes an NEB-TS job: the source's addressed
+    `--neb-ts PRODUCT` writes an NEB-TS job: the source's addressed
     geometry is the input's, PRODUCT's latest geometry is written beside it
     as `product.xyz`, and the input gets a `%neb` block whose
     `NEB_End_XYZFile` names that file, replacing any `%neb` block the source
@@ -1183,7 +1183,7 @@ def handler(args: argparse.Namespace, job: Job) -> Result:
     about, not refused: ORCA's own pre-optimisation of the ends is the
     person's choice to add.
 
-    With `--crest RUNTYPE` (D7-D10) the new job is CREST's own input file
+    With `--crest RUNTYPE` the new job is CREST's own input file
     instead: `job.toml` and `job.xyz`, with the person's method, solvent and
     runtype, and, with `--hold`, a `$constrain` file holding the chosen
     atoms' shape.

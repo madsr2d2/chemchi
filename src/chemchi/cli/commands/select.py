@@ -25,7 +25,7 @@ EXAMPLE = "chemchi select opt/ts --atoms 42 --molecule"
 
 class _Step(argparse.Action):
     """One selection step: record `(dest, value)` in the order the command
-    line gives it, so `select` can apply its steps in that order (D10)."""
+    line gives it, so `select` can apply its steps in that order."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         steps = list(getattr(namespace, "steps", None) or [])
@@ -88,7 +88,7 @@ def _check_cuts(cuts, atoms, pairs) -> None:
 
 def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> frozenset[int]:  # noqa: C901, PLR0912, PLR0915
     """The selection `steps` build, applied in command-line order to an
-    empty set (D10): an `atoms` step adds a range, `name` a saved selection,
+    empty set: an `atoms` step adds a range, `name` a saved selection,
     `input` the input's QMAtoms, and each other step the walk or operation of
     its name. Every `ValueError` a core call raises is a usage error."""
     n = len(atoms)
@@ -158,8 +158,8 @@ def _apply_steps(steps, job, atoms: list, adj: list[list[int]], key: str) -> fro
 
 def _cuts_doc(atoms: list, found: list, bo=None) -> list[dict]:
     """The JSON cut blocks: both atoms and elements, the distance to three
-    decimals, D8's reasons why the cut is not clean, and the pair's bond
-    order -- `None` when `bo` has none for it (D10, D11)."""
+    decimals, the reasons why the cut is not clean, and the pair's bond
+    order -- `None` when `bo` has none for it."""
     rows = []
     for c in found:
         value = bondorders.order(bo, c.inside, c.outside)
@@ -255,11 +255,11 @@ def _read(args, job: Job) -> SelectRequest:
 
 
 def select_atoms(request: SelectRequest) -> SelectAnswer:  # noqa: C901, PLR0912, PLR0915
-    """A group of atoms, built step by step in command-line order (D10) from
+    """A group of atoms, built step by step in command-line order from
     ORCA's 0-based numbers, saved selections, the input's QMAtoms and walks
     over the bond graph. The bonds the group would cut as a QM or xtb layer
-    are checked and named (D8), with the group's formula, electron count and
-    parity (D9), and a ready `chemchi focus --group` command. The exit is 0
+    are checked and named, with the group's formula, electron count and
+    parity, and a ready `chemchi focus --group` command. The exit is 0
     whatever the job's status, like `edit`."""
     flags = request
     job = flags.job

@@ -39,7 +39,7 @@ def is_orca_process(name: str) -> bool:
 
 def program_of(name: str) -> str | None:
     """Which program a process name is (`orca`, `xtb` or `crest`), or None
-    when it is none of them (XC9). `xtb_helper` is neither."""
+    when it is none of them. `xtb_helper` is neither."""
     if is_orca_process(name):
         return "orca"
     if name == "xtb" or name == "crest":
@@ -188,7 +188,7 @@ class Liveness:
     sched_id: str | None = None
     note: str | None = None     # why the source could not decide, if it could not
     stems: frozenset | None = None  # the jobs (stems) known to run in this directory; None = cannot tell which
-    programs: frozenset | None = None  # the programs running here; None = cannot tell which (XC9)
+    programs: frozenset | None = None  # the programs running here; None = cannot tell which
 
 
 class LivenessProbe:
@@ -482,7 +482,7 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
     entry = snapshot.get(_resolve(job_dir))
     if entry is None:
         return probe.default(job_dir)
-    # The source saw which program runs here and it is not this one (XC9).
+    # The source saw which program runs here and it is not this one.
     if entry.programs is not None and program not in entry.programs:
         return Liveness(False, entry.source)
     # A driver named the job it runs: this directory's other jobs are not it.
@@ -494,7 +494,7 @@ def lookup(snapshot: dict[Path, Liveness], probe: LivenessProbe, job_dir: Path,
 def resolved(entry: Liveness, job_dir: Path, stem: str,
              program: str = "orca") -> Liveness:
     """A probe entry with the pidfile's word applied where the probe cannot
-    tell (D8): a definite probe answer wins, and a probe that says None (not
+    tell: a definite probe answer wins, and a probe that says None (not
     queued) leaves the pid `run` recorded as the only evidence.
 
     This is the one resolution `Job.refresh` and the cheap status both use,
@@ -508,7 +508,7 @@ def resolved(entry: Liveness, job_dir: Path, stem: str,
 
 def recorded_alive(job_dir: Path, stem: str, program: str = "orca") -> bool | None:
     """What the pidfile `run` wrote says about the job, or None when it cannot
-    speak (D8): no file, a file from another machine (its `/proc` is not ours),
+    speak: no file, a file from another machine (its `/proc` is not ours),
     or a file that does not parse. A pid that is gone, or alive with a
     different start time (the number now belongs to another process), is
     dead."""

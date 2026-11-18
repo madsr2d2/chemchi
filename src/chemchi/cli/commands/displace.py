@@ -106,7 +106,7 @@ def displace_along_mode(request: DisplaceRequest) -> DisplaceAnswer:  # noqa: C9
     into the input's `%geom` block and its own `Calc_Hess`/`inhess` lines go;
     HJOB must have a `<stem>.hess`, and nothing is written without it.
     `--note TEXT` gives the draft its own Note, one comment line per line of
-    TEXT, after its Provenance lines (D5); it is refused without `--draft`,
+    TEXT, after its Provenance lines; it is refused without `--draft`,
     which is what carries it. The draft is checked like `chemchi check` and
     shown in the person's TUI unless `--no-focus`; a check error exits 1 but
     keeps the files."""
@@ -131,7 +131,7 @@ def displace_along_mode(request: DisplaceRequest) -> DisplaceAnswer:  # noqa: C9
     if vibrations.find_mode(state, request.mode) is None:
         raise UsageError(vibrations.no_such_mode_message(state, request.mode))
     point = requested_point(job, request.where)
-    # The one resolver the four mode callers share (D1): the structure the
+    # The one resolver the four mode callers share: the structure the
     # command holds -- which may not be the Hessian's, since a multilayer
     # `.out` prints only its QM block -- the job's alternates, or a refusal,
     # never a mode applied to the wrong atoms.

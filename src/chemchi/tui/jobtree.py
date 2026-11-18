@@ -1,8 +1,8 @@
-"""The job list's rows, as a pure function (D8).
+"""The job list's rows, as a pure function.
 
 The trie and the row layout live here, free of Textual and numpy, so
 `test_geometry.py` checks every layout rule in a millisecond and the widget
-(UX8) only has to fill its `DataTable`. A row is a folder or a job's file:
+only has to fill its `DataTable`. A row is a folder or a job's file:
 `build_rows` turns `(label, tree_path)` entries and the set of open folders
 into them, `folders` lists what can be folded, and `ancestors` says which
 folds a job needs to be shown. A job is the file it is read from, under its
@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# D5: a job's status in the list, short enough for its 7-cell column. The text
+# A job's status in the list, short enough for its 7-cell column. The text
 # is unthemed: the status value crosses beside it for the application to
 # style. Rows carry no Attention-flag marker: flags are shown for the
 # opened Job in its summary.
@@ -39,7 +39,7 @@ STATUS_SHORT = {
 
 
 def status_short(status_value: str) -> str:
-    """The list's status cell for a job (D5)."""
+    """The list's status cell for a job."""
     return STATUS_SHORT[status_value]
 
 
@@ -59,12 +59,12 @@ def status_rank(status_value: str) -> int:
 
 @dataclass(frozen=True)
 class Row:
-    """One line of the job list (D8).
+    """One line of the job list.
 
     `job` is the job's label for a file row, `folder` the folder path a row
     folds; `is_open` is only meaningful together with `folder`. `holds_file`
     says a folder directly holds a file row, so its own status cell stays
-    empty while it is open (D10).
+    empty while it is open.
     """
     key: str
     text: str
@@ -94,11 +94,11 @@ def folder_path(key: str) -> str:
     return key[len(FOLDER_KEY_PREFIX):]
 
 
-# D5, D9: the kinds a folder row can show, most severe first. They are the
+# The kinds a folder row can show, most severe first. They are the
 # statuses that need a look: a folder counts no Attention flag.
 FOLDER_KINDS = ("failed", "running", "queued")
 
-# D5, D9: the plain word a folder row's cell shows beside its count, one per
+# The plain word a folder row's cell shows beside its count, one per
 # kind. The application maps the kind to a style; the text stays unthemed.
 FOLDER_SHORT = {
     "failed": "fail",
@@ -108,8 +108,8 @@ FOLDER_SHORT = {
 
 
 def folder_text(rollup: tuple[str, int] | None) -> str:
-    """A folder row's plain status text (D5, D9): its count and the word for
-    its most severe kind, or the empty cell when it shows nothing (D10)."""
+    """A folder row's plain status text: its count and the word for
+    its most severe kind, or the empty cell when it shows nothing."""
     if rollup is None:
         return ""
     kind, count = rollup
@@ -144,7 +144,7 @@ class _Node:
 
 
 def _tree(entries: list[tuple[str, str]]) -> _Node:
-    """The trie of the entries' tree paths, with D7's merging applied below
+    """The trie of the entries' tree paths, with single-child folder chains merged below
     the root (the root is not a path, so it never takes part in a merge).
     The node a tree path ends at is a leaf carrying `job`; a leaf never has
     children and never merges."""
@@ -161,7 +161,7 @@ def _tree(entries: list[tuple[str, str]]) -> _Node:
 
 
 def _merge(node: _Node) -> None:
-    """Merge `node` with its only child while both are pure folders (D7).
+    """Merge `node` with its only child while both are pure folders.
 
     A job leaf never merges and is never merged into: its parent is its own
     folder. The merged node keeps its place and depth, so its `name` and
@@ -178,7 +178,7 @@ def _merge(node: _Node) -> None:
 
 
 def folders(entries: list[tuple[str, str]]) -> list[str]:
-    """Every folder path of the tree after D7's merging, in tree order."""
+    """Every folder path of the tree after chains of single-child folders merge, in tree order."""
     order: list[str] = []
 
     def walk(node: _Node) -> None:
@@ -204,8 +204,8 @@ def folder_rollups(
     open_folders: set[str],
     statuses: dict[str, str],
 ) -> dict[str, tuple[str, int] | None]:
-    """Every folder row's rollup, keyed by the folder path its row is keyed by
-    (D5, D9, D10): `_folder_rollup` for each folder of the tree, whether a
+    """Every folder row's rollup, keyed by the folder path its row is keyed by:
+    `_folder_rollup` for each folder of the tree, whether a
     fold shows it or not, so a caller can memoise a hidden folder's count and
     a reopened row shows what it now has. `statuses` maps a job's label to
     its status value; a job they do not name -- one the scan has not parsed
@@ -227,7 +227,7 @@ def folder_rollups(
 
 
 def _cut(text: str, width: int) -> str:
-    """D7: a text too long for the column is cut and ends in `…`."""
+    """A text too long for the column is cut and ends in `…`."""
     return text[: width - 1] + "…" if len(text) > width else text
 
 
@@ -240,11 +240,11 @@ def _cut_tail(text: str, width: int) -> str:
 
 def build_rows(entries: list[tuple[str, str]], open_folders: set[str],
                width: int = 40) -> list[Row]:
-    """The tree's rows depth-first; children appear only below an open node
-    (D7). A job is the file it is read from, under its directory's folder
-    (D8): a folder row carries the marker and a slash, a file row two spaces
+    """The tree's rows depth-first; children appear only below an open node.
+    A job is the file it is read from, under its directory's folder:
+    a folder row carries the marker and a slash, a file row two spaces
     where the marker would be. `holds_file` marks a folder that directly
-    holds a file row, whose status cell stays empty while it is open (D10)."""
+    holds a file row, whose status cell stays empty while it is open."""
     rows: list[Row] = []
 
     def emit(node: _Node, depth: int) -> None:
@@ -344,8 +344,8 @@ def _path_of(label: str, entries: list[tuple[str, str]]) -> str | None:
 
 
 def ancestors(label: str, entries: list[tuple[str, str]]) -> list[str]:
-    """The folder paths (after D7's merging) that must be open for `label`'s
-    file row to show, outermost first; its own folder is the last one (D10)."""
+    """The folder paths (after chains of single-child folders merge) that must be open for `label`'s
+    file row to show, outermost first; its own folder is the last one."""
     path = _path_of(label, entries)
     if path is None:
         return []
@@ -362,16 +362,16 @@ def ancestors(label: str, entries: list[tuple[str, str]]) -> list[str]:
 
 
 def folder_ancestors(path: str, entries: list[tuple[str, str]]) -> list[str]:
-    """The folder paths (after D7's merging) strictly above folder `path`,
+    """The folder paths (after chains of single-child folders merge) strictly above folder `path`,
     outermost first."""
     return [folder for folder in folders(entries) if path.startswith(folder + "/")]
 
 
 def folder_of(tree_path: str) -> str | None:
-    """The folder row directly above the file row a tree path names (D10):
+    """The folder row directly above the file row a tree path names:
     the tree path's directory, or None for a file row at the top level.
 
-    D7's merging only collapses chains of folders, so the merged folder a
+    The merge only collapses chains of folders, so the merged folder a
     file row hangs under keeps the deepest path -- the tree path's own
     directory. `ancestors` answers the same question by walking the trie, but
     the batch that discovers thousands of Jobs must not build it once per

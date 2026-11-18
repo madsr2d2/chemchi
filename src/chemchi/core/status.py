@@ -93,7 +93,7 @@ def compute_status(
 def no_log_status(
     liveness: Liveness | None, newest_age: float | None, quiet_after: float = QUIET_AFTER_S,
 ) -> Status:
-    """Where a run with no log stands, from its process and its files (D8).
+    """Where a run with no log stands, from its process and its files.
 
     There is no termination line to read, so a live process is RUNNING, a
     queued one QUEUED, no program file at all means the run was never
@@ -270,7 +270,7 @@ class StatusBearer(Protocol):
 
 def may_still_run(job: StatusBearer) -> bool:
     """Whether a job may still be running, so its files must not be deleted or
-    rewritten (D18): a live-looking status -- running, quiet or queued -- or a
+    rewritten: a live-looking status -- running, quiet or queued -- or a
     live driver pid even when the status looks terminal, because a finished
     job's process tree can linger. `quiet` counts: liveness could not tell, and
     touching the files a live ORCA is reading is worse than waiting."""

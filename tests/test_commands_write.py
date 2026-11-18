@@ -879,7 +879,7 @@ def test_edit_moves_a_group():
     saved = os.environ.get("XDG_STATE_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         # The draft below steers a TUI of this process: its state must not be
-        # the person's own (§ Conventions).
+        # the person's own.
         os.environ["XDG_STATE_HOME"] = tmp
         try:
             root = Path(tmp) / "tree"
@@ -1859,7 +1859,7 @@ def test_select_builds_a_group_step_by_step():
 
 
 def test_bond_orders_reach_connectivity_and_select():
-    print("\nconnectivity and select name the bond-order disagreements (D10, D11)")
+    print("\nconnectivity and select name the bond-order disagreements")
     import tempfile
     from pathlib import Path
 
@@ -3377,7 +3377,7 @@ def test_build_writes_a_checked_draft():
 
 
 def test_build_replaces_only_across_a_single_bond():
-    print("\nbuild: a pick joined to its anchor by a double bond is refused (D2)")
+    print("\nbuild: a pick joined to its anchor by a double bond is refused")
     import tempfile
     from pathlib import Path
 
@@ -3394,7 +3394,7 @@ def test_build_replaces_only_across_a_single_bond():
             got = None
         except BuildError as exc:
             got = str(exc)
-        check("a pick joined to its anchor by a double bond is refused exactly (D2)",
+        check("a pick joined to its anchor by a double bond is refused exactly",
               got == "atom 17 is joined to atom 16 by a double bond: "
                      "build replaces an atom only across a single bond",
               f"{got!r}")

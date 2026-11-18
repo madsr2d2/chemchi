@@ -22,10 +22,10 @@ from .orca_input import COORDS_RE, QMATOMS_RE, initial_hessian
 from .selection import format_ranges
 
 # The names an input quote: `%moinp "guess.gbw"`, a Hessian, an XTB parameter
-# file. Only the ones beside the source input are worth reporting (D4).
+# file. Only the ones beside the source input are worth reporting.
 _QUOTED_RE = re.compile(r'"([^"\n]+)"')
 
-# The lines an `inhess Read` seed writes (D17): anchored at the line start, so
+# The lines an `inhess Read` seed writes: anchored at the line start, so
 # `Recalc_Hess` does not match `Calc_Hess`.
 _INHESS_LINES_RE = re.compile(r"^[ \t]*(?:inhess|InHessName|Calc_Hess)\b.*\n?",
                               re.IGNORECASE | re.MULTILINE)
@@ -65,10 +65,10 @@ def _rest_of_line(rest: str) -> str:
 
 # The leading line chemchi itself writes when it makes a draft or a new job --
 # `# chemchi draft:`, `# chemchi new:`, `# chemchi replace:` -- which is all a
-# draft keeps of its source's header (D5).
+# draft keeps of its source's header.
 _PROVENANCE_RE = re.compile(rf"^#\s*{legacy.ANY_NAME}\b", re.IGNORECASE)
 
-# A block a draft can leave behind while its keywords no longer run it (D7).
+# A block a draft can leave behind while its keywords no longer run it.
 _NEB_RE = re.compile(r"^\s*%neb\b", re.IGNORECASE | re.MULTILINE)
 _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
 
@@ -76,7 +76,7 @@ _IRC_RE = re.compile(r"^\s*%irc\b", re.IGNORECASE | re.MULTILINE)
 # `%neb` block's `TS` line names.
 TS_GUESS_NAME = "tsguess.xyz"
 
-# A `%block ... end` block, removed whole whatever it nests (D18). The opener
+# A `%block ... end` block, removed whole whatever it nests. The opener
 # is the `%name` line; a one-line `%name ... end` ends with that line unless a
 # lone `end` follows it, when that `end` closed a list. A
 # multi-line block runs to its own `end` -- the last `end` before the next
@@ -120,7 +120,7 @@ def _block_span(text: str, opener: re.Match | None) -> tuple[int, int] | None:
 
 
 def _remove_block(text: str, name: str) -> str:
-    """`text` without its `%name` block, whole (D18); unchanged when it has
+    """`text` without its `%name` block, whole; unchanged when it has
     none or the input never closes it."""
     opener = _block_opener_re(name)
     span = _block_span(text, opener.search(text))
@@ -155,7 +155,7 @@ class Dock:
 
 @dataclass
 class Replace:
-    """An in-place replace (D15): the seed files that were written and the
+    """An in-place replace: the seed files that were written and the
     `.bak` files that hold what they were before."""
     input: Path
     geometry: Path | None
@@ -172,8 +172,8 @@ def xyz_text(atoms: list, comment: str) -> str:
 
 
 def keyword_line(text: str) -> str:
-    """The source input's `!` lines as the one keywords line a draft gets
-    (D7): each line's text after `!`, a `#` comment cut, the tokens joined by
+    """The source input's `!` lines as the one keywords line a draft gets:
+    each line's text after `!`, a `#` comment cut, the tokens joined by
     one space. Empty when the input has no `!` line."""
     tokens = []
     for line in text.splitlines():
@@ -184,7 +184,7 @@ def keyword_line(text: str) -> str:
 
 
 def _with_keywords(text: str, keywords: str) -> str:
-    """`text` with every `!` line replaced by one `keywords` line (D7),
+    """`text` with every `!` line replaced by one `keywords` line,
     which takes the first `!` line's place; a source without one gets it
     first."""
     new_line = keywords if keywords.startswith("!") else f"! {keywords}"
@@ -214,8 +214,8 @@ def _before_geometry(text: str, block: str) -> str:
 
 
 def with_inhess(text: str, hess: str) -> str:
-    """`text` with its initial Hessian switched to `inhess Read` of `hess`
-    (D17): every `inhess`, `InHessName` and `Calc_Hess` line is removed, and
+    """`text` with its initial Hessian switched to `inhess Read` of `hess`:
+    every `inhess`, `InHessName` and `Calc_Hess` line is removed, and
     the two lines go into the input's `%geom` block, which is made just before
     the `*` geometry line when there is none. `Recalc_Hess` and every other
     line stay. A one-line `%geom ... end` is refused rather than guessed at."""
@@ -242,13 +242,13 @@ def _scan_number(value: float) -> str:
 
 def opt_hessian_lines(text: str) -> list[str]:
     """The `Calc_Hess`/`Recalc_Hess` lines `with_scan` removes, stripped, in
-    file order -- what `derive` says it removed (D2)."""
+    file order -- what `derive` says it removed."""
     return [m.group(0).strip() for m in _OPT_HESS_RE.finditer(text)]
 
 
 def with_scan(text: str, letter: str, atoms: list[int],  # noqa: PLR0913
               start: float, end: float, steps: int) -> str:
-    """`text` with a `%geom` Scan block (D2): any existing Scan block is
+    """`text` with a `%geom` Scan block: any existing Scan block is
     replaced -- an own-line `Scan ... end` or a `%geom Scan ... end` opener --
     `Calc_Hess` and `Recalc_Hess` go (a relaxed scan is driven by the model
     Hessian), and the block is written inside the input's `%geom`, made just
@@ -344,14 +344,14 @@ def with_single_point(text: str) -> str:
     `%neb` blocks a run type reads, so what is left is a single point on the
     input's geometry. The multilayer layer (`%qmmm`), the charge and the
     multiplicity are the input's own and stay. A block goes whole, whatever
-    it nests (D18)."""
+    it nests."""
     for name in ("geom", "irc", "neb"):
         text = _remove_block(text, name)
     return text
 
 
 def _remove_empty_geom(text: str) -> str:
-    """`text` without a `%geom` block that has no line of its own (D18): a
+    """`text` without a `%geom` block that has no line of its own: a
     rewrite that just took the block's Scan out leaves the opener and its
     `end` with nothing between, and those go too."""
     m = _GEOM_LINE_RE.search(text)
@@ -376,8 +376,8 @@ def _remove_empty_geom(text: str) -> str:
 
 
 def _drop_scan(text: str) -> tuple[str, bool]:
-    """`text` without the source's Scan block, and whether one was there
-    (D18). A draft scans only when a `--scan-*` asks: the own-line
+    """`text` without the source's Scan block, and whether one was there.
+    A draft scans only when a `--scan-*` asks: the own-line
     `Scan ... end` form and the `%geom Scan ... end` opener form both go, and
     a `%geom` left with no other line goes with them."""
     dropped = False
@@ -419,7 +419,7 @@ def _drop_block(text: str, name: str) -> tuple[str, bool, list[str]]:
 
 def with_qm_atoms(text: str, atoms: set | frozenset | list) -> str:
     """`text` with the atoms of its first uncommented `QMAtoms { }` list
-    replaced by `atoms` (D5), written back as ORCA ranges.
+    replaced by `atoms`, written back as ORCA ranges.
 
     A commented-out list is not the input's list and is skipped. An input
     without one is refused -- take a multilayer job's input with
@@ -441,7 +441,7 @@ def with_qm_atoms(text: str, atoms: set | frozenset | list) -> str:
 def _header_lines(text: str) -> int:
     """How many lines from the top are the input's header: every line, from
     the top, that is blank or whose `lstrip()` starts with `#`, up to the
-    first line that is neither (D5)."""
+    first line that is neither."""
     lines = text.splitlines(keepends=True)
     i = 0
     while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
@@ -450,14 +450,14 @@ def _header_lines(text: str) -> int:
 
 
 def _without_header(text: str) -> str:
-    """`text` without its leading lines (D5). What is left is the input
+    """`text` without its leading lines. What is left is the input
     without the comments that describe the source's job."""
     lines = text.splitlines(keepends=True)
     return "".join(lines[_header_lines(text):])
 
 
 def _with_provenance(text: str) -> str:
-    """`text` with its header reduced to its Provenance lines (D5): the
+    """`text` with its header reduced to its Provenance lines: the
     leading lines chemchi itself wrote when a draft or a new job was made, in
     order. Every other leading comment line of the source -- its Note -- is
     dropped, so four generations down a draft is not still told what a
@@ -471,8 +471,8 @@ def _with_provenance(text: str) -> str:
 
 
 def _with_note(text: str, own_note: str | None) -> str:
-    """`text` with the new job's own Note written as leading comment lines
-    (D5), after its Provenance lines and before its first setting: one comment
+    """`text` with the new job's own Note written as leading comment lines,
+    after its Provenance lines and before its first setting: one comment
     line per line of TEXT. None writes nothing."""
     if own_note is None:
         return text
@@ -485,7 +485,7 @@ def _with_note(text: str, own_note: str | None) -> str:
 
 
 def asks_for(line: str, keyword: str) -> bool:
-    """Whether a keywords line asks for `keyword` (D7): any token of it,
+    """Whether a keywords line asks for `keyword`: any token of it,
     ignoring the `!` itself, has the keyword as one of its hyphen-separated
     parts. `NEB`, `NEB-TS`, `ZOOM-NEB-TS` and `FAST-NEB-TS` all ask for NEB;
     a token that merely starts with the letters (`NEBULIZE`) does not."""
@@ -519,7 +519,7 @@ def _geometry_span(text: str, m: re.Match) -> tuple[int, int]:
 
 
 def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
-    """D7: a `%neb`/`%irc` block the written `!` line no longer runs is kept,
+    """A `%neb`/`%irc` block the written `!` line no longer runs is kept,
     but said aloud, by `write_replace`: a replace edits the job's own input,
     whose files are beside it. `write_draft` drops such a block instead."""
     warnings = []
@@ -531,7 +531,7 @@ def _keyword_warnings(text: str, written_keywords: str) -> list[str]:
 
 
 def _replaced_hessian(text: str, inhess: Path | None) -> str | None:
-    """The source's `InHessName` file a new `inhess` line replaces (D17), or
+    """The source's `InHessName` file a new `inhess` line replaces, or
     None: a Hessian the written input no longer reads is not warned about."""
     if inhess is None:
         return None
@@ -543,7 +543,7 @@ def _replaced_hessian(text: str, inhess: Path | None) -> str | None:
 
 def _copy_backup(path: Path, bak: Path) -> None:
     """Copy `path` to `bak`; a failed copy is a `DraftError` raised before any
-    seed file is overwritten (D15)."""
+    seed file is overwritten."""
     try:
         shutil.copyfile(path, bak)
     except OSError as exc:
@@ -566,16 +566,16 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
 
     Every refusal comes before anything is created; the directory is made
     only after the input has been read, the geometry span found and the
-    system's size checked (D4). `keywords` (D7) replaces every `!` line of
+    system's size checked. `keywords` replaces every `!` line of
     the source with the one line, prefixed `! ` when it does not start with
     one, so the copy does not inherit a run type the person did not ask for;
-    None keeps the source's own `!` lines. `inhess` (D17) writes the seed's
+    None keeps the source's own `!` lines. `inhess` writes the seed's
     `inhess Read` line and a path relative to the draft input's directory;
-    None leaves the source's Hessian lines alone. `qm_atoms` (D5) replaces
+    None leaves the source's Hessian lines alone. `qm_atoms` replaces
     the atoms of the input's first uncommented `QMAtoms { }` list; None
     leaves the list alone. `whole_system=False` skips the size check: a
     build's product replaces atoms and is the whole system of the new job
-    even when it is smaller than the source's (D7). `charge` (D7) writes
+    even when it is smaller than the source's. `charge` writes
     this charge on the `* xyzfile` line instead of the source's -- a build's
     product can have another charge; None keeps the source's, and `mult` does
     the same for the multiplicity. `docker`, a `(charge, mult, assumed)`
@@ -585,17 +585,17 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
     multiplicity, and `assumed` warns that the multiplicity was assumed
     because the output printed no `Final charge and multiplicity` line; None
     leaves the block and the line alone.
-    `own_note` (D5) is the new job's own Note -- `--note TEXT` -- written one
+    `own_note` is the new job's own Note -- `--note TEXT` -- written one
     comment line per line of TEXT after the header's Provenance lines and
-    before the first setting; None writes none. `keep_header=False` (D5) drops
+    before the first setting; None writes none. `keep_header=False` drops
     the input's leading comments and blank lines: they describe the source's
     job, not the new one; with True the header keeps only its Provenance
-    lines, so the source's Note goes and its lineage stays. `scan` (D2), a
+    lines, so the source's Note goes and its lineage stays. `scan`, a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone. `irc`, a
     `(hess_path, steps, step_size)` tuple, writes an `%irc` block that reads
     `hess_path`'s Hessian; None leaves the input's `%irc` alone when the
-    written `!` line runs IRC, and drops it, said aloud, when it does not. `neb` (D19),
+    written `!` line runs IRC, and drops it, said aloud, when it does not. `neb`,
     an `(end_atoms, end_name, end_comment, images, guess_atoms)` tuple, writes
     the path's end geometry as `end_name` beside the draft's own XYZ and a
     `%neb` block naming it as `NEB_End_XYZFile`, with `NImages` when `images`
@@ -630,7 +630,7 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
             raise DraftError(f"no readable input: {job.inp_path}") from None
     else:
         text = source_text
-    # D5: a kept header keeps only its Provenance lines -- the source's Note
+    # A kept header keeps only its Provenance lines -- the source's Note
     # describes the source's job, not the new one -- and the new job's own
     # Note is what `--note` gives.
     text = _with_provenance(text) if keep_header else _without_header(text)
@@ -650,7 +650,7 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
     if scan is not None:
         written_text = with_scan(written_text, *scan)
     elif not single_point:
-        # D18: a draft scans only when a `--scan-*` asks. A `--single-point`
+        # A draft scans only when a `--scan-*` asks. A `--single-point`
         # draft has already dropped its `%geom` and says so in its own line.
         written_text, dropped_scan = _drop_scan(written_text)
     dropped_names: list[str] = []
@@ -697,7 +697,7 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
 
     warnings = []
     named: set[str] = set()
-    # D17: an `InHessName` the source quoted is not copied -- the written
+    # An `InHessName` the source quoted is not copied -- the written
     # input names the new job's Hessian -- so it is not warned about either.
     replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
@@ -710,7 +710,7 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
         warnings.append(f"the input names {name}, which is beside the source input "
                         "and not in the draft")
 
-    # D18: a Scan block the draft dropped is said aloud, naming the remedy.
+    # A Scan block the draft dropped is said aloud, naming the remedy.
     if dropped_scan:
         warnings.append("the source's Scan block was dropped: pass a --scan-* to scan")
 
@@ -749,13 +749,13 @@ def write_draft(job: Job, atoms: list, directory: Path, note: str,  # noqa: C901
 
 def write_new(atoms: list, directory: Path, source: str, keywords: str, charge: int, mult: int,  # noqa: PLR0913
               stem: str = "job", own_note: str | None = None) -> Draft:
-    """Write a NEW job from a structure file, with no source job (D9).
+    """Write a NEW job from a structure file, with no source job.
 
     `<stem>.xyz` holds `atoms` and `<stem>.inp` names it, with the one
     keywords line, the charge and the multiplicity given. Every refusal
     comes before anything is created, as in `write_draft`: the directory
     must not exist and its parent must, and an empty keywords line or an
-    empty note is refused. `own_note` (D5) is the new job's own Note, one
+    empty note is refused. `own_note` is the new job's own Note, one
     comment line per line of TEXT, written after its Provenance line; None
     writes none. The files are named `<stem>`, not after a source input."""
     directory = Path(directory)
@@ -785,7 +785,7 @@ def write_dock(host_atoms: list, host_comment: str, guest_frames: list,  # noqa:
                provenance: str, note: str,
                directory: Path, own_note: str | None = None,
                topology_check: bool = True) -> "Dock":
-    """Write an ORCA-DOCKER job from two jobs' geometries (D20).
+    """Write an ORCA-DOCKER job from two jobs' geometries.
 
     The input names the host's geometry (`* xyzfile C M host.xyz`, with
     `host.xyz` written beside it) and a `%DOCKER` block whose `GUEST
@@ -845,7 +845,7 @@ HOLD_FORCE_DEFAULT = 0.5
 
 
 def orca_template_text(line: str) -> str:
-    """The ORCA template `derive --method orca --orca-input` writes (D1): the
+    """The ORCA template `derive --method orca --orca-input` writes: the
     one `!` line CREST passes to ORCA, to which CREST adds EnGrad and the
     coordinates itself."""
     return line.strip() + "\n"
@@ -859,7 +859,7 @@ def write_crest_job(atoms: list, directory: Path, runtype: str, method: str, not
                     md_temp_k: float | None = None, orca_cmd: str | None = None,
                     orca_template: str | None = None, md_method: str | None = None,
                     quick_mode: str | None = None) -> Draft:
-    """Write a NEW CREST job from `atoms` (D7-D10).
+    """Write a NEW CREST job from `atoms`.
 
     The job is CREST's own TOML input file: `job.toml` names the coordinate
     file, the runtype, the threads, the method, charge, multiplicity and
@@ -942,19 +942,19 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
                   keywords: str | None = None, inhess: Path | None = None,
                   qm_atoms: set | frozenset | None = None,
                   scan: dict | tuple | None = None) -> Replace:
-    """Overwrite the job's own seed in place (D15) with the geometry `atoms`.
+    """Overwrite the job's own seed in place with the geometry `atoms`.
 
     The input keeps its name and its `* xyzfile` line, and the file that line
     names is rewritten; an inline `* xyz` block is rewritten in place. The old
     input and geometry are kept beside them as `.bak`, and an existing `.bak`
     is never overwritten: it holds the seed as it was before chemchi first
     replaced it. Every refusal and every backup happens before a seed file is
-    overwritten, so a failed backup changes nothing. `keywords` (D7) replaces
-    every `!` line of the source; None keeps the source's own. `inhess` (D17)
+    overwritten, so a failed backup changes nothing. `keywords` replaces
+    every `!` line of the source; None keeps the source's own. `inhess`
     writes the seed's `inhess Read` line and a path relative to the input's
-    directory; None leaves the source's Hessian lines alone. `qm_atoms` (D5)
+    directory; None leaves the source's Hessian lines alone. `qm_atoms`
     replaces the atoms of the input's first uncommented `QMAtoms { }` list;
-    None leaves the list alone. `scan` (D2), a
+    None leaves the list alone. `scan`, a
     `(letter, atoms, start, end, n)` tuple, writes a `%geom` Scan block and
     removes `Calc_Hess`/`Recalc_Hess`; None leaves `%geom` alone."""
     if keywords is not None:
@@ -1001,7 +1001,7 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
                              "a replace writes only inside the job directory")
 
     warnings: list[str] = []
-    # D15: the first `.bak` is kept; it holds the seed as it was before the
+    # The first `.bak` is kept; it holds the seed as it was before the
     # first replace.
     input_bak = job.inp_path.with_suffix(".inp.bak")
     if input_bak.exists():
@@ -1019,7 +1019,7 @@ def write_replace(job: Job, atoms: list, note: str,  # noqa: C901, PLR0912, PLR0
     warnings += _keyword_warnings(text, written_keywords)
     # A quoted file beside the input stays where it is; unlike a draft, nothing
     # copies it, so only its lack of a backup is worth saying. An `InHessName`
-    # the written input no longer reads is not one of them (D17).
+    # the written input no longer reads is not one of them.
     named_files: set[str] = set()
     replaced_hess = _replaced_hessian(text, inhess)
     for quoted in _QUOTED_RE.finditer(text):
@@ -1084,7 +1084,7 @@ def load_written(path: Path | str, root: Path | str) -> Job:
 
 
 def _check_written(job: Job) -> InputCheck:
-    """The check `chemchi check` runs for this kind of job (D6): the input
+    """The check `chemchi check` runs for this kind of job: the input
     check for an ORCA input, the command-job check for an xtb or CREST job
     file."""
     path = commandjob.job_file(job.state.path, job.state.file_stem, job.state.program)
@@ -1097,7 +1097,7 @@ def finish_draft(written: Draft | Replace | Dock,
                  load: Callable[..., Job],
                  focus: FocusIntent | None) -> DraftOutcome:
     """Finish a written draft or replace: load it, check it as `chemchi check`
-    would, and queue it for the person's TUI when asked (D5).
+    would, and queue it for the person's TUI when asked.
 
     `written` is what `write_draft`, `write_new` or `write_replace` returned;
     `load` is a callable from the written file's path to a loaded job; `focus`
@@ -1120,7 +1120,7 @@ def finish_draft(written: Draft | Replace | Dock,
 
 
 def default_draft_dir(job_dir: Path, root: Path | str) -> Path:
-    """The first free `<job_dir>_edit<N>` beside the job (D10), or
+    """The first free `<job_dir>_edit<N>` beside the job, or
     `<root>/edit<N>` when the job is the root itself."""
     job_dir, root = Path(job_dir), Path(root)
     if job_dir.resolve() == root.resolve():

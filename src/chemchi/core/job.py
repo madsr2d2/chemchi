@@ -163,7 +163,7 @@ class Job:
         self.liveness: Liveness | None = None
         self.wall_time_s: float | None = None
         self.input: JobInput | None = None
-        # The QM region the input names (D2), kept as the same object while
+        # The QM region the input names, kept as the same object while
         # the input is unchanged so the pane can compare by identity.
         self.input_qm: set | None = None
         self._input_mtime: tuple | None = None
@@ -219,7 +219,7 @@ class Job:
     @classmethod
     def from_ref(cls, ref: JobRef, root: Path) -> Job:
         """The Job a discovered ref names, carrying its program, log and the
-        stem its job file is named by (D3)."""
+        stem its job file is named by."""
         return cls(ref.path, ref.stem, root, label=ref.label,
                    program=ref.program, log=ref.log, job_stem=ref.job_stem)
 
@@ -250,7 +250,7 @@ class Job:
 
         A run's log may only be found after the job was built (it was launched
         since), so the state is reset to its own fresh contents --
-        what was parsed belonged to another file (D2)."""
+        what was parsed belonged to another file."""
         if log == self.state.log_name:
             return
         self.state.log_name = log
@@ -274,7 +274,7 @@ class Job:
     def file(self) -> Path:
         """The file that stands for this job on a command line: its input for
         ORCA, the job file that commands an xtb or CREST run with no log yet,
-        and the log (or, with none yet, its directory) for a run (D1, D3).
+        and the log (or, with none yet, its directory) for a run.
 
         The job file is found by the stem it is named by, not the run's stem
         discovery may have renamed."""
@@ -288,7 +288,7 @@ class Job:
 
     @property
     def shown_file(self) -> str:
-        """The file the job list names for this job (D9): its log once there
+        """The file the job list names for this job: its log once there
         is one, else its input or job file, else the file a log-less run is
         drawn from, else `-`."""
         if self.state.program == Program.ORCA:
@@ -358,7 +358,7 @@ class Job:
         now = time.time() if now is None else now
         with self.lock:
             # A probe that cannot tell leaves the pid `run` recorded as the
-            # only evidence: a definite probe answer wins (D8). It is settled
+            # only evidence: a definite probe answer wins. It is settled
             # before the output is read, so a process found gone has already
             # written its last line: read first, a program that ends between
             # the two would read STOPPED.
@@ -368,7 +368,7 @@ class Job:
             update_job(self.parser)
             # An xtb optimisation's per-cycle geometries live in its
             # `xtbopt.log`, a CREST `ancopt`'s in its `crestopt.log`; neither
-            # is in the log itself (D10, RV9).
+            # is in the log itself.
             if self.state.program == Program.XTB and self.state.log_name is not None:
                 namespace = self.state.xtb.namespace
                 name = f"{namespace}.xtbopt.log" if namespace else "xtbopt.log"
@@ -379,7 +379,7 @@ class Job:
             elif self.state.program == Program.CREST and self.state.points:
                 self._attach_xtb_frames("crestopt.log")
             # An xtb or CREST run with no command line in its log has never
-            # run: its identity is the job file that would start it (D1, D7).
+            # run: its identity is the job file that would start it.
             if self.state.program in ("xtb", "crest"):
                 command_state = self.state
                 if self.state.command_line is None:
@@ -476,11 +476,10 @@ class Job:
 
     def _attach_xtb_frames(self, name: str) -> None:
         """Give an xtb optimisation's cycles the frames of its own
-        `xtbopt.log`, or a CREST `ancopt`'s the frames of its `crestopt.log`
-        (D10).
+        `xtbopt.log`, or a CREST `ancopt`'s the frames of its `crestopt.log`.
 
         Frame c - 1 is cycle c, by number, so a later refresh or a state
-        restored from the cache gives each cycle its own frame (D1), never
+        restored from the cache gives each cycle its own frame, never
         the next unclaimed one. Measured on xtb 6.7.1: frame 0 is the input
         geometry, carrying cycle 1's energy, and xtb's file is named for the
         namespace the run used (`fast.xtbopt.log`), or `xtbopt.log` without
@@ -498,15 +497,15 @@ class Job:
         """The xtb namespace a run's fixed-name files are under.
 
         A discovered run's stem IS its namespace, and the plain `xtb` stem
-        means none (D2, D4)."""
+        means none."""
         return None if self.state.stem == self.state.program else self.state.stem
 
     def _newest_program_age(self, now: float) -> float | None:
         """How long ago a run with no log last left a file, or None when it
-        left none (D8).
+        left none.
 
         Files no newer than the job's own job file belong to an earlier run: a
-        job file written after them has not run (D4)."""
+        job file written after them has not run."""
         return newest_program_age(self.state.path, self.state.stem,
                                   self.state.program, now,
                                   job_stem=self.state.job_stem)
@@ -518,7 +517,7 @@ class Job:
         order: the file the log announced it wrote, then the input's own
         geometry (its `*xyzfile`, or an inline `* xyz` block); a run with no
         log, which announced nothing, falls back to the fixed names its
-        program writes (D8). Read when nothing was printed OR the printed
+        program writes. Read when nothing was printed OR the printed
         block is only a subsystem (`geometry_is_partial`) -- a printed
         whole-system geometry always wins -- and re-read only when the file
         changes. `source` says which it is."""
@@ -533,7 +532,7 @@ class Job:
             candidates.append((self.input.coords_file, f"input geometry, {self.input.coords_file}"))
         if self.state.log_name is None:
             # A run with no log never announced a file; the fixed names it
-            # writes are all that is there to draw (D8).
+            # writes are all that is there to draw.
             namespace = self._namespace()
             if self.state.program == Program.XTB:
                 name = f"{namespace}.xtbopt.xyz" if namespace else "xtbopt.xyz"
@@ -645,7 +644,7 @@ class Job:
 
     def qm_region(self) -> set | None:
         """The QM region to draw: the output's QM atoms once it has printed
-        them, else the QMAtoms the input names (D2)."""
+        them, else the QMAtoms the input names."""
         return self.state.orca.qm_atom_indices if self.state.orca.qm_atom_indices else self.input_qm
 
     def log_moved(self) -> bool:
@@ -680,7 +679,7 @@ class Job:
         re-runs far more often than the output is replaced."""
         if self.state.program != Program.ORCA:
             # Another program has no `.inp`; its identity comes from the
-            # command line its log carries (D7).
+            # command line its log carries.
             return
         path = self.inp_path
         try:

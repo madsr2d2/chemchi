@@ -362,7 +362,7 @@ def root_environment(opts: Common) -> tuple[Path, dict[str, str]]:
 
 
 def external_xtb(opts: Common, job: Job) -> dict | None:
-    """The environment ORCA would give a job's external xtb (D11), read from
+    """The environment ORCA would give a job's external xtb, read from
     the process's environment: `{"value", "source"}`, or None when the job has
     no ORCA input or does not call xtb."""
     return _external_xtb(opts.root, dict(os.environ), job)
@@ -385,7 +385,7 @@ def _first_job(args):
 
 
 def _mirror_job_args(args, mirror: remote.Mirror) -> None:
-    """Every JOB argument under the remote root as its mirror path (D6), so
+    """Every JOB argument under the remote root as its mirror path, so
     the remote path a person typed and the mirror path `chemchi view` prints
     both work."""
     remote_root = mirror.remote_root
@@ -408,10 +408,10 @@ def _mirror_job_args(args, mirror: remote.Mirror) -> None:
 
 
 def attach_remote(args: argparse.Namespace) -> int | None:
-    """Point a command at the mirror of a remote root, or refuse (D6, D7, D9).
+    """Point a command at the mirror of a remote root, or refuse.
 
     `--root HOST:PATH` and a JOB argument inside a mirror both name a remote
-    root; anything else takes today's local path unchanged (D15). A read
+    root; anything else takes today's local path unchanged. A read
     command syncs first unless the mirror is fresh, then its JOB arguments are
     rewritten to mirror paths, so the rest of the command does not know."""
     command = getattr(args, "command", None)
@@ -466,18 +466,18 @@ def load_job(opts: Common, arg: str, exclude: tuple=()) -> Job:
 def draft_loader(opts: Common):
     """The loader the command tier hands the core draft operation, so
     `--no-cache` and the liveness options are honoured when a written draft
-    is loaded (D5)."""
+    is loaded."""
     return lambda path: load_job(opts, str(path))
 
 
 def draft_exit(findings: InputCheck) -> int:
     """The one rule for a written draft or a replaced seed: a check error
-    exits 1 and the files are kept (D5)."""
+    exits 1 and the files are kept."""
     return EXIT_JOB_BAD if findings.errors else EXIT_OK
 
 
 def seed_hessian(opts: Common, ref: str) -> tuple[Path, str]:
-    """The finished `<stem>.hess` a `--inhess` JOB names (D17), and its path as
+    """The finished `<stem>.hess` a `--inhess` JOB names, and its path as
     text: what `derive` and `displace` write into a draft's `%geom` block. A
     job with no `<stem>.hess`, or no such job, is a `UsageError`."""
     try:
@@ -497,7 +497,7 @@ def job_exit(job: Job) -> int:
 
 def orca_only(job: Job, command: str) -> None:
     """Refuse a command that reads or writes an ORCA input or ORCA's own
-    error markers on another program's run (D11): there is no `<stem>.inp`
+    error markers on another program's run: there is no `<stem>.inp`
     to check or run, and no ORCA error line to scan. The message names the
     run's program and, for `input` and `errors`, where to look instead."""
     if job.state.program == Program.ORCA:
@@ -514,7 +514,7 @@ def orca_only(job: Job, command: str) -> None:
 
 def refuse_if_running(job: Job, what: str) -> None:
     """Refuse a write or a delete when the job may still be running; the rule
-    is `status.may_still_run` (D18)."""
+    is `status.may_still_run`."""
     if may_still_run(job):
         raise UsageError(
             f"{job.label} is {job.status.value}: {what} only a job that is not running; "
@@ -554,8 +554,7 @@ def read_address(args: argparse.Namespace, side: str | None = None) -> Address:
 
 
 def no_tui() -> str:
-    """The refusal `view` and `focus` share when no TUI is live on this host
-    (D4)."""
+    """The refusal `view` and `focus` share when no TUI is live on this host."""
     from ...core import steer
 
     return (f"no chemchi TUI is running for this user on {steer.host_name()}; "

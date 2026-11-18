@@ -240,7 +240,7 @@ def test_events_announce_changes_not_the_first_scan():
 def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
     print("\na scan, a Search and a later discovery and removal keep every "
           "folder row's count current without a rescan, and a theme change "
-          "re-colours it (D5, D9, D10)")
+          "re-colours it")
     import asyncio
     import shutil
     import tempfile
@@ -297,7 +297,7 @@ def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
 
             check("a folder open directly over its file row shows nothing while "
                   "the folder above it, over folders, counts what needs a look "
-                  "(D5, D9, D10)",
+                  "",
                   "dir:group/one" in keys() and status("dir:group/one") == ""
                   and status("dir:group") == "",
                   f"{keys()} {status('dir:group/one')!r} "
@@ -305,7 +305,7 @@ def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
 
             await pilot.press("W")
             await pilot.pause(0.2)
-            check("a closed folder whose jobs are all finished shows nothing (D5)",
+            check("a closed folder whose jobs are all finished shows nothing",
                   keys() == ["dir:group"] and status("dir:group") == "",
                   f"{keys()} {status('dir:group')!r}")
 
@@ -363,7 +363,7 @@ def test_a_scan_keeps_the_folder_counts_current():  # noqa: PLR0915
             await pilot.pause()
             await pilot.pause()
             after = str(table.get_cell("dir:group", "status").style).lower()
-            check("a theme change re-colours the folder counts too (D7)",
+            check("a theme change re-colours the folder counts too",
                   before != after
                   and theme_palette(app)["red"].lstrip("#").lower() in after,
                   f"{before!r} {after!r}")
@@ -509,7 +509,7 @@ def test_derive_writes_a_scan():
 
 
 def test_a_draft_scans_only_when_asked():
-    print("\nderive from a scan job: a draft scans only when a --scan-* asks (D18)")
+    print("\nderive from a scan job: a draft scans only when a --scan-* asks")
     import tempfile
     from pathlib import Path
 

@@ -128,7 +128,7 @@ def new_and_gone(jobs: list[Job], refs: list, root: Path) -> tuple[list[Job], se
     re-listing of the directories that changed. Returns the new Jobs and the
     removed Labels as plain data; the main thread applies them to the list,
     which is mutated only there. A known job whose log was found since it was
-    built is pointed at that log (D2)."""
+    built is pointed at that log."""
     known = {job.label for job in jobs}
     current = {ref.label for ref in refs}
     by_label = {job.label: job for job in jobs}
@@ -136,7 +136,7 @@ def new_and_gone(jobs: list[Job], refs: list, root: Path) -> tuple[list[Job], se
         job = by_label.get(ref.label)
         if job is not None and ref.log != job.state.log_name:
             # A run's log may have appeared since the job was built; read
-            # the file discovered now, not the one it had (D2).
+            # the file discovered now, not the one it had.
             job.set_log(ref.log)
     new = [Job.from_ref(ref, root) for ref in refs if ref.label not in known]
     return new, known - current
@@ -227,7 +227,7 @@ def cache_save_due(use_cache: bool, last_save: float, now: float) -> bool:
 
 
 def first_save_due(use_cache: bool, done: bool, jobs: list[Job]) -> bool:
-    """D10: the first scan that gave every Job its status is the expensive
+    """The first scan that gave every Job its status is the expensive
     one; its cache write is not left to the timer, so a pane closing in the
     first minute loses nothing."""
     return (use_cache and not done and bool(jobs)

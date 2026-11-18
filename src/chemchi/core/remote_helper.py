@@ -1,7 +1,7 @@
 """The script that runs on the REMOTE machine: one request on stdin, one
 answer on stdout, then exit.
 
-Nothing is installed there and nothing keeps running (D2): each sync sends
+Nothing is installed there and nothing keeps running: each sync sends
 this source over ssh and starts it with `<python> -c '<BOOT>'`. Its stdin is
 the source's length in bytes, a newline, the source itself, and then the
 request as JSON; `BOOT` reads that length, hands the source to `exec`, where
@@ -27,13 +27,13 @@ from typing import Union
 PROTOCOL = 1
 # The `-c` line sent over ssh; stdin carries the source and then the request.
 BOOT = 'import sys;n=int(sys.stdin.buffer.readline());exec(compile(sys.stdin.buffer.read(n),"chemchi-helper","exec"))'
-# Inputs ORCA writes for itself, which are not jobs of their own (D3).
+# Inputs ORCA writes for itself, which are not jobs of their own.
 GENERATED_INP_RE = re.compile(r"(?:_D\d+)?\.scfgrad\.inp$")
-# Side files over this are not mirrored: trajectories grow without bound (D3).
+# Side files over this are not mirrored: trajectories grow without bound.
 MAX_SIDE_FILE_BYTES = 64 * 1024 * 1024
-# Level 1 moves ORCA output far faster than level 6; CPU on the remote matters (D4).
+# Level 1 moves ORCA output far faster than level 6; CPU on the remote matters.
 ZLIB_LEVEL = 1
-# A hung scheduler queue must not hold the whole sync up (D8).
+# A hung scheduler queue must not hold the whole sync up.
 SQUEUE_TIMEOUT_S = 10
 
 

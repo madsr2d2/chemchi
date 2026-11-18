@@ -612,7 +612,7 @@ def test_a_multilayer_job_uses_the_whole_system():
 
         code, out, err = run_chemchi([*argv, "geom", "multi", "--cycle", "0"])
         lines = out.split("\n")
-        check("an explicit cycle is the whole system too (D2)",
+        check("an explicit cycle is the whole system too",
               code == 0 and lines[0] == "8", f"{code} {(out + err)!r}")
 
         code, out, err = run_chemchi([*argv, "measure", "multi", "0", "7"])
@@ -621,7 +621,7 @@ def test_a_multilayer_job_uses_the_whole_system():
               f"{code} {(out + err)!r}")
 
         code, out, err = run_chemchi([*argv, "connectivity", "multi"])
-        check("connectivity compares the printed blocks (D9)",
+        check("connectivity compares the printed blocks",
               code == 0 and "no bond formed or broken" in out, f"{code} {(out + err)!r}")
 
         target = Path(tmp) / "x.txt"
@@ -862,7 +862,7 @@ def test_files_summarises_a_job_directory():
 
 
 def test_a_fold_keeps_the_last_job_selected():
-    print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job (D8)")
+    print("\nfolding a folder with a job at row 0 keeps the detail panes on the last job")
     import asyncio
     import tempfile
     import time as _time
@@ -927,7 +927,7 @@ def test_a_fold_keeps_the_last_job_selected():
 
 
 def test_escape_stops_an_animation():  # noqa: PLR0915
-    print("\nescape stops a mode animation or a rocking molecule, keeping the picks (D5)")
+    print("\nescape stops a mode animation or a rocking molecule, keeping the picks")
     import asyncio
     import tempfile
     import time as _time
@@ -964,7 +964,7 @@ def test_escape_stops_an_animation():  # noqa: PLR0915
             started = geometry.mode_index
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape stops a mode animation and keeps the picks (D5)",
+            check("escape stops a mode animation and keeps the picks",
                   started == 0 and geometry.mode_index is None
                   and geometry.session.picks == (0, 1) and "cm-1" not in title(),
                   f"{started} {geometry.mode_index} {geometry.session.picks} {title()!r}")
@@ -977,7 +977,7 @@ def test_escape_stops_an_animation():  # noqa: PLR0915
             kept = geometry._rock_timer is None and geometry.session.picks == (0, 1)
             await pilot.press("escape")
             await pilot.pause(0.2)
-            check("escape stops the rocking and keeps the picks, then clears them (D5)",
+            check("escape stops the rocking and keeps the picks, then clears them",
                   rocking and kept and geometry.session.picks == (),
                   f"{rocking} {kept} {geometry._rock_timer} {geometry.session.picks}")
 

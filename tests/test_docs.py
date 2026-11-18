@@ -369,6 +369,35 @@ def adr_citations(root):
     return found
 
 
+def _plan_code_grammar():
+    """`tools/issue_references.py`, loaded by path: the one grammar both gates
+    read."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(CHECKOUT) / "tools" / "issue_references.py"
+    spec = importlib.util.spec_from_file_location("issue_references_grammar", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def plan_code_citations(root):
+    """`path:line: text` for every plan-code citation in the public tier under
+    `root`. Each file is read whole, so a group wrapped over two lines is one
+    group."""
+    grammar = _plan_code_grammar()
+    found = []
+    for path in _public_tier_files(root):
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        lines = text.split("\n")
+        for start in grammar.plan_code_lines(text):
+            number = text.count("\n", 0, start) + 1
+            found.append(f"{rel}:{number}: {lines[number - 1].strip()[:100]}")
+    return found
+
+
 def _doc(*names):
     """The text of public pages, joined: each name is a path from the repository
     root, `README.md`, `CONTRIBUTING.md` or a page under `docs/`."""
@@ -3656,6 +3685,78 @@ def test_the_public_tier_cites_no_adr():
                       for line in adr_citations(tree)), "")
 
 
+def test_the_public_tier_cites_no_plan_code():
+    print("\nthe public tier cites no plan code, and the scan names a planted citation")
+    import tempfile
+    from pathlib import Path
+
+    from support.plancodes import (
+        EXCLUDED_STEMS, GATED_PREFIXES, UNKNOWN_PREFIXES, prefix_form, rows)
+
+    root = Path(__file__).resolve().parents[1]
+    found = plan_code_citations(root)
+    check("the checkout's public tier holds no plan code", not found,
+          f"{len(found)}: " + "; ".join(found[:5]))
+
+    def scan(files):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for name, text in files.items():
+                path = tree / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return sorted({line.split(":", 1)[0] for line in plan_code_citations(tree)})
+
+    yes, no = rows(True), rows(False)
+    wrong = [text for text in yes if not scan({"README.md": text + "\n"})]
+    check("every row the grammar flags is named", not wrong, f"{wrong}")
+    wrong = [text for text in no if scan({"README.md": text + "\n"})]
+    check("no row it leaves alone is named", not wrong, f"{wrong}")
+
+    planted = rows(True)[0]
+    where = {
+        "tests/test_planted.py": f"# see {planted}\n",
+        "src/pkg/skill/topic.md": f"A sentence {planted}.\n",
+        "tools/tool.py": f'"""A tool, {planted}."""\n',
+        "docs/skill-evals/scenario.json": f'{{"why": "{planted}"}}\n',
+        "README.md": f"{planted}\n",
+        "CONTRIBUTING.md": f"{planted}\n",
+        "docs/page.md": f"{planted}\n",
+        "docs/adr/0001-private.md": f"{planted}\n",
+        "docs/sub/page.md": f"{planted}\n",
+        "tests/data/records/sample.txt": f"{planted}\n",
+        "tests/clean.py": "VALUE = 1\n",
+    }
+    named = scan(where)
+    check("it names each planted citation in a test file, a skill file, a tool, "
+          "a skill eval, the README, CONTRIBUTING and a top-level page",
+          named == sorted(["tests/test_planted.py", "src/pkg/skill/topic.md",
+                           "tools/tool.py", "docs/skill-evals/scenario.json",
+                           "README.md", "CONTRIBUTING.md", "docs/page.md"]),
+          f"{named}")
+    check("it skips the private ADR folder, subfolders of docs, other test "
+          "data and a clean file",
+          not any(name in ("docs/adr/0001-private.md", "docs/sub/page.md",
+                           "tests/data/records/sample.txt", "tests/clean.py")
+                  for name in named), f"{named}")
+    wrapped = [text for text in yes if "\n" in text.replace("\\n", "")]
+    check("the table holds a wrapped group",
+          len(wrapped) == 1, f"{wrapped}")
+    check("a group wrapped over two lines of a skill-eval Markdown file is "
+          "named",
+          scan({"docs/skill-evals/scenario.md":
+                f"The scenario {wrapped[0]}.\n"})
+          == ["docs/skill-evals/scenario.md"], "")
+    named = scan({f"tests/test_{index}.py": f"# the reason {prefix_form(prefix)}\n"
+                  for index, prefix in enumerate(GATED_PREFIXES)})
+    check("each of the 36 gated prefixes is named",
+          len(GATED_PREFIXES) == 36 and len(named) == 36, f"{len(named)}")
+    named = scan({f"tests/test_{index}.py": f"# the reason {prefix_form(prefix)}\n"
+                  for index, prefix in enumerate(EXCLUDED_STEMS + UNKNOWN_PREFIXES)})
+    check("the 7 formula stems and other letters are not",
+          len(EXCLUDED_STEMS) == 7 and not named, f"{named}")
+
+
 def test_the_readme_is_a_front_door():
     print("\nthe README is at most 100 lines and opens as the front door does")
     from pathlib import Path
@@ -3855,6 +3956,7 @@ SLOW_TESTS = [
 
 TESTS = [
     "test_the_public_tier_cites_no_adr",
+    "test_the_public_tier_cites_no_plan_code",
     "test_the_readme_is_a_front_door",
     "test_the_manual_pages_exist_and_the_old_licence_page_does_not",
     "test_every_readme_section_has_a_home",

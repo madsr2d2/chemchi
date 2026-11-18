@@ -145,7 +145,7 @@ def _commands(doc: dict, values: ViewValues, file: str, args: list) -> None:
              *args, "--draft", "DIR"])
         doc["selection_note"] = values.pick_problem(atoms, tuple(picks))
     if 1 <= len(picks) <= 2 and in_range:
-        # D2: the person's picks are the build's --at; the agent copies this
+        # The person's picks are the build's --at; the agent copies this
         # line and fills in FRAGMENT and DIR.
         doc["as_build"] = shlex.join(
             ["chemchi", "build", file, "--at", *(str(i) for i in picks),

@@ -63,7 +63,7 @@ import tempfile
 import textwrap
 
 def test_the_tui_saves_its_cache_early():  # noqa: PLR0915
-    print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP (D10)")
+    print("\nthe TUI saves the cache after its first full scan, at exit and on SIGHUP")
     import asyncio
     import json
     import time as _time
@@ -251,7 +251,7 @@ def test_the_tui_runs_headless():  # noqa: PLR0915
             await pilot.pause(0.3)
             label = app.selected_label
             job = app.selected_job()
-            # The summary is a Rich renderable (RV4): render the Group the
+            # The summary is a Rich renderable: render the Group the
             # widget actually holds. `Static.render()` would give its repr,
             # and the app's cache only the markup from before the update.
             buf = io.StringIO()
@@ -992,7 +992,7 @@ def test_the_tui_sort_starts_at_the_top():  # noqa: PLR0915
             await pilot.press("escape")
             await pilot.pause(0.3)
             check("leaving the sort returns to the tree and keeps the selected job: "
-                  "the cursor rests on the folder that hides it (D8)",
+                  "the cursor rests on the folder that hides it",
                   app.sort_column is None
                   and any(k.startswith("dir:") for k in keys())
                   and app.selected_label == "j05"
@@ -1163,7 +1163,7 @@ def test_the_tui_opens_the_selected_jobs_input():  # noqa: PLR0915
 
 
 def test_the_tui_survives_a_missing_geometry_pane():
-    print("\nthe focus check, the view publish and b survive a missing #geometry pane (D3)")
+    print("\nthe focus check, the view publish and b survive a missing #geometry pane")
     import asyncio
     import time as _time
 
@@ -2499,7 +2499,7 @@ def test_the_tui_refuses_i_and_n_while_edits_are_pending():  # noqa: PLR0915
 
 def test_the_tui_warns_about_a_new_bond():
     print("\na preview that makes a new bond is warned about with today's text "
-          "and still drawn and writable (D7)")
+          "and still drawn and writable")
     import asyncio
     import tempfile
     import time as _time
@@ -2595,7 +2595,7 @@ def test_the_tui_writes_a_draft_job():  # noqa: PLR0915
                     await pilot.pause(0.1)
                 return cond()
 
-            # The 110° draft of DE6, check 1.
+            # The 110° draft.
             await pick("1 0 2")
             await pilot.press("e")
             for _ in range(5):
@@ -2616,7 +2616,7 @@ def test_the_tui_writes_a_draft_job():  # noqa: PLR0915
 
             await pilot.press("enter")
             await pilot.pause(0.2)
-            # D7: the second prompt wants the keywords, pre-filled from the
+            # The second prompt wants the keywords, pre-filled from the
             # source; enter accepts them.
             await pilot.press("enter")
             await pilot.pause(0.2)
@@ -2712,7 +2712,7 @@ def test_the_tui_writes_a_draft_job():  # noqa: PLR0915
 
 
 def test_the_tui_drops_a_scans_block():
-    print("\nthe TUI's w writes a scan job's draft without its Scan block (D18)")
+    print("\nthe TUI's w writes a scan job's draft without its Scan block")
     import asyncio
     import tempfile
     import time as _time
@@ -3226,7 +3226,7 @@ def test_the_tui_picks_atoms_by_click():  # noqa: C901, PLR0915
                 """A cell where the text pane draws atom `i` itself: one of its
                 ring dots, on a centre row, chosen by the pane's own map. The
                 old form clicked the atom's projected centre, which the pane
-                now gives to a nearer atom drawn over it (D14)."""
+                now gives to a nearer atom drawn over it."""
                 from chemchi.core.geometry import atom_radius
                 from chemchi.shared import geometry_text
 
@@ -3283,7 +3283,7 @@ def test_the_tui_picks_atoms_by_click():  # noqa: C901, PLR0915
 
 
 def test_the_tui_shares_its_group_with_an_agent():  # noqa: C901, PLR0915
-    print("\nthe view hands over the group and its select command; focus --group shows one and b restores the old (D11, D12)")
+    print("\nthe view hands over the group and its select command; focus --group shows one and b restores the old")
     import asyncio
     import math
     import tempfile
@@ -3414,7 +3414,7 @@ def test_the_tui_shares_its_group_with_an_agent():  # noqa: C901, PLR0915
 
 
 def test_the_tui_previews_a_group_move():  # noqa: PLR0915
-    print("\nthe TUI previews a group move with t, + and -, and drops it when the group changes (D4)")
+    print("\nthe TUI previews a group move with t, + and -, and drops it when the group changes")
     import asyncio
     import tempfile
     import time as _time
@@ -3465,7 +3465,7 @@ def test_the_tui_previews_a_group_move():  # noqa: PLR0915
                   f"{sorted(os.listdir(root / 'mv'))}")
 
             # The move distance is Å the group travels, not the picked value
-            # `e` sets, so it must not leak into `e`'s prompt (D4).
+            # `e` sets, so it must not leak into `e`'s prompt.
             await pilot.press("e")
             await pilot.pause(0.2)
             prompt = app.screen
@@ -3526,7 +3526,7 @@ def test_the_tui_previews_a_group_move():  # noqa: PLR0915
                   and geometry.session.live_edit is None,
                   f"{had} {geometry.session.edits} {geometry.session.live_edit}")
 
-            # D4: a step from 0.25 Å by - would land on 0 Å, which a move
+            # A step from 0.25 Å by - would land on 0 Å, which a move
             # refuses, so the step goes over zero to -0.25 and back.
             geometry.set_group(frozenset({2, 3, 4}))
             geometry.set_selection((0, 1))
@@ -3550,7 +3550,7 @@ def test_the_tui_previews_a_group_move():  # noqa: PLR0915
             check("- and + step the preview over a zero move: 0.25 to -0.25 and back",
                   over and back, f"{over} {back} {geometry.session.edits}")
 
-            # D5: writing that move draft shows it with the group that moved.
+            # Writing that move draft shows it with the group that moved.
             await pilot.press("w")
             await pilot.pause(0.2)
             await pilot.press("enter")
@@ -4021,7 +4021,7 @@ def test_the_jobs_pane_rebuilds_once_a_pass_ends():
                   f"{table.get_row('d/job')!r}")
 
             # The run starts writing: the scan's next listing sets the log and
-            # its read finds the file, which changes the shown file (D9).
+            # its read finds the file, which changes the shown file.
             (root / "d" / "job" / "job.out").write_text(DONE + "\n")
             job = app.jobs[0]
             job.set_log("job.out")

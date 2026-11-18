@@ -1,4 +1,4 @@
-"""The person's own settings, kept between runs (D6).
+"""The person's own settings, kept between runs.
 
 Only the theme is stored today: `{"theme": NAME}` in
 `$XDG_CONFIG_HOME/chemchi/settings.json`, or `~/.config/chemchi/settings.json`
@@ -17,7 +17,7 @@ from pathlib import Path
 
 def config_dir() -> Path:
     """`$XDG_CONFIG_HOME/chemchi`, or `~/.config/chemchi` when the variable
-    is unset or empty (D6). Not `mkdir`ed here: a reader must not create the
+    is unset or empty. Not `mkdir`ed here: a reader must not create the
     directory just by looking."""
     root = os.environ.get("XDG_CONFIG_HOME")
     if root:
@@ -37,7 +37,7 @@ def load() -> dict:
 
 def save(changes: dict) -> None:
     """Merge `changes` into the settings on disk and write them atomically:
-    a temporary file in the same directory, then `os.replace` (D6). The
+    a temporary file in the same directory, then `os.replace`. The
     directory is created. An `OSError` reaches the caller -- the theme is in
     use either way, and the command says it was not saved."""
     directory = config_dir()

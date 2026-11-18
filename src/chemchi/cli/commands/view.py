@@ -97,13 +97,13 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     if doc.get("selection_atoms"):
         lines.append(f"{'elements':<11}"
                      + "-".join(a.get("element") or "?" for a in doc["selection_atoms"]))
-    # GS6: the person's group and the ready `chemchi select` command for it
-    # (D11, D12). An older document has neither key and prints as before.
+    # The person's group and the ready `chemchi select` command for it.
+    # An older document has neither key and prints as before.
     group = doc.get("group")
     if group:
         lines.append(f"{'group':<11}{len(group)} atom{'s' if len(group) != 1 else ''} "
                      f"{selection.orca_ranges(group)}")
-    # DE5: the pick's problem, a draft the TUI is previewing, and the edit
+    # The pick's problem, a draft the TUI is previewing, and the edit
     # command for it. An older document has none of the keys and prints
     # exactly as before.
     if doc.get("selection_note"):
@@ -117,7 +117,7 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
         pending = (f"{len(actions)} edits: " + " · ".join(actions)
                    if actions and len(actions) > 1 else draft["action"])
         lines.append(f"{'draft':<11}{pending}, in the TUI, not written")
-    # PF6/D8: the pending QM-region change `G` made and the ready `chemchi
+    # The pending QM-region change `G` made and the ready `chemchi
     # derive` command that writes it. An older document has neither key and
     # prints exactly as before.
     qm_change = doc.get("qm_change")

@@ -1,16 +1,16 @@
-"""The build of a molecule from picked atoms: the one tested chemistry (D4-D6).
+"""The build of a molecule from picked atoms: the one tested chemistry.
 
 `chemchi build` replaces each atom a person picked, together with everything
 on its far side, by one end of a fragment written as SMILES with `[*:1]` (and
-`[*:2]`): one pick substitutes, two picks bridge (D4). The host is never
+`[*:2]`): one pick substitutes, two picks bridge. The host is never
 re-embedded -- embedding a macrocycle with its kept atoms pinned failed in
 every variant tried -- so only the fragment is given 3D coordinates, with a
 methyl stand-in at each attachment, fitted onto the picked sites, given its
-hydrogens, and MMFF-relaxed with every kept atom fixed (D5). Bond orders come
+hydrogens, and MMFF-relaxed with every kept atom fixed. Bond orders come
 from the geometry at the job's charge and a charge at which no valid ordering
-exists is refused, never guessed around (D6). The product keeps the source's
+exists is refused, never guessed around. The product keeps the source's
 kept atoms first, in their order, and appends the fragment's heavy atoms and
-their hydrogens (D7).
+their hydrogens.
 
 RDKit and numpy are imported at module level: this module is only ever
 imported by `chemchi build`, which keeps them out of the CLI's startup.
@@ -33,7 +33,7 @@ class Built:
     """What a build made: the new geometry and what it replaced.
 
     `atoms` is the product's `(element, x, y, z)` tuples with the kept atoms
-    first (D7); `removed` is the number of atoms removed per pick, in pick
+    first; `removed` is the number of atoms removed per pick, in pick
     order; `new_bonds` is `(anchor, end, length)` for each pick; `fit` is the
     two-pick RMS onto the picked sites, None for one pick; `contact` is the
     closest new non-bonded contact `(distance, new index, other index)`;
@@ -53,7 +53,7 @@ class Built:
 
 def _molecule(atoms: list, charge: int) -> Chem.Mol:
     """The source as an RDKit molecule with bond orders from its geometry
-    and the charge (D6). `DetermineBonds` raises a ValueError when no valid
+    and the charge. `DetermineBonds` raises a ValueError when no valid
     ordering exists at that charge; that is the build's refusal, not a guess.
     """
     block = "\n".join([str(len(atoms)), ""]
@@ -70,7 +70,7 @@ def _molecule(atoms: list, charge: int) -> Chem.Mol:
 
 def _fragment(fragment: str, picks: int) -> tuple[Chem.Mol, list[int], dict[int, int]]:
     """The parsed fragment, its dummy indices sorted by map number, and the
-    neighbour each `[*:k]` bonds to (D4).
+    neighbour each `[*:k]` bonds to.
 
     The dummies must be exactly the map numbers the picks ask for, and each
     must have one single bond to the fragment: that bond is where the
@@ -98,7 +98,7 @@ def _fragment(fragment: str, picks: int) -> tuple[Chem.Mol, list[int], dict[int,
 
 def _conformers(mol: Chem.Mol, dummies: list[int], seed: int, count: int) -> Chem.Mol:
     """The fragment with every dummy turned into a methyl stand-in, embedded
-    and MMFF-optimised: the shapes that will be fitted onto the sites (D5).
+    and MMFF-optimised: the shapes that will be fitted onto the sites.
     The settings are this command's own: 500 iterations, and never UFF.
     """
     proxy = Chem.RWMol(mol)
@@ -118,7 +118,7 @@ def _conformers(mol: Chem.Mol, dummies: list[int], seed: int, count: int) -> Che
 def _part(adj: dict[int, list[int]], picked: int, anchor: int) -> set[int]:
     """The part reachable from `picked` without crossing the bond to
     `anchor`: exactly the atoms that bond's far side separates off, with the
-    picked atom. If it still reaches the anchor the bond is in a ring (D4).
+    picked atom. If it still reaches the anchor the bond is in a ring.
     """
     seen = {picked}
     stack = [picked]
@@ -134,7 +134,7 @@ def _part(adj: dict[int, list[int]], picked: int, anchor: int) -> set[int]:
 
 
 def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], list[int]]:  # noqa: C901
-    """The removed atoms and the anchor for each pick (D4).
+    """The removed atoms and the anchor for each pick.
 
     Per pick, over each neighbour, the part that neighbour's non-ring bond
     separates off; the smallest part wins and its neighbour is the anchor.
@@ -162,7 +162,7 @@ def _picked_parts(source: Chem.Mol, picks: list[int]) -> tuple[list[set[int]], l
         if len(part) > n / 2:
             raise BuildError(f"replacing atom {picked} would remove {len(part)} "
                              f"of {n} atoms: pick the atom that leaves, not one that stays")
-        # a fragment always attaches by one single bond (D2)
+        # a fragment always attaches by one single bond
         bond = source.GetBondBetweenAtoms(picked, anchor)
         if bond.GetBondType() != Chem.BondType.SINGLE:
             name = str(bond.GetBondType()).lower()
@@ -218,7 +218,7 @@ def _turn(axis: np.ndarray, angle: float) -> np.ndarray:
 def _product(source: Chem.Mol, frag: Chem.Mol, heavy: list[int], kept_atoms: list[int],  # noqa: PLR0913
              anchors: list[int], ends: list[int],
              placed: dict[int, np.ndarray]) -> tuple[Chem.Mol, float]:
-    """One placed product, MMFF-relaxed with every kept atom fixed (D5).
+    """One placed product, MMFF-relaxed with every kept atom fixed.
 
     The kept atoms are copied in source order -- the molecular geometry is
     never re-embedded -- and the fragment's heavy atoms follow, in SMILES
@@ -274,7 +274,7 @@ def _two_pick_placements(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tup
                          placements: int) -> list[tuple[float, dict[int, np.ndarray]]]:
     """The best placements for a bridge: the conformers fitted onto the two
     anchors and two picks, keeping the `placements` smallest RMS (ties by
-    conformer id) as the ones to relax (D5)."""
+    conformer id) as the ones to relax."""
     fits = []
     for conf in conformers.GetConformers():
         placed, rms = _align(conformers, conf.GetId(), source, pairs)
@@ -287,7 +287,7 @@ def _one_pick_placement(conformers: Chem.Mol, source: Chem.Mol, pairs: list[tupl
                         anchor: np.ndarray, picked: np.ndarray,
                         kept_other: list[np.ndarray],
                         heavy_other: list[int]) -> dict[int, np.ndarray]:
-    """The best placement for a substituent (D5): the fragment's stand-in and
+    """The best placement for a substituent: the fragment's stand-in and
     end fitted onto the anchor and the picked atom, then turned about that
     axis in 15 degree steps; the turn whose nearest other heavy atom to a kept
     atom is furthest wins. Two points leave that one rotation free, which is
@@ -316,8 +316,8 @@ def build(atoms: list, charge: int, picks: list[int], fragment: str,  # noqa: C9
     """Replace each picked atom and its far side with one end of `fragment`.
 
     One pick with `[*:1]` substitutes; two picks with `[*:1]` and `[*:2]`
-    bridge (D4). The heuristics -- ETKDG embedding with this seed, this many
-    conformers, this many placements -- are the measured ones (D5).
+    bridge. The heuristics -- ETKDG embedding with this seed, this many
+    conformers, this many placements -- are the measured ones.
     """
     n = len(atoms)
     if not picks or len(picks) > 2:

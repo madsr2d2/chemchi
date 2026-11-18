@@ -30,7 +30,7 @@ ELEMENT_COLORS = {
 DEFAULT_ELEMENT_COLOR = "#c060c0"
 
 # Covalent radii in angstrom, Cordero et al., Dalton Trans. 2008, 2832; Mn,
-# Fe and Co are the low-spin values. Two atoms are bonded under D2 when their
+# Fe and Co are the low-spin values. Two atoms are bonded when their
 # distance is below BOND_TOLERANCE times the sum of their radii (two hydrogens:
 # below H_H_BOND), and an element missing from the table takes part in no bond.
 COVALENT_RADII: dict[str, float] = {
@@ -52,7 +52,7 @@ BOND_TOLERANCE = 1.2  # a bond is under this multiple of the radii sum
 H_H_BOND = 1.0  # angstrom: two hydrogens are bonded under this distance
 
 # Atomic numbers, H (1) to Rn (86) in periodic-table order: `check` sums these
-# to count a whole system's electrons against its multiplicity (D6).
+# to count a whole system's electrons against its multiplicity.
 ATOMIC_NUMBERS = {
     "H": 1, "He": 2, "Li": 3, "Be": 4, "B": 5, "C": 6, "N": 7, "O": 8, "F": 9, "Ne": 10,
     "Na": 11, "Mg": 12, "Al": 13, "Si": 14, "P": 15, "S": 16, "Cl": 17, "Ar": 18,
@@ -115,7 +115,7 @@ SEE_THROUGH_ALPHA = 0.3               # the host layer's opacity when see-throug
 DISTANCE_RGB = (255, 224, 102)        # the label `--distances` draws on a QM-QM bond
 WIREFRAME_ATOM_RADIUS = 0.12          # the ball an unbonded wireframe atom keeps
 MIN_CONTRAST_LUMA = 120               # BT.601 luma an element needs on a light surface
-CONTRAST_OVERRIDES = {"H": (112, 112, 112), "C": (56, 56, 56)}  # §D12, the existing ones
+CONTRAST_OVERRIDES = {"H": (112, 112, 112), "C": (56, 56, 56)}  # fixed greys on a light surface
 
 
 def _normalize(vector):
@@ -142,12 +142,12 @@ HALF_VECTOR = _normalize(tuple(light + viewer for light, viewer in zip(LIGHT, VI
 REPRESENTATIONS = ("cpk", "vdw", "wireframe")
 REPRESENTATION_NAMES = {"cpk": "CPK", "vdw": "vdW", "wireframe": "wireframe"}
 
-# D5: a selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
+# A selection holds 1-4 distinct atoms; 2 measure a distance, 3 an angle
 # and 4 a dihedral. The number is ORCA's 0-based atom number, the one the
 # pane labels, `geom` prints in line order and ORCA's own `%geom` takes.
 MAX_PICKED = 4
 
-# D8: a click picks the atom whose projected centre is nearest the clicked
+# A click picks the atom whose projected centre is nearest the clicked
 # cell's centre within this many cell widths. The vertical distance counts
 # double, because a cell is twice as tall as it is wide.
 PICK_RADIUS_CELLS = 1.5
@@ -173,12 +173,12 @@ class View:
     show_hydrogens: bool = True
     see_through: bool = False
     # ORCA's numbers of the atoms the person picked; ringed and labelled
-    # whatever the other options say (D7).
+    # whatever the other options say.
     selected: tuple = ()
-    # D13: the person's group, an unordered set of ORCA's 0-based numbers.
+    # The person's group, an unordered set of ORCA's 0-based numbers.
     # The renderer draws it tinted; unlike the picks it is never ringed.
     group: frozenset = frozenset()
-    # D8: the pane's background as (r, g, b), the theme's `surface`; the
+    # The pane's background as (r, g, b), the theme's `surface`; the
     # renderer paints and fogs toward it and darkens its element greys on a
     # light one.
     background: tuple = (30, 30, 30)
@@ -204,7 +204,7 @@ def is_light(background: tuple) -> bool:
 
 
 def element_color(element: str, background: tuple=(30, 30, 30)) -> tuple[int, int, int]:
-    """The colour the pane draws `element` in on `background` (D12), as an
+    """The colour the pane draws `element` in on `background`, as an
     `(r, g, b)` triple.
 
     On a dark surface it is the Jmol/CPK colour, unchanged. On a light one H
@@ -227,10 +227,10 @@ def element_color(element: str, background: tuple=(30, 30, 30)) -> tuple[int, in
 
 
 def atom_radius(element: str, representation: str, bonded: bool = False):
-    """An atom's drawn radius in angstrom (D1), or None when the
+    """An atom's drawn radius in angstrom, or None when the
     representation draws no ball for it. CPK is `BALL_SCALE` x the vdW
     radius, vdW the full radius, and wireframe no ball for a bonded atom --
-    only `WIREFRAME_ATOM_RADIUS` for an unbonded one (D2). The pane projects
+    only `WIREFRAME_ATOM_RADIUS` for an unbonded one. The pane projects
     it into dot space, so one rule sizes it."""
     if representation == "wireframe":
         return None if bonded else WIREFRAME_ATOM_RADIUS
@@ -289,7 +289,7 @@ def cross(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float]:
 
 
 def bond_limit(one: str, other: str) -> float:
-    """The longest distance the one bond rule (D2) reads as a bond between
+    """The longest distance the one bond rule reads as a bond between
     these two elements: `BOND_TOLERANCE * (r_one + r_other)`, except for two
     hydrogens, which are bonded under `H_H_BOND`. Both elements
     must be in `COVALENT_RADII`."""
@@ -446,7 +446,7 @@ def _angle_degrees(p0, p1, p2) -> float:
 
 
 def dihedral_degrees(p0: Sequence[float], p1: Sequence[float], p2: Sequence[float], p3: Sequence[float]) -> float:
-    """The IUPAC torsion (D6), in degrees and in (-180, 180]: positive when,
+    """The IUPAC torsion, in degrees and in (-180, 180]: positive when,
     looking from `p1` to `p2`, the `p0` end must turn clockwise to eclipse
     the `p3` end. `x` and `y` are the standard signed pair, `y` scaled by the
     middle bond's length so a short b2 cannot fake a large torsion."""
@@ -464,7 +464,7 @@ def measure(atoms: list | tuple,
     degrees) between ORCA's 0-based atom numbers -- the numbers the
     pane labels.
 
-    A dihedral is signed by the IUPAC rule (D6); see `dihedral_degrees`.
+    A dihedral is signed by the IUPAC rule; see `dihedral_degrees`.
     A count outside 2-4, an atom the geometry does not have and two names for
     one atom are ValueError, never a quietly wrong number."""
     if not 2 <= len(indices) <= 4:
@@ -487,7 +487,7 @@ def measurement_text(kind: str,
                      indices: list | tuple | set | frozenset[int],
                      value: float) -> str:
     """`distance 0-1: 0.960 Å` or `angle 1-0-2: 104.5°`, the one form the
-    pane title and `chemchi measure` share (D6)."""
+    pane title and `chemchi measure` share."""
     text = f"{kind} {'-'.join(str(i) for i in indices)}: "
     return text + (f"{value:.3f} Å" if kind == "distance" else f"{value:.1f}°")
 
@@ -566,7 +566,7 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int],
     atom; vdW adds each atom's own radius to that extent; a larger depth is
     nearer the viewer.
 
-    `dot_aspect` is the pane's dot width / dot height (D13), so `frame` is its
+    `dot_aspect` is the pane's dot width / dot height, so `frame` is its
     dot frame and `y` is stretched to keep the picture's true shape when a
     terminal cell is not exactly 2:1. The default 1.0 draws a square dot
     grid, which is also the framing the drawing falls back to."""
@@ -599,7 +599,7 @@ def screen_positions(atoms: list, view: View, frame: tuple[int, int],
 def pick_atom(atoms: list, view: View, frame: tuple[int, int],  # noqa: PLR0913
               cells: tuple[int, int], click: tuple[int, int],
               dot_aspect: float = 1.0) -> int | None:
-    """The atom under a click in a pane, as ORCA's 0-based number (D8), or
+    """The atom under a click in a pane, as ORCA's 0-based number, or
     None: no atoms, a size with no cells or dots in it, or nothing within
     PICK_RADIUS_CELLS.
 
@@ -608,7 +608,7 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],  # noqa: PLR0913
     distance go to the atom nearest the viewer. A hidden hydrogen cannot be
     clicked: the pane does not draw it.
 
-    `dot_aspect` is the pane's dot width / dot height (D13), the same
+    `dot_aspect` is the pane's dot width / dot height, the same
     aspect the drawing used. A cell then stands `2 / dot_aspect` times as
     tall as it is wide rather than exactly twice, so the nearest centre is
     measured on the picture the pane actually draws."""
@@ -629,7 +629,7 @@ def pick_atom(atoms: list, view: View, frame: tuple[int, int],  # noqa: PLR0913
 
 
 def toggle_selection(selection: tuple, atom: int) -> tuple:
-    """The selection after clicking `atom` (D8): a picked atom is dropped;
+    """The selection after clicking `atom`: a picked atom is dropped;
     otherwise it is added, and a fifth atom drops the oldest."""
     if atom in selection:
         return tuple(a for a in selection if a != atom)
@@ -690,8 +690,8 @@ def read_molfile(path: Path) -> list | None:
     """The first record of a V2000 molfile as (element, x, y, z) tuples, or
     None when the file cannot be read or does not parse. The counts line's
     first three columns are the atom count; each atom line's fixed columns
-    hold x, y and z and then the element. A V3000 counts line is not read
-    (D9): its atoms are not in the V2000 columns this parses."""
+    hold x, y and z and then the element. A V3000 counts line is not read:
+    its atoms are not in the V2000 columns this parses."""
     try:
         with open(path, errors="replace") as f:
             f.readline()

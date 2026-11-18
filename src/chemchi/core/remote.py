@@ -21,40 +21,40 @@ from . import cache, remote_helper, steer
 from .liveness import (Liveness, LivenessProbe, SlurmProbe, cwds_from, make_probe,
                        programs_from, stems_from)
 
-# The marker at a mirror's root holding the last sync's state (D6).
+# The marker at a mirror's root holding the last sync's state.
 MARKER = ".chemchi-remote.json"
 # The file one sync holds an exclusive flock on, so mirrors do not sync twice
-# at once (D7).
+# at once.
 LOCK = ".chemchi-remote.lock"
-# The most file bytes one ssh call sends; the client repeats until complete (D4).
+# The most file bytes one ssh call sends; the client repeats until complete.
 SYNC_CALL_BYTES = 64 * 1024 * 1024
-# A one-shot command reuses a mirror synced this recently (D7).
+# A one-shot command reuses a mirror synced this recently.
 FRESH_S = 10.0
-# How long ssh keeps the shared control connection after its last use (D5).
+# How long ssh keeps the shared control connection after its last use.
 CONTROL_PERSIST = "30m"
-# A call no person is watching gives up connecting this soon (D5).
+# A call no person is watching gives up connecting this soon.
 SSH_CONNECT_TIMEOUT_S = 15
-# One helper run must answer within this, or the sync fails (D4).
+# One helper run must answer within this, or the sync fails.
 SYNC_TIMEOUT_S = 600.0
-# Mtimes are moved by the measured skew; do not rewrite a file for less (D8).
+# Mtimes are moved by the measured skew; do not rewrite a file for less.
 MTIME_TOLERANCE_NS = 1_000_000_000
 # The marker document's version; a reader that does not know it must not guess.
 MARKER_SCHEMA = 1
 
 # `HOST:PATH`: a host without `/`, `:` or whitespace, a colon, then any path.
 _SPEC_RE = re.compile(r"^([^/:\s]+):(.*)$")
-# Characters a mirror directory name may keep; anything else becomes `_` (D6).
+# Characters a mirror directory name may keep; anything else becomes `_`.
 _SAFE_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class RemoteError(Exception):
-    """A remote root could not be reached or read (D10). The message says
+    """A remote root could not be reached or read. The message says
     what to do about it, not only what went wrong."""
 
 
 @dataclass(frozen=True)
 class RemoteSpec:
-    """A remote root as the person typed it: `HOST:PATH` (D6)."""
+    """A remote root as the person typed it: `HOST:PATH`."""
 
     host: str
     path: str
@@ -68,7 +68,7 @@ def parse_spec(text: str) -> RemoteSpec | None:
 
     Anything without `HOST:` is local, as is a `HOST:PATH` that names a file
     or directory that exists on THIS machine -- a local directory whose name
-    happens to hold a colon must stay local (D15)."""
+    happens to hold a colon must stay local."""
     if not isinstance(text, str):
         return None
     match = _SPEC_RE.match(text)
@@ -80,8 +80,8 @@ def parse_spec(text: str) -> RemoteSpec | None:
 
 
 def control_dir() -> Path:
-    """`<state_dir>/ssh`: where ssh keeps the sockets of shared connections
-    (D5). Mode 700: the socket stands for a live authenticated connection."""
+    """`<state_dir>/ssh`: where ssh keeps the sockets of shared connections.
+    Mode 700: the socket stands for a live authenticated connection."""
     path = steer.state_dir() / "ssh"
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     return path
@@ -89,7 +89,7 @@ def control_dir() -> Path:
 
 def ssh_command(host: str, remote_command: str | None = None, batch: bool = True,
                 extra: tuple[str, ...] = ()) -> list[str]:
-    """The argv that reaches `host` the way D5 wants.
+    """The argv that reaches `host` over the one shared connection.
 
     The shared connection is what lets `chemchi connect` ask for a password
     or a second factor once; `batch` adds the options that make an unattended
@@ -112,7 +112,7 @@ def ssh_command(host: str, remote_command: str | None = None, batch: bool = True
 
 
 def connected(host: str) -> bool:
-    """Whether an authenticated connection to `host` is already shared (D5).
+    """Whether an authenticated connection to `host` is already shared.
     Any failure -- no process, a prompt, a timeout -- is False, never an
     exception: the caller decides what to tell the person."""
     try:
@@ -125,7 +125,7 @@ def connected(host: str) -> bool:
 
 
 def connect(host: str, interactive: bool) -> int:
-    """Open the shared connection to `host` (D5): 0 when it is open, ssh's
+    """Open the shared connection to `host`: 0 when it is open, ssh's
     exit status otherwise. `interactive` keeps ssh attached to the caller's
     terminal, so a person can answer a password or a second factor; programmatic
     callers pass False and fail instead of hanging on a prompt."""
@@ -136,7 +136,7 @@ def connect(host: str, interactive: bool) -> int:
 
 
 def clock_skew(sent: float, received: float, remote_time: float) -> float:
-    """The remote clock minus this one, from one round trip (D8): the local
+    """The remote clock minus this one, from one round trip: the local
     midpoint of the request and its answer, minus the remote's own time."""
     return (sent + received) / 2 - remote_time
 
@@ -147,7 +147,7 @@ def _mirror_name(path: str) -> str:
 
 
 def mirror_root(spec: RemoteSpec) -> Path:
-    """Where the mirror for `spec` lives (D6): `<cache>/remote/<host>/<name>-
+    """Where the mirror for `spec` lives: `<cache>/remote/<host>/<name>-
     <sha8>`, the host and the remote path's last component with unsafe
     characters replaced, `home` for an empty path, and the first 8 hex digits
     of the SHA-1 of the path AS GIVEN, so two spellings stay two mirrors."""
@@ -161,7 +161,7 @@ def mirror_root(spec: RemoteSpec) -> Path:
 class SyncResult:
     """What one `Mirror.sync` did. `complete` is whether the mirror now holds
     everything the remote listed, `changed` whether anything arrived or left,
-    and `skipped` whether freshness let it return without a call (D7)."""
+    and `skipped` whether freshness let it return without a call."""
 
     calls: int
     raw_bytes: int
@@ -213,7 +213,7 @@ def _discard(proc: subprocess.Popen) -> None:
 
 
 class RemoteProbe(SlurmProbe):
-    """Liveness from the remote machine (D8).
+    """Liveness from the remote machine.
 
     This machine's process table and scheduler know nothing about the jobs
     there; the last sync brought back the remote's own `squeue` answer and
@@ -288,7 +288,7 @@ class RemoteProbe(SlurmProbe):
 
 
 class Mirror:
-    """The local copy of one remote root (D1), brought up to date by `sync`."""
+    """The local copy of one remote root, brought up to date by `sync`."""
 
     def __init__(self, spec: RemoteSpec):
         self.spec = spec
@@ -312,7 +312,7 @@ class Mirror:
 
     def local_path(self, remote: str) -> Path | None:
         """Where `remote` is in the mirror, or None when it is not under the
-        remote root (D6). The root itself maps to the mirror root."""
+        remote root. The root itself maps to the mirror root."""
         root = self.remote_root
         if root is None:
             return None
@@ -325,7 +325,7 @@ class Mirror:
 
     @classmethod
     def containing(cls, path: str | os.PathLike) -> Mirror | None:
-        """The mirror a local path belongs to, or None (D6).
+        """The mirror a local path belongs to, or None.
 
         `path` is resolved, so a mirror path handed to any command -- an
         `chemchi view` root, a job directory, a file -- finds its mirror by
@@ -351,7 +351,7 @@ class Mirror:
             current = current.parent
 
     def probe(self, mode: str = "auto", quiet_after: float | None = None) -> LivenessProbe:
-        """The liveness probe for this mirror (D8): `auto`, `process` and
+        """The liveness probe for this mirror: `auto`, `process` and
         `slurm` answer from the remote's last sync; any other mode -- `mtime`,
         the tests' own probes -- is the usual local probe, over the mirrored
         files."""
@@ -360,7 +360,7 @@ class Mirror:
         return make_probe(mode, quiet_after)
 
     def _apply(self, meta: dict, data: bytes, header: dict) -> None:
-        """Write one received chunk into the mirror (D4).
+        """Write one received chunk into the mirror.
 
         A whole file lands through a temporary beside it and `os.replace`, so
         a reader sees the old file or the new one, never half. An append
@@ -387,7 +387,7 @@ class Mirror:
             f.write(data)
 
     def _call(self, known: dict, budget: int, batch: bool) -> tuple[dict, int, int, float]:  # noqa: C901, PLR0912, PLR0915
-        """One helper run (D4): send the request, apply every chunk as it
+        """One helper run: send the request, apply every chunk as it
         arrives, and return `(header, raw, wire, skew)` -- the file bytes and
         the compressed bytes this call moved, and the remote's clock offset.
 
@@ -493,7 +493,7 @@ class Mirror:
 
     def _known(self, state: dict | None) -> dict:
         """The previous state's files restricted to what is really in the
-        mirror at the recorded size (D4): a file someone changed or removed
+        mirror at the recorded size: a file someone changed or removed
         locally must not be treated as the prefix of a remote append."""
         known = {}
         for rel, entry in (state or {}).get("files", {}).items():
@@ -506,7 +506,7 @@ class Mirror:
 
     def _remove_gone(self, previous: dict, current: dict) -> bool:
         """Unlink files that were mirrored before and are gone from the
-        remote now, and remove the directories that leaves empty (D3). A
+        remote now, and remove the directories that leaves empty. A
         directory that still holds anything, or the mirror root itself, stays."""
         removed = False
         for rel in previous:
@@ -529,7 +529,7 @@ class Mirror:
 
     def _set_mtimes(self, files: dict, skew: float) -> None:
         """Give each mirrored file the remote's mtime, moved by the measured
-        clock offset (D8), within `MTIME_TOLERANCE_NS` (D4). `mtime` liveness
+        clock offset, within `MTIME_TOLERANCE_NS`. `mtime` liveness
         and the parser's incremental read both depend on these ages."""
         shift = int(skew * 1e9)
         for rel, entry in files.items():
@@ -543,7 +543,7 @@ class Mirror:
                 os.utime(path, ns=(want, want))
 
     def _marker(self, header: dict, skew: float) -> dict:
-        """The marker document for a call's answer (D6): the remote inode and
+        """The marker document for a call's answer: the remote inode and
         mtime with the LOCAL size, so the next sync knows whether the file
         really holds that prefix."""
         files = {}
@@ -569,7 +569,7 @@ class Mirror:
     def sync(self, budget: int = SYNC_CALL_BYTES, batch: bool = True,
              max_age: float = 0.0,
              progress: Callable[[int, int], None] | None = None) -> SyncResult:
-        """Bring the mirror up to date, one helper run at a time (D4, D7).
+        """Bring the mirror up to date, one helper run at a time.
 
         The exclusive flock makes a poll and a TUI refresh wait for each
         other rather than interleave their chunks. `max_age` skips the whole

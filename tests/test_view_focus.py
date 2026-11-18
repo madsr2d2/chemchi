@@ -354,7 +354,7 @@ def test_view_text_ignores_the_geometry_energy_keys():
 
 
 def test_the_geometry_title_names_the_view_only():
-    print("\nthe geometry title names the view, not the graphics backend (D3)")
+    print("\nthe geometry title names the view, not the graphics backend")
     import asyncio
     import tempfile
     import time as _time
@@ -659,7 +659,7 @@ def test_view_prints_an_older_documents_draft_as_before():
 
 
 def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
-    print("\nview shows the pending QM change and the derive command that writes it (D8)")
+    print("\nview shows the pending QM change and the derive command that writes it")
     import asyncio
     import shlex
     import tempfile
@@ -1169,7 +1169,7 @@ def test_focus_and_view_carry_a_group():
 
 
 def test_view_hands_over_a_build():  # noqa: PLR0915
-    print("\nview hands over the build command for the atoms the person picked (D2)")
+    print("\nview hands over the build command for the atoms the person picked")
     import asyncio
     import shlex
     import tempfile

@@ -122,7 +122,7 @@ class _Started:
 
 
 def _first_free_output(out_path, stem: str) -> int:
-    """The first free `<stem>.out.N` (D3): the keepsake name a rerun leaves
+    """The first free `<stem>.out.N`: the keepsake name a rerun leaves
     the old output under is itself never overwritten."""
     n = 1
     while out_path.with_name(f"{stem}.out.{n}").exists():
@@ -138,7 +138,7 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
     tokens = None
     if program != Program.ORCA:
         # The job file is the command `run` starts; without one there is
-        # nothing to run (D1, D6).
+        # nothing to run.
         tokens = commandjob.read_job_file(
             commandjob.job_file(job.state.path, job.state.file_stem, program), program)
         if tokens is None:
@@ -170,7 +170,7 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
         if tokens is None:  # the check above refused a run with no job file
             raise UsageError(f"{job.label} has no job file to run")
         # An xtb or CREST run has no driver: its own process on the job's
-        # coordinate file is the run (D6).
+        # coordinate file is the run.
         running = ((job.liveness is not None and (job.liveness.alive is True
                                                   or job.liveness.queued))
                    or runner.program_pids(job.state.path, program, tokens[1]))
@@ -203,7 +203,7 @@ def _read(args, job) -> RunRequest:  # noqa: C901, PLR0912, PLR0915
                              "ORCA runs its parallel modules through it")
 
     # ORCA's output is its log path; an xtb or CREST run always writes
-    # `<stem>.out`, whether or not discovery has found a log for it yet (D1).
+    # `<stem>.out`, whether or not discovery has found a log for it yet.
     out = job.out_path if program == Program.ORCA else job.state.path / f"{stem}.out"
     free = previous = None
     if out.exists():
@@ -251,7 +251,7 @@ def _work(req: RunRequest) -> _Started:  # noqa: C901
     if code is not None:
         if code == 0:
             # A program that finished well inside the watch window left a job
-            # that reads FINISHED: that is a success, not an early exit (D3).
+            # that reads FINISHED: that is a success, not an early exit.
             # A reload that cannot resolve the job falls through to today's
             # refusal; a different job (a directory holding two) is not this
             # run's result either.
@@ -351,16 +351,16 @@ def _render(answer: RunAnswer) -> Result:
 
 
 def handler(args: argparse.Namespace, job: Job) -> Result:
-    """Start ORCA, xtb or CREST on this machine (D3, D4, D6). Every refusal
+    """Start ORCA, xtb or CREST on this machine. Every refusal
     comes before anything is written, so the job's directory is untouched
     unless the run actually starts: a login node, no binary, a job already
     running, an input with errors, `nprocs` above 1 with no `mpirun`, or an
     output that is already there. An xtb or CREST job is started from the
-    command its job file holds (D1). `--rerun` keeps the old output as
+    command its job file holds. `--rerun` keeps the old output as
     `<stem>.out.N`; `--dry-run` makes every check and starts nothing. The
     process is detached from this shell, and a program that dies within
     `--settle` seconds is reported with its output's tail: exit 1, or exit 0
-    when it exited 0 and the job then reads `finished` (D3)."""
+    when it exited 0 and the job then reads `finished`."""
     return _render(start_run(_read(args, job)))
 
 

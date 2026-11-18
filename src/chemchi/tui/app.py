@@ -63,8 +63,8 @@ from .jobslist import JobsList
 
 REFRESH_SECONDS = 3.0
 
-# How often a remote root's mirror is brought up to date while the TUI runs
-# (D7). `r` syncs at once; the periodic sync is started as a worker, so the
+# How often a remote root's mirror is brought up to date while the TUI runs.
+# `r` syncs at once; the periodic sync is started as a worker, so the
 # screen never blocks on ssh.
 REMOTE_SYNC_S = 15.0
 
@@ -84,7 +84,7 @@ STATUS_STYLES = {
     "error": "bold red",
 }
 
-# D5: the list has a name and a short status; the summary carries the rest.
+# The list has a name and a short status; the summary carries the rest.
 STATUS_COL_WIDTH = 7
 
 # What the jobs table spends on its own chrome: its round border, the cell
@@ -451,8 +451,8 @@ class ConvergencePlot(PlotextPlot):
                 i = self.selected_index
                 # A cell marker (`○`) sat up to half a cell off its dot: a cell
                 # holds 2x4 braille dots. Mark the point in the chart's own
-                # resolution instead (D4): the dot itself in the palette's
-                # readable red (D1), drawn after the series so it is on top.
+                # resolution instead: the dot itself in the palette's
+                # readable red, drawn after the series so it is on top.
                 self.plt.scatter(
                     [xs[i]], [ys[i]], marker=POINT_MARKER,
                     color=Color.parse(theme_palette(self.app)["red"]).rgb,
@@ -550,7 +550,7 @@ class ConvergencePlot(PlotextPlot):
         """Scrub to the point `chemchi focus` names, by the job's own
         numbering: an IRC/NEB point index, a scan step or an optimization
         cycle. False when this job's chart holds no such point, so the caller
-        can say so and leave the newest showing (D1)."""
+        can say so and leave the newest showing."""
         for i, p in enumerate(self._points):
             if (
                 (point is not None and self._mode in PATH_MODES and p.index == point)
@@ -647,7 +647,7 @@ ROCK_PERIOD_S = 6.0
 def edits_dropped_notice(count: int) -> str:
     """The one notice a change of geometry -- or a mode animation -- gives
     when it discards pending edits: today's wording for one, the count for
-    several (D9)."""
+    several."""
     if count == 1:
         return ("draft discarded: the pane no longer shows the geometry it was "
                 "made on")
@@ -686,7 +686,7 @@ def _border_content(content) -> Content:
 
 
 def popup(title: str, keys: str) -> Vertical:
-    """The one frame every pop-up shares (D2): a centred `#popup` Vertical
+    """The one frame every pop-up shares: a centred `#popup` Vertical
     with the shared border, titled `title` and subtitled with the keys that
     close it. Both are drawn as written: Textual reads a plain string as
     markup, which would eat a file name's `[red]`."""
@@ -697,9 +697,9 @@ def popup(title: str, keys: str) -> Vertical:
 
 
 class OverlayScreen(ModalScreen):
-    """A prompt drawn over the app (D6).
+    """A prompt drawn over the app.
 
-    Every pop-up's content sits in the one frame `popup()` builds (D2), so
+    Every pop-up's content sits in the one frame `popup()` builds, so
     the base class styles it once here. A pane the prompt covers is handled
     by Textual's compositor, which paints the pop-up above the pane's own
     cells and repaints the pane whole once it closes."""
@@ -745,8 +745,8 @@ class AtomPrompt(OverlayScreen):
 
 class ValuePrompt(OverlayScreen):
     """`e`, `t` and `w`: one value typed into a box, dismissed with the text
-    on enter and None on escape (D7). `title` names the box in the shared
-    frame (D2)."""
+    on enter and None on escape. `title` names the box in the shared
+    frame."""
 
     def __init__(self, label: str, value: str, title: str = "value") -> None:
         super().__init__()
@@ -765,7 +765,7 @@ class ValuePrompt(OverlayScreen):
     def key_escape(self, event: Key) -> None:
         # Stop the key, or it bubbles on to the geometry's `escape` binding:
         # `back_out` would discard the pending edits this prompt is deciding
-        # about (D7).
+        # about.
         event.stop()
         self.dismiss(None)
 
@@ -833,7 +833,7 @@ class DeletePrompt(OverlayScreen):
 
 
 def is_multilayer(job: Job | None) -> bool:
-    """D5: a job is multilayer when its parsed output named QM atoms or its
+    """A job is multilayer when its parsed output named QM atoms or its
     input carries a `%qmmm` block -- ORCA's QM/MM, QM/XTB, QM/QM2 and ONIOM
     all use `%qmmm`."""
     if job is None:
@@ -849,7 +849,7 @@ class RotatableGeometryImage(Widget):
 
     can_focus = True
     BINDINGS = GEOMETRY_BINDINGS
-    # Which representations this pane can tell apart: VMD's three (P1, D7).
+    # Which representations this pane can tell apart: VMD's three.
     SUPPORTED = REPRESENTATIONS
     # None means hydrogens are always shown; an integer means shown up to that
     # many atoms until the person says otherwise.
@@ -892,24 +892,23 @@ class RotatableGeometryImage(Widget):
         self._axis_step = 0
         self._axis_job: Job | None = None
         # The edit session owns what the pane shows -- the job, the path point
-        # and the atoms drawn -- and the edit state built on it (D7, D12): the
+        # and the atoms drawn -- and the edit state built on it: the
         # picks, the group and its undo, the pending QM-region change and the
         # pending edits. The widget asks the session what to do and keeps no
         # copy. A pane built without one makes its own.
         self.session = EditSession() if session is None else session
-        # The last frame's pick map, `(atoms, view, Frame)`, or None (D5,
-        # D14): a click reads the atom drawn under it from it. It is set only
+        # The last frame's pick map, `(atoms, view, Frame)`, or None: a click reads the atom drawn under it from it. It is set only
         # while no mode animates, because every animated frame displaces the
         # atoms the map describes.
         self._pick_map: tuple | None = None
         self._bond_cache: tuple[list, list] | None = None  # (atoms, bonds)
         # The bond orders last read, `(job, point, BondOrders | None, label)`,
-        # cached per (job, point) beside `_bond_cache` (D16).
+        # cached per (job, point) beside `_bond_cache`.
         self._orders_cache: tuple | None = None
         self._input = Coalescer(self, COALESCE_S, self._on_change)
 
     def _apply_display_defaults(self, job: Job | None) -> None:
-        """D4/D5: every job opens with CPK and fog; a multilayer job also
+        """Every job opens with CPK and fog; a multilayer job also
         opens with see-through on. The person's `v`, `f` and `x` last until
         the next job change."""
         self.representation = "cpk"
@@ -923,7 +922,7 @@ class RotatableGeometryImage(Widget):
     def view(self) -> View:
         """The shared view description every render call takes."""
         try:
-            # D8: the pane's background is the theme's surface, so the
+            # The pane's background is the theme's surface, so the
             # renderer paints and fogs toward it and picks its greys from it.
             background = Color.parse(self.app.theme_variables["surface"]).rgb
         except Exception:
@@ -966,7 +965,7 @@ class RotatableGeometryImage(Widget):
         return cached[1]
 
     def _orders_for(self, job: Job | None, point=None):
-        """The bond orders the pane draws for the shown geometry (D16), and
+        """The bond orders the pane draws for the shown geometry, and
         the label of the first printed geometry when it borrowed them.
 
         The orders belong to the point `geometry_shown` returns. When that
@@ -1135,7 +1134,7 @@ class RotatableGeometryImage(Widget):
         """`i`: off -> the most negative imaginary mode -> ... -> off.
 
         A mode animation would draw over the pending edits, so it refuses
-        while any are pending (D9); with none the whole set comes from the
+        while any are pending; with none the whole set comes from the
         job's own `NORMAL MODES` block, so a job with no Hessian (or one whose
         only Hessian printed no modes) shows nothing and says so rather than
         animating something else. The pair view is a laid-out snapshot, so it
@@ -1158,7 +1157,7 @@ class RotatableGeometryImage(Widget):
     def action_cycle_real_modes(self) -> None:
         """`n`: off -> the lowest real mode -> ... -> the highest -> off.
 
-        Like `i`, it refuses while edits are pending (D9), and in the pair
+        Like `i`, it refuses while edits are pending, and in the pair
         view. Real modes come from the FINAL Hessian only, lowest
         frequency first; a job whose Hessian printed no displacement patterns
         (or printed them mid-optimization) has none to show and says so."""
@@ -1199,7 +1198,7 @@ class RotatableGeometryImage(Widget):
         `i`/`n` cycle and `show_mode`, so a mode the agent names is labelled
         exactly as one reached by hand. A mode animation drops the pending
         edits with the notice a change of geometry gives, because it would
-        draw over them (D9); `i`/`n` refuse instead, so their cycle never
+        draw over them; `i`/`n` refuse instead, so their cycle never
         reaches this with edits pending."""
         dropped = len(self.session.edits)
         if dropped:
@@ -1214,7 +1213,7 @@ class RotatableGeometryImage(Widget):
     def show_mode(self, index: int) -> bool:
         """Animate the job's mode `index` (ORCA's own number), imaginary or
         real, if its frequency block holds one. False when there is no job or
-        no such mode, so `chemchi focus --mode` can say which (D1)."""
+        no such mode, so `chemchi focus --mode` can say which."""
         if self.session.job is None:
             return False
         state = self.session.job.state
@@ -1298,7 +1297,7 @@ class RotatableGeometryImage(Widget):
         return vibrations.displaced(resolution.atoms, offs, self._mode_s)
 
     def action_select_atoms(self) -> None:
-        """`s`: type up to four atom numbers to ring and measure (D8). In
+        """`s`: type up to four atom numbers to ring and measure. In
         the pair view each number carries its molecule's letter, `a3 b5`, so
         each pick stays in the numbering of the job it belongs to."""
         pair = self.session.pair
@@ -1327,7 +1326,7 @@ class RotatableGeometryImage(Widget):
         try:
             chosen = parse_atom_list(value, n)
         except ValueError as exc:
-            # D8: a bad entry is refused and changes nothing.
+            # A bad entry is refused and changes nothing.
             self.notify(str(exc), severity="error")
             return
         self.set_selection(chosen)
@@ -1366,7 +1365,7 @@ class RotatableGeometryImage(Widget):
 
     def set_selection(self, atoms) -> None:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). The edits stay; only the newest, made for other
+        pane title. The edits stay; only the newest, made for other
         atoms, stops being live. The session changes; the pane redraws and its
         detail follows."""
         self.session.set_picks(atoms)
@@ -1374,21 +1373,21 @@ class RotatableGeometryImage(Widget):
         self.app.update_detail()
 
     def set_group(self, atoms, keep_undo: bool = False) -> None:
-        """Show `atoms` as the group (D1): tinted by the renderer, never
+        """Show `atoms` as the group: tinted by the renderer, never
         ringed. The session owns the rule -- every change empties the undo
         stack except those `[`/`]`/`M` make, and the edits stay with only the
-        newest group move stopping live (D4, D5); the pane redraws."""
+        newest group move stopping live; the pane redraws."""
         self.session.set_group(atoms, keep_undo=keep_undo)
         self._input.request()
         self.app.update_detail()
 
     def _shown_bonds(self) -> list:
         """The bonds of the atoms drawn now, off the widget's own cache, for
-        the session's walks (D2): the session builds the graph from them."""
+        the session's walks: the session builds the graph from them."""
         return self._bonds_for(self.session.atoms)
 
     def _after_session(self, outcome: Outcome) -> None:
-        """The pane's side of a session operation (D12): say a refusal, and
+        """The pane's side of a session operation: say a refusal, and
         redraw with the detail update the widget does itself. The session
         never touches the screen."""
         if outcome.refusal is not None:
@@ -1400,28 +1399,28 @@ class RotatableGeometryImage(Widget):
 
     def action_grow_group(self) -> None:
         """`]`: add one bond shell to the group, starting from the picks when
-        it is empty (D5, D6)."""
+        it is empty."""
         self._after_session(self.session.grow(self._shown_bonds()))
 
     def action_group_molecule(self) -> None:
         """`M`: the whole molecule(s) the group -- or the picks, when the
-        group is empty -- sit in (D5, D6)."""
+        group is empty -- sit in."""
         self._after_session(self.session.molecule(self._shown_bonds()))
 
     def action_shrink_group(self) -> None:
         """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
-        outer layer off (D5)."""
+        outer layer off."""
         self._after_session(self.session.shrink(self._shown_bonds()))
 
     def action_group_picks(self) -> None:
         """`g`: move the picks into the group, or out when every one of them
-        is already in it; either way the picks clear (D6)."""
+        is already in it; either way the picks clear."""
         self._after_session(self.session.move_picks())
 
     def action_cycle_layer(self) -> None:
         """`G`: toggle the group -- or the picks when there is no group --
         between the QM region and the environment of an ORCA multilayer job,
-        as a pending layer change the pane draws and `w` writes (D5-D7).
+        as a pending layer change the pane draws and `w` writes.
 
         The mirror refusal is the application's; the session owns every other
         rule and every refusal's wording."""
@@ -1432,7 +1431,7 @@ class RotatableGeometryImage(Widget):
         self._after_session(self.session.cycle_qm())
 
     def _after_preview(self, outcome: Outcome) -> None:
-        """The pane's side of an edit operation (D9, D12): a refusal or a
+        """The pane's side of an edit operation: a refusal or a
         warning becomes today's notification, and an edit that was made
         stops a running mode's animation -- which would otherwise draw over it
         -- then redraws and updates the detail pane."""
@@ -1449,7 +1448,7 @@ class RotatableGeometryImage(Widget):
 
     def action_edit_value(self) -> None:
         """`e`: type the value the picked distance, angle or dihedral should
-        have; enter previews it (D7)."""
+        have; enter previews it."""
         reason = self.app.drafts_refused()
         if reason:
             self.notify(reason, severity="error")
@@ -1479,13 +1478,13 @@ class RotatableGeometryImage(Widget):
             return
         # The prompt is answered later, so the scan may have printed a new
         # cycle while it was open: the session previews on the geometry the
-        # pane shows now (D11), and refuses a pick that can no longer be
+        # pane shows now, and refuses a pick that can no longer be
         # edited, saying why.
         self._after_preview(self.session.preview_value(target))
 
     def action_move_group(self) -> None:
         """`t`: type a distance and preview moving the whole group away from
-        the picks (D4)."""
+        the picks."""
         reason = self.app.drafts_refused()
         if reason:
             self.notify(reason, severity="error")
@@ -1512,16 +1511,16 @@ class RotatableGeometryImage(Widget):
         self._after_preview(self.session.preview_move(distance))
 
     def action_step_up(self) -> None:
-        """`+`: open the live edit by one step (D7)."""
+        """`+`: open the live edit by one step."""
         self._step(1.0)
 
     def action_step_down(self) -> None:
-        """`-`: close the live edit by one step (D7)."""
+        """`-`: close the live edit by one step."""
         self._step(-1.0)
 
     def action_more(self) -> None:
         """`+`/`=`: step the live edit, or zoom the camera in when the newest
-        edit is not live (D1)."""
+        edit is not live."""
         if self.session.has_live_edit:
             self._step(1.0)
         else:
@@ -1529,7 +1528,7 @@ class RotatableGeometryImage(Widget):
 
     def action_less(self) -> None:
         """`-`: step the live edit, or zoom the camera out when the newest
-        edit is not live (D1)."""
+        edit is not live."""
         if self.session.has_live_edit:
             self._step(-1.0)
         else:
@@ -1557,7 +1556,7 @@ class RotatableGeometryImage(Widget):
         self.app.push_screen(PendingEditsPanel(rows))
 
     def action_back_out(self) -> None:
-        """`escape`: back out one step, the way the person clicked in (D1, D5).
+        """`escape`: back out one step, the way the person clicked in.
 
         The session owns the order between its own steps and says which one
         it took; the widget stops what animates at its place in that order.
@@ -1583,7 +1582,7 @@ class RotatableGeometryImage(Widget):
 
     def action_write_draft(self) -> None:
         """`w`: write the pending edits, or the pending QM-region change, as
-        a new job directory (D6, D10).
+        a new job directory.
 
         The prompt is pre-filled with the first free `<job>_edit<N>` beside
         the job; a path outside the TUI's root is refused, because the TUI
@@ -1609,7 +1608,7 @@ class RotatableGeometryImage(Widget):
     def _draft_path_entered(self, value: str | None) -> None:
         """The directory answer: refuse it here when it exists or lies
         outside the root, so the keywords are not asked for a draft that
-        cannot be written (D7)."""
+        cannot be written."""
         if value is None:
             return
         plan = self.session.write_target()
@@ -1626,7 +1625,7 @@ class RotatableGeometryImage(Widget):
                         "write the draft inside it", severity="error")
             return
         if path.exists():
-            # D7: refused at once; `write_draft` would refuse it again after
+            # Refused at once; `write_draft` would refuse it again after
             # the keywords.
             self.notify(f"{path} exists: a draft never goes into an existing directory",
                         severity="error")
@@ -1642,7 +1641,7 @@ class RotatableGeometryImage(Widget):
             lambda answer: self._draft_keywords_entered(path, answer))
 
     def _draft_keywords_entered(self, path: Path, value: str | None) -> None:
-        """The keywords answer (D7): None writes nothing and keeps the
+        """The keywords answer: None writes nothing and keeps the
         edits; an empty line is refused by `write_draft`; the draft lands
         in `path`, the directory the first prompt accepted. What is written
         -- the job, the atoms, the note and the QM atoms -- is the session's
@@ -1664,7 +1663,7 @@ class RotatableGeometryImage(Widget):
             self.notify(str(error), severity="error")
             return
         # The same operation the commands use, with the plain loader and no
-        # focus intent: the TUI shows the draft itself (D5), so it never
+        # focus intent: the TUI shows the draft itself, so it never
         # writes a focus request.
         outcome = finish_draft(written,
                                lambda path: load_written(path, self.app.root), None)
@@ -1687,14 +1686,14 @@ class RotatableGeometryImage(Widget):
 
     def _pick_aspect(self) -> float:
         """The dot width / dot height a nearest-centre fallback is picked
-        with (D13): a square dot grid unless the pane overrides it."""
+        with: a square dot grid unless the pane overrides it."""
         return 1.0
 
     def on_click(self, event: Click) -> None:
-        """A click in the pane toggles the atom under it (D8); one that lands
+        """A click in the pane toggles the atom under it; one that lands
         on nothing does nothing.
 
-        The pane decides from the owner map of the frame on screen (D5, D14):
+        The pane decides from the owner map of the frame on screen:
         the atom drawn under the click, the front one where two rings
         overlap, or the atom a bond half touches. When the map is missing or
         does not describe the atoms and view on screen now -- a mode
@@ -1718,7 +1717,7 @@ class RotatableGeometryImage(Widget):
         if atom is None:
             return
         if event.ctrl:
-            # D6: ctrl+click adjusts the group and leaves the picks alone.
+            # Ctrl+click adjusts the group and leaves the picks alone.
             self.set_group(self.session.group ^ {atom})
             return
         self.set_selection(toggle_selection(self.session.picks, atom))
@@ -1871,8 +1870,8 @@ class TextGeometry(RotatableGeometryImage):
     measured at 30 to 600 atoms.
 
     A terminal cell is not always exactly 2:1, so the pane reads its pixel
-    size from `cell_pixels` and draws with the cell's dot width / dot height
-    (D13); with no answer, 1.0.
+    size from `cell_pixels` and draws with the cell's dot width / dot height;
+    with no answer, 1.0.
 
     The pane paces its own frames: `render` times its own build and
     feeds it to its `pacer`, and one animation tick, rescheduled from the
@@ -2009,7 +2008,7 @@ class TextGeometry(RotatableGeometryImage):
             self._stop_tick()
 
     def _dot_aspect(self) -> float:
-        """The terminal cell's dot width / dot height (D13): `(w / 2) /
+        """The terminal cell's dot width / dot height: `(w / 2) /
         (h / 4)`, or 1.0 when the terminal gives no cell size."""
         cells = self.cell_pixels()
         if cells is None or cells[0] <= 0 or cells[1] <= 0:
@@ -2115,7 +2114,7 @@ class TextGeometry(RotatableGeometryImage):
             self.pacer.feed(time.monotonic() - started)
         else:
             rows, text = None, ""
-        # D14: the map keeps the atoms and view it describes, and the picks
+        # The map keeps the atoms and view it describes, and the picks
         # and the group are left out of that view -- a pick's ring and the
         # group's tint are drawn over the dots, and neither changes a dot's
         # owner (`plot(owns=False)` for the ring, a colour-only mix for the
@@ -2228,9 +2227,9 @@ class TextGeometry(RotatableGeometryImage):
         """Show `job` at `point`, reading its geometry from `view`, the job's
         snapshot, when one is given."""
         if self.session.show(job, point, view).job_changed:
-            # D4: a new job opens in its type's display defaults. The session
+            # A new job opens in its type's display defaults. The session
             # has already cleared the picks, the group, its undo and a
-            # pending QM-region change (D5, D14, D6).
+            # pending QM-region change.
             self._hydrogens = None
             self._stop_modes()
             self._apply_display_defaults(job)
@@ -2249,7 +2248,7 @@ class TextGeometry(RotatableGeometryImage):
 
     def _pick_from_map(self, stored: tuple, cell: tuple[int, int],
                        cells: tuple[int, int]) -> int | None:
-        """The pane's own owner map (D14), read from the dot buffer it drew.
+        """The pane's own owner map, read from the dot buffer it drew.
         A map drawn for another pane size -- a resize the next frame has not
         painted yet -- does not describe the cells the click is in, so it
         decides nothing and the caller falls back."""
@@ -2307,7 +2306,7 @@ class TextGeometry(RotatableGeometryImage):
 
 
 def pickable_themes(app: App) -> list[str]:
-    """The themes the picker offers (D3): every built-in theme except the two
+    """The themes the picker offers: every built-in theme except the two
     ANSI ones, whose surface and text are the terminal's own colours, so the
     chart and the geometry pane have no colour of their own to draw with."""
     return sorted(name for name in app.available_themes
@@ -2332,7 +2331,7 @@ def contrast(a: str, b: str) -> float:
 
 
 def readable(hex_color: str, surface_hex: str, minimum: float = 3.0) -> str:
-    """`hex_color` made readable on `surface_hex` (D4): the colour unchanged
+    """`hex_color` made readable on `surface_hex`: the colour unchanged
     when its contrast with the surface is already `minimum`, else stepped
     away from the surface (darkened on a light surface, lightened on a dark
     one) up to 20 times, stopping at the first step that reaches `minimum`."""
@@ -2349,9 +2348,9 @@ def readable(hex_color: str, surface_hex: str, minimum: float = 3.0) -> str:
 
 def theme_palette(app: App) -> dict[str, str]:
     """The style words `core/report.py` uses, mapped to the current theme's
-    colours (D7): Rich's `red`, `green`, `yellow` and `cyan` become the
+    colours: Rich's `red`, `green`, `yellow` and `cyan` become the
     theme's `error`, `success`, `warning` and `primary`, each made readable
-    against the theme's surface (D4)."""
+    against the theme's surface."""
     v = app.theme_variables
     return {"red": readable(v["error"], v["surface"]),
             "green": readable(v["success"], v["surface"]),
@@ -2393,7 +2392,7 @@ def summary_renderable(lines: list[Line], palette: dict[str, str]) -> Group:
     return Group(*items)
 
 
-# D5, D9: the style each kind a folder row's rollup holds takes in its
+# The style each kind a folder row's rollup holds takes in its
 # row's status cell. The precedence and the plain wording stay in the pure
 # tree, so the application only maps a kind to the palette.
 FOLDER_STYLE = {
@@ -2404,10 +2403,10 @@ FOLDER_STYLE = {
 
 
 def _folder_cell(rollup: tuple[str, int] | None, palette: dict[str, str]) -> Text:
-    """A folder row's status cell (D5, D9): the list's unthemed rollup -- the
+    """A folder row's status cell: the list's unthemed rollup -- the
     pure tree's most severe kind and its count -- worded by the pure tree and
     themed here; empty when the rollup shows nothing, which includes the row
-    shown open directly over a file row that carries the status (D10)."""
+    shown open directly over a file row that carries the status."""
     if rollup is None:
         return Text("")
     return Text(jobtree.folder_text(rollup),
@@ -2472,7 +2471,7 @@ class SearchField(Input):
 
 
 class JobTree(DataTable):
-    """The job list, as a tree of folders and files that folds (D7, D8).
+    """The job list, as a tree of folders and files that folds.
 
     The rows are `jobtree`'s pure output; the widget holds no tree state, it
     asks the app to change `open_folders` and rebuild. `enter`/`space` fold,
@@ -2566,7 +2565,7 @@ class JobTree(DataTable):
         self.app.close_all_folders()
 
 
-# What `?` shows (D5): one entry per action group, as (what triggers it -- a
+# What `?` shows: one entry per action group, as (what triggers it -- a
 # key or, for the sort, the header a person clicks -- the actions it fires,
 # what it does). The geometry keys split into viewing and picking so the column
 # stays inside the panel's box. A test holds the actions equal to the widgets'
@@ -2628,14 +2627,14 @@ KEY_PANEL = {
 }
 
 # The panel's three columns: jobs and app; chart and geometry · view; geometry
-# · picks (D5). Each name is a group from `KEY_PANEL`.
+# · picks. Each name is a group from `KEY_PANEL`.
 KEY_PANEL_COLUMNS = (("jobs", "app"), ("chart", "geometry · view"),
                      ("geometry · picks",))
 
 
 class KeysPanel(OverlayScreen):
     """`?`: every key in three compact columns, grouped by the widget it acts
-    on (D6).
+    on.
 
     The entries are `KEY_PANEL`, whose actions a test holds equal to the four
     widgets' own BINDINGS. It replaces the footer, which showed only the
@@ -2668,7 +2667,7 @@ class KeysPanel(OverlayScreen):
 
     def compose(self) -> ComposeResult:
         with popup("keys", "esc close"):
-            # The columns can be wider than a narrow pane's frame (D2); the
+            # The columns can be wider than a narrow pane's frame; the
             # scrollable container fills the frame and scrolls both ways.
             with ScrollableContainer():
                 with Horizontal():
@@ -2744,7 +2743,7 @@ class InputPanel(OverlayScreen):
 
 
 class ThemePicker(OverlayScreen):
-    """`T`: Textual's themes, previewed as the highlight moves (D6).
+    """`T`: Textual's themes, previewed as the highlight moves.
 
     Enter keeps the previewed theme and Escape puts back the one the picker
     opened on; the app saves a kept theme, never a previewed one."""
@@ -2860,7 +2859,7 @@ class MonitorApp(App):
     }
     """
 
-    # The `?` keys panel replaced Textual's ctrl+p command palette (D14).
+    # The `?` keys panel replaced Textual's ctrl+p command palette.
     ENABLE_COMMAND_PALETTE = False
 
     BINDINGS = [
@@ -2899,16 +2898,16 @@ class MonitorApp(App):
         skill_files: dict[str, str] | None = None,
     ):
         super().__init__()
-        # D6: the theme chosen last time is applied before the first frame;
+        # The theme chosen last time is applied before the first frame;
         # an unknown name (an older or another chemchi's setting) is ignored,
-        # as is an ANSI theme the picker no longer offers (D3).
+        # as is an ANSI theme the picker no longer offers.
         saved_theme = settings.load().get("theme")
         if isinstance(saved_theme, str) and saved_theme in pickable_themes(self):
             self.theme = saved_theme
         else:
             self.theme = "tokyo-night"
         self.root = root.resolve()
-        # The mirror when ROOT is a remote root (D1): the TUI syncs it on a
+        # The mirror when ROOT is a remote root: the TUI syncs it on a
         # timer and on `r`, off the main thread, and reads its liveness from
         # the remote's last sync.
         self.mirror = mirror
@@ -2947,11 +2946,11 @@ class MonitorApp(App):
         # worker hands them over as data and never writes them.
         self._pending_events: list = []
         self._last_cache_save = time.monotonic()
-        # D10: the first scan in which every job is parsed writes the cache
+        # The first scan in which every job is parsed writes the cache
         # once, without waiting for the 60 s timer -- that cold scan is the
         # expensive one to repeat after a restart.
         self._first_save_done = False
-        # The loop and signals `on_mount` registered, for `on_unmount` (D10).
+        # The loop and signals `on_mount` registered, for `on_unmount`.
         self._signal_handlers: list[tuple[asyncio.AbstractEventLoop, int]] = []
         if mirror is not None:
             self.probe = mirror.probe(liveness, quiet_after=quiet_after)
@@ -2962,7 +2961,7 @@ class MonitorApp(App):
         # row whose output is unchanged costs a stat per tick.
         self._cheap = cheap.CheapStatus()
         # The jobs list owns the Job list, Search, Sort, the folds, the
-        # selection and the derived rows (search, sort, D7, D8, D10); the
+        # selection and the derived rows; the
         # application is a thin adapter that paints its rows and themes them.
         self.jobs_list = JobsList()
         self.maximized = False
@@ -2971,7 +2970,7 @@ class MonitorApp(App):
         # widget and a dirty widget is a repaint, which over ssh is the whole
         # cost of a tick on which nothing actually changed -- so each of these
         # exists to let an unchanged pane be left alone entirely. The job and
-        # folder rows' facts and repaint marks are the JobsList's (D5, D9);
+        # folder rows' facts and repaint marks are the JobsList's;
         # only the summary, chart and geometry text still memoise here.
         self._rendered_text: dict[str, str] = {}
         self._detail = Coalescer(self, COALESCE_S, self.update_detail)
@@ -2980,26 +2979,26 @@ class MonitorApp(App):
         # same JobState objects from two threads.
         self._scan_lock = threading.Lock()
         # What `_publish_view` last wrote, without its timestamp: a tick that
-        # changed nothing must not rewrite the shared state file (D3).
+        # changed nothing must not rewrite the shared state file.
         self._published: dict | None = None
         # Set on the way out, so a scan still unwinding does not write its
-        # cost file back after `on_unmount` removed it (D3).
+        # cost file back after `on_unmount` removed it.
         self._exiting = False
         # The last full pass's part of the scan file, which every later pass
         # repeats, because a pass 3 s later would otherwise replace the only
         # record of a discovery and of the finished jobs.
         self._last_full_scan: dict | None = None
-        # The agent's last `chemchi focus` (D1), published for the agent to
+        # The agent's last `chemchi focus`, published for the agent to
         # read back in the view file.
         self._last_focus: dict | None = None
-        # The focus request being taken, held while its job is not parsed yet
-        # (D9); `_check_focus` owns it from `take_focus` to `_finish_focus`.
+        # The focus request being taken, held while its job is not parsed yet;
+        # `_check_focus` owns it from `take_focus` to `_finish_focus`.
         self._pending_focus: dict | None = None
         # The pair view's second job: while it is named here the scan
         # counts it opened, reads it in full and does not release it.
         self._pair_beside_label: str | None = None
         # Where `b` returns to: (label, selection, mode index) as they were
-        # before the agent's last focus (D1). One level only, by decision.
+        # before the agent's last focus. One level only, by decision.
         self._back: tuple | None = None
         # A `b` whose Job is being read: applied when the read lands.
         self._pending_back: tuple | None = None
@@ -3015,7 +3014,7 @@ class MonitorApp(App):
 
     # Thin forwards to the JobsList, so existing call sites (and the headless
     # TUI tests that read them) keep working unchanged while the list gains
-    # one owner (D8, search, sort).
+    # one owner.
     @property
     def jobs(self) -> list[Job]:
         return self.jobs_list.jobs
@@ -3074,7 +3073,7 @@ class MonitorApp(App):
             yield TextGeometry(id="geometry")
 
     def _set_status_line(self, text: str) -> None:
-        """Set the line's resting content (D1): the root, or a remote root's
+        """Set the line's resting content: the root, or a remote root's
         sync state. It shows whenever no notice stands on the line. Before the
         pane is composed there is nothing to write it on; `sub_title` still
         holds it for anything that reads the app."""
@@ -3212,7 +3211,7 @@ class MonitorApp(App):
 
     def on_mount(self) -> None:
         # A TUI that died without cleaning up leaves view and focus files
-        # naming a dead pid; take them before this one publishes its own (D4).
+        # naming a dead pid; take them before this one publishes its own.
         try:
             steer.remove_stale()
         except OSError:
@@ -3247,12 +3246,12 @@ class MonitorApp(App):
             self._sync()
             self.set_interval(REMOTE_SYNC_S, self._sync)
         else:
-            # No mirror: the subtitle names the tree this TUI watches (D9).
+            # No mirror: the subtitle names the tree this TUI watches.
             self._set_status_line(str(self.root))
         self._show_skill_warning()
-        # D7: a theme change re-themes what this app wrote from the palette.
+        # A theme change re-themes what this app wrote from the palette.
         self.theme_changed_signal.subscribe(self, self._on_theme_changed)
-        # D10: a pane the multiplexer closes gets SIGHUP before Textual can
+        # A pane the multiplexer closes gets SIGHUP before Textual can
         # shut down cleanly; handle that and SIGTERM by saving and exiting.
         try:
             loop = asyncio.get_running_loop()
@@ -3284,8 +3283,8 @@ class MonitorApp(App):
 
     def on_unmount(self) -> None:
         """A TUI that exits takes its own two files with it: a view file still
-        on disk would name a pid that no longer answers (D4). It writes the
-        cache first (D10): this is the last point at which the jobs are still
+        on disk would name a pid that no longer answers. It writes the
+        cache first: this is the last point at which the jobs are still
         here, and it is what a `run_test` or an ordinary quit reaches."""
         self._exiting = True
         if self.use_cache:
@@ -3306,20 +3305,20 @@ class MonitorApp(App):
     def _hang_up(self) -> None:
         """SIGHUP/SIGTERM: the terminal (or the multiplexer) is going away,
         so there is no clean shutdown to save from later. Write the cache
-        with a short lock timeout and exit (D10)."""
+        with a short lock timeout and exit."""
         if self.use_cache:
             self.save_cache(lock_timeout=1.0)
         self.exit()
 
     def _on_theme_changed(self, theme) -> None:
         """The theme's variables must be the new theme's before `_retheme`
-        reads them (D7): a signal fires with the theme, but `theme_variables`
+        reads them: a signal fires with the theme, but `theme_variables`
         only follows it on the next refresh, so re-theme after that."""
         self.call_after_refresh(self._retheme)
 
     def _retheme(self) -> None:
         """Every colour this app wrote came from the old palette, so forget
-        what was rendered and render again (D7): the status cells, the folder
+        what was rendered and render again: the status cells, the folder
         counts, the summary, the chart's selected dot and the geometry pane's
         own frame. The list's facts are unthemed but unchanged, so it is told
         to count every one -- the folder counts included -- as changed; the
@@ -3339,7 +3338,7 @@ class MonitorApp(App):
 
     def action_agent_back(self) -> None:
         """`b`: return to the job, atoms and mode that were on screen before
-        the agent's last `chemchi focus` (D1). One level, by decision."""
+        the agent's last `chemchi focus`. One level, by decision."""
         if self._back is None:
             self.notify("nothing to go back to")
             return
@@ -3405,7 +3404,7 @@ class MonitorApp(App):
         self._apply_back(selection, mode, group)
 
     def drafts_refused(self) -> str | None:
-        """Why this pane refuses to preview or write an edit, or None (D11):
+        """Why this pane refuses to preview or write an edit, or None:
         a mirror cannot write on the machine that holds the jobs."""
         return self._mirror_refusal(
             "drafts are written on the machine that holds the jobs")
@@ -3423,8 +3422,8 @@ class MonitorApp(App):
 
     def show_draft(self, inp_path, atoms, group=None) -> None:
         """Show a draft this TUI itself wrote, through the focus path and with
-        the same atoms picked (D10); a move draft also carries the group that
-        moved, so it is highlighted like the edit was (D5). An agent's
+        the same atoms picked; a move draft also carries the group that
+        moved, so it is highlighted like the edit was. An agent's
         waiting request is answered first, and the draft stays written: a
         person's `w` must never consume the answer an agent's `chemchi focus`
         waits for."""
@@ -3599,7 +3598,7 @@ class MonitorApp(App):
         self._show_label(label)
 
     def _show_label(self, label: str) -> None:
-        """Show `label`'s job, opening the folders above it first (D8), then
+        """Show `label`'s job, opening the folders above it first, then
         moving the table cursor to its row: the agent names the job, and its
         row can have moved since the agent read the view file. A label that
         names no job in the list is ignored -- the pane keeps whatever it was
@@ -3661,8 +3660,8 @@ class MonitorApp(App):
             self.refresh_all()
 
     def _check_focus(self) -> None:
-        """Take an agent's `chemchi focus` request, if one waits, and show it
-        (D1, D9). On a timer: the request file is claimed by a rename, so the
+        """Take an agent's `chemchi focus` request, if one waits, and show it.
+        On a timer: the request file is claimed by a rename, so the
         CLI's own wait ends the moment the TUI has taken it, not when the
         person acknowledges it. A request naming a job that is not parsed yet
         is kept for `focus.FOCUS_WAIT_S` and asks for one rescan, so a draft input the
@@ -3805,7 +3804,7 @@ class MonitorApp(App):
     def _finish_focus(self, doc: dict, ok: bool, message: str,
                       beside_label: str | None = None) -> None:
         """Finish one `chemchi focus` request: publish the answer the CLI
-        waits for in the view file (D9), warn the person when it could not be
+        waits for in the view file, warn the person when it could not be
         shown, and let the next request be taken. `focus.answer` says what is
         published and for which requests."""
         self._pending_focus = None
@@ -3826,7 +3825,7 @@ class MonitorApp(App):
         self.update_detail()
 
     def _geometry_title(self) -> str:
-        """D3: the title names the view -- representation, fog, see-through,
+        """The title names the view -- representation, fog, see-through,
         the mode -- and nothing about how it is drawn."""
         try:
             geometry = self.query_one("#geometry")
@@ -3846,7 +3845,7 @@ class MonitorApp(App):
         and vertical scrollbar, the status column with its cell padding, and
         this column's own padding. The scrollbar's cells are reserved even
         while it is hidden, so a longer list cannot grow the table past its
-        pane and push the status column's right edge under the bar (D5)."""
+        pane and push the status column's right edge under the bar."""
         padding = 2 * TABLE_CELL_PADDING
         return (self.side_width
                 - TABLE_BORDER_WIDTH
@@ -3874,8 +3873,8 @@ class MonitorApp(App):
         self._set_side_width(self.side_width - SIDE_WIDTH_STEP)
 
     def action_toggle_maximize(self) -> None:
-        """`m`: give the geometry the whole screen, or put the side back
-        (D6). Focus follows the pane that survives: hiding the side would
+        """`m`: give the geometry the whole screen, or put the side back.
+        Focus follows the pane that survives: hiding the side would
         otherwise leave the hidden search box holding the keyboard."""
         self.maximized = not self.maximized
         self.screen.set_class(self.maximized, "maximized")
@@ -3886,19 +3885,19 @@ class MonitorApp(App):
         self._paint_status_line()
 
     def action_toggle_summary(self) -> None:
-        """`S`: hide the summary so the job list grows into its rows (D6)."""
+        """`S`: hide the summary so the job list grows into its rows."""
         self.screen.toggle_class("no-summary")
 
     def action_toggle_chart(self) -> None:
         """`C`: hide the convergence chart so the job list grows into its
-        rows (D6). A tiny terminal already hides the chart, so the key must
+        rows. A tiny terminal already hides the chart, so the key must
         not record a hide the person never saw."""
         if self.screen.has_class("tiny"):
             return
         self.screen.toggle_class("no-chart")
 
     def action_show_keys(self) -> None:
-        """`?`: the key panel (D10)."""
+        """`?`: the key panel."""
         self.push_screen(KeysPanel())
 
     def action_show_input(self) -> None:
@@ -3931,8 +3930,8 @@ class MonitorApp(App):
         self.push_screen(InputPanel(shown))
 
     def action_pick_theme(self) -> None:
-        """`T`: choose the colour scheme, previewed as the highlight moves
-        (D6). Enter saves the kept name; an unwritable config says so and
+        """`T`: choose the colour scheme, previewed as the highlight moves.
+        Enter saves the kept name; an unwritable config says so and
         keeps the theme anyway."""
         def chosen(name: str | None) -> None:
             if name is None:
@@ -3950,7 +3949,7 @@ class MonitorApp(App):
 
     @work(thread=True, exclusive=True, group="sync")
     def _sync(self) -> None:
-        """Bring a remote root's mirror up to date, off the main thread (D7).
+        """Bring a remote root's mirror up to date, off the main thread.
 
         The progress callback and the outcome come back to the main thread.
         A failed sync changes only the status line and is announced once: the
@@ -4114,7 +4113,7 @@ class MonitorApp(App):
                                    time.monotonic()):
                 self.save_cache(offsets)
             if scan.first_save_due(self.use_cache, self._first_save_done, jobs):
-                # D10: the first scan that gave every Job its status is the
+                # The first scan that gave every Job its status is the
                 # expensive one; write what it read now rather than risk a
                 # pane closing in the 60 s before the timer's first save.
                 self.save_cache(offsets)
@@ -4136,8 +4135,8 @@ class MonitorApp(App):
         rescan: `last_full` repeats those four values of the last one,
         since only a full pass has a walk and the finished jobs, and the next
         pass follows seconds later. Written
-        atomically beside the view file, by this TUI alone, after each pass
-        (D3). A pass still unwinding as the TUI exits writes nothing:
+        atomically beside the view file, by this TUI alone, after each pass.
+        A pass still unwinding as the TUI exits writes nothing:
         `on_unmount` has already removed the file, and a stale one would name
         a dead pid."""
         if self._exiting:
@@ -4164,12 +4163,12 @@ class MonitorApp(App):
         offsets[job.label] = None
 
     def _tree_entries(self) -> list[tuple[str, str]]:
-        """Every job's `(label, tree_path)`, for `jobtree` (D8). Delegates to
+        """Every job's `(label, tree_path)`, for `jobtree`. Delegates to
         the JobsList, which also records each job's path and shown file."""
         return self.jobs_list.entries()
 
     def _jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:
-        """The jobs a folder row counts (D9): parsed ones still on disk. With
+        """The jobs a folder row counts: parsed ones still on disk. With
         `parsed_only` False, every job under the folder, which is what the
         folder row's Delete names and removes (delete)."""
         return self.jobs_list.jobs_under(folder, parsed_only)
@@ -4177,7 +4176,7 @@ class MonitorApp(App):
     def _row_cells(self, row: jobtree.Row,
                    facts: dict[str, tuple[str, str, bool]],
                    folders: dict[str, tuple[str, int] | None]) -> tuple:
-        """The status cell of one tree row (D5, D9): a job's unthemed fact, or
+        """The status cell of one tree row: a job's unthemed fact, or
         a folder's unthemed rollup, styled here. A job row the list holds no
         fact for is not parsed yet and keeps reading READING."""
         if row.job is None:
@@ -4191,7 +4190,7 @@ class MonitorApp(App):
 
     def _cursor_key(self) -> str | None:
         """The key of the row under the cursor, for keeping it across a
-        rebuild (D8). A highlight delivered while the pane is unmounting
+        rebuild. A highlight delivered while the pane is unmounting
         finds no table, and has no row to name."""
         try:
             table = self.query_one("#job_table", JobTree)
@@ -4204,7 +4203,7 @@ class MonitorApp(App):
 
     def _restore_cursor(self, table: JobTree, remembered: str | None) -> None:
         """Put the cursor back on `remembered`, or on the nearest ancestor
-        folder row a fold still shows it under (D8)."""
+        folder row a fold still shows it under."""
         if remembered is None:
             return
         entries = self._tree_entries()
@@ -4251,8 +4250,7 @@ class MonitorApp(App):
             table.columns[ColumnKey(key)].label = Text(key + self._sort_marker(key))
 
     def _rebuild_rows(self, to_top: bool = False) -> None:
-        """Rebuild the visible list after a fold, a search or a sort
-        (D7, D8, search, sort).
+        """Rebuild the visible list after a fold, a search or a sort.
 
         `clear()` keeps the two columns (`columns=False` is its default).
         A job a fold hides keeps its fact in the list's memo, so opening the
@@ -4325,7 +4323,7 @@ class MonitorApp(App):
         takes its row and its one list record with it; when it was the selected
         job, the selection moves to its neighbour so the panes never keep
         drawing a job that is not there. The list opens a newly discovered
-        job's own folder itself (D10)."""
+        job's own folder itself."""
         selected_removed = self.selected_label in removed
         successor = self._successor_label(removed) if selected_removed else None
         first = self.selected_label is None and (bool(new) or bool(self.jobs))
@@ -4425,8 +4423,8 @@ class MonitorApp(App):
             table.update_cell(key, "status",
                               Text(text, style=themed(style, palette)),
                               update_width=False)
-        # A job that started and gained its log now names a different file
-        # (D9): its row shows a stale name until the tree is rebuilt. Every
+        # A job that started and gained its log now names a different file:
+        # its row shows a stale name until the tree is rebuilt. Every
         # rebuild repaints every row, so it waits for the pass to end rather
         # than running on each batch of it, which would rebuild the pane
         # several times a second while a scan reads. Outside a
@@ -4475,13 +4473,13 @@ class MonitorApp(App):
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         key = event.row_key.value
-        # A folder row is not a job (D7, D8): the detail panes stay on the
+        # A folder row is not a job: the detail panes stay on the
         # last job, and only a job row moves the selection. Compare with the
         # row the cursor is actually on: a rebuild clears the table, and
         # adding its first row to the empty table posts a transient highlight
         # for that row before `_restore_cursor` has moved the cursor back --
         # without this, a fold with a job at row 0 would select it and drag
-        # the panes off the last job (D8).
+        # the panes off the last job.
         if (key is not None and not jobtree.is_folder_key(key)
                 and key == self._cursor_key()):
             if self.selected_label != key:
@@ -4562,7 +4560,7 @@ class MonitorApp(App):
         palette = theme_palette(self)
         # The key is the themed markup, not the renderable: it changes with
         # either the rows or the palette, which is exactly when the summary
-        # must be replaced (D7). The plain text alone would not.
+        # must be replaced. The plain text alone would not.
         shown = themed_markup(render_summary_markup(report), palette)
         if self._rendered_text.get("summary") != shown:
             self._rendered_text["summary"] = shown
@@ -4570,7 +4568,7 @@ class MonitorApp(App):
         self._publish_view(job, point)
 
     def _publish_view(self, job: Job | None, point) -> None:
-        """Write what the TUI is showing to the shared state file (D3), so an
+        """Write what the TUI is showing to the shared state file, so an
         agent's `chemchi view` can read which job, which geometry and which
         atoms the person means. Called from `_render_detail`, the one path
         every change on screen goes through.
@@ -4626,9 +4624,9 @@ class MonitorApp(App):
         what the atoms the person picked measure on it, and the pending edits:
         one names its action, several name their count and the newest action,
         with the new bonds the composite made against the job's geometry; the
-        step hint appears only while the newest edit is live (D7). The
+        step hint appears only while the newest edit is live. The
         bottom border names the job the pane draws, so a maximized pane still
-        names its file (D3).
+        names its file.
 
         The pair view names both jobs as `A | B`. A measurement is drawn
         only between picks inside one molecule -- two to four of them, in that

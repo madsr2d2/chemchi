@@ -88,7 +88,7 @@ def group_files(directory: Path | str) -> Inventory:
 def scratch_files(directory: Path | str, stem: str) -> list[Path]:
     """The job's own scratch files directly in `directory`, sorted by name.
 
-    Only names starting `<stem>.` or `<stem>_` in a scratch family (D9), so
+    Only names starting `<stem>.` or `<stem>_` in a scratch family, so
     another job's files in the same directory stay. A name belongs to the
     LONGEST job stem it starts with, so a sibling job whose stem extends this
     one (`<stem>_ts`) keeps its files and this job never claims them.

@@ -46,7 +46,7 @@ def _render(answer: ConnectAnswer) -> Result:
 
 
 def open_connection(request: ConnectRequest) -> ConnectAnswer:
-    """Open the shared ssh connection a remote root uses (D5), so a password
+    """Open the shared ssh connection a remote root uses, so a password
     or a second factor is typed once in a terminal and later calls reuse it.
     `--check` only says whether it is already open, and never opens one."""
     host = request.host

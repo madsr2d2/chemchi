@@ -1,5 +1,4 @@
-"""The geometry pane's edit session, apart from the terminal drawing it (D7,
-D12).
+"""The geometry pane's edit session, apart from the terminal drawing it.
 
 `EditSession` owns what the pane shows -- the job, the path point and the
 atoms drawn -- the picks, the group and its undo, the pending QM-region
@@ -21,10 +20,10 @@ from ..core.orca_input import qm_atoms
 from ..core.report import describe_point, geometry_shown
 from ..core.parser import Program
 
-# D7: what `+`/`-` step a live value edit by, per selection size.
+# What `+`/`-` step a live value edit by, per selection size.
 NUDGE_STEP = {2: 0.05, 3: 1.0, 4: 5.0}
 
-# D4: what `+`/`-` step a live group-move edit by (angstrom).
+# What `+`/`-` step a live group-move edit by (angstrom).
 GROUP_MOVE_STEP = 0.25
 
 # The pair view is read-only apart from the picks: every edit, group action,
@@ -35,7 +34,7 @@ PAIR_REFUSAL = "picks only: the pair view is read-only apart from the picks"
 
 @dataclass
 class Outcome:
-    """What one edit-session operation did, as a value (D12).
+    """What one edit-session operation did, as a value.
 
     The caller redraws when something changed and turns a refusal or a
     warning into a notification with the pane's own wording; the session
@@ -60,13 +59,13 @@ class Outcome:
     # Which of `back_out`'s own steps an operation took, or None: "edit",
     # "qm_change", "picks", "group", or "pair" when escape left the pair
     # view. The widget stops its own animation between the first two
-    # and the last two (D1).
+    # and the last two.
     backed_out: str | None = None
 
 
 @dataclass
 class SetPrompt:
-    """The facts the `e` prompt is built from (D7): the kind of value the
+    """The facts the `e` prompt is built from: the kind of value the
     picks name, the value the job's geometry has now, and the value the prompt
     is pre-filled with -- the live edit's target when there is one for these
     picks, the job's own value otherwise."""
@@ -78,7 +77,7 @@ class SetPrompt:
 
 @dataclass
 class MovePrompt:
-    """The facts the `t` prompt is built from (D4): the distance the prompt is
+    """The facts the `t` prompt is built from: the distance the prompt is
     pre-filled with -- the live group-move edit's target, or one angstrom."""
 
     start: float
@@ -95,13 +94,13 @@ class EditsBackedOut:
 
 @dataclass
 class PendingEdit:
-    """One pending edit of the pane's own geometry (D7).
+    """One pending edit of the pane's own geometry.
 
     `base` is the atom list the result was computed from, held by identity so
     the edit is dropped the moment the pane stops showing it. `w` is what
     writes `result.atoms`; nothing is written before then. `result` is an
     `EditResult` for a value edit and a `GroupMove` for a group move; `group`
-    names the moved atoms of a group move and is None for a value edit (D4).
+    names the moved atoms of a group move and is None for a value edit.
     """
 
     job: Job
@@ -150,7 +149,7 @@ class PairState:
 
 @dataclass
 class DraftPlan:
-    """What `w` would write, or nothing to write (D6, D10).
+    """What `w` would write, or nothing to write.
 
     `job` is the job the draft is written from, `atoms` the geometry of the
     new job (the composite the edits draw, or the atoms of the geometry shown
@@ -185,22 +184,22 @@ class EditSession:
         # `job`'s.
         self.view: Job | None = None
         self.point = None
-        # ORCA's 0-based numbers of the atoms the person picked (D5): kept
+        # ORCA's 0-based numbers of the atoms the person picked: kept
         # while the job stays the same -- a scrub re-measures them on the new
         # geometry -- and cleared when the pane changes job.
         self.picks: tuple = ()
-        # The person's group (D1, D5): a second, unordered selection of any
+        # The person's group: a second, unordered selection of any
         # size, separate from the picks. `_group_undo` holds the groups `]`
         # and `M` replaced, so `[` undoes them exactly.
         self.group: frozenset = frozenset()
         self._group_undo: list[frozenset] = []
-        # The pending QM-region change `G` made (D6): (before, after) as the
+        # The pending QM-region change `G` made: (before, after) as the
         # input's QMAtoms and the region the pane draws, or None. The pane
         # draws `after` as the QM split, escape drops it, a new job drops it,
         # and `w` writes it as a checked draft.
         self.qm_change: tuple[frozenset, frozenset] | None = None
         # The pending edits the pane draws instead of the job's geometry,
-        # oldest first (D7); never written until `w`.
+        # oldest first; never written until `w`.
         self.edits: list[PendingEdit] = []
         # The pair view's state, or None while the pane shows one job.
         # One frozen value, replaced whole, so a drawing worker never pairs
@@ -215,13 +214,13 @@ class EditSession:
         self._bonds_cache: tuple | None = None
 
     def show(self, job: Job | None, point, view: Job | None = None) -> Outcome:
-        """Record the job and point the pane is asked to show (D5).
+        """Record the job and point the pane is asked to show.
 
         Reports whether the job changed and whether what is shown changed --
         a new job, or another point of the same job. Showing the same pair
         again is the periodic refresh, and reports neither. A new job starts
         with nothing picked, no group, no undo and no pending QM-region
-        change (D5, D14, D6); another point of the same job keeps them, and a
+        change; another point of the same job keeps them, and a
         scrub re-measures the picks on the new geometry.
         """
         job_changed = job is not self.job
@@ -308,7 +307,7 @@ class EditSession:
     def atoms_for(self, job: Job | None, point) -> list:
         """The atoms the pane draws for `job` and `point`: the pair's
         combined list while it shows this job, the newest edit's own while
-        the list was made on exactly this geometry (D7), the job's
+        the list was made on exactly this geometry, the job's
         otherwise. Free of side effects -- worker threads call it, so
         `self.edits` is read once, into a snapshot that a later append or
         clear cannot change under the caller."""
@@ -330,7 +329,7 @@ class EditSession:
         return job
 
     def qm_region(self, job: Job | None) -> set | None:
-        """The QM region the pane draws (D6): the pending change's `after`
+        """The QM region the pane draws: the pending change's `after`
         while one is set for this job, else the job's own split, or None.
         The pair view draws neither job's split: its atoms are one list and
         a QM boundary around one partner would colour the other."""
@@ -348,15 +347,15 @@ class EditSession:
 
     def set_picks(self, atoms) -> Outcome:
         """Show `atoms` as picked: ringed and labelled, and measured in the
-        pane title (D5, D7). New picks discard nothing: the edits stay and
+        pane title. New picks discard nothing: the edits stay and
         only the newest stops being live while the picks are someone else's."""
         self.picks = tuple(atoms)
         return Outcome(changed=True)
 
     def set_group(self, atoms, keep_undo: bool = False) -> Outcome:
-        """Show `atoms` as the group (D1): tinted by the renderer, never
+        """Show `atoms` as the group: tinted by the renderer, never
         ringed. Every change empties the undo stack except those `[`/`]`/`M`
-        make, which keep it so `[` undoes them exactly (D5). A new group
+        make, which keep it so `[` undoes them exactly. A new group
         discards nothing: a group-move edit stops being live while the group
         is someone else's."""
         refusal = self._pair_refusal()
@@ -368,7 +367,7 @@ class EditSession:
         return Outcome(changed=True)
 
     def set_qm_change(self, change: tuple[frozenset, frozenset] | None) -> Outcome:
-        """Show `change` as the pane's QM split, or drop it with None (D6):
+        """Show `change` as the pane's QM split, or drop it with None:
         `G` builds it, escape and a new job drop it, `w` writes it."""
         refusal = self._pair_refusal()
         if refusal is not None:
@@ -378,7 +377,7 @@ class EditSession:
 
     def set_preview(self, edit: PendingEdit | None) -> Outcome:
         """Draw `edit` as the pane's one pending edit, or drop the list with
-        None (D7)."""
+        None."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
@@ -388,7 +387,7 @@ class EditSession:
     def drop_stale_preview(self, job: Job | None, point,
                            view: Job | None = None) -> Outcome:
         """Drop every pending edit when the pane no longer shows the geometry
-        they were made on (D9); reports how many were dropped, so the caller
+        they were made on; reports how many were dropped, so the caller
         can say so. A pair focus runs this too, so its pending edits go by
         the same rule as a plain focus's; the pair view itself never draws
         them, whatever remains."""
@@ -414,7 +413,7 @@ class EditSession:
     @property
     def has_live_edit(self) -> bool:
         """Whether `+`/`-`/`=` have a live edit to step, rather than a camera
-        zoom to change; picks alone do not start one (D1)."""
+        zoom to change; picks alone do not start one."""
         return self.live_edit is not None
 
     def new_bonds(self) -> list[tuple[int, int]]:
@@ -423,7 +422,7 @@ class EditSession:
         first edit was made on, leaving out the pair each value edit set on
         purpose -- the pair an edit's own `new_bonds` leaves out too, so a bond
         counts the same with one edit pending or several. One edit answers
-        from its own result, with no second bond scan on every `+` (D12);
+        from its own result, with no second bond scan on every `+`;
         several are compared once per composite."""
         edits = tuple(self.edits)
         if not edits:
@@ -448,12 +447,12 @@ class EditSession:
 
     def _edit_base(self, index: int) -> list:
         """The geometry edit `index` is computed from: the job's own atoms for
-        the first edit, the previous edit's result after it (D7)."""
+        the first edit, the previous edit's result after it."""
         return self._base() if index == 0 else self.edits[index - 1].result.atoms
 
     def pick_problem(self, atoms=None, picks=None) -> str | None:
-        """The refusal a value edit of `picks` on `atoms` would give, or None
-        (D7, D12). Cached by the atom list and the picks, so the pane's
+        """The refusal a value edit of `picks` on `atoms` would give, or None.
+        Cached by the atom list and the picks, so the pane's
         `e`/`+`/`-` and a redraw do not each rerun the whole edit; the cache
         holds the atom LIST, not its id, because an id can be reused by a
         superseded geometry."""
@@ -473,7 +472,7 @@ class EditSession:
         return note
 
     def value_prompt(self) -> Outcome:
-        """The facts the `e` prompt is built from, or a refusal (D7). A new
+        """The facts the `e` prompt is built from, or a refusal. A new
         edit's "now" is its value on the composite the pane draws; the live
         value edit's is its value on the geometry before it. The prompt's own
         wording stays in the widget."""
@@ -491,7 +490,7 @@ class EditSession:
                                       start=now if live is None else live.target))
 
     def move_prompt(self) -> Outcome:
-        """The facts the `t` prompt is built from, or a refusal (D4). The
+        """The facts the `t` prompt is built from, or a refusal. The
         prompt's own wording stays in the widget."""
         refusal = self._pair_refusal()
         if refusal is not None:
@@ -503,8 +502,7 @@ class EditSession:
         return Outcome(info=MovePrompt(start=1.0 if live is None else live.target))
 
     def preview_value(self, target: float) -> Outcome:
-        """`e`: preview the picked distance, angle or dihedral at `target`
-        (D7).
+        """`e`: preview the picked distance, angle or dihedral at `target`.
 
         A new edit is computed on the composite the pane draws; on the live
         value edit it replaces the newest entry, recomputed from the geometry
@@ -539,8 +537,8 @@ class EditSession:
         return self._previewed(result)
 
     def preview_move(self, distance: float) -> Outcome:
-        """`t`: preview moving the group away from the picks by `distance` Å
-        (D4). A new move is computed on the composite; on the live group move
+        """`t`: preview moving the group away from the picks by `distance` Å.
+        A new move is computed on the composite; on the live group move
         it replaces the newest entry, recomputed from the geometry before it.
         A refused move says why and changes nothing."""
         refusal = self._pair_refusal()
@@ -569,7 +567,7 @@ class EditSession:
         return self._previewed(result)
 
     def step(self, sign: float) -> Outcome:
-        """`+`/`=`/`-`: step the live edit by one step (D1, D4, D7).
+        """`+`/`=`/`-`: step the live edit by one step.
 
         A group move steps by GROUP_MOVE_STEP, and a step heading through zero
         goes one more step so the move lands on the other side. A value steps
@@ -599,7 +597,7 @@ class EditSession:
 
     def _live_value_edit(self) -> PendingEdit | None:
         """The live edit when it is a value edit; a group move's `target` is
-        the distance the group travels, not the picked value `e` sets (D4)."""
+        the distance the group travels, not the picked value `e` sets."""
         edit = self.live_edit
         return edit if edit is not None and edit.group is None else None
 
@@ -620,23 +618,23 @@ class EditSession:
 
     def _remember_group(self) -> None:
         """Remember the group now, so a later `[` can undo the `]`/`M` about
-        to replace it exactly (D5)."""
+        to replace it exactly."""
         self._group_undo.append(self.group)
 
     def _recall_group(self) -> frozenset | None:
         """The group `[` restores: the last remembered one, or None when
-        nothing is remembered and `[` peels the outer layer instead (D5)."""
+        nothing is remembered and `[` peels the outer layer instead."""
         return self._group_undo.pop() if self._group_undo else None
 
     def _adjacency(self, bonds: list) -> list[list[int]]:
         """The bond graph of the atoms drawn now, from the bonds the widget
-        hands in -- the bond cache stays with the widget (D2)."""
+        hands in -- the bond cache stays with the widget."""
         n = len(self.atoms)
         return selection.adjacency(n, bonds)
 
     def grow(self, bonds: list) -> Outcome:
         """`]`: add one bond shell to the group, starting from the picks when
-        it is empty (D5, D6). The replaced group is remembered so `[` undoes
+        it is empty. The replaced group is remembered so `[` undoes
         this exactly."""
         refusal = self._pair_refusal()
         if refusal is not None:
@@ -650,7 +648,7 @@ class EditSession:
 
     def molecule(self, bonds: list) -> Outcome:
         """`M`: the whole molecule(s) the group -- or the picks, when the group
-        is empty -- sit in (D5, D6). The replaced group is remembered so `[`
+        is empty -- sit in. The replaced group is remembered so `[`
         undoes this exactly."""
         refusal = self._pair_refusal()
         if refusal is not None:
@@ -664,7 +662,7 @@ class EditSession:
 
     def shrink(self, bonds: list) -> Outcome:
         """`[`: undo the last `]`/`M`; with nothing to undo, take the group's
-        outer layer off (D5)."""
+        outer layer off."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
@@ -681,7 +679,7 @@ class EditSession:
     def move_picks(self) -> Outcome:
         """`g`: move the picks into the group, or out when every one of them is
         already in it; either way the picks clear and the undo stack is
-        cleared (D6)."""
+        cleared."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
@@ -698,10 +696,10 @@ class EditSession:
     def cycle_qm(self) -> Outcome:
         """`G`: toggle the group -- or the picks when there is no group --
         between the QM region and the environment of an ORCA multilayer job,
-        as a pending change the pane draws and `w` writes (D5-D7).
+        as a pending change the pane draws and `w` writes.
 
         Every refusal says why and changes nothing; the `before` set is always
-        the input's own `QMAtoms`, never the output's (D7)."""
+        the input's own `QMAtoms`, never the output's."""
         refusal = self._pair_refusal()
         if refusal is not None:
             return refusal
@@ -736,7 +734,7 @@ class EditSession:
         return Outcome(changed=True)
 
     def back_out(self, past_animation: bool = False) -> Outcome:
-        """`escape`: back out one step, in the pane's own order (D1, D5-D7).
+        """`escape`: back out one step, in the pane's own order.
 
         The session's own steps come first -- the newest pending edit, then
         the pending QM-region change -- and it reports which one it took, or
@@ -778,7 +776,7 @@ class EditSession:
 
     def write_target(self) -> Outcome:
         """What `w` would write as a new job, or nothing when there is no
-        change to write (D6, D10).
+        change to write.
 
         The atoms are the composite (the newest edit's own), or the atoms of
         the geometry shown when only the QM region changes; the note names the
@@ -814,7 +812,7 @@ class EditSession:
 
     def written(self) -> Outcome:
         """The plan `write_target` described has been written: the pending
-        edits and the pending QM-region change are gone (D6, D10). The widget
+        edits and the pending QM-region change are gone. The widget
         makes the draft through the core operation and reports it here; a
         refused write never reaches this."""
         refusal = self._pair_refusal()

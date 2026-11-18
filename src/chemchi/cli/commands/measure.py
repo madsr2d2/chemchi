@@ -59,7 +59,7 @@ def _render(answer) -> Result:
 
 def handler(args: argparse.Namespace, job: Job) -> Result:
     """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
-    by ORCA's 0-based atom numbers; with --group, several at once (D6)."""
+    by ORCA's 0-based atom numbers; with --group, several at once."""
     return _render(read_measure(_read(args, job)))
 
 

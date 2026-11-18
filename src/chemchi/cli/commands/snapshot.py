@@ -152,7 +152,7 @@ def draw_snapshot(request: SnapshotRequest) -> SnapshotAnswer:  # noqa: C901, PL
     if request.mode is not None:
         if state.frequencies is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
-        # The one resolver the four mode callers share (D1): the structure the
+        # The one resolver the four mode callers share: the structure the
         # command holds -- which may not be the Hessian's, since a multilayer
         # `.out` prints only its QM block -- the job's alternates, or a
         # refusal, never a mode moved against the wrong atoms.

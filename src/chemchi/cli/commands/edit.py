@@ -326,7 +326,7 @@ def _finish(req: EditRequest, outcome: _Edited) -> EditAnswer:  # noqa: C901
             written = draft.write_replace(job, result.atoms, comment)
         except draft.DraftError as exc:
             raise UsageError(str(exc)) from None
-        # A replaced seed queues nothing today, and that stays (D5).
+        # A replaced seed queues nothing today, and that stays.
         finish = draft.finish_draft(written, loader, None)
         found = finish.findings
         out_path = job.out_path
@@ -402,13 +402,13 @@ def _render(answer: EditAnswer) -> Result:
 
 def handler(args: argparse.Namespace, job: Job) -> Result:
     """Write a checked copy of a job's geometry with one side of a bond turned
-    or slid, and never in place unless `--replace` asks (D1, D5, D15): the
+    or slid, and never in place unless `--replace` asks: the
     source geometry is chosen as `geom` chooses it, the output is a NEW file,
     and an edit that is impossible or that would make a new bond is refused
     rather than written. With `--draft DIR` the new input and geometry go into
     a NEW job directory instead, checked like `chemchi check` and shown in the
-    person's TUI; a check error exits 1 but keeps the files (D5). With
-    `--replace` (D15) the source job's own seed is overwritten instead, after
+    person's TUI; a check error exits 1 but keeps the files. With
+    `--replace` the source job's own seed is overwritten instead, after
     `--yes`, keeping the old input and geometry as `.bak`. The exit code is 0
     whatever the job's status: the file, not the job, is the result."""
     return _render(edit_geometry(_read(args, job)))

@@ -1248,7 +1248,7 @@ def test_an_xtb_or_crest_cache_entry_is_read_back():
 
 
 def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
-    print("\nD11/D14: a pick's ring takes no dot in the owner map, so a click "
+    print("\na pick's ring takes no dot in the owner map, so a click "
           "on the nearer atom under it picks the nearer atom")
     import asyncio
     import tempfile
@@ -1310,7 +1310,7 @@ def test_a_pick_ring_leaves_the_nearer_atoms_cells_to_it():
 
 
 def test_the_order_cache_notices_a_late_block():
-    print("\nD16: a block that lands on a point after the frame that borrowed "
+    print("\na block that lands on a point after the frame that borrowed "
           "cycle 1's orders is read on the next call")
     import tempfile
     from pathlib import Path
@@ -1426,7 +1426,7 @@ def test_a_markup_like_source_name_draws_as_written_on_the_geometry_title():
 
 
 def test_a_typed_value_lands_on_the_geometry_shown():
-    print("\na value typed into e previews the geometry the pane shows at enter (D11)")
+    print("\na value typed into e previews the geometry the pane shows at enter")
     import asyncio
     import tempfile
     import time as _time
@@ -1464,7 +1464,7 @@ def test_a_typed_value_lands_on_the_geometry_shown():
             # The prompt is answered later, and the pane can move meanwhile
             # (a running job printing a new cycle, here the chart scrubbing
             # to cycle 1): the value belongs on the geometry shown at enter,
-            # not the one the prompt was opened on (D11).
+            # not the one the prompt was opened on.
             chart = app.query_one("#chart")
             chart.select_point(cycle=1)
             app.update_detail()
@@ -1476,7 +1476,7 @@ def test_a_typed_value_lands_on_the_geometry_shown():
             await pilot.press("enter")
             await pilot.pause(0.2)
 
-            check("the typed value previews on the geometry shown at enter (D11)",
+            check("the typed value previews on the geometry shown at enter",
                   geometry.session.edits
                   and geometry.session.edits[-1].where == "cycle 1"
                   and "DRAFT set angle 1-0-2 to 110.0°" in geometry.border_title,
@@ -1587,7 +1587,7 @@ def test_check_reads_the_neb_end_file():
 
 
 def test_irc_leaves_no_empty_geom():
-    print("\nderive --irc: a %geom the Hessian lines leave empty goes too (D18)")
+    print("\nderive --irc: a %geom the Hessian lines leave empty goes too")
     import tempfile
     from pathlib import Path
 
@@ -3037,7 +3037,7 @@ def test_a_one_molecule_duplicate_compares_every_internal_distance():
 
 
 def test_an_xtb_optimisation_has_geometries():
-    print("\nan xtb optimisation's cycles are the frames of its xtbopt.log (D10)")
+    print("\nan xtb optimisation's cycles are the frames of its xtbopt.log")
     import tempfile
     from pathlib import Path
 

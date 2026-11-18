@@ -16,7 +16,7 @@ HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last li
 .venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 106 source files"
 .venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 106 modules under src/chemchi/core and src/chemchi/cli"
 .venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 134 modules under src/chemchi"
-.venv/bin/python tools/issue_references.py                # "0 issue or ADR references in comments and docstrings of 134 files under src/chemchi"
+.venv/bin/python tools/issue_references.py                # "0 issue, ADR or plan-code references in comments and docstrings of 134 files under src/chemchi"
 ```
 
 `mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
@@ -210,10 +210,12 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   current name. `tests/test_legacy_names.py` is the one test file that spells
   it. Nothing else falls back to it: not an environment variable, an `.env`
   file, an XDG directory or an installed skill.
-- **A comment gives the present reason and cites neither a ticket nor an
-  ADR.** A comment or docstring explains why the code is the way it is now; it
-  does not narrate what the code used to do, name the issue that changed it or
-  point at a decision record. `tools/issue_references.py` fails on either.
+- **A comment gives the present reason and cites neither a ticket, an ADR nor
+  a plan code.** A comment or docstring explains why the code is the way it is
+  now; it does not narrate what the code used to do, name the issue that
+  changed it, point at a decision record or cite a plan decision by its code.
+  `tools/issue_references.py` fails on each, and a test in `tests/test_docs.py`
+  refuses a plan code anywhere in the public tier.
 - The `--help` blocks in `docs/commands.md` are pasted at `COLUMNS=90` under
   Python 3.11 or 3.12 (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a

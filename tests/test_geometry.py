@@ -96,7 +96,7 @@ def _bresenham(x0, y0, x1, y1):
 
 
 def test_text_draws_the_environment_as_thin_desaturated_bonds():
-    print("\nD6, gates 7: the environment is thin desaturated bonds and nothing else")
+    print("\nthe environment is thin desaturated bonds and nothing else")
     from chemchi.core.geometry import View, element_color
     from chemchi.shared import geometry_text
 
@@ -133,7 +133,7 @@ def test_text_draws_the_environment_as_thin_desaturated_bonds():
 
 
 def test_vdw_draws_no_bond_sticks_in_text():
-    print("\nD7: vdW is drawn in text, with no bond sticks, framed so its spheres never clip")
+    print("\nvdW is drawn in text, with no bond sticks, framed so its spheres never clip")
     from chemchi.core.geometry import BALL_BOND_RGB, View, atom_radius
     from chemchi.shared import geometry_text
 
@@ -162,7 +162,7 @@ def test_vdw_draws_no_bond_sticks_in_text():
 
 
 def test_vdw_keeps_the_environment_in_text():
-    print("\nD6/D7: vdW drops the QM bond sticks in text, not the "
+    print("\nvdW drops the QM bond sticks in text, not the "
           "environment's thin desaturated sticks")
     from chemchi.core.geometry import BALL_BOND_RGB, View, element_color
     from chemchi.shared import geometry_text
@@ -203,7 +203,7 @@ def test_vdw_keeps_the_environment_in_text():
 
 
 def test_text_vdw_framing_agrees_with_picking():
-    print("\nD7: in vdW the drawing is screen_positions' rule, so drawing and "
+    print("\nin vdW the drawing is screen_positions' rule, so drawing and "
           "picking agree")
     import chemchi.shared.geometry_text as _text
     from chemchi.core.geometry import View, atom_radius, screen_positions
@@ -252,7 +252,7 @@ def test_text_vdw_framing_agrees_with_picking():
 
 
 def test_text_see_through_ghosts_the_environment():
-    print("\nD8: x ghosts the environment and hands the dot to the QM atom behind it")
+    print("\nx ghosts the environment and hands the dot to the QM atom behind it")
     from chemchi.core.geometry import SEE_THROUGH_ALPHA, View, element_color
     from chemchi.shared import geometry_text
 
@@ -298,7 +298,7 @@ def test_text_see_through_ghosts_the_environment():
 
 
 def test_text_labels_are_the_visible_unpicked_qm_atoms_numbers():
-    print("\nD9: l writes the visible, unpicked QM atoms' numbers")
+    print("\nl writes the visible, unpicked QM atoms' numbers")
     from chemchi.core.geometry import LABEL_RGB, View
     from chemchi.shared import geometry_text
 
@@ -426,7 +426,7 @@ def test_distance_labels_are_the_qm_qm_bond_lengths():
 
 
 def test_a_pick_is_ringed_and_labelled_in_text():
-    print("\nD11: a pick is a cyan ring at the shared ring scale, with its number at the centre")
+    print("\na pick is a cyan ring at the shared ring scale, with its number at the centre")
     import math as _math
     from chemchi.core.geometry import (
         BALL_SCALE, DEFAULT_VDW_RADIUS, LABEL_RGB, SELECTION_RGB,
@@ -462,7 +462,7 @@ def test_a_pick_is_ringed_and_labelled_in_text():
 
 
 def test_a_pick_ring_leaves_the_owner_map_alone():
-    print("\nD11/D14: a pick's ring paints over the frame, it takes no dot in "
+    print("\na pick's ring paints over the frame, it takes no dot in "
           "the owner map")
     from chemchi.core.geometry import SELECTION_RGB, View
     from chemchi.shared import geometry_text
@@ -548,7 +548,7 @@ def test_a_pick_ring_owns_the_cells_it_touches():  # noqa: C901
 
 
 def test_the_group_tints_an_environment_atoms_bonds():
-    print("\nD11: an environment atom in the group has its bond halves tinted")
+    print("\nan environment atom in the group has its bond halves tinted")
     from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View, element_color
     from chemchi.shared import geometry_text
 
@@ -567,7 +567,7 @@ def test_the_group_tints_an_environment_atoms_bonds():
 
 
 def test_the_group_tints_once_with_see_through():
-    print("\nD11/D8: a group atom's dots get one GROUP_TINT mix, after the "
+    print("\na group atom's dots get one GROUP_TINT mix, after the "
           "see-through composite")
     from chemchi.core.geometry import GROUP_RGB, GROUP_TINT, View
     from chemchi.shared import geometry_text
@@ -600,7 +600,7 @@ def test_the_group_tints_once_with_see_through():
 
 
 def test_the_text_palette_is_one_shared_contrast_rule():
-    print("\nD12: one contrast function, no text-only styles left")
+    print("\none contrast function, no text-only styles left")
     import re
     from chemchi.core.geometry import (
         MIN_CONTRAST_LUMA, View, element_color, luma,
@@ -676,7 +676,7 @@ def test_the_text_palette_is_one_shared_contrast_rule():
 
 
 def test_bond_orders_draw_the_lines_the_reading_names():
-    print("\nD15: an order is one reading, drawn as the lines it names")
+    print("\nan order is one reading, drawn as the lines it names")
     from chemchi.core.bondorders import BondOrders, lines
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
@@ -746,7 +746,7 @@ def test_bond_orders_draw_the_lines_the_reading_names():
 
 
 def test_bond_orders_come_from_the_core():
-    print("\nD15: the renderer owns no rule for reading an order")
+    print("\nthe renderer owns no rule for reading an order")
     import re
     source = Path(HERE).parent / "src" / "chemchi"
     body = (source / "shared" / "geometry_text.py").read_text()
@@ -758,7 +758,7 @@ def test_bond_orders_come_from_the_core():
 
 
 def test_a_dot_aspect_keeps_a_rings_shape():
-    print("\nD13: a terminal cell's dot aspect stretches a ring and keeps it round")
+    print("\na terminal cell's dot aspect stretches a ring and keeps it round")
     import math
 
     from chemchi.core.geometry import View, atom_radius
@@ -789,7 +789,7 @@ def test_a_dot_aspect_keeps_a_rings_shape():
 
 
 def test_the_default_dot_aspect_draws_the_stage_four_frame():
-    print("\nD13: no aspect is byte-for-byte the 2x4 cell's frame")
+    print("\nno aspect is byte-for-byte the 2x4 cell's frame")
     from chemchi.core.geometry import REPRESENTATIONS, View
     from chemchi.shared import geometry_text
 
@@ -808,7 +808,7 @@ def test_the_default_dot_aspect_draws_the_stage_four_frame():
 
 
 def test_no_atom_leaves_the_pane_at_any_dot_aspect():
-    print("\nD13: an aspect stretches the frame so an atom's ring still fits the pane")
+    print("\nan aspect stretches the frame so an atom's ring still fits the pane")
     import math
 
     from chemchi.core.geometry import View, atom_radius
@@ -838,7 +838,7 @@ def test_no_atom_leaves_the_pane_at_any_dot_aspect():
 
 
 def test_picking_follows_the_dot_aspect():
-    print("\nD13: the fallback pick follows the aspect the frame was drawn with")
+    print("\nthe fallback pick follows the aspect the frame was drawn with")
     from chemchi.core.geometry import View, pick_atom, screen_positions
     from chemchi.shared import geometry_text
 
@@ -867,7 +867,7 @@ def test_picking_follows_the_dot_aspect():
 
 
 def test_a_label_never_writes_over_a_picks_number():
-    print("\nD4/D11: picks draw last, so with `l` on no neighbour's label "
+    print("\npicks draw last, so with `l` on no neighbour's label "
           "writes over a pick's number")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
@@ -908,7 +908,7 @@ def test_a_label_never_writes_over_a_picks_number():
 
 
 def test_a_glyph_outside_the_pane_is_not_written():
-    print("\nD11/D9: a glyph outside the pane's columns is dropped, and one "
+    print("\na glyph outside the pane's columns is dropped, and one "
           "that runs past the right edge is clipped")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
@@ -952,7 +952,7 @@ def test_a_glyph_outside_the_pane_is_not_written():
 
 
 def test_the_text_owner_map_picks_the_atom_it_drew():
-    print("\nD14: the dot owner map names the atom drawn under the click")
+    print("\nthe dot owner map names the atom drawn under the click")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
@@ -1054,7 +1054,7 @@ def test_a_click_picks_the_atom_under_it():
 
 
 def test_the_job_tree_rows():
-    print("\nthe job list's rows are a pure function of entries and open folders (D7, D8)")
+    print("\nthe job list's rows are a pure function of entries and open folders")
     from chemchi.tui import jobtree
 
     E = [("a/bad", "a/bad/job.out"), ("a/ok", "a/ok/job.out"),
@@ -1099,7 +1099,7 @@ def test_the_job_tree_rows():
 
     holds = {row.key: row.holds_file for row in opened}
     above = {label: (jobtree.ancestors(label, E) or [None])[-1] for label, _ in E}
-    check("the ancestors of a file row, the merged folders and the folder above it (D10)",
+    check("the ancestors of a file row, the merged folders and the folder above it",
           jobtree.ancestors("a/bad", E) == ["a", "a/bad"]
           and jobtree.ancestors("b/c/deep", E) == ["b/c/deep"]
           and jobtree.folders(E) == ["a", "a/bad", "a/ok", "b/c/deep", "top"]
@@ -1308,8 +1308,8 @@ def test_the_flat_list_shows_the_tail_of_a_long_label():
 
 def test_the_jobs_list_owns_the_list():  # noqa: PLR0915
     print("\nthe JobsList owns the Job list, Search, Sort, folds and selection, "
-          "and derives the rows from a job-column width (search, sort, D7, "
-          "D8, D10)")
+          "and derives the rows from a "
+          "job-column width")
     from types import SimpleNamespace
 
     from chemchi.tui.jobslist import JobsList
@@ -1449,14 +1449,14 @@ def test_the_jobs_list_owns_the_list():  # noqa: PLR0915
           f"{list(listing.records)} {[one.label for one in listing.jobs]}")
     listing.close_all_folders()
     listing.apply_discovery([job("v/fresh")], set())
-    check("apply_discovery opens a newly discovered Job's own folder at once (D10)",
+    check("apply_discovery opens a newly discovered Job's own folder at once",
           listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     # Two Jobs in one directory at the root share the root itself, so their
     # tree paths name a file with no folder row above it.
     listing.apply_discovery(
         [Job(root / "shared", "job", root, label="s1"),
          Job(root / "shared", "job", root, label="s2")], set())
-    check("a newly discovered top-level Job has no own folder to open (D10)",
+    check("a newly discovered top-level Job has no own folder to open",
           listing.open_folders == {"v/fresh"}, f"{listing.open_folders}")
     check("apply_scan ignores a result for a Label not in the list",
           listing.apply_scan([("ghost", object())]) == [], "")
@@ -1510,7 +1510,7 @@ def test_the_jobs_list_owns_the_status_facts():  # noqa: PLR0915
           and listing.status_fact("gone") is None,
           f"{listing.status_fact('a/flag')!r} {listing.status_fact('gone')!r}")
     check("the first build marks every row with a fact, and every folder whose "
-          "opening emptied its count (D10)",
+          "opening emptied its count",
           listing.take_changed() == {"a/bad", "a/ok", "a/flag", "top", "dir:a",
                                      "dir:a/bad"},
           "the first hand-out is empty; showing marks every row with a fact")
@@ -1547,7 +1547,7 @@ def test_the_jobs_list_owns_the_status_facts():  # noqa: PLR0915
     listing.rows(40)
     hidden = listing.take_changed()
     check("a fold that hides every job row marks only the folders whose "
-          "opening had emptied them (D10)",
+          "opening had emptied them",
           hidden == {"dir:a/bad", "dir:a/ok"}, f"{hidden}")
     listing.open_folder("a")
     listing.open_folder("a/bad")
@@ -1599,7 +1599,7 @@ def test_the_jobs_list_owns_the_status_facts():  # noqa: PLR0915
 def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
     print("\nthe JobsList hands out every visible folder row's rollup and marks "
           "the folders whose kind or count changed since its last hand-out "
-          "(#202, D5, D9, D10)")
+          "(#202)")
     from types import SimpleNamespace
 
     from chemchi.tui.jobslist import JobsList
@@ -1667,7 +1667,7 @@ def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
     listing.rows(40)
     emptied = listing.take_changed()
     check("a folder open directly over a file row rolls up to nothing, while a "
-          "folder open over folders keeps counting (D10)",
+          "folder open over folders keeps counting",
           emptied == {"a/one", "dir:a/one"}
           and listing.folder_fact("a/one") is None
           and listing.folder_fact("a") == ("failed", 1),
@@ -1686,7 +1686,7 @@ def test_the_jobs_list_owns_the_folder_facts():  # noqa: PLR0915
     listing.close_folder("a/one")
     listing.rows(40)
     restored = listing.take_changed()
-    check("closing the folder over a file row brings its count back (D10)",
+    check("closing the folder over a file row brings its count back",
           restored == {"dir:a/one"}
           and listing.folder_fact("a/one") == ("failed", 1),
           f"{restored} {listing.folder_fact('a/one')!r}")
@@ -2757,13 +2757,13 @@ def test_twenty_edits_have_no_cap_and_write_in_order():
 
 
 def test_a_status_reads_in_five_letters():
-    print("\nthe job list's status is short enough for its column (D5)")
+    print("\nthe job list's status is short enough for its column")
     from chemchi.tui import jobtree
 
     order = (Status.RUNNING, Status.QUIET, Status.QUEUED,
              Status.FINISHED, Status.FAILED, Status.STOPPED, Status.NOT_RUN)
     short = [jobtree.status_short(status.value) for status in order]
-    check("every status maps to its D5 word and none overflows",
+    check("every status maps to its short word and none overflows",
           short == ["run", "quiet", "queue", "fin", "fail", "stop", "—"]
           and all(len(text) <= 7 for text in short),
           f"{short}")
@@ -2773,7 +2773,7 @@ def test_a_status_reads_in_five_letters():
 
 def test_a_folder_row_counts_its_worst_kind():
     print("\na folder row shows only its worst kind below it and that kind's "
-          "count, or nothing (D5, D9)")
+          "count, or nothing")
     from chemchi.tui import jobtree
 
     folder = jobtree.Row("dir:a", "a/", 0, None, "a", False)
@@ -2802,12 +2802,12 @@ def test_a_folder_row_counts_its_worst_kind():
           f"{rollup('finished')} {rollup()}")
 
     open_over_a_file = jobtree.Row("dir:a/b", "b/", 0, None, "a/b", True, True)
-    check("a row open directly over a file row carries nothing (D10)",
+    check("a row open directly over a file row carries nothing",
           jobtree._folder_rollup(open_over_a_file.is_open,
                                  open_over_a_file.holds_file, ["failed"]) is None,
           f"{jobtree._folder_rollup(open_over_a_file.is_open, open_over_a_file.holds_file, ['failed'])}")
     closed_holding_a_file = jobtree.Row("dir:a", "a/", 0, None, "a", False, True)
-    check("a closed folder holding a file still counts what is below it (D10)",
+    check("a closed folder holding a file still counts what is below it",
           jobtree._folder_rollup(closed_holding_a_file.is_open,
                                  closed_holding_a_file.holds_file,
                                  ["failed"]) == ("failed", 1), "")
@@ -2826,7 +2826,7 @@ def test_a_folder_row_counts_its_worst_kind():
               "b/q/late": None},
           f"{jobtree.folder_rollups(entries, set(), statuses)}")
     check("only a folder open directly over a file row empties; open over "
-          "folders it keeps counting (D10)",
+          "folders it keeps counting",
           jobtree.folder_rollups(entries, {"a"}, statuses)["a"] == ("failed", 1)
           and jobtree.folder_rollups(entries, {"a/one", "b"}, statuses)
           == {"a": ("failed", 1), "a/one": None, "a/two": None,
@@ -2839,7 +2839,7 @@ def test_a_folder_row_counts_its_worst_kind():
               "b": None, "b/p/deep": None, "b/q/late": None},
           f"{jobtree.folder_rollups(entries, set(), {'a/one': 'failed'})}")
     check("each rollup is worded as its count and its kind's word, and an "
-          "empty cell stays empty (D5, D9, D10)",
+          "empty cell stays empty",
           [jobtree.folder_text(("failed", 2)), jobtree.folder_text(("running", 1)),
            jobtree.folder_text(("queued", 3)), jobtree.folder_text(None)]
           == ["2 fail", "1 run", "3 queue", ""],

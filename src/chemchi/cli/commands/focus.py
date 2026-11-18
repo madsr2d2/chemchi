@@ -87,7 +87,7 @@ def _read(args, job: Job) -> FocusRequest:
 def focus_job(request: FocusRequest) -> FocusAnswer:  # noqa: C901, PLR0912, PLR0915
     """Put a job in front of the person: their TUI jumps to it with the named
     atoms ringed and measured and a mode animated, and waits up to --timeout
-    for it to take the request (D1, D9). The geometry, the atoms and the mode
+    for it to take the request. The geometry, the atoms and the mode
     are checked against the job first, so a bad request never reaches the
     person's screen.
 

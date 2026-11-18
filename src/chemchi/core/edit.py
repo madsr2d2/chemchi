@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from .geometry import bonds, check_in_range, cross, dot, measure
 from .selection import cli_ranges
 
-# One-entry cache of the bonds of the geometry an edit STARTS from (D12).
+# One-entry cache of the bonds of the geometry an edit STARTS from.
 # Holds the atom LIST -- not its id -- for the reason the TUI's `_bond_cache`
 # does: a freed list's address can come back on a new one; the tuple is read
 # and replaced whole, so a reader never sees half a cache.
@@ -19,8 +19,8 @@ _PAIRS: tuple = (None, [])
 
 
 def _pairs_for(atoms: list) -> list[tuple[int, int]]:
-    """`bonds(atoms)`, cached for the one geometry an edit works on
-    (D12): a TUI `+` runs `selection_problem` and the preview on the same
+    """`bonds(atoms)`, cached for the one geometry an edit works on:
+    a TUI `+` runs `selection_problem` and the preview on the same
     list, so the 51 ms bond search of a large system must not run once per
     call.
 
@@ -51,8 +51,8 @@ class EditResult:
 
     `fixed` is the bond atom that stayed and `mover` the one that moved;
     `fixed_side` is the number of atoms on the fixed atom's side, which is
-    the count the report quotes to say how to move the other side instead
-    (D1); it is None for an angle whose other arm is in a ring and cannot
+    the count the report quotes to say how to move the other side instead;
+    it is None for an angle whose other arm is in a ring and cannot
     move. `new_bonds` are the bonds the motion formed between the moving and
     the fixed side, and `closest` is the nearest approach between them
     whether or not the bond rule calls it a bond -- the pair a caller refuses
@@ -75,14 +75,14 @@ class EditResult:
 
 @dataclass
 class GroupMove:
-    """What one rigid group move did, with the geometry left alone (D1-D3).
+    """What one rigid group move did, with the geometry left alone.
 
     `moved` is the sorted group and `distance` is how far it went along
     `direction`, a unit vector from the reference's unweighted centre to the
     group's; a negative distance moved toward the reference. `new_bonds` and
     `closest` are `_contacts`' answer for the move. `passed` is the sorted
     atoms outside the group it came closer than `until_clear` angstrom to on
-    the way -- a placement, not a path (D2) -- and is empty for a plain
+    the way -- a placement, not a path -- and is empty for a plain
     distance. `before`, `after` and `fixed_side` are None, so code that reads
     an `EditResult` reads this the same way.
     """
@@ -129,7 +129,7 @@ def _sides(atoms: list, pairs: list, i: int, j: int, need_bond: bool) -> tuple[l
     atoms must fall apart when it is cut: if they stay connected it is a ring
     bond -- both sides include the other, so neither can move alone -- or,
     with `need_bond` false, two atoms of one connected fragment, where
-    sliding one side would bend the fragment instead of moving it (D4)."""
+    sliding one side would bend the fragment instead of moving it."""
     n = len(atoms)
     key = (min(i, j), max(i, j))
     d = math.dist(atoms[i][1:], atoms[j][1:])
@@ -144,7 +144,7 @@ def _sides(atoms: list, pairs: list, i: int, j: int, need_bond: bool) -> tuple[l
 
 
 def _choose(side_i: list, side_j: list, i: int, j: int, move: int | None) -> tuple[int, int, list]:
-    """`(fixed, mover, moved)`: D2's smaller side, a tie moving j's side, or
+    """`(fixed, mover, moved)`: the smaller side moves, a tie moving j's side, or
     `move=ATOM` naming an atom of the edited bond whose side moves instead.
 
     `move` must be i or j whatever the sizes say, so an atom picked outside
@@ -161,7 +161,7 @@ def _choose(side_i: list, side_j: list, i: int, j: int, move: int | None) -> tup
 
 def _turn(atoms: list, moved: list, origin: tuple, axis: tuple, degrees: float) -> list:
     """`atoms` with every atom in `moved` turned by `degrees` about the unit
-    `axis` through the point `origin`, under the right-hand rule (D4).
+    `axis` through the point `origin`, under the right-hand rule.
 
     Rodrigues' formula, `v' = v cos t + (u x v) sin t + u (u . v)(1 - cos t)`
     with `u` the unit axis and `v` the atom's position relative to `origin`.
@@ -189,7 +189,7 @@ def _turn(atoms: list, moved: list, origin: tuple, axis: tuple, degrees: float) 
 
 def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) -> list:
     """`atoms` with every atom in `moved` turned about the axis from `fixed`
-    to `mover`, through `fixed`, by `degrees` under the right-hand rule (D4).
+    to `mover`, through `fixed`, by `degrees` under the right-hand rule.
 
     Every dihedral X-I-J-Y across the bond then changes by `degrees`, and by
     the same angle whichever side is the moving one."""
@@ -201,7 +201,7 @@ def _rotate(atoms: list, moved: list, fixed: int, mover: int, degrees: float) ->
 def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
               near: set | None = None) -> tuple[list, tuple | None]:
     """The bonds the motion formed between the two sides, and the closest new
-    contact between them (D1).
+    contact between them.
 
     `new_bonds` are the pairs of `bonds(after)` that were not bonded
     before, are not the edited bond, and have exactly one atom in `moved`: a
@@ -212,7 +212,7 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
     two atoms are excluded from `closest`: each must stay near the other, and
     that pair is not new. When `near` is given, its pairs are skipped
     instead, and `before_pairs` is skipped either way, so a caller can count
-    the approach to atoms beyond the edited bond (D11)."""
+    the approach to atoms beyond the edited bond."""
     known = set(before_pairs)
     moving = set(moved)
     new_bonds = []
@@ -239,8 +239,7 @@ def _contacts(before_pairs: list, after: list, moved: list, edited: tuple,
 
 def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
     """Every pair that is bonded or shares a bonded neighbour -- the 1-2 and
-    1-3 pairs -- in the bond list `pairs` of the geometry BEFORE an edit
-    (D11).
+    1-3 pairs -- in the bond list `pairs` of the geometry BEFORE an edit.
 
     `set_angle` passes this to `_contacts` as its `near` set: the pairs a
     person already counts as connected, so the closest new contact is the
@@ -261,11 +260,11 @@ def _near_pairs(pairs: list, n: int) -> set[tuple[int, int]]:
 
 def move_group(atoms: list, group: list, reference: list, distance: float | None = None,  # noqa: C901, PLR0912, PLR0915
                until_clear: float | None = None) -> GroupMove:
-    """Move `group` rigidly away from `reference` (D1-D3): a translation
+    """Move `group` rigidly away from `reference`: a translation
     along the unit vector from the reference's unweighted centre to the
     group's, by `distance` angstrom (signed: negative moves toward the
     reference) or by the smallest move that leaves no group atom closer than
-    `until_clear` angstrom to an atom outside the group (D2).
+    `until_clear` angstrom to an atom outside the group.
 
     Exactly one of `distance` and `until_clear` must be given; otherwise the
     call is ill-posed and a `ValueError` is raised. The move is refused, each
@@ -361,12 +360,13 @@ def move_group(atoms: list, group: list, reference: list, distance: float | None
 
 
 def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = None) -> EditResult:
-    """Turn one side of the bond i-j by `degrees` (D4): the axis is fixed ->
+    """Turn one side of the bond i-j by `degrees`: the axis is fixed ->
     mover and the right-hand rule turns EVERY dihedral X-i-j-Y (X on i's side,
     Y on j's side) by the same `degrees`, whichever side moves.
 
     The input list is left alone; the new one is in the result. The fixed and
-    moving sides are D2's (the smaller moves; `move=ATOM` picks the other),
+    moving sides are the ones `_choose` picks (the smaller moves; `move=ATOM`
+    picks the other),
     and `before`/`after` are None -- a rotation aims at no value."""
     pairs = _pairs_for(atoms)
     side_i, side_j = _sides(atoms, pairs, i, j, True)
@@ -380,7 +380,7 @@ def rotate_bond(atoms: list, i: int, j: int, degrees: float, move: int | None = 
 
 def set_dihedral(atoms: list, a: int, b: int, c: int, d: int, target: float,  # noqa: PLR0913
                  move: int | None = None) -> EditResult:
-    """Turn the bond b-c until the dihedral a-b-c-d is `target` degrees (D4),
+    """Turn the bond b-c until the dihedral a-b-c-d is `target` degrees,
     reporting the value it started from (`before`) and reached (`after`).
 
     The angle given to `rotate_bond` is the difference between target and
@@ -402,7 +402,7 @@ def set_dihedral(atoms: list, a: int, b: int, c: int, d: int, target: float,  # 
 
 def set_distance(atoms: list, i: int, j: int, target: float, move: int | None = None) -> EditResult:
     """Slide one side along the line from the fixed atom to the moving one
-    until i and j are `target` angstrom apart (D4), reporting the distance it
+    until i and j are `target` angstrom apart, reporting the distance it
     started from (`before`) and reached (`after`).
 
     i and j must be bonded (and not in a ring) or lie in separate fragments:
@@ -472,16 +472,16 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: PLR09
               move: int | None = None) -> EditResult:
     """Turn ONE arm of the angle A-B-C about the vertex B until the angle is
     `target` degrees, reporting the value it started from (`before`) and
-    reached (`after`) (D1).
+    reached (`after`).
 
     The axis runs through B perpendicular to the three atoms' plane, so every
     bond length in the moving arm is kept and the angle opens by the amount
     asked for. The smaller arm moves, a tie moving C's; an arm whose bond to
     B is in a ring cannot move, and `move=A` or `move=C` picks the arm. All
     three atoms must be a bond angle -- B bonded to A and to C -- and must not
-    be in a line, where the plane is undefined (D2). Unlike a rotation, a
+    be in a line, where the plane is undefined. Unlike a rotation, a
     dihedral or a distance, the closest new contact skips the pairs that were
-    already bonded or one bond apart in the geometry before the edit (D11):
+    already bonded or one bond apart in the geometry before the edit:
     for a one-atom arm every pair touches one of the edited atoms, so the
     older rule could report no near miss at all even as the arm came close to
     another atom. The input list is left alone."""
@@ -527,7 +527,7 @@ def set_angle(atoms: list, a: int, b: int, c: int, target: float,  # noqa: PLR09
 def set_value(atoms: list, selection: list | tuple | frozenset[int],
               value: float, move: int | None = None) -> EditResult:
     """Set the distance (2 atoms), angle (3) or dihedral (4) between the
-    picked atoms to `value` (D3).
+    picked atoms to `value`.
 
     One dispatcher for the CLI and the TUI, so the two cannot disagree about
     what a selection means."""
@@ -546,7 +546,7 @@ def set_value(atoms: list, selection: list | tuple | frozenset[int],
 def selection_problem(atoms: list, selection: frozenset[int]) -> str | None:
     """The refusal `set_value` would give for `selection` at its CURRENT
     measured value, or None when the selection is not editable at all or is
-    fine (D3).
+    fine.
 
     A count outside 2-4, an atom out of range and a repeated atom are None:
     there is nothing to set. Feeding the TUI's refusals and the view's note
@@ -566,7 +566,7 @@ def selection_problem(atoms: list, selection: frozenset[int]) -> str | None:
 
 def set_text(selection: list | tuple, result: EditResult) -> str:
     """The one line naming a set edit: `set angle 0-1-3 to 90.0° (was
-    116.6°)`, with three decimals for a distance (D3)."""
+    116.6°)`, with three decimals for a distance."""
     if len(selection) == 2:
         return (f"set distance {selection[0]}-{selection[1]} "
                 f"to {result.after:.3f} Å (was {result.before:.3f} Å)")
@@ -579,7 +579,7 @@ def set_text(selection: list | tuple, result: EditResult) -> str:
 
 def move_text(group: list, reference: list, move: GroupMove) -> str:
     """The one line naming a group move: `move 3 atoms (2:4) +1.00 Å away
-    from 0:1` (D1)."""
+    from 0:1`."""
     return (f"move {len(group)} atoms ({cli_ranges(group)}) "
             f"{move.distance:+.2f} Å away from {cli_ranges(reference)}")
 

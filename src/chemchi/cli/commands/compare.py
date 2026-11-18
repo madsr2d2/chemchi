@@ -127,7 +127,7 @@ def _render(answer: CompareAnswer) -> Result:
 
 
 def compare_geometries(request: CompareRequest) -> CompareAnswer:
-    """The RMSD and the atoms that moved most between two geometries (D8).
+    """The RMSD and the atoms that moved most between two geometries.
 
     Each side is a Job, optionally with its own geometry selection, or a
     structure file (an .xyz, or a V2000 .mol/.sdf's first record) read as

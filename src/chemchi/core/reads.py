@@ -103,11 +103,11 @@ class InputAnswer(Answer):
 
 
 def _crest_answer(job: Job, doc: dict, source: str, name: str | None = None) -> InputAnswer:
-    """`input` for a CREST TOML job (D11).
+    """`input` for a CREST TOML job.
 
     The runtype, the `[[calculation.level]]` methods and solvent, the spin,
     the threads and the coordinate file come from CREST's own file, or from
-    the copy CREST echoed into its log when the run has one (D11). `source`
+    the copy CREST echoed into its log when the run has one. `source`
     says which of the two this is, and `name` the file's own name."""
     rt = cresttoml.runtype(doc)
     label = cresttoml.RUNTYPE_LABELS.get(rt, rt)
@@ -324,8 +324,8 @@ class MeasureAnswer(Answer):
 
 
 def read_measure(request: MeasureRequest) -> MeasureAnswer:
-    """The distance, angle or dihedral between 2 to 4 atoms of a geometry
-    (D6: several at once)."""
+    """The distance, angle or dihedral between 2 to 4 atoms of a geometry,
+    several at once."""
     job, where, groups = request.job, request.where, request.groups
     point = requested_point(job, where)
     results = []
@@ -491,7 +491,7 @@ def _energies_path(job, state, view, label: str | None, last: int | None) -> Ene
                         "energy in kcal/mol"}[view.kind]
     if (view.kind == "ensemble" and view.points
             and view.points[0].label.startswith("structure")):
-        # A screen's rows are structures, not conformers (D5).
+        # A screen's rows are structures, not conformers.
         footer = "dE from the lowest structure"
     lines.append(footer)
     if view.kind == "docker" and view.docked is not None:
@@ -531,7 +531,7 @@ def read_freqs(request: FreqsRequest) -> FreqsAnswer:  # noqa: C901, PLR0912
         if freqs is None:
             raise UsageError("this job has no frequency block (no Freq or NumFreq step)")
         # The same geometry choice as `snapshot --mode` and `displace --mode`,
-        # from the one resolver (D1): the structure that holds the mode -- the
+        # from the one resolver: the structure that holds the mode -- the
         # whole system for a multilayer job whose log printed only its QM
         # block -- or a refusal, rather than atoms ranked against the wrong
         # structure. A refusal is the usage error with its own wording.
@@ -622,9 +622,9 @@ class ConnectivityAnswer(Answer):
 
 
 def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # noqa: C901, PLR0912, PLR0915
-    """The bonds a run formed and broke (D3), from the first geometry the
+    """The bonds a run formed and broke, from the first geometry the
     output printed -- what ORCA started from, not the input file it
-    overwrites (D7) -- to the geometry asked for. On an IRC or NEB,
+    overwrites -- to the geometry asked for. On an IRC or NEB,
     `--point N` compares the TS (image 0) with point N instead."""
     job, flags_where, list_bonds = request.job, request.where, request.list
     if flags_where.point is not None:
@@ -663,7 +663,7 @@ def read_connectivity(request: ConnectivityRequest) -> ConnectivityAnswer:  # no
     if bo is not None:
         where = describe_point(bo_point) or "latest"
         found = bondorders.disagreements(bo_point.atoms, bonds(bo_point.atoms), bo)
-    # D11: every six-ring both geometries still hold whose chair reading moved.
+    # Every six-ring both geometries still hold whose chair reading moved.
     shape = rings.shape_changes(before_atoms, after_atoms)
 
     document = {"job": job.label, "from": first_name, "to": last_name, "bonds": n,

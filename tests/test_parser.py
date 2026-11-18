@@ -543,7 +543,7 @@ def test_mayer_bond_orders_are_read():
 
 
 def test_bond_orders_map_and_classify():
-    print("\nbond orders map to the shown geometry and name the disagreements (D8-D10)")
+    print("\nbond orders map to the shown geometry and name the disagreements")
     import tempfile
 
     from chemchi.core.bondorders import (
@@ -639,7 +639,7 @@ def test_bond_orders_map_and_classify():
 
 
 def test_xtb_bond_orders_follow_the_namespace():
-    print("\nan xtb run's wbo is named by its command line, not the job's stem (D9)")
+    print("\nan xtb run's wbo is named by its command line, not the job's stem")
     import tempfile
 
     from chemchi.core.bondorders import for_point
@@ -1173,7 +1173,7 @@ def test_whole_system_point_is_the_logs_or_the_files():
 
 
 def test_the_representations_are_cpk_vdw_and_wireframe():
-    print("\nthe representations are VMD's three (D4, D7)")
+    print("\nthe representations are VMD's three")
     from chemchi.core.geometry import REPRESENTATIONS, View
 
     check("cpk, vdW and wireframe; one list for the pane; the view starts CPK",
@@ -1277,7 +1277,7 @@ def test_text_mode_draws_the_right_enantiomer():
     from chemchi.shared import geometry_text
 
     atoms = [("O", 0.0, 0.0, 0.0), ("N", 0.0, 1.0, 0.0), ("S", 0.0, 0.0, 1.0)]
-    # Atoms are numbers now (D9), so the enantiomer is read from where each
+    # Atoms are numbers now, so the enantiomer is read from where each
     # atom's dots are drawn.
     frame = geometry_text.render_dots(atoms, 21, 11,
                                       geometry_text.View(elev=0, azim=0,
@@ -1322,7 +1322,7 @@ def test_the_selection_is_ringed_and_labelled():
 
 
 def test_a_group_is_drawn_tinted():
-    print("\na group is tinted amber, and a pick wins its cell (D13)")
+    print("\na group is tinted amber, and a pick wins its cell")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
@@ -1377,7 +1377,7 @@ def test_a_group_is_drawn_tinted():
 
 
 def test_a_light_background_redraws_the_molecule():
-    print("\na light pane background darkens H (D8)")
+    print("\na light pane background darkens H")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
@@ -1391,7 +1391,7 @@ def test_a_light_background_redraws_the_molecule():
 
     light_frame = geometry_text.render_dots(
         W, 40, 12, View(fog=False, show_labels=False, background=(240, 240, 240)))
-    check("a light background draws H in (112, 112, 112) rather than white (D12)",
+    check("a light background draws H in (112, 112, 112) rather than white",
           atom_colour(light_frame, 1) == (112, 112, 112)
           and element_color("H", (240, 240, 240)) == (112, 112, 112))
 
@@ -1463,7 +1463,7 @@ def test_the_geometry_pane_has_one_home_for_its_visual_facts():  # noqa: C901
 
 
 def test_text_atoms_are_outline_circles_sized_by_radius():
-    print("\nD1: an atom is a ring sized by its radius, and zoom doubles it")
+    print("\nan atom is a ring sized by its radius, and zoom doubles it")
     from chemchi.core.geometry import View, atom_radius
     from chemchi.shared import geometry_text
 
@@ -1505,7 +1505,7 @@ def test_text_atoms_are_outline_circles_sized_by_radius():
 
 
 def test_text_draws_every_atom_as_braille_however_small():
-    print("\nD2: an atom of any size is braille dots, never a glyph")
+    print("\nan atom of any size is braille dots, never a glyph")
     from chemchi.core.geometry import View, atom_radius
     from chemchi.shared import geometry_text
 
@@ -1540,7 +1540,7 @@ def test_text_draws_every_atom_as_braille_however_small():
 
 
 def test_text_depth_hides_what_lies_behind():
-    print("\nD3/D4: a nearer atom's ring and inside win the dots; a bond behind it is not drawn")
+    print("\na nearer atom's ring and inside win the dots; a bond behind it is not drawn")
     from chemchi.core.geometry import View
     from chemchi.shared import geometry_text
 
@@ -2208,7 +2208,7 @@ def test_a_stick_only_cell_keeps_the_sticks_colour():
 
 
 def test_text_fog_mixes_by_depth_third():
-    print("\nD5: fog is three bins of the framing sphere, mixing toward the background")
+    print("\nfog is three bins of the framing sphere, mixing toward the background")
     from chemchi.core.geometry import FOG, HOST_FOG, HOST_FOG_POWER, View, element_color
     from chemchi.shared import geometry_text
 
@@ -2267,7 +2267,7 @@ def test_an_xtb_and_a_crest_report():
 
     def report_of(program, stem, state, inp, log=None, liveness=Liveness(False, "process")):  # noqa: PLR0913
         # `Job.refresh`'s derivation, without the disk: a fed state never
-        # stat-ed its log, so `has_out` is set by hand (XC10).
+        # stat-ed its log, so `has_out` is set by hand.
         job = Job(P, stem, Path("/"), label="x", program=program, log=log)
         job.state = state
         job.input = inp
@@ -2359,7 +2359,7 @@ def test_an_xtb_and_a_crest_report():
 
 
 def test_scans_read_less():
-    print("\none process-table read per scan, and discovery remembers what it read (D11)")
+    print("\none process-table read per scan, and discovery remembers what it read")
     import tempfile
     from chemchi.core import discovery, liveness
 
@@ -2407,7 +2407,7 @@ def test_scans_read_less():
 
 
 def test_a_ring_shape_is_read():
-    print("\nring shapes: the six-rings of the bond graph and the chairs among them (D11)")
+    print("\nring shapes: the six-rings of the bond graph and the chairs among them")
     from chemchi.core.rings import is_chair, shape_changes, six_rings
 
     ring = (0, 1, 2, 3, 4, 5)

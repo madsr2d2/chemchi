@@ -74,14 +74,14 @@ def _read(args, job: Job) -> BuildRequest:
 
 
 def build_fragment(request: BuildRequest) -> BuildAnswer:  # noqa: C901, PLR0912, PLR0915
-    """Replace picked atoms and what lies beyond them with a fragment (D4):
+    """Replace picked atoms and what lies beyond them with a fragment:
     one pick substitutes, two bridge, and the product is written as a checked
-    draft job shown in the person's TUI, or as an XYZ with `-o` (D7). Bond
+    draft job shown in the person's TUI, or as an XYZ with `-o`. Bond
     orders are read from the job's geometry at the job's charge, so an
-    unknown charge is refused (D6), as is a multilayer source, whose QMAtoms
-    are set afterwards (D8). `--note TEXT` gives the draft its own Note,
-    written one comment line per line of TEXT after its Provenance lines
-    (D5); it is refused with `-o`, which writes no input. The build package is
+    unknown charge is refused, as is a multilayer source, whose QMAtoms
+    are set afterwards. `--note TEXT` gives the draft its own Note,
+    written one comment line per line of TEXT after its Provenance lines;
+    it is refused with `-o`, which writes no input. The build package is
     imported here, inside the handler, so RDKit is not loaded at startup."""
     job = request.job
     if request.draft is not None:

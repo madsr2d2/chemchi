@@ -69,7 +69,7 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
         directory = path.parent
         # A job file names the run it commands: the ref carries its program,
         # its stem and the stem the file is named by, which discovery may have
-        # renamed the run away from (D1, D7).
+        # renamed the run away from.
         if path.suffix in JOB_FILE_SUFFIXES:
             program = JOB_FILE_SUFFIXES[path.suffix]
             match = next((ref for ref in refs_in(directory, root)
@@ -78,7 +78,7 @@ def _from_path(path: Path, root: Path) -> JobRef:  # noqa: C901
             if match is not None:
                 return match
         # An ORCA `.inp`/`.out` resolves by its name as it always has; a file
-        # that carries another program's banner is that run's log (D2).
+        # that carries another program's banner is that run's log.
         if path.suffix in (".inp", ".out") and (
                 path.stem in stems_in(directory) or probe_log(path)[0] is None):
             return JobRef(directory, path.stem, label_for(root, directory, path.stem))

@@ -158,7 +158,7 @@ def _from_smiles(request: NewRequest) -> NewAnswer:
 
 
 def make_job(request: NewRequest) -> NewAnswer:
-    """Write a NEW checked, not-run job (D9) from a structure file -- an
+    """Write a NEW checked, not-run job from a structure file -- an
     `.xyz`, `.mol` or `.sdf` (V2000, its first record) -- or from a SMILES.
     `<stem>.xyz` plus `<stem>.inp` carry the keywords line given. With FILE,
     the charge and the multiplicity are required -- chemchi does not guess
@@ -166,8 +166,7 @@ def make_job(request: NewRequest) -> NewAnswer:
     that disagrees is refused, a `--mult` that disagrees is used with a
     warning. The new job is checked like `chemchi check` and shown in the
     person's TUI unless --no-focus. `--note TEXT` gives the new job its own
-    Note, one comment line per line of TEXT, after its own Provenance line
-    (D5)."""
+    Note, one comment line per line of TEXT, after its own Provenance line."""
     if request.file is not None and request.smiles is not None:
         return NewAnswer(code=EXIT_USAGE, error="FILE and --smiles are mutually exclusive")
     if request.smiles is not None:

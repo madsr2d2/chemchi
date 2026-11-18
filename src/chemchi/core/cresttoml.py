@@ -3,7 +3,7 @@
 A CREST job is CREST's own TOML input file: the coordinate file, the runtype,
 the threads and, per `[[calculation.level]]`, the method, charge,
 multiplicity and solvent. CREST copies that file into its own log, so the
-same reader works on the echoed copy there once a run has a log (D6, D11).
+same reader works on the echoed copy there once a run has a log.
 This module turns the document into the `JobInput` the summary, `show` and
 the flags already use, and checks one before CREST starts (`check`, `run`);
 where the file lives and how it is found belong to `commandjob` and
@@ -72,13 +72,13 @@ RUNTYPE_LABELS = {
 # CREST runs iMTD-GC when the TOML names no runtype.
 DEFAULT_RUNTYPE = "imtd-gc"
 
-# The runtypes `derive --crest` writes (D8): CREST's own methods, plus the
+# The runtypes `derive --crest` writes: CREST's own methods, plus the
 # optimization that replaced chemchi's xtb jobs.
 RUNTYPES_WRITTEN = (
     "imtd-gc", "nci-mtd", "entropy", "protonate", "deprotonate",
     "tautomerize", "ancopt", "dynamics",
 )
-# The runtypes that take a `$metadyn` block with `--hold` (D10).
+# The runtypes that take a `$metadyn` block with `--hold`.
 MTD_RUNTYPES = ("imtd-gc", "nci-mtd", "entropy")
 
 METHOD_NAMES = {
@@ -102,22 +102,22 @@ PROBE_BYTES = 64 * 1024
 
 # The one comment line a CREST TOML may carry to record a command-line flag:
 # CREST's TOML has no bounded-search key and refuses unknown ones, so the job
-# file records the flag it will be run with (D13). Only a bounded search is
+# file records the flag it will be run with. Only a bounded search is
 # accepted; `run` passes the tokens and CREST's log echoes its command line.
 FLAGS_PREFIX = "# chemchi crest flags:"
 CREST_FLAGS = ("--quick", "--squick", "--mquick")
 
-# The file `derive --method orca` writes the ORCA input into (D9).
+# The file `derive --method orca` writes the ORCA input into.
 ORCA_TEMPLATE = "job.orcatemplate"
 # A level's keys that make it call ORCA; CREST lets `method` be omitted then.
 ORCA_KEYS = ("orca_cmd", "orca_template", "orca_input", "orca_memory", "orca_maxcore")
 # Keys only CREST 3.1 reads on an ORCA level; CREST 3.0 stops on them.
 CREST_31_ORCA_KEYS = ("orca_input", "orca_memory", "orca_maxcore", "ncores", "threads")
-# The runtypes a plain ORCA job runs itself, by the label chemchi shows (D5).
+# The runtypes a plain ORCA job runs itself, by the label chemchi shows.
 ORCA_RUNS_ITSELF = ("SP", "Gradient", "Opt", "Freq", "Scan")
 
 # `read`'s results, keyed by (path, mtime_ns, size), so the TUI does not
-# re-read and re-parse every `job.toml` on each refresh (D2).
+# re-read and re-parse every `job.toml` on each refresh.
 READ_CACHE_SIZE = 256
 _READ_CACHE: dict[tuple, dict | None] = {}
 
@@ -144,7 +144,7 @@ def read(path: Path) -> dict | None:
     larger than `PROBE_BYTES`.
 
     The result is cached by path, modification time and size, and the dict is
-    shared: a caller must not change it (D2)."""
+    shared: a caller must not change it."""
     try:
         st = path.stat()
         if st.st_size > PROBE_BYTES:
@@ -211,7 +211,7 @@ def read_template(path: Path) -> str | None:
 
 def template_problems(text: str, name: str) -> list[str]:
     """What CREST refuses in an ORCA template, matched as crudely as CREST
-    does (D10).
+    does.
 
     CREST reads the template line by line, left-trimmed and lower-cased: it
     error-stops on a line starting `$new_job`, on a `!` line containing the
@@ -282,7 +282,7 @@ def orca_level(doc: dict) -> dict | None:
 
 
 def orca_line(job_dir: Path, level: dict) -> str | None:
-    """The ORCA `!` line a level runs, or None when it gives none (D4).
+    """The ORCA `!` line a level runs, or None when it gives none.
 
     The level's own `orca_input`, or the first `!` line of the template it
     names, for `input` to show the person."""
@@ -307,13 +307,13 @@ def runtype(doc: dict) -> str:
 
 
 def toml_input(doc: dict) -> JobInput:
-    """The `JobInput` a CREST TOML describes (D6).
+    """The `JobInput` a CREST TOML describes.
 
     The method, solvent, charge and multiplicity come from the first
     `[[calculation.level]]`; a level-less file runs CREST's default, GFN2-xTB.
     A missing charge is CREST's default, 0; the log's `Molecular charge` lines
     are never used, because a protonation or deprotonation run prints only its
-    products' (D1)."""
+    products'."""
     tables = levels(doc)
 
     names = []
@@ -351,7 +351,7 @@ def toml_input(doc: dict) -> JobInput:
 
 
 def check_crest_job(job: JobLike) -> InputCheck:  # noqa: C901, PLR0912, PLR0915
-    """What in a CREST TOML would fail or mislead before CREST starts (D12).
+    """What in a CREST TOML would fail or mislead before CREST starts.
 
     The structure the TOML names must be there and read as atoms to count
     electrons, the runtype must be one CREST knows, and a level that calls

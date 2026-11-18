@@ -11,7 +11,7 @@
 
 ## What chemchi writes and reads
 
-chemchi writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. A plain GFN job's written file is `input`, `runtype` and `threads` plus one `[[calculation.level]]` with `method`, `chrg` and `uhf`, and `alpb` when `--solvent` names one; `--hold` and a dynamics add their keys, a bounded search records its flag on one `# chemchi crest flags:` line, and every other setting is CREST's own default. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `chemchi run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran; chemchi never runs a person's script (D1).
+chemchi writes a CREST job as CREST's own input file: `DIR/job.toml`, with the structure in `DIR/job.xyz` and, with `--hold`, `DIR/job.xcontrol`. A plain GFN job's written file is `input`, `runtype` and `threads` plus one `[[calculation.level]]` with `method`, `chrg` and `uhf`, and `alpb` when `--solvent` names one; `--hold` and a dynamics add their keys, a bounded search records its flag on one `# chemchi crest flags:` line, and every other setting is CREST's own default. CREST computes energies with its built-in GFN methods, so no xtb program is involved, or with ORCA for a level that calls it (see An ORCA level). The TOML file is the job: `chemchi run` starts `crest job.toml`, and CREST copies the whole file into its log, so the log alone says what ran; chemchi never runs a person's script.
 
 An xtb or CREST run beside the ORCA jobs is a job too, found and listed the
 same way. chemchi finds it however it was launched: the log is recognized by
@@ -104,7 +104,7 @@ Copy this checklist and keep it up to date:
 
 ## Holding atoms
 
-`--hold SPEC` writes `job.xcontrol`: a `$constrain` block that holds the group's shape against `job.xyz` (force constant `--hold-force`, default 0.5 Eh/bohr²), and, for `imtd-gc`, `nci-mtd` and `entropy`, a `$metadyn` block over every other atom, so the search moves only them. The TOML names it with `constraints = "job.xcontrol"`, and the block's `reference=job.xyz` is the geometry it holds. It is `$constrain`, not `$fix`, because measured on xtb 6.7.1 with GFN-FF, `$fix atoms:` and `$fix freeze:` left the atoms as free as no constraint at all, while `$constrain` held them (D3). It holds the group's shape, not its absolute position. `protonate`, `deprotonate` and `tautomerize` refuse `--hold`: they change the atoms. SPEC is ORCA's 0-based ranges; take it from the `as select` line of `chemchi view`.
+`--hold SPEC` writes `job.xcontrol`: a `$constrain` block that holds the group's shape against `job.xyz` (force constant `--hold-force`, default 0.5 Eh/bohr²), and, for `imtd-gc`, `nci-mtd` and `entropy`, a `$metadyn` block over every other atom, so the search moves only them. The TOML names it with `constraints = "job.xcontrol"`, and the block's `reference=job.xyz` is the geometry it holds. It is `$constrain`, not `$fix`, because measured on xtb 6.7.1 with GFN-FF, `$fix atoms:` and `$fix freeze:` left the atoms as free as no constraint at all, while `$constrain` held them. It holds the group's shape, not its absolute position. `protonate`, `deprotonate` and `tautomerize` refuse `--hold`: they change the atoms. SPEC is ORCA's 0-based ranges; take it from the `as select` line of `chemchi view`.
 
 ## An ORCA level
 
@@ -141,14 +141,14 @@ refuse (`$new_job`), warns when `PAL` needs a missing `mpirun`, and warns about 
 
 The binary must be an executable file whose `--version` says
 `Conformer-Rotamer Ensemble Sampling Tool`, and a stand-in or a wrong program
-is refused (D4). CREST takes its threads from `threads` in `job.toml`. The run
+is refused. CREST takes its threads from `threads` in `job.toml`. The run
 gets the parent's environment plus `OMP_STACKSIZE=4G` unless the parent sets
-it, and the child's stack soft limit is raised to the hard limit (D5). `run`
+it, and the child's stack soft limit is raised to the hard limit. `run`
 refuses a login node, a job already running, a check error or an existing
 `<stem>.out` (`--rerun` keeps it as `<stem>.out.N`), makes every check with
 `--dry-run`, reports a program that dies within `--settle` seconds with its
 exit status, records `<stem>.<program>.pid` and shows the started job in the
-TUI. `run --json` carries `program` and `binary` beside the ORCA keys (D6).
+TUI. `run --json` carries `program` and `binary` beside the ORCA keys.
 
 An existing `job.xtb` or `job.crest` job file still runs: the binary for it
 comes from `--xtb PATH`/`--crest PATH` on `run`, else

@@ -32,7 +32,7 @@ TAIL_BYTES = 64 * 1024
 
 
 def namespace_of(stem: str, program: str) -> str | None:
-    """The xtb namespace a run's fixed-name files are under (D2, D4): a
+    """The xtb namespace a run's fixed-name files are under: a
     discovered run's stem IS its namespace, and the plain `xtb` stem means
     none."""
     return None if stem == program else stem
@@ -41,10 +41,10 @@ def namespace_of(stem: str, program: str) -> str | None:
 def newest_program_age(job_dir: Path, stem: str, program: str, now: float,
                        job_stem: str | None = None) -> float | None:
     """How long ago a run with no log last left a file, or None when it left
-    none (D8).
+    none.
 
     Files no newer than the run's own job file belong to an earlier run: a job
-    file written after them has not run (D4). The job file is the one named
+    file written after them has not run. The job file is the one named
     by `job_stem` -- the stem discovery found it under -- while the fixed
     names it compares stay under the run's stem. Shared by
     `Job.refresh` and the cheap status so a run with no log reads the same

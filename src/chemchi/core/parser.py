@@ -217,7 +217,7 @@ _GEOM_ATOM_RE = re.compile(
 # of up to three pairs, then a blank line:
 #     Mayer bond orders larger than 0.100000
 #   B(0-O , 1-H) :   0.9963 B(0-O , 2-H) :   0.9961
-# The numbers are ORCA's own numbering of what it printed (D8); the link-atom
+# The numbers are ORCA's own numbering of what it printed; the link-atom
 # count says whether that numbering includes the link atoms a multilayer job
 # put on the QM boundary.
 _MAYER_HEADER = "Mayer bond orders larger than"
@@ -365,7 +365,7 @@ class GeometryPoint:
     energy: float | None = None
     energy_label: str | None = None
     # ORCA's Mayer bond orders, as printed, in the numbering ORCA printed them
-    # in (the QM subsystem of a multilayer job, D8): {(i, j): order}, i < j.
+    # in (the QM subsystem of a multilayer job): {(i, j): order}, i < j.
     # None when the job printed no such block for this geometry.
     bond_orders: dict[tuple[int, int], float] | None = None
 
@@ -562,7 +562,7 @@ class JobState:
     job_stem: str | None = None
     # Which program wrote the log ("orca", "xtb", "crest"), and -- for a
     # program whose log is not `<stem>.out` -- the log's file name in `path`.
-    # Set by `dispatch.new_parser`; identity, so a restart keeps both (D3).
+    # Set by `dispatch.new_parser`; identity, so a restart keeps both.
     program: Program = Program.ORCA
     log_name: str | None = None
     # The command line a non-ORCA log echoes, and the charge it ran with.
@@ -673,7 +673,7 @@ class JobState:
         """The file this job's log lives in.
 
         An ORCA log is `<stem>.out`. Another program's log is whatever file
-        its banner was found in (D2), named by `log_name`; None means no log
+        its banner was found in, named by `log_name`; None means no log
         was found for the run."""
         if self.program == Program.ORCA:
             return self.path / f"{self.stem}.out"
@@ -1145,7 +1145,7 @@ class Parser:
     def _feed_mayer(self, line: str) -> None:
         """ORCA's Mayer bond order block: the header opens it, every pair on
         the rows after it is kept, and a line without one closes it. The
-        orders land on the point they follow, in ORCA's numbering (D8); a
+        orders land on the point they follow, in ORCA's numbering; a
         later block for the same point replaces the earlier one."""
         if _MAYER_HEADER in line:
             self._in_mayer_block = True

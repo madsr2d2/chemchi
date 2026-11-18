@@ -7,14 +7,14 @@ lines instead -- the `Command line input:` block, the `Meta-Dynamics
 Iteration N` banners and their `*MTD N completed successfully` rows, the
 stage headers, the `E lowest` rows and the final `CREST terminated normally.`
 line -- into the same fields the ORCA parser fills, so status, report, cache
-and TUI work on it unchanged (D3).
+and TUI work on it unchanged.
 
 The run's outcome is its own termination line, never the fixed-name files:
 a killed run leaves `crest_conformers.xyz` from an earlier stage, and only
-`CREST terminated normally.` makes that ensemble a result (D6). What the run
+`CREST terminated normally.` makes that ensemble a result. What the run
 IS -- method, solvent, run types, charge, multiplicity, threads and
 coordinate file -- is read back off the command line into the existing
-`JobInput` (D7), so `show`, the summary and the flags use their existing
+`JobInput`, so `show`, the summary and the flags use their existing
 code."""
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ _STAGES = (
 )
 _LOWEST_ENERGY_RE = re.compile(r"^\s*(?:CREGEN>\s*)?E lowest\s*:\s*(-?\d+\.\d+)\s*$")
 _CONFORMERS_RE = re.compile(r"number of unique conformers for further calc\s+(\d+)")
-# A screen's result table (D5): CREST prints each stage's structures as a
+# A screen's result table: CREST prints each stage's structures as a
 # `structure  ΔE(kcal/mol)  Etot(Eh)` table and renames the final one to
 # protonated/deprotonated/tautomers.xyz. The last table before that rename is
 # the result, and its first Etot (the lowest) is the screen's energy.
@@ -51,12 +51,12 @@ _TABLE_HEADER_RE = re.compile(r"^\s*structure\s+ΔE\(kcal/mol\)\s+Etot\(Eh\)\s*$
 _TABLE_ROW_RE = re.compile(r"^\s+(\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s*$")
 _SCREEN_RENAME_RE = re.compile(
     r"^> Sorted file was renamed to (protonated\.xyz|deprotonated\.xyz|tautomers\.xyz)\s*$")
-# The echoed input block (D11): CREST copies the TOML it was given into its
+# The echoed input block: CREST copies the TOML it was given into its
 # log, between two rules of `*`, each file line prefixed by `* `.
 _ECHO_HEADER_RE = re.compile(r"^\* INPUT FILE \S+ content \(without comments\):\s*$")
 _ECHO_RULE_RE = re.compile(r"^\*{10,}\s*$")
 # An `ancopt` run's own lines: the boxed cycle banner and its energy, the
-# convergence line and the geometry CREST wrote (D8).
+# convergence line and the geometry CREST wrote.
 _MAX_CYCLES_RE = re.compile(r"^\s*│\s*max\. optcycles\s+(\d+)\s*│\s*$")
 _CYCLE_BOX_RE = re.compile(r"^\s*│\s+CYCLE\s+(\d+)\s+│\s*$")
 _CYCLE_ENERGY_RE = re.compile(r"^\s*\*\s+total energy\s*:\s*(-?\d+\.\d+)\s+Eh\b")
@@ -64,7 +64,7 @@ _OPT_CONVERGED_RE = re.compile(r"GEOMETRY OPTIMIZATION CONVERGED AFTER\s+\d+\s+I
 _OPT_MAXITER_RE = re.compile(r"FAILED TO CONVERGE GEOMETRY OPTIMIZATION")
 _OPT_GEOMETRY_RE = re.compile(r"^> Optimized geometry written to (\S+)\s*$")
 # An entropy run's result: the temperature its S(total) was measured at, and
-# S(total) itself in cal/(mol K) (D9).
+# S(total) itself in cal/(mol K).
 _ENTROPY_TEMPERATURE_RE = re.compile(
     r"^\s*\|\s*FINAL MOLECULAR ENTROPY AT T=\s*(\d+(?:\.\d+)?)\s*K\s*\|\s*$")
 _ENTROPY_TOTAL_RE = re.compile(r"^\s*=\s*S\(total\)\s*=\s*(-?\d+\.\d+)")
@@ -83,7 +83,7 @@ _FAILURE_RE = re.compile(
 )
 @dataclass
 class CrestState(JobState):
-    """One CREST run's parsed log (D3).
+    """One CREST run's parsed log.
 
     The fields CREST alone names -- its metadynamics stage and iteration,
     the MTDs done of the total it announced, the final conformer count and
@@ -118,7 +118,7 @@ class CrestParser(Parser):
         return False
 
     def _process(self, line: str) -> None:  # noqa: C901, PLR0912, PLR0915
-        # The echoed TOML CREST copied into its log (D11): two rules of `*`
+        # The echoed TOML CREST copied into its log: two rules of `*`
         # bracket the file's lines, each prefixed by `* `. Nothing inside the
         # block is read as any other line of the log.
         if self._echo == 1:
@@ -140,7 +140,7 @@ class CrestParser(Parser):
             self.state.crest.toml_text = ""
             return
 
-        # A screen's result table (D5): its header starts one, its rows hold
+        # A screen's result table: its header starts one, its rows hold
         # each structure's Etot, and any other line ends it. Rows are not read
         # as any other line of the log.
         if _TABLE_HEADER_RE.match(line):
@@ -183,7 +183,7 @@ class CrestParser(Parser):
         m = _CYCLE_ENERGY_RE.match(line)
         if m and self.state.cycle > 0:
             # CYCLE 0 is the starting point and repeats cycle 1's energy, so
-            # only a numbered cycle's energy is a point (D8, § Facts).
+            # only a numbered cycle's energy is a point.
             energy = float(m.group(1))
             self.current_point().energy = energy
             self.state.final_energy = energy
@@ -238,7 +238,7 @@ class CrestParser(Parser):
 
         m = _SCREEN_RENAME_RE.match(line)
         if m:
-            # The last table before the rename is the screen's result (D5).
+            # The last table before the rename is the screen's result.
             self.state.crest.screen_file = m.group(1)
             self.state.crest.screen_count = len(self._table)
             if self._table:
@@ -253,7 +253,7 @@ class CrestParser(Parser):
         if SUCCESS_RE.match(line):
             self.state.normal_completion = True
             # An `ancopt` run announced its own geometry above; only a run
-            # that named none falls back to the fixed-name ensemble (D6, D8).
+            # that named none falls back to the fixed-name ensemble.
             if self.state.result_geometry_file is None:
                 self.state.result_geometry_file = "crest_best.xyz"
 
@@ -286,7 +286,7 @@ def crest_progress(state: JobState) -> str | None:
 
 
 # The method flags CREST accepts, by their normalized names (without the
-# leading dash or dashes). The default when none is given is GFN2-xTB (D7).
+# leading dash or dashes). The default when none is given is GFN2-xTB.
 _METHOD_FLAGS = {
     "gfnff": "GFN-FF",
     "gfn2": "GFN2-xTB",
@@ -317,7 +317,7 @@ _RUN_TYPE_FLAGS = {
 # the command line CREST ignores most of those and runs its search. A flag
 # missing here leaves a short non-search run drawn as a search with no
 # progress; a flag wrongly here would hide a running search, so only measured
-# ones belong. `_run_types` labels none of them (D7), so such a run's types
+# ones belong. `_run_types` labels none of them, so such a run's types
 # read `Conformers` alone.
 _OTHER_RUNTYPE_FLAGS = frozenset({
     "opt", "optimize", "ancopt", "ohess", "sp", "numhess", "hess", "dynamics",
@@ -328,7 +328,7 @@ _OTHER_RUNTYPE_FLAGS = frozenset({
 def asks_for_another_runtype(state: CrestState) -> bool:
     """Whether a run's command line asks CREST for a runtype that is not a
     conformer search: an optimization, a singlepoint, a dynamics run. Its run
-    types cannot say so (D7), and a TOML-driven run names its runtype in its
+    types cannot say so, and a TOML-driven run names its runtype in its
     input, so this answers for the command line's flags alone."""
     if state.command_line is None:
         return False
@@ -340,7 +340,7 @@ def _method(tokens: list[str]) -> str:
     """The method CREST was called with, in command order.
 
     The first method flag wins; no method flag at all is CREST's default
-    GFN2-xTB (D7)."""
+    GFN2-xTB."""
     for token in tokens:
         name = logtext.flag_name(token)
         if name in _METHOD_FLAGS:
@@ -361,7 +361,7 @@ def _solvent(tokens: list[str]) -> str | None:
 
 def _run_types(tokens: list[str]) -> list[str]:
     """Every run type the command's flags ask for, in command order, always
-    starting from Conformers: every CREST run samples conformers (D7)."""
+    starting from Conformers: every CREST run samples conformers."""
     types = ["Conformers"]
     for token in tokens:
         name = logtext.flag_name(token)
@@ -372,13 +372,13 @@ def _run_types(tokens: list[str]) -> list[str]:
 
 
 def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
-    """What a CREST run is, read from the command line in its own log (D7).
+    """What a CREST run is, read from the command line in its own log.
 
     The log's molecular-charge line is what CREST actually ran with and comes
     first; the command line fills what it does not say, and CREST's
     `.CHRG`/`.UHF` files are the last resort. A `--protonate` or
     `--deprotonate` run is the exception: its charge is `--chrg`, else 0, and
-    neither its log's charge lines nor `.CHRG` are used (D2). None means the
+    neither its log's charge lines nor `.CHRG` are used. None means the
     log names no command, so the run has no identity to read."""
     if state.command_line is None:
         return None
@@ -386,7 +386,7 @@ def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
     if not tokens:
         return None
 
-    # A TOML-driven run says what it is in its input file (D6, D11); the copy
+    # A TOML-driven run says what it is in its input file; the copy
     # CREST echoed into the log comes first, because it is there even when the
     # file on disk is not. A TOML that parses to no document is no identity at
     # all, which is better than a wrong one.
@@ -402,7 +402,7 @@ def crest_input(state: CrestState) -> JobInput | None:  # noqa: C901, PLR0912
 
     if "Protonate" in run_types or "Deprotonate" in run_types:
         # A screen prints only its products' charge, so its log's charge lines
-        # are not the run's (D2).
+        # are not the run's.
         charge = logtext.int_value_after(tokens, "chrg", normalised=True)
         if charge is None:
             charge = 0

@@ -1,5 +1,4 @@
-"""The jobs list's view state, apart from the terminal drawing it (D7, D8,
-D10, search, sort).
+"""The jobs list's view state, apart from the terminal drawing it.
 
 `JobsList` owns the Job list, the Search query, the Sort choice, the folds,
 the selected Label, the derived `jobtree` rows, the unthemed status fact each
@@ -24,7 +23,7 @@ _NOT_RECORDED = object()
 
 @dataclass
 class JobRecord:
-    """One Job's place in the list (D8, D9): the identity its rows are drawn
+    """One Job's place in the list: the identity its rows are drawn
     from, and the last JobReport and cache offset the Scans hand over as data.
     One record per Job, so removing a Job is deleting its one record."""
     label: str
@@ -35,7 +34,7 @@ class JobRecord:
 
 
 def _shown_fact(status_value: str) -> tuple[str, str, bool]:
-    """The unthemed status fact a Job row shows (D5): the short status
+    """The unthemed status fact a Job row shows: the short status
     text `jobtree.status_short` words, and the status value. Rows carry no
     Attention-flag marker, so the third element -- the flag the application
     once styled with -- is always False; a Job's flags show in its summary
@@ -63,14 +62,14 @@ class JobsList:
         # (sort): the pane is flat while a search OR a sort is active.
         self.sort_column: str | None = None
         self.sort_reverse = False
-        # The tree's folds (D7, D8): which folder rows are open. The app sets
+        # The tree's folds: which folder rows are open. The app sets
         # the starting folds -- the selected job's branch -- and after that
         # only the person, a focus, discovery and `E`/`W` change them.
         self.open_folders: set[str] = set()
         self.selected: str | None = None
         self._rows: list[jobtree.Row] = []
         self._shown_keys: set[str] = set()
-        # The repaint memo (D5): the status value each Job row shows,
+        # The repaint memo: the status value each Job row shows,
         # keyed by Label. It is recorded when a scan result is applied rather
         # than read from the live Job on paint, so a Job the scan has parsed
         # but not applied yet keeps showing READING. It lives
@@ -78,8 +77,8 @@ class JobsList:
         # survives folds, so a folder reopened shows current data without a
         # rescan; `remove` drops it with the Job's one record.
         self._facts: dict[str, str] = {}
-        # Every folder row's rollup (D5, D9): its most severe kind and that
-        # kind's count, or None for a cell that shows nothing (D10), keyed by
+        # Every folder row's rollup: its most severe kind and that
+        # kind's count, or None for a cell that shows nothing, keyed by
         # folder path. It is the same memo as the job facts, recorded for the
         # folders a fold hides too, so a reopened row shows the count it now
         # has without a rescan.
@@ -93,7 +92,7 @@ class JobsList:
         # later build can mark the ones it revealed.
         self._shown_jobs: set[str] = set()
         self._shown_folders: set[str] = set()
-        # Each Job's place in the list is one record (D8, D9): its tree path
+        # Each Job's place in the list is one record: its tree path
         # and shown file. `entries` rebuilds them, so removing a Job deletes
         # one record rather than popping several maps.
         self.records: dict[str, JobRecord] = {}
@@ -131,7 +130,7 @@ class JobsList:
     def apply_discovery(self, new: list, removed: set) -> None:
         """Apply a discovery pair on the main thread: each removed
         Label loses its one record, and the new Jobs join the list. A Job
-        discovered later has its own folder opened here at once (D10), so it
+        discovered later has its own folder opened here at once, so it
         shows without the person folding anything; a top-level Job has no own
         folder to open. Deciding this from the list's own entries keeps the
         folds changed only by the list; the caller rebuilds the rows.
@@ -227,7 +226,7 @@ class JobsList:
     def mark_all_changed(self) -> None:
         """Count every held fact as changed on the next hand-out, for a caller
         that must repaint the pane without a rescan: a theme change re-themes
-        cells whose fact is unchanged (D7). A folder showing nothing has no
+        cells whose fact is unchanged. A folder showing nothing has no
         colour to re-theme, so only the folders holding a count are marked."""
         self._changed |= set(self._facts)
         self._changed |= {jobtree.folder_key(folder)
@@ -236,7 +235,7 @@ class JobsList:
 
     def _record_folder_facts(self) -> None:
         """Record every folder row's rollup from the job facts and mark the
-        folders whose kind or count changed (D5, D9, D10). The tree paths the
+        folders whose kind or count changed. The tree paths the
         last `entries` build wrote name every folder, visible or hidden, so a
         scan records the count a fold will show. A folder first recorded as
         showing nothing marks nothing: an empty cell has nothing to rewrite."""
@@ -290,7 +289,7 @@ class JobsList:
         self.sort_reverse = False
 
     def set_folds(self, open_folders: set[str]) -> bool:
-        """Replace the open folders (D7, D8); True when they changed, so the
+        """Replace the open folders; True when they changed, so the
         caller rebuilds."""
         if open_folders != self.open_folders:
             self.open_folders = open_folders
@@ -313,7 +312,7 @@ class JobsList:
         return self.set_folds(set())
 
     def select(self, label: str) -> bool:
-        """Show `label`'s job, opening the folders above it first (D8).
+        """Show `label`'s job, opening the folders above it first.
         Returns whether a fold changed, so the caller rebuilds; the selected
         Label is set either way."""
         needed = set(jobtree.ancestors(label, self.entries()))
@@ -363,7 +362,7 @@ class JobsList:
         return None if best is None else best[0]
 
     def entries(self) -> list[tuple[str, str]]:
-        """Every job as `(label, tree_path)` for `jobtree` (D8): the file it
+        """Every job as `(label, tree_path)` for `jobtree`: the file it
         is read from under its directory's folder. Two jobs that share a
         directory are labelled `<dir>/<stem>` and their files hang under the
         one folder; two entries that would share a tree path get the stem in
@@ -401,16 +400,16 @@ class JobsList:
         return entries
 
     def shown_files(self) -> dict[str, str]:
-        """Each Job's Shown file, keyed by Label (D9)."""
+        """Each Job's Shown file, keyed by Label."""
         return {label: record.shown_file for label, record in self.records.items()}
 
     def tree_paths(self) -> dict[str, str]:
-        """Each Job's tree path, keyed by Label (D8), absent when it has none."""
+        """Each Job's tree path, keyed by Label, absent when it has none."""
         return {label: record.tree_path for label, record in self.records.items()
                 if record.tree_path is not None}
 
     def status_fact(self, label: str) -> tuple[str, str, bool] | None:
-        """The unthemed status fact a Job's row shows (D5): its short
+        """The unthemed status fact a Job's row shows: its short
         status text, its status value and a flag that is always False, which
         the application styles. None when the list holds no fact for the
         Label -- the Job is not parsed yet, or it has been removed."""
@@ -418,24 +417,24 @@ class JobsList:
         return None if fact is None else _shown_fact(fact)
 
     def facts(self) -> dict[str, tuple[str, str, bool]]:
-        """The unthemed status fact each visible job row shows, keyed by Label
-        (D5): `status_fact` for the rows the last `rows(width)` built. A
+        """The unthemed status fact each visible job row shows, keyed by Label:
+        `status_fact` for the rows the last `rows(width)` built. A
         visible row the list holds no fact for (its Job is not parsed yet) is
         absent, so the application keeps showing READING there."""
         return {row.job: self.status_fact(row.job) for row in self._rows
                 if row.job is not None and row.job in self._facts}
 
     def folder_fact(self, folder: str) -> tuple[str, int] | None:
-        """The unthemed rollup a folder row shows (D5, D9): its most severe
+        """The unthemed rollup a folder row shows: its most severe
         kind among the jobs below it and that kind's count, or None when its
-        cell shows nothing -- an open folder directly over a file row (D10),
+        cell shows nothing -- an open folder directly over a file row,
         or nothing that needs a look. Recorded whether or not a fold shows the
         row, so it is current the moment the row is revealed."""
         return self._folder_facts.get(folder)
 
     def folder_facts(self) -> dict[str, tuple[str, int] | None]:
         """The unthemed rollup each visible folder row shows, keyed by the row
-        key `dir:<folder>` (D5, D9): `folder_fact` for the folder rows the last
+        key `dir:<folder>`: `folder_fact` for the folder rows the last
         `rows(width)` built, with None for a cell that shows nothing. A folder
         a fold hides is absent, as `facts` leaves out a hidden job row, so the
         application only writes the cells that are on screen."""
@@ -485,7 +484,7 @@ class JobsList:
         return self._shown_keys
 
     def jobs_under(self, folder: str, parsed_only: bool = True) -> list[Job]:
-        """The jobs a folder row counts (D9): parsed ones still on disk. With
+        """The jobs a folder row counts: parsed ones still on disk. With
         `parsed_only` False, every job under the folder, which is what the
         folder row's Delete names and removes (delete)."""
         under = []

@@ -47,12 +47,12 @@ def _render(answer: CheckAnswer) -> Result:
 
 
 def check_job(request: CheckRequest) -> CheckAnswer:
-    """What in the input would fail or mislead before it runs (D6): the
+    """What in the input would fail or mislead before it runs: the
     geometry the atom checks need, the whole system's electron count against
     its multiplicity, every atom number the input names, a `PALn` ORCA has no
     keyword for, this machine's physical cores and memory, and an output a
     re-run would overwrite. An xtb or CREST job
-    is checked from its job file instead (D1): the same geometry and electron
+    is checked from its job file instead: the same geometry and electron
     checks, plus the constraint file and the geometry format the command
     names. Exit 1 on an error; a warning is not one, because the program
     would still start."""

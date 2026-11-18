@@ -542,7 +542,7 @@ def test_a_multilayer_mode_is_resolved_whole_by_every_command():
 
 
 def test_the_geometry_gets_the_screen():
-    print("\nthe side column holds the list, summary and chart, and S, C and m switch it (D6)")
+    print("\nthe side column holds the list, summary and chart, and S, C and m switch it")
     import asyncio
     import tempfile
     import time as _time
@@ -565,7 +565,7 @@ def test_the_geometry_gets_the_screen():
             await pilot.pause(0.2)
 
             check("the side column is 36 wide and holds the list, summary and chart, "
-                  "and the geometry takes the rest (D6)",
+                  "and the geometry takes the rest",
                   side.region.width == 36
                   and table.parent is side and summary.parent is side and chart.parent is side
                   and geometry.region.x == 36 and geometry.region.width >= 160,
@@ -586,7 +586,7 @@ def test_the_geometry_gets_the_screen():
             await pilot.press("C")
             await pilot.pause(0.2)
             check("S hides the summary and C the chart, each growing the job list, "
-                  "and each key shows it again (D6)",
+                  "and each key shows it again",
                   summary_hidden and summary_shown
                   and chart_hidden and chart.display is True,
                   f"{summary_hidden} {summary_shown} {chart_hidden} {chart.display} "
@@ -598,7 +598,7 @@ def test_the_geometry_gets_the_screen():
             await pilot.press("m")
             await pilot.pause(0.2)
             check("m hides the side column and the geometry spans the screen, "
-                  "and m restores it (D6)",
+                  "and m restores it",
                   maximized and side.display is True
                   and geometry.region.x == 36 and geometry.region.width == 164,
                   f"{maximized} {side.display} {geometry.region}")
@@ -6576,7 +6576,7 @@ def test_show_resolves_a_renamed_runs_job_file():
 
 
 def test_a_finished_screen_reads_as_one():
-    print("\na finished deprotonation screen says what it found (D5)")
+    print("\na finished deprotonation screen says what it found")
     import tempfile
     from pathlib import Path
 

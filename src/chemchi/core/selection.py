@@ -21,21 +21,21 @@ class SelectionError(ValueError):
     an atom the geometry does not have, or a bond that has no two sides."""
 
 
-# D8: the non-metals of the periodic table (H to Rn). Every other element of
+# The non-metals of the periodic table (H to Rn). Every other element of
 # `geometry.ATOMIC_NUMBERS` is a metal, and an element outside the table is
 # neither, so it takes part in no bond.
 NON_METALS = frozenset({
     "H", "He", "B", "C", "N", "O", "F", "Ne", "Si", "P", "S", "Cl", "Ar",
     "Ge", "As", "Se", "Br", "Kr", "Sb", "Te", "I", "Xe", "At", "Rn",
 })
-# D8: a C-C cut at least this long is clean; under it the bond is short (a
+# A C-C cut at least this long is clean; under it the bond is short (a
 # double or aromatic bond), where a link atom would change the chemistry.
 CLEAN_CC_MIN = 1.45
-# D2: a cut bond is a ring cut only when the smallest ring through it has at
+# A cut bond is a ring cut only when the smallest ring through it has at
 # most this many atoms: a link atom should not split a ring this small, while
 # a macrocycle's backbone is fine.
 SMALL_RING = 8
-# D8: how each cut reason reads in a report.
+# How each cut reason reads in a report.
 REASON_TEXT = {
     "hydrogen": "hydrogen",
     "metal": "metal",
@@ -46,7 +46,7 @@ REASON_TEXT = {
 
 
 def is_metal(element: str) -> bool:
-    """D8: a periodic-table element that is not one of `NON_METALS`. An
+    """A periodic-table element that is not one of `NON_METALS`. An
     element outside the table is neither metal nor non-metal."""
     return element in ATOMIC_NUMBERS and element not in NON_METALS
 
@@ -105,7 +105,7 @@ def adjacency(n: int, pairs: list,
               cut: list | tuple | None = ()) -> list[list[int]]:
     """The bond graph of a geometry of `n` atoms: for each atom, its
     neighbours ascending. Every pair of `cut`, given in either order, is left
-    out, so a walk never crosses one of those bonds (D10)."""
+    out, so a walk never crosses one of those bonds."""
     removed = {frozenset(pair) for pair in cut or ()}
     neighbours: list[list[int]] = [[] for _ in range(n)]
     for i, j in pairs:
@@ -201,7 +201,7 @@ def invert(n: int, sel: frozenset[int]) -> frozenset[int]:
 
 def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
     """Every bond of the graph that is not a bridge, `(min, max)`: the bonds a
-    ring closes (D8). RDKit's ring perception on the supplied graph decides
+    ring closes. RDKit's ring perception on the supplied graph decides
     it: a bond is in a ring exactly when it is not a bridge, and RDKit's ring
     search is iterative, so a 2000-atom chain cannot hit the recursion limit.
     The graph is the supplied bonds only, with every atom stood in by carbon,
@@ -218,7 +218,7 @@ def ring_bonds(adj: list[list[int]]) -> set[tuple[int, int]]:
 def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:  # noqa: C901
     """The smallest ring through `atom`: from each neighbour ascending, the
     breadth-first path back to `atom` with that one bond removed, keeping the
-    first strictly smallest cycle found (D8)."""
+    first strictly smallest cycle found."""
     best = None
     for b in adj[atom]:
         parent = {b: -1}
@@ -249,7 +249,7 @@ def smallest_ring(adj: list[list[int]], atom: int) -> frozenset[int]:  # noqa: C
 def ring_system(adj: list[list[int]], atom: int,
                 ring: set | list | None = None) -> frozenset[int]:
     """Every atom reachable from `atom` through ring bonds alone: the fused
-    rings `atom` belongs to (D8). `ring` is `ring_bonds(adj)` when not given,
+    rings `atom` belongs to. `ring` is `ring_bonds(adj)` when not given,
     so a caller that checks many atoms computes it once."""
     ring = ring or ring_bonds(adj)
     ring_neighbours: dict[int, list[int]] = {}
@@ -299,8 +299,8 @@ def small_ring(adj: list[list[int]], i: int, j: int,
 @dataclass(frozen=True)
 class Cut:
     """One bond a group would cut: the selected `inside` atom, the `outside`
-    atom it is bonded to, their distance in angstrom, and D8's reasons, in
-    D8's order, why the cut is not clean."""
+    atom it is bonded to, their distance in angstrom, and the reasons, in
+    `cuts`' order, why the cut is not clean."""
 
     inside: int
     outside: int
@@ -309,7 +309,7 @@ class Cut:
 
     @property
     def clean(self) -> bool:
-        """D8: a clean cut is a C-C bond, not in a ring of at most 8 atoms,
+        """A clean cut is a C-C bond, not in a ring of at most 8 atoms,
         at least 1.45 Å."""
         return not self.reasons
 
@@ -318,7 +318,8 @@ def cuts(atoms: list, adj: list[list[int]],
          sel: set | frozenset[int]) -> list[Cut]:
     """Every bond the group cuts, from the group's side out: for each selected
     atom ascending, each neighbour outside the group ascending, with the
-    unrounded distance and D8's reasons in D8's order."""
+    unrounded distance and the reasons in the order they are checked: hydrogen,
+    metal, not C-C, ring, short C-C."""
     found = []
     for i in sorted(sel):
         for o in adj[i]:
@@ -344,7 +345,7 @@ def cuts(atoms: list, adj: list[list[int]],
 def clean_cuts(atoms: list, adj: list[list[int]], sel: frozenset[int]) -> frozenset[int]:
     """`sel` grown until every cut bond is clean: each round adds the outside
     atom of every unclean cut, and the smallest ring through a cut unclean
-    because of a ring (D8)."""
+    because of a ring."""
     result = frozenset(sel)
     while True:
         unclean = [c for c in cuts(atoms, adj, result) if not c.clean]
@@ -381,7 +382,7 @@ def formula(atoms: list, sel: Iterable[int] | None = None) -> str:
 
 
 def electrons(atoms: list, sel: set | frozenset[int], caps: int) -> int | None:
-    """D9: the neutral atoms' electrons plus one hydrogen cap per cut bond, or
+    """The neutral atoms' electrons plus one hydrogen cap per cut bond, or
     `None` when an element is not in the periodic table."""
     total = caps
     for i in sel:

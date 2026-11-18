@@ -3,11 +3,11 @@
 ORCA's job is its `.inp`, and the input parser reads it directly. xtb has no
 input format of its own: the person's command IS the job, so a run is
 `<stem>.xtb`, one command line. A CREST job is its own TOML input
-(`<stem>.toml`); a one-line `<stem>.crest` is still read (D1, D6, D7).
+(`<stem>.toml`); a one-line `<stem>.crest` is still read.
 chemchi reads either as the run's identity, whether or not it has run, and
 `check` reads the same file before the program starts, the way `inputcheck`
 reads an ORCA input. `derive --crest` writes a CREST TOML through
-`draft.write_crest_job` (D2, D7)."""
+`draft.write_crest_job`."""
 from __future__ import annotations
 
 
@@ -24,13 +24,13 @@ from .parser import Program
 if TYPE_CHECKING:
     from .jobface import JobLike
 
-# Each program's job-file suffix, and the program the file commands (D1, D6):
+# Each program's job-file suffix, and the program the file commands:
 # a CREST run is its TOML input when it has one, and its one-line `.crest`
 # command otherwise.
 JOB_FILE_SUFFIXES = {".xtb": "xtb", ".crest": "crest", ".toml": "crest"}
 
 # The flags that name a constraint file, per program: what `--hold` writes
-# for `derive` (D10), and so what `check` must find before the run.
+# for `derive`, and so what `check` must find before the run.
 CONSTRAINT_FLAGS = {"xtb": ("--input", "-I"), "crest": ("-cinp", "--cinp")}
 
 # An earlier CREST run's state: a restart file, an MD restart file (any name
@@ -48,8 +48,8 @@ JOB_FILE_PROBE_BYTES = 64 * 1024
 
 
 def job_file(directory: Path, stem: str, program: str) -> Path:
-    """The job file that defines a run: `<stem>.<program>` (D1), or a CREST
-    run's own TOML input `<stem>.toml` when that file reads as one (D6)."""
+    """The job file that defines a run: `<stem>.<program>`, or a CREST
+    run's own TOML input `<stem>.toml` when that file reads as one."""
     if program == Program.CREST:
         toml = directory / f"{stem}.toml"
         if toml.is_file() and cresttoml.read(toml) is not None:
@@ -59,9 +59,9 @@ def job_file(directory: Path, stem: str, program: str) -> Path:
 
 def read_job_file(path: Path, program: str) -> list[str] | None:
     """The command line a job file holds, as argv, or None when it does not
-    read as one (D1, D7).
+    read as one.
 
-    A CREST TOML is CREST's own input file, run as `crest <stem>.toml` (D6);
+    A CREST TOML is CREST's own input file, run as `crest <stem>.toml`;
     every other suffix holds one command line. None when the file is
     unreadable or over 64 KB, when the lines that are neither blank nor a `#`
     comment are not exactly one, when that line does not shlex-split, or when
@@ -69,7 +69,7 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
     if path.suffix == ".toml":
         if program == Program.CREST and cresttoml.read(path) is not None:
             # The TOML is CREST's own input file; a `# chemchi crest flags:`
-            # comment carries the bounded-search flag it is run with (D13).
+            # comment carries the bounded-search flag it is run with.
             # A malformed line is `check`'s error, so `run` refuses it.
             tokens, problem = cresttoml.read_flags(path)
             return ["crest", path.name] + ([] if problem else tokens)
@@ -94,9 +94,8 @@ def read_job_file(path: Path, program: str) -> list[str] | None:
 
 
 def xtb_ranges(atoms: Iterable[int]) -> str:
-    """`atoms` as the 1-based comma-joined ranges xtb's `$constrain` takes
-    (D3, § Conventions): a run of two or more as `a-b`, a lone atom as
-    itself, ascending (`1-16,20`)."""
+    """`atoms` as the 1-based comma-joined ranges xtb's `$constrain` takes: a run of two or
+    more as `a-b`, a lone atom as itself, ascending (`1-16,20`)."""
     numbers = sorted(set(atoms))
     parts = []
     i = 0
@@ -170,7 +169,7 @@ def _job_inputs(job) -> set[Path]:
 
 def check_command_job(job: JobLike) -> InputCheck:
     """What in an xtb or CREST job file would fail or mislead before the
-    program runs (D1).
+    program runs.
 
     The command line's first argument is the coordinate file the program
     would start from: it must be there, and a `.xyz` must read with atoms to
@@ -182,7 +181,7 @@ def check_command_job(job: JobLike) -> InputCheck:
     -- and an existing output is what a re-run would keep. The messages and
     the electron arithmetic are `inputcheck`'s, so `check` reads both job
     kinds the same way. A CREST job that is its own TOML input file is read
-    by `cresttoml.check_crest_job` (D6, D12). A CREST job also warns about an
+    by `cresttoml.check_crest_job`. A CREST job also warns about an
     earlier run's state in its directory (`previous_run_state`)."""
     result = _check_job_file(job)
     if job.state.program == Program.CREST:

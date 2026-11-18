@@ -2,8 +2,8 @@
 and CREST log readers.
 
 Both programs echo their command line into their log, and both fall back to a
-`.CHRG`/`.UHF` file for a charge or multiplicity their output does not name
-(D7). The two readers split the command line, read an option's value after
+`.CHRG`/`.UHF` file for a charge or multiplicity their output does not name.
+The two readers split the command line, read an option's value after
 its flag and read the file the same way, so the rules live here once."""
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 # `.CHRG` and `.UHF` hold one integer each; no more than that is promised
-# about their format (D7).
+# about their format.
 _INTEGER_RE = re.compile(r"-?\d+")
 
 
@@ -32,7 +32,7 @@ def flag_name(token: str) -> str | None:
     token that is not a flag.
 
     CREST accepts one dash or two for the same option and writes it in any
-    case, so its reader looks up this form (D7). xtb does not, and the runner
+    case, so its reader looks up this form. xtb does not, and the runner
     spells its flags exactly, so neither normalises anything."""
     return token.lstrip("-").lower() if token.startswith("-") else None
 
@@ -81,7 +81,7 @@ def feed_complete_lines(feed_line: Callable[[str], None], text: str) -> None:
 
 def file_int(path: Path) -> int | None:
     """The first integer in `path`, or None when the file is missing,
-    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort (D7),
+    unreadable or holds no number. `.CHRG`/`.UHF` are a last resort,
     so a failure to read one is not an error."""
     try:
         text = path.read_text(errors="replace")

@@ -3,8 +3,8 @@ distance rule.
 
 ORCA prints Mayer bond orders for some geometries -- often only the first
 optimization cycle -- and for a multilayer job it numbers the block over the
-QM subsystem: the QM atoms in ascending order first, then the link atoms
-(D8). A `GeometryPoint` keeps the block exactly as printed; `for_point` maps
+QM subsystem: the QM atoms in ascending order first, then the link atoms.
+A `GeometryPoint` keeps the block exactly as printed; `for_point` maps
 it onto the geometry being shown. A point that holds the whole system maps
 local `k < len(qm)` to `sorted(qm)[k]` and drops pairs touching a link atom,
 and only the QM atoms are covered; a point that holds the subsystem keeps the
@@ -13,9 +13,9 @@ printed numbers and covers every atom.
 An xtb run's Wiberg orders come from its `<namespace>.wbo` file, or `wbo` when
 its command line named no namespace -- the namespace xtb was given with
 `--namespace`, never the job's stem -- and belong only to the run's optimized
-geometry, the file geometry the log named (D9). CREST's `wbo` is not read.
+geometry, the file geometry the log named. CREST's `wbo` is not read.
 
-Where the distance rule (`geometry.bonds`) and the orders disagree (D10): a
+Where the distance rule (`geometry.bonds`) and the orders disagree: a
 pair bonded by distance with an order under `WEAK_BELOW` is **weak**, and a
 pair the distance rule does not bond with an order of at least `PARTIAL_FROM`
 is **partial** -- often a forming or breaking bond. A pair the block omits
@@ -36,7 +36,7 @@ from .parser import GeometryPoint, Program
 if TYPE_CHECKING:
     from .job import Job
 
-# D10: below this a distance-rule bond is weak, at least this an omitted
+# Below this a distance-rule bond is weak, at least this an omitted
 # distance-rule bond is partial.
 WEAK_BELOW = 0.5
 PARTIAL_FROM = 0.2
@@ -47,7 +47,7 @@ DASHED = "dashed"
 
 
 def lines(value: float) -> tuple[str, ...]:
-    """How an order is drawn (D15), as the lines the pane needs: one solid
+    """How an order is drawn, as the lines the pane needs: one solid
     line for a pair the block does not cover (`None`); a dashed line under
     `WEAK_BELOW` -- which includes a covered pair the block omits, order
     0.0; one solid line up to 1.4; one solid and one dashed for an aromatic
@@ -75,8 +75,7 @@ class BondOrders:
     xtb), `orders` is `{(i, j): order}` with `i < j`, and `covered` is the set
     of atoms the block speaks for: every atom of the point, or only the QM
     atoms when the printed block is numbered over a multilayer job's
-    subsystem (D8). A pair the block omits is order 0.0 between covered atoms
-    (D10)."""
+    subsystem. A pair the block omits is order 0.0 between covered atoms."""
 
     source: str
     orders: dict
@@ -84,7 +83,7 @@ class BondOrders:
 
 
 def read_wbo(path: Path, n: int) -> dict | None:
-    """xtb's Wiberg orders from its `wbo` file (D9).
+    """xtb's Wiberg orders from its `wbo` file.
 
     The file is lines of three tokens `i j order`, 1-based; the result is
     `{(min(i, j) - 1, max(i, j) - 1): order}`. None when the file is missing
@@ -111,7 +110,7 @@ def read_wbo(path: Path, n: int) -> dict | None:
 
 def for_point(job: Job, point: GeometryPoint | FileGeometry) -> BondOrders | None:
     """The bond orders that belong to `point`, in the point's own numbering,
-    or None when the point has none (D8, D9).
+    or None when the point has none.
 
     ORCA: `point.bond_orders` is the printed block. When the state names no
     QM layer, or the point holds exactly the subsystem the block was numbered
@@ -125,7 +124,7 @@ def for_point(job: Job, point: GeometryPoint | FileGeometry) -> BondOrders | Non
     `job.file_geometry` and the state's `result_geometry_file` names its
     source -- read from `<namespace>.wbo`, or `wbo` when the run has no
     namespace. The namespace is the one xtb's own command line gave
-    (`XtbState.xtb.namespace`), not the job's stem (D9)."""
+    (`XtbState.xtb.namespace`), not the job's stem."""
     raw = getattr(point, "bond_orders", None)
     if raw is not None:
         qm = job.state.orca.qm_atom_indices
@@ -159,7 +158,7 @@ def for_point(job: Job, point: GeometryPoint | FileGeometry) -> BondOrders | Non
 
 def order(bo: BondOrders | None, i: int, j: int) -> float | None:
     """`bo`'s order for the pair `i`, `j`, or None when either atom is not
-    covered. A covered pair the block omits is 0.0 (D10)."""
+    covered. A covered pair the block omits is 0.0."""
     if bo is None or i not in bo.covered or j not in bo.covered:
         return None
     return bo.orders.get((min(i, j), max(i, j)), 0.0)
@@ -167,7 +166,7 @@ def order(bo: BondOrders | None, i: int, j: int) -> float | None:
 
 def disagreements(atoms: list, pairs: list, bo: BondOrders) -> list[tuple]:
     """The pairs the distance rule and `bo` read differently, as
-    `(i, j, distance, order, kind)`, sorted by `(i, j)` (D10).
+    `(i, j, distance, order, kind)`, sorted by `(i, j)`.
 
     `kind` is "weak" for a distance-rule bond (`pairs`) with both atoms
     covered and an order under `WEAK_BELOW`, and "partial" for an order of at

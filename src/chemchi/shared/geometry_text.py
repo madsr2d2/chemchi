@@ -22,7 +22,7 @@ its own surface normal so the ball reads as a lit surface -- however small it
 is drawn: an atom under a dot across is that one dot, never a glyph, so the
 pane draws no character that is not a label. The dot buffer is `render_dots`'
 `Frame`: `render` only turns it into cells, and the pane's click reads the
-same buffer's owner map (D14).
+same buffer's owner map.
 
 A cell is one character and so one colour, which eight dots cannot always
 agree on. `_resolve_cells` settles it: the atom that owns most of a cell's
@@ -64,7 +64,7 @@ from ..core.geometry import (
     camera_forward, dot, element_color,
 )
 
-PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this (D11)
+PICK_RING_MIN_DOTS = 2.5  # a pick's ring never shrinks below this
 
 # Braille: each cell is a 2x4 dot grid, dot (x, y) -> bit.
 _BRAILLE_BIT = {
@@ -203,13 +203,13 @@ def _disc(tenths: int, aspect: float = 1.0):
     """The dots of a filled disc of radius `tenths / 10` dots, one row at a
     time: `(dy, ((dx, surface factor, tone step), ...), (dx, ...))`. The first
     tuple of a row is the inside, inked at the sphere's surface depth and in
-    one of the atom's four tones; the second the one-dot ring (D1, D3). Cached
+    one of the atom's four tones; the second the one-dot ring. Cached
     per tenth of a dot and per dot aspect, because a rocking frame redraws the
     same radii every time and the trigonometry -- and the tone step, which
     needs a `pow` -- is what vdW's big discs would otherwise repeat dot by
     dot.
 
-    `aspect` is the dot width / dot height (D13), so the circle stays round
+    `aspect` is the dot width / dot height, so the circle stays round
     on screen: `R` dots across and `R * aspect` dots down, with the inside's
     distance measured in dot widths. The tone step is the dot's own surface
     normal, `(dx / R, -(dy/aspect) / R, factor)`, which division by the
@@ -708,7 +708,7 @@ class Frame:
 
 def atom_at(frame: Frame | None, cell: tuple[int, int],  # noqa: C901
             cells: tuple[int, int]) -> int | None:
-    """The atom a click at `cell` picks from the dot owner map (D14), or None.
+    """The atom a click at `cell` picks from the dot owner map, or None.
 
     The front of the cell's four CENTRE dots decides first -- the two middle
     rows of the 2x4 braille grid -- so the atom actually drawn under the
@@ -747,7 +747,7 @@ def atom_at(frame: Frame | None, cell: tuple[int, int],  # noqa: C901
 
 def _compose(dots_w: int, dots_h: int, qm: _Dots, env: _Dots,
              background) -> _Dots:
-    """The see-through composite (D8), dot by dot: where an environment dot is
+    """The see-through composite, dot by dot: where an environment dot is
     in front, it is mixed toward the QM dot behind it -- its ring's colour, or
     the atom's own colour for a hidden inside -- or the background when no QM
     dot is behind; and the QM atom behind owns the dot, so a QM atom under a
@@ -798,7 +798,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     """The braille dot buffer `render` turns into cells, or None when there
     is nothing to draw.
 
-    `dot_aspect` is the dot width / dot height (D13): the terminal's cell is
+    `dot_aspect` is the dot width / dot height: the terminal's cell is
     not exactly 2:1, so screen y is stretched by it and the framing leaves
     room for the taller picture. Its default, 1.0, is the 2x4 braille cell
     drawn as if the dots were square."""
@@ -853,7 +853,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     frame.background = background
 
     # Fog circles the framing sphere: an atom's fade changes when its depth
-    # changes, never when the view turns (D5).
+    # changes, never when the view turns.
     mid_depth = -(view.pan[0] * forward[0] + view.pan[1] * forward[1]
                   + view.pan[2] * forward[2])
     near, far = mid_depth + (radius + pad), mid_depth - (radius + pad)
@@ -903,7 +903,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
                   projected[j][2], colours[0], colours[1], i, j, qm_bond, fogged,
                   drawing)
     else:
-        # D7: vdW draws no QM bond sticks; the environment layer's thin
+        # vdW draws no QM bond sticks; the environment layer's thin
         # desaturated sticks are still drawn under host fog.
         for i, j in pairs:
             if not (visible[i] and visible[j]) or (is_qm[i] and is_qm[j]):
@@ -918,7 +918,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     for i in sorted(range(n), key=lambda k: projected[k][2]):
         if not visible[i] or not is_qm[i]:
-            # D6, gates item 7: the environment is thin desaturated bonds and
+            # The environment is thin desaturated bonds and
             # nothing else -- no ring, no dot, and no inside to occlude with.
             continue
         element = atoms[i][0]
@@ -928,7 +928,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             continue
         R = r * scale
         rgb = fogged(element_rgb(element), atom_depth, True)
-        # D1/D3: a one-dot ring at the atom's centre depth, and an inside
+        # A one-dot ring at the atom's centre depth, and an inside
         # filled at the sphere's surface depth in the atom's four tones.
         # The ladder is built once per atom, and kept for the cell
         # snap; `_disc` already carries each dot's step, so the loop
@@ -1013,7 +1013,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
     if see_through:
         frame.dots = _compose(dots_w, dots_h, qm_dots, env_dots, background)
     if group:
-        # D11: one tint per group-owned dot, after the see-through composite
+        # One tint per group-owned dot, after the see-through composite
         # and before the picks, which draw over the frame untinted.
         _tint_group(frame.dots, group)
     if see_through or group:
@@ -1052,7 +1052,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
         labels = view.atom_labels
         return str(index if labels is None else labels.get(index, index))
 
-    # D9: `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
+    # `l` writes each visible, unpicked QM atom's NUMBER in LABEL_RGB,
     # centred on the atom. An atom with no drawn dot of its own left is
     # hidden behind a nearer one and gets none (the same occlusion rule the
     # owner map answers); in wireframe a bonded atom is visible through its
@@ -1088,7 +1088,7 @@ def render_dots(  # noqa: C901, PLR0912, PLR0913, PLR0915
             _put_glyph(frame, width, height, row, col - (len(label) - 1) // 2, label,
                        _style(DISTANCE_RGB, background), math.inf)
 
-    # D11: a pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
+    # A pick is a SELECTION_RGB ring at SELECTION_RING_SCALE x the CPK
     # ball radius, never under 2.5 dots, and its number in LABEL_RGB -- with
     # no occlusion, layer or `show_hydrogens` test. Drawn last, at infinite
     # depth, so it wins a cell shared with a group dot, and `_resolve_picks`
@@ -1155,8 +1155,7 @@ def render(  # noqa: PLR0913
     """`atoms` drawn into `width` x `height` cells. `bond_list` may be passed
     in when the caller caches it -- the bonds of a geometry do not change as
     it is rotated; `bond_orders` is the `bondorders.BondOrders` of the shown
-    point, or None. `dot_aspect` is `render_dots`' dot width / dot height
-    (D13)."""
+    point, or None. `dot_aspect` is `render_dots`' dot width / dot height."""
     frame = render_dots(atoms, width, height, view, qm_atom_indices, bond_list,
                         bond_orders, dot_aspect)
     if frame is None:
@@ -1168,13 +1167,13 @@ def render(  # noqa: PLR0913
 def _bond(layer: _Dots, dots_w: int, dots_h: int, x0: int, y0: int, x1: int, y1: int,  # noqa: PLR0913
           z0: float, z1: float, rgb_a, rgb_b, owner_a: int, owner_b: int, qm: bool,
           fogged, drawing=(SOLID,)) -> None:
-    """One line per line the order's drawing names (D15): the axis, then each
+    """One line per line the order's drawing names: the axis, then each
     extra line 2.5 dots perpendicular to it, alternating sides, so a double
     is two lines and a triple three. A dashed line plots every other dot.
 
     Each line is Bresenham over all octants, carrying the depth interpolated
     between the two atoms; each half keeps its own atom's colour and owns its
-    dots, so a click on the bond can say which atom it belongs to (D14)."""
+    dots, so a click on the bond can say which atom it belongs to."""
     dx, dy = x1 - x0, y1 - y0
     length = math.hypot(dx, dy) or 1.0
     perp = (-dy / length, dx / length)

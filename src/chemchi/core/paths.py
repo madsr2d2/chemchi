@@ -5,7 +5,7 @@ IRC or an NEB, each with the energy it printed for it -- the transition state
 between the two IRC directions, or image 0 of an NEB. The energies come from
 the iteration ROWS in the log and the geometries from the trajectory files
 the log names. A finished CREST run's
-ensemble is a path of the same shape (D10): the frames of
+ensemble is a path of the same shape: the frames of
 `crest_conformers.xyz`, each with the energy in its comment. `reaction_path`
 is the one RESULT builder, cached on the job, so the CLI and the TUI cannot
 be shown different lists. `live_path` is its provisional sibling for a
@@ -72,7 +72,7 @@ class PathPoint:
 class PathView:
     kind: str
     points: list              # PathPoint, in path order
-    focus: int                # index into `points` the chart rings while following (D6)
+    focus: int                # index into `points` the chart rings while following
     # An ORCA-DOCKER pose set only: the point index of the pose the
     # docked-complex file holds, its label, and that file's name; None when
     # no pose matched it.
@@ -105,7 +105,7 @@ def frames(path: Path) -> list:
 
 
 # The name the path builders below were written with; `frames` is the public
-# one, for the job's xtb `xtbopt.log` (D10).
+# one, for the job's xtb `xtbopt.log`.
 _frames = frames
 
 
@@ -340,7 +340,7 @@ def reaction_path(job: _JobPath) -> PathView | None:
         return supplied
     if state.program == Program.CREST:
         # A CREST run's result is its conformer ensemble, and only its own
-        # termination line makes that ensemble a result (D6, D10).
+        # termination line makes that ensemble a result.
         return _ensemble_path(job)
     if state.program == Program.XTB:
         view = _xtb_dock_path(job)
@@ -374,7 +374,7 @@ def reaction_path(job: _JobPath) -> PathView | None:
 
 # CREST's conformer searches: the runtypes whose progress and ensemble the
 # live view follows -- the iMTD-GC search, the NCI search and the entropy
-# search (D7). The parser always names Conformers first, so the runtypes must
+# search. The parser always names Conformers first, so the runtypes must
 # be a SUBSET of these: a screen (`--protonate`), an optimization or a
 # dynamics run adds another label and is not a search. A speed flag
 # (`--quick`, `--squick`, `--mquick`) adds a label too, but it is the same
@@ -420,7 +420,7 @@ def live_path(job: _JobPath) -> PathView | None:
     is, for a live search only -- None for a finished job, a killed run, a
     job that is not CREST and a CREST run that is not a search. Read from the
     conformer ensemble file at CREST's checkpoints, and rebuilt only when
-    that file's stamp changes, as the frame reader is (D10): CREST rewrites
+    that file's stamp changes, as the frame reader is: CREST rewrites
     the file while it runs, so the points grow with it. A file that is there
     belongs to this run: a search removes an earlier run's as it starts
     (measured on CREST 3.0.2). Before CREST has written one, an empty
@@ -449,7 +449,7 @@ def live_path(job: _JobPath) -> PathView | None:
 
 
 def _irc_focus(state, backward: list, n_points: int) -> int:
-    """D6: the TS once the job has ended -- normal termination or an error
+    """The TS once the job has ended -- normal termination or an error
     line -- otherwise the newest point. ORCA runs forward first, so a
     backward row means the backward end; a job that has read only forward
     rows is following its forward end."""
@@ -469,15 +469,15 @@ def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> 
 
 def _irc_points(job, backward: list, forward: list) -> list:  # noqa: C901
     """The IRC's points in path order: the backward rows reversed, the TS,
-    then the forward rows (D3), each with ORCA's own dE and monitors (D4) and
-    the geometry D5 says it has. A point whose frame is not written yet has
+    then the forward rows, each with ORCA's own dE and monitors and
+    the geometry found for it. A point whose frame is not written yet has
     no atoms and is never borrowed from another point."""
     state = job.state
     full_name = state.irc.files.get("full")
     full_frames = _frames(state.path / full_name) if full_name else []
 
     if len(full_frames) == len(backward) + 1 + len(forward):
-        # D5: the full trajectory, when it holds every point, is in path order.
+        # The full trajectory, when it holds every point, is in path order.
         def frame(j):
             return full_frames[j][1], full_name
     else:
@@ -546,7 +546,7 @@ def _neb_reaction_path(job) -> PathView | None:
 def _neb_view(state, frames: list, name: str) -> PathView | None:
     """The NEB's points, one per frame of the MEP trajectory: each image's
     energy is the float after `E` in its comment, and the dE is measured from
-    image 0 (D4). A frame whose comment carries no energy ends the path --
+    image 0. A frame whose comment carries no energy ends the path --
     ORCA writes the file while it runs, so the read never runs past what is
     there -- and image 0 without one leaves nothing to measure from."""
     energies = []
@@ -574,12 +574,12 @@ def _neb_view(state, frames: list, name: str) -> PathView | None:
 
 
 def _ensemble_path(job) -> PathView | None:
-    """A finished CREST run's ensemble as a path (D10): one point per frame of
+    """A finished CREST run's ensemble as a path: one point per frame of
     the file its runtype writes -- `crest_conformers.xyz` for an ensemble run,
-    `protonated.xyz`, `deprotonated.xyz` or `tautomers.xyz` for a screen (D8)
+    `protonated.xyz`, `deprotonated.xyz` or `tautomers.xyz` for a screen
     -- numbered from 1 in file order, each energy the first float in its
     comment and its dE from the lowest conformer. The run must have ended
-    normally (D6) -- CREST leaves the file from an earlier stage behind when
+    normally -- CREST leaves the file from an earlier stage behind when
     it is killed -- and a frame whose comment carries no energy ends the
     path."""
     state = job.state
@@ -604,7 +604,7 @@ def _ensemble_path(job) -> PathView | None:
 
 
 def _ensemble_label(job) -> str | None:
-    """The runtype whose fixed-name file the job's structures land in (D8),
+    """The runtype whose fixed-name file the job's structures land in,
     or None when the input does not name one."""
     if job.input is None:
         return None
@@ -618,7 +618,7 @@ def _ensemble_points(name: str, file: Path, label: str | None,
     file the atoms came from, each point's energy the first float in its
     frame's comment and its dE from the lowest. A frame whose comment carries
     no energy ends the list, and a file with no such frame gives none -- the
-    shape a finished ensemble (D10) and a running one share."""
+    shape a finished ensemble and a running one share."""
     frames = _frames(file)
     energies = []
     for comment, _atoms in frames:
@@ -630,7 +630,7 @@ def _ensemble_points(name: str, file: Path, label: str | None,
         return []
     lowest = min(energies)
     # A screen's structures are their own file's frames; a conformer run's are
-    # its conformers (D8).
+    # its conformers.
     kind = "structure" if label in ("Protonate", "Deprotonate", "Tautomerize") else "conformer"
     return [PathPoint(
         kind="ensemble", index=k + 1, label=f"{kind} {k + 1}",
@@ -730,16 +730,16 @@ def _docker_sources(state) -> list[tuple]:
 
 
 def _docker_pose_path(job) -> PathView | None:  # noqa: C901
-    """An ORCA-DOCKER job's optimized poses as a path (D3), on every DOCKER
+    """An ORCA-DOCKER job's optimized poses as a path, on every DOCKER
     job: one point per pose frame of every pose file the output named, however
     many guests it docked. Poses are numbered from 1 upward by ascending Eopt
     -- ORCA's structure numbers repeat across guests, so they are not the
     numbering -- and each keeps ORCA's own structure number in its label:
     `structure N` for a one-guest job, `guest G · structure N` when the job
     docked several. Each carries its dE from the lowest Eopt, ORCA's
-    interaction energy in kcal/mol as a monitor (D5), and the guest it came
+    interaction energy in kcal/mol as a monitor, and the guest it came
     from. The docked complex's pose is the focus and carries its point index
-    in `docked` and its label in `docked_label` (D6); focus 0 and `docked`
+    in `docked` and its label in `docked_label`; focus 0 and `docked`
     None when no pose matched it."""
     state = job.state
     sources = _docker_sources(state)
@@ -806,9 +806,9 @@ def path_summary(state: JobState) -> tuple[str, str] | None:  # noqa: C901
     job has no path rows."""
     if state.program == Program.CREST:
         # A CREST run's result is its ensemble: the conformer count once the
-        # run has one, otherwise the stage it is in (D9, D10). A finished
-        # screen counts its structures instead (D5). An entropy run's S(total)
-        # joins the count it was computed from (RV9).
+        # run has one, otherwise the stage it is in. A finished
+        # screen counts its structures instead. An entropy run's S(total)
+        # joins the count it was computed from.
         if state.crest.conformer_count is not None:
             entropy = ""
             if state.crest.entropy_total is not None:
@@ -818,7 +818,7 @@ def path_summary(state: JobState) -> tuple[str, str] | None:  # noqa: C901
             return (f"ensemble   {state.crest.conformer_count} {word}{entropy}",
                     f"{state.crest.conformer_count} {word}{entropy}")
         if state.crest.screen_count is not None:
-            # A finished screen found structures, not an ensemble (D5).
+            # A finished screen found structures, not an ensemble.
             n = state.crest.screen_count
             word = "structure" if n == 1 else "structures"
             return (f"structures {n} in {state.crest.screen_file}", f"{n} {word}")

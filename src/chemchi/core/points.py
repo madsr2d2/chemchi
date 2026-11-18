@@ -96,7 +96,7 @@ def requested_point(job: Job, where: Address = Address(), whole_system: bool = T
         if whole_system and job.file_geometry is not None and job.geometry_is_partial():
             # The log printed only a QM subsystem: every point is the whole
             # system chemchi has, numbered as ORCA numbers it, and named by its
-            # source -- the same geometry the TUI draws (D1-D3). A log that
+            # source -- the same geometry the TUI draws. A log that
             # printed nothing is not partial: an addressed cycle stays refused.
             point = job.file_geometry
         if point is None and job.file_geometry is not None:

@@ -628,7 +628,7 @@ def _irc_frame(z):
 
 
 def irc_tree(d: Path):
-    """§ Facts' synthetic IRC tree: the finished output and four trajectories
+    """A synthetic IRC tree: the finished output and four trajectories
     whose frame order is read off the O atom's z."""
     d.mkdir(parents=True, exist_ok=True)
     (d / "job.inp").write_text("! B97-3c IRC\n%irc MaxIter 3 end\n* xyzfile 0 1 start.xyz\n")
@@ -671,7 +671,7 @@ def _neb_frame(z, energy):
 
 
 def neb_tree(d: Path):
-    """§ Facts' synthetic NEB tree: a running NEB-CI whose current MEP
+    """A synthetic NEB tree: a running NEB-CI whose current MEP
     trajectory holds four images, the O atom's z identifying each."""
     d.mkdir(parents=True, exist_ok=True)
     (d / "job.inp").write_text(
@@ -700,7 +700,7 @@ H 0 1 0
 def multilayer_job(root):
     """A synthetic QM/XTB job whose log printed only its QM subsystem: the
     QMAtoms region sits at the END of an 8-atom input, so a printed-block
-    atom number and a whole-system one differ (D4). Returns the job
+    atom number and a whole-system one differ. Returns the job
     directory."""
     d = root / "multi"
     d.mkdir(parents=True)
@@ -1739,7 +1739,7 @@ def _session_job(atoms=None, cycles=1, stem="job", root=None, inp=None,  # noqa:
                  program="orca", qm=None):
     """A parsed Job holding `cycles` optimizations of `atoms`, for the
     edit-session tests: real geometry, an optional input file and QM region,
-    no terminal. With no `root` it lives off the disk (D15, #75)."""
+    no terminal. With no `root` it lives off the disk (#75)."""
     where = Path("/nonexistent") if root is None else Path(root) / stem
     if root is not None:
         where.mkdir(parents=True, exist_ok=True)
@@ -2712,10 +2712,10 @@ def _skill_version_line(directory, version):
 
 
 def _runs_tree(root):
-    """The ORCA, xtb and CREST jobs XC6's test reads: a finished and a killed
+    """The ORCA, xtb and CREST jobs the run-discovery tests read: a finished and a killed
     CREST run (with one scratch directory), a SLURM-named xtb run, an ORCA job
     sharing its directory with an xtb run, a launcher for a run not started,
-    and a directory that is no job at all (D2, D5)."""
+    and a directory that is no job at all."""
     from pathlib import Path
 
     root = Path(root)

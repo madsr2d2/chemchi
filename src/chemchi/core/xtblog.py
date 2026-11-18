@@ -7,13 +7,13 @@ instead -- the `Calculation Setup` block, the CYCLE banners with their
 `* total energy` rows, `optimized geometry written to:`, `projected
 vibrational frequencies` and the `TOTAL ENERGY` and termination lines at the
 end -- into the same fields the ORCA parser fills, so status, report, cache
-and TUI work on it unchanged (D3).
+and TUI work on it unchanged.
 
 The run's outcome is its own termination line, never the `.xtboptok` file:
-xtb writes that marker even after an optimization that FAILED to converge
-(D6). What the run IS -- Hamiltonian, solvent, run types, charge,
+xtb writes that marker even after an optimization that FAILED to converge.
+What the run IS -- Hamiltonian, solvent, run types, charge,
 multiplicity, threads and coordinate file -- is read back off the command
-line into the existing `JobInput` (D7), so `show`, the summary and the flags
+line into the existing `JobInput`, so `show`, the summary and the flags
 use their existing code."""
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ _ERROR_DETAIL_RE = re.compile(r"^-\d+-\s")
 
 @dataclass
 class XtbState(JobState):
-    """One xtb run's parsed log (D3).
+    """One xtb run's parsed log.
 
     The fields xtb alone names -- its coordinate file, namespace, thread
     count and multiplicity -- sit beside the `JobState` fields every program
@@ -157,7 +157,7 @@ class XtbParser(Parser):
         if m:
             name = m.group(1)
             # xtb always names the un-namespaced file, even when it wrote a
-            # namespaced one; put the namespace back (D4).
+            # namespaced one; put the namespace back.
             self.state.result_geometry_file = f"{self.state.xtb.namespace}.{name}" if self.state.xtb.namespace else name
 
         if _FREQ_HEADER_RE.match(line):
@@ -233,7 +233,7 @@ _RUN_TYPE_FLAGS = {
     "--metaopt": ("Opt",),
 }
 # A level after --opt/--ohess/--omd adds its own run type after that flag's;
-# `normal` is xtb's default and adds nothing (D7).
+# `normal` is xtb's default and adds nothing.
 _OPT_LEVELS = {
     "crude": "CrudeOpt",
     "sloppy": "SloppyOpt",
@@ -250,7 +250,7 @@ def _method(tokens: list[str]) -> str:
     """The Hamiltonian xtb was called with, in command order.
 
     `--gfn 0/1/2` names its number in the next token; any other spelling of
-    `--gfn`, or no method flag at all, is xtb's default GFN2-xTB (D7)."""
+    `--gfn`, or no method flag at all, is xtb's default GFN2-xTB."""
     for at, token in enumerate(tokens):
         if token in ("--gfnff", "--gff"):
             return "GFN-FF"
@@ -275,8 +275,8 @@ def _solvent(tokens: list[str]) -> str | None:
 def _run_types(tokens: list[str]) -> list[str]:
     """Every run type the command's flags ask for, in command order.
 
-    A level after --opt/--ohess/--omd adds its own type last for that flag
-    (D7); `normal` is the default and adds nothing."""
+    A level after --opt/--ohess/--omd adds its own type last for that flag;
+    `normal` is the default and adds nothing."""
     types: list[str] = []
     for at, token in enumerate(tokens):
         base = _RUN_TYPE_FLAGS.get(token)
@@ -291,7 +291,7 @@ def _run_types(tokens: list[str]) -> list[str]:
 
 
 def xtb_input(state: XtbState) -> JobInput | None:  # noqa: C901
-    """What an xtb run is, read from the command line in its own log (D7).
+    """What an xtb run is, read from the command line in its own log.
 
     The log's net-charge and unpaired-electron lines are what xtb actually
     ran with and come first; the command line fills what they do not say,

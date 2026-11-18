@@ -1,4 +1,4 @@
-"""Named selections: "the substrate" said once and meant everywhere (D4).
+"""Named selections: "the substrate" said once and meant everywhere.
 
 A named selection belongs to a JOB, not to a file inside it: it lives under
 `$XDG_STATE_HOME/chemchi/selections/` (or `~/.local/state/chemchi/...` when
@@ -25,7 +25,7 @@ from pathlib import Path
 from . import steer
 
 NAMED_SCHEMA = 1
-# D4: a name a command line, a JSON object and a person can all carry:
+# A name a command line, a JSON object and a person can all carry:
 # letters, digits, `_`, `.` and `-`, starting with a letter or a digit, at
 # most 40 characters.
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
@@ -40,7 +40,7 @@ def job_key(job_dir: Path, stem: str) -> str:
 
 def store_path(key: str) -> Path:
     """The one file a job's selections live in, under the state directory
-    and never in the job (D4). The file name is a hash, so no job name can
+    and never in the job. The file name is a hash, so no job name can
     put a path separator or a control character there."""
     name = hashlib.sha1(key.encode()).hexdigest()[:16] + ".json"
     return steer.state_dir() / "selections" / name
@@ -49,7 +49,7 @@ def store_path(key: str) -> Path:
 def fingerprint(atoms: list) -> str:
     """A short fingerprint of the elements a geometry's atoms have, in
     order: two geometries that differ in any element are different, and a
-    selection saved on one is stale on the other (D4)."""
+    selection saved on one is stale on the other."""
     return hashlib.sha1(" ".join(a[0] for a in atoms).encode()).hexdigest()[:16]
 
 
@@ -106,7 +106,7 @@ def load_all(key: str) -> dict[str, Named]:
 
     `{}` when there is nothing readable: the store file is missing or
     malformed, or another schema wrote it. An entry of the wrong shape is
-    skipped on its own (D4)."""
+    skipped on its own."""
     doc = steer.read_json(store_path(key))
     if doc is None or doc.get("schema") != NAMED_SCHEMA:
         return {}
@@ -127,7 +127,7 @@ def save(key: str, name: str, sel: frozenset[int], geometry_atoms: list) -> bool
 
     A name that is not a selection name, and an empty selection, are
     `ValueError`s. Returns True when this replaced an earlier selection of
-    the same name (D4)."""
+    the same name."""
     if not NAME_RE.fullmatch(name):
         raise ValueError(f"not a selection name: {name!r} (letters, digits, _ . -, at most 40)")
     if not sel:
@@ -143,7 +143,7 @@ def save(key: str, name: str, sel: frozenset[int], geometry_atoms: list) -> bool
 def delete(key: str, name: str) -> bool:
     """Remove `name` from the job's store, rewriting the file without it.
     False when there was no such selection; a store with nothing to delete
-    is left untouched (D4)."""
+    is left untouched."""
     selections = load_all(key)
     if name not in selections:
         return False
@@ -155,7 +155,7 @@ def delete(key: str, name: str) -> bool:
 def stale(named: Named, geometry_atoms: list) -> str | None:
     """Why `named` cannot be used on `geometry_atoms`, or None when it can:
     the geometry has a different atom count, or the same count with other
-    elements somewhere (D4)."""
+    elements somewhere."""
     if named.n_atoms != len(geometry_atoms):
         return f"saved for a geometry of {named.n_atoms} atoms; this one has {len(geometry_atoms)}"
     if named.fingerprint != fingerprint(geometry_atoms):

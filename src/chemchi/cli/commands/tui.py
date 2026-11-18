@@ -72,7 +72,7 @@ def start_tui(request: TuiRequest) -> TuiAnswer:
                                                 "use `chemchi ls`, `chemchi show JOB` or `chemchi --help`")
     mirror = opts.mirror
     if mirror is not None:
-        # D5: open the shared connection HERE, before Textual owns the
+        # Open the shared connection HERE, before Textual owns the
         # terminal, so ssh can ask the person for a password or a second
         # factor; the first sync then runs behind the opening screen.
         code = remote.connect(mirror.spec.host, interactive=True)

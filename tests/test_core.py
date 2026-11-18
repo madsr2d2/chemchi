@@ -309,7 +309,7 @@ def test_the_summary_rows():
     print("\nthe summary rows label what the job is, one fact per line")
     from rich.text import Text
 
-    # Built by hand, every field given (D2): the plain lines below are the
+    # Built by hand, every field given: the plain lines below are the
     # plan's hand-derived ones, so a change in `summary_lines` that reshuffles
     # or drops a row has to be meant.
     finished = JobReport(
@@ -664,7 +664,7 @@ def test_the_summary_counts_the_whole_system():
 
 
 def test_an_input_names_its_qm_region():
-    print("\nan input names the QM region the pane draws before the output does (D2)")
+    print("\nan input names the QM region the pane draws before the output does")
     import tempfile
 
     gone = Liveness(None, "mtime")
@@ -692,7 +692,7 @@ def test_an_input_names_its_qm_region():
 
 
 def test_the_summary_shows_the_input():
-    print("\nthe summary shows the frozen atoms, coordinates and resources the input sets up (D3)")
+    print("\nthe summary shows the frozen atoms, coordinates and resources the input sets up")
     import tempfile
 
     gone = Liveness(None, "mtime")
@@ -1367,7 +1367,7 @@ def test_ring_migration_preserves_all_cycle_contracts():  # noqa: C901, PLR0915
 
 
 def test_the_covalent_bond_rule():
-    print("\nbonds come from the two covalent radii, and only from them (D2)")
+    print("\nbonds come from the two covalent radii, and only from them")
     from chemchi.core.geometry import ATOMIC_NUMBERS, COVALENT_RADII, bonds
 
     F = [("C", 0.0, 0.0, 0.0), ("C", 1.5, 0.0, 0.0), ("H", -0.5, 1.0, 0.0),
@@ -1562,7 +1562,7 @@ def test_selection_walks_the_bond_graph():
 
 
 def test_selection_rings_and_cuts():
-    print("\nthe selection core names rings, cut bonds and what a group holds (D8, D9)")
+    print("\nthe selection core names rings, cut bonds and what a group holds")
     from chemchi.core.geometry import bonds
     from chemchi.core.selection import (NON_METALS, SelectionError, adjacency,
                                         clean_cuts, cuts, electrons, formula,
@@ -1581,7 +1581,7 @@ def test_selection_rings_and_cuts():
 
     adj = adjacency(10, bonds(SELECT_ATOMS))
 
-    check("D8's non-metals are the 24 the plan lists; every other table element is a metal",
+    check("the non-metals are the 24 elements H to Rn; every other table element is a metal",
           len(NON_METALS) == 24 and "S" in NON_METALS and "Fe" not in NON_METALS
           and is_metal("Fe") and not is_metal("Xx"))
     check("a ring bond is a bond that is not a bridge",
@@ -1599,7 +1599,7 @@ def test_selection_rings_and_cuts():
     check("a group whose one cut is clean keeps it",
           cut_rows(found) == [(0, 3, 1.5, ())] and found[0].clean
           and not found[0].reasons, f"{cut_rows(found)}")
-    check("a cut into a ring carries D8's reasons in D8's order",
+    check("a cut into a ring carries its reasons in the order they are checked",
           cut_rows(cuts(SELECT_ATOMS, adj, {0, 3}))
           == [(0, 1, 1.5, ("ring",)), (0, 2, 1.501, ("ring",)),
               (3, 4, 1.82, ("not_cc",)), (3, 6, 1.118, ("hydrogen",))])
@@ -1653,7 +1653,7 @@ def test_selection_rings_and_cuts():
 
 
 def test_a_macrocycle_bond_is_not_a_ring_cut():
-    print("\na cut is a ring cut only when the ring through it is small (D2)")
+    print("\na cut is a ring cut only when the ring through it is small")
     import math
 
     from chemchi.core.geometry import bonds
@@ -1672,7 +1672,7 @@ def test_a_macrocycle_bond_is_not_a_ring_cut():
     n9, n12 = ngon(9), ngon(12)
     adj9, adj12 = adjacency(9, bonds(n9)), adjacency(12, bonds(n12))
 
-    check("the small-ring limit is the eight atoms D2 names",
+    check("the small-ring limit is eight atoms",
           SMALL_RING == 8)
     check("the smallest ring through the bond is the whole ring up to eight atoms",
           small_ring(adj6, 0, 1) == frozenset(range(6))
@@ -1702,7 +1702,7 @@ def test_a_macrocycle_bond_is_not_a_ring_cut():
 
 
 def test_named_selections_are_kept_per_job():
-    print("\nnamed selections live under the state directory, per job (D4)")
+    print("\nnamed selections live under the state directory, per job")
     import tempfile
     from chemchi.core import named
 
@@ -2274,7 +2274,7 @@ def test_set_angle_turns_one_arm():
 
 
 def test_an_angle_edit_reports_near_misses():
-    print("\nan angle edit reports near misses beyond the pairs it already holds (D11)")
+    print("\nan angle edit reports near misses beyond the pairs it already holds")
     import math
 
     from chemchi.core.edit import rotate_bond, set_angle
@@ -2307,7 +2307,7 @@ def test_an_angle_edit_reports_near_misses():
 
 
 def test_an_edit_reuses_the_bonds_it_starts_from():
-    print("\nan edit asks once for the bonds of the geometry it starts from (D12)")
+    print("\nan edit asks once for the bonds of the geometry it starts from")
 
     from chemchi.core import edit
     from chemchi.core.edit import set_value
@@ -2337,7 +2337,7 @@ def test_an_edit_reuses_the_bonds_it_starts_from():
 
 
 def test_a_group_moves_rigidly():
-    print("\na group moves rigidly away from the reference atoms (D1-D3)")
+    print("\na group moves rigidly away from the reference atoms")
     import math
 
     from chemchi.core.edit import move_group, move_text
@@ -2538,7 +2538,7 @@ def test_a_draft_is_a_new_job_beside_the_old():
 
 
 def test_a_draft_takes_new_keywords():
-    print("\na draft's keywords replace the source's, with a warning for a block they drop (D7)")
+    print("\na draft's keywords replace the source's, with a warning for a block they drop")
     import tempfile
 
     from chemchi.core.draft import DraftError, keyword_line, write_draft
@@ -2673,7 +2673,7 @@ def test_a_replace_with_inhess_does_not_warn_about_the_old_hessian():
 
 
 def test_qm_atoms_are_rewritten():
-    print("\nQMAtoms is rewritten in a written input (D5)")
+    print("\nQMAtoms is rewritten in a written input")
     import tempfile
 
     from chemchi.core.draft import (DraftError, with_qm_atoms, write_draft,
@@ -2734,7 +2734,7 @@ def test_qm_atoms_are_rewritten():
 
 
 def test_a_draft_header_keeps_only_provenance():
-    print("\na draft's header keeps its Provenance lines, never the source's Note (D5)")
+    print("\na draft's header keeps its Provenance lines, never the source's Note")
     from chemchi.core.draft import _with_note, _with_provenance, _without_header
 
     check("leading comments and blank lines go, later comments stay",
@@ -2755,7 +2755,7 @@ def test_a_draft_header_keeps_only_provenance():
 
 
 def test_with_scan_writes_the_block():
-    print("\na %geom Scan block is written and the optimisation Hessian lines go (D2)")
+    print("\na %geom Scan block is written and the optimisation Hessian lines go")
     from chemchi.core.draft import (DraftError, _scan_number, opt_hessian_lines,
                                     with_scan)
     from chemchi.core.orca_input import OPTIMIZER_RUN_TYPES
@@ -2810,7 +2810,7 @@ def test_with_scan_writes_the_block():
 
 
 def test_a_draft_carries_a_scan():
-    print("\na draft writes the Scan block it was given (D2)")
+    print("\na draft writes the Scan block it was given")
     import tempfile
 
     from chemchi.core.draft import write_draft, xyz_text
@@ -2933,7 +2933,7 @@ def test_the_log_is_named_by_the_state():
 
 
 def test_a_job_names_the_file_it_is_read_from():
-    print("\nthe job list names the file each job is read from (D9)")
+    print("\nthe job list names the file each job is read from")
     import tempfile
 
     from chemchi.core.discovery import JobRef, discover
@@ -3391,7 +3391,7 @@ def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
 
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        # The three search runtypes (D7) name themselves on the command line,
+        # The three search runtypes name themselves on the command line,
         # and a speed flag is still the same search with cheaper settings.
         for i, command in enumerate(("crest mol.xyz --gfnff", "crest mol.xyz -nci",
                                      "crest mol.xyz --entropy", "crest mol.xyz --quick",
@@ -3415,7 +3415,7 @@ def test_only_a_live_crest_search_is_provisional():  # noqa: PLR0915
               f"{live_path(screen)} {screen.input}")
 
         # A command line can ask for another runtype with a flag the parser
-        # does not label (D7), so the run's types read `Conformers` alone.
+        # does not label, so the run's types read `Conformers` alone.
         # Each of these switches the runtype on CREST 3.0.2 (measured).
         for i, flags in enumerate(("--opt", "--opt vtight", "--optimize", "--ancopt",
                                    "--ohess", "--sp", "--numhess", "--hess", "--dynamics",
@@ -3666,7 +3666,7 @@ def test_a_crest_toml_is_read():
 
 
 def test_a_crest_input_is_parsed_once():
-    print("\na CREST job.toml is parsed once until it changes (D2)")
+    print("\na CREST job.toml is parsed once until it changes")
     import tempfile
 
     from chemchi.core import cresttoml
@@ -3783,7 +3783,7 @@ def test_a_toml_crest_run_is_read():
 
 
 def test_a_crest_optimization_has_its_frames():
-    print("\na CREST ancopt's cycles get the frames of its crestopt.log (D10)")
+    print("\na CREST ancopt's cycles get the frames of its crestopt.log")
     import tempfile
 
     from chemchi.core.discovery import discover
@@ -3849,7 +3849,7 @@ def test_a_crest_job_shows_its_threads():
 
 
 def test_a_screen_keeps_its_asked_charge():
-    print("\na protonation or deprotonation screen keeps the charge it was asked for (D1, D2)")
+    print("\na protonation or deprotonation screen keeps the charge it was asked for")
     from chemchi.core.crestlog import CrestState, crest_input
 
     P = Path("/nonexistent")
@@ -3900,7 +3900,7 @@ def test_a_screen_keeps_its_asked_charge():
 
 
 def test_a_screen_counts_its_structures():
-    print("\na finished screen counts its last table's structures (D5)")
+    print("\na finished screen counts its last table's structures")
     from chemchi.core.crestlog import CrestState
     from chemchi.core.paths import path_summary
 
@@ -3946,7 +3946,7 @@ def test_a_screen_counts_its_structures():
 
 
 def test_a_count_of_one_is_singular():
-    print("\na count of one reads singular (D1)")
+    print("\na count of one reads singular")
     from chemchi.core.crestlog import CrestState
     from chemchi.core.paths import path_summary
 

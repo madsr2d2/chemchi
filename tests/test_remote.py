@@ -401,7 +401,7 @@ def test_a_remote_root_is_mirrored():  # noqa: PLR0915
                     if p.is_file() and not p.name.startswith(".chemchi-")}
         identical = all((t.mirror.root / rel).read_bytes() == (t.root / rel).read_bytes()
                         for rel in expected)
-        check("the first sync fills D6's mirror root with all 18 files, byte for byte",
+        check("the first sync fills the mirror root with all 18 files, byte for byte",
               t.mirror.root == expected_root and first.complete
               and mirrored == expected and identical,
               f"root={t.mirror.root} want={expected_root} complete={first.complete} "
@@ -770,7 +770,7 @@ def test_new_and_build_refuse_a_remote_root():
         tmp = t.root.parent
         # `unreachable` is the stand-in ssh's unreachable host, so a command
         # that got as far as the mirror would fail with `cannot reach`; the
-        # refusal must come first (D4).
+        # refusal must come first.
         R = ["--root", f"unreachable:{t.root}", "--liveness", "mtime"]
         results = []
         for argv in ([*R, "build", "foo", "--at", "1", "--fragment", "[*:1]C",

@@ -35,7 +35,7 @@ def _render(answer) -> Result:
 
 
 def handler(args: argparse.Namespace, job: Job) -> Result:
-    """The bonds a run formed and broke (D3), from the first geometry the
+    """The bonds a run formed and broke, from the first geometry the
     output printed to the geometry asked for."""
     return _render(read_connectivity(_read(args, job)))
 

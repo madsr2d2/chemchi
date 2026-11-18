@@ -3,7 +3,7 @@
 After a relaxation the question is not only whether a bond broke but whether a
 six-ring's chair reading moved. `six_rings` finds the rings, `is_chair` reads
 one ring's six torsions, and `shape_changes` names the rings whose reading
-changed between two geometries (D11). The graph is `geometry.bonds()`, the one
+changed between two geometries. The graph is `geometry.bonds()`, the one
 bond rule the pane, edits and `connectivity` share.
 
 The chair reading is a binary heuristic: all six ring torsions above 30
@@ -20,7 +20,7 @@ from __future__ import annotations
 from .geometry import dihedral_degrees, bonds
 
 RING_SIZE = 6
-# D11: under this magnitude a torsion is not a chair's climb, and a sign that
+# Under this magnitude a torsion is not a chair's climb, and a sign that
 # close to zero is not the alternation either.
 CHAIR_MIN_TORSION = 30.0
 
@@ -62,7 +62,7 @@ def _canonical(path: tuple[int, ...]) -> tuple[int, ...]:
 
 
 def is_chair(atoms: list, ring: tuple) -> bool:
-    """D11: `ring`'s six torsions `ring[k], ring[k+1], ring[k+2], ring[k+3]`
+    """`ring`'s six torsions `ring[k], ring[k+1], ring[k+2], ring[k+3]`
     (indices modulo six), each above `CHAIR_MIN_TORSION` in magnitude and
     every consecutive pair of opposite sign."""
     torsions = []

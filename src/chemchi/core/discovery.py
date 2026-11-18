@@ -31,7 +31,7 @@ _ORCA_INPUT_LINE_RE = re.compile(rb"^[ \t]*[!%*]", re.M)
 
 # The fixed-name files xtb and CREST write, which are never logs. A run with
 # no log is still a run when they are present; with namespace NS the xtb names
-# become `f"{NS}.{name}"`, except `.xtboptok` -> `f".{NS}.xtboptok"` (D2).
+# become `f"{NS}.{name}"`, except `.xtboptok` -> `f".{NS}.xtboptok"`.
 XTB_FILES = {"xtbopt.xyz", "xtbopt.log", ".xtboptok", "xtbrestart",
              "xtbout.json", "xtbtopo.mol", "xtbhess.xyz", "xtbscan.log",
              "xtbmdok", "xtb.trj", "xtbsiman.log"}
@@ -39,38 +39,38 @@ CREST_FILES = {"crest_input_copy.xyz", "crestopt.log", "crest_best.xyz",
                "crest_conformers.xyz", "crest.energies", "crest_rotamers.xyz",
                "crest_ensemble.xyz", "crest.restart", "crest_dynamics.trj"}
 # Names a program writes that look like logs but are not: a name equal to
-# one of these, or ending with "." + one, is never probed (D2).
+# one of these, or ending with "." + one, is never probed.
 PROGRAM_LOGS = {"xtbopt.log", "crestopt.log", "ensemble_energies.log",
                 "g98.out", "xtbscan.log", "xtbsiman.log"}
 # `str.endswith` takes the suffixes as one tuple, so the `"." + p` strings
-# are built once here, not per directory entry (D11).
+# are built once here, not per directory entry.
 _PROGRAM_LOG_SUFFIXES = tuple("." + p for p in PROGRAM_LOGS)
 # CREST scratch subdirectories: fixed-name files of a run, not runs of their
-# own. discover does not enter them inside a CREST run's directory (D5).
+# own. discover does not enter them inside a CREST run's directory.
 CREST_SCRATCH = ("MDFILES", "calculation.level.*", "TMPCONF*", "METADYN*",
                  "NORMMD*", "OPTIM", "MRMSD", "PROP")
 # A log is recognized by the program's banner in its first bytes, never by
-# its name (D2); this bounds the read.
+# its name; this bounds the read.
 LOG_PROBE_BYTES = 64 * 1024
 # Launch conventions that make a name a candidate log even without one of the
 # usual suffixes (a SLURM `slurm-123.out`, `nohup.out`, `foo.e42`).
 LOG_SUFFIXES = (".out", ".log", ".txt", ".stdout", ".stderr")
 _LOG_NAME_RE = re.compile(r"^(?:slurm-.*|nohup\.out|.*\.[oe]\d+)$")
 # How a launcher script is named; one that calls a program with an existing
-# coordinate file is a job that has not run yet (D2).
+# coordinate file is a job that has not run yet.
 SCRIPT_SUFFIXES = (".sh", ".slurm", ".sbatch", ".job", ".pbs")
 _SCRIPT_CALL_RE = re.compile(r"(?:^|[\s;&|(/])(crest|xtb)\s+(\S+)")
 
 # What `probe_log` has already read, keyed (path, inode, probed size) so a
-# log that only grows is not read again (D2).
+# log that only grows is not read again.
 _LOG_PROBE_CACHE: dict[tuple[str, int, int], tuple[str | None, str | None]] = {}
 _LOG_PROBE_CACHE_LIMIT = 10000
 # What `looks_like_orca_input` has already decided, keyed (path, inode, size,
-# mtime_ns) so a re-listing does not read every `.inp` again (D11).
+# mtime_ns) so a re-listing does not read every `.inp` again.
 _INPUT_PROBE_CACHE: dict[tuple[str, int, int, int], bool] = {}
 _INPUT_PROBE_CACHE_LIMIT = 10000
 # xtb's `program call :` line echoes the command it was run with; the token
-# after `--namespace` names the files it writes (D4). Read as bytes: the
+# after `--namespace` names the files it writes. Read as bytes: the
 # probe should not fail on a byte that is not UTF-8.
 _PROGRAM_CALL_RE = re.compile(rb"^[ \t]*program call[ \t]*:[ \t]*(\S.*?)[ \t]*$", re.M)
 
@@ -105,9 +105,9 @@ class JobRef:
     stem: str
     label: str   # what the job is called: its directory relative to the root,
                  # plus `/stem` when the directory holds more than one job
-    program: str = "orca"  # which program wrote the run (D3)
+    program: str = "orca"  # which program wrote the run
     # The log's file name in `path`; None for ORCA (whose log is `<stem>.out`)
-    # or when no log was found (D2).
+    # or when no log was found.
     log: str | None = None
     # The stem the run's job file is named by, before discovery renamed the
     # run's stem to keep two runs in one directory apart; None for a run
@@ -136,8 +136,7 @@ def probe_log(path: Path) -> tuple[str | None, str | None]:
     `(None, None)` when the file is ORCA's, is neither program's, or cannot
     be read. The name says nothing -- `> crest.out`, `slurm-123.out` and
     `nohup.out` all hold the same banner -- so the first `LOG_PROBE_BYTES`
-    bytes are read and the programs' own banners looked for, earliest first
-    (D2)."""
+    bytes are read and the programs' own banners looked for, earliest first."""
     try:
         st = path.stat()
     except OSError:
@@ -193,7 +192,7 @@ def _namespace_in(head: bytes) -> str | None:
 
 def _is_candidate_log(name: str, orca_out: set[str]) -> bool:
     """Whether a directory entry's name can be a log at all; its contents
-    decide whether it is one (D2)."""
+    decide whether it is one."""
     if name.startswith(".") or name in orca_out or name.endswith(".property.txt"):
         return False
     if name in PROGRAM_LOGS or name.endswith(_PROGRAM_LOG_SUFFIXES):
@@ -208,9 +207,9 @@ def program_files(directory: Path, program: str,
 
     An xtb run's names carry its namespace -- except `.xtboptok`, which
     becomes `.{NS}.xtboptok` -- and a CREST run's are the same whatever it
-    was called (`XTB_FILES`, `CREST_FILES`, D2). Only files that are there
+    was called (`XTB_FILES`, `CREST_FILES`). Only files that are there
     are returned: with no log, their names and ages are all the run has to
-    stand on (D8)."""
+    stand on."""
     if program == Program.CREST:
         names = CREST_FILES
     elif program == Program.XTB:
@@ -227,7 +226,7 @@ def program_files(directory: Path, program: str,
 
 def _fixed_namespaces(names: list[str]) -> set[str | None]:
     """The xtb namespaces the fixed-name files in `names` speak for: `None`
-    for the plain names, else the NS the namespaced ones carry (D2)."""
+    for the plain names, else the NS the namespaced ones carry."""
     found: set[str | None] = set()
     for name in names:
         if name in XTB_FILES:
@@ -244,7 +243,7 @@ def _fixed_namespaces(names: list[str]) -> set[str | None]:
 
 def _script_names_run(directory: Path, names: list[str], program: str) -> bool:  # noqa: C901
     """Whether a launcher in `names` calls `program` with an existing
-    coordinate file in `directory` (D2)."""
+    coordinate file in `directory`."""
     for name in sorted(names):
         if not name.endswith(SCRIPT_SUFFIXES):
             continue
@@ -273,11 +272,11 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
                orca_stems: list[str]) -> list[tuple[str, str, str | None, str | None]]:
     """The xtb and CREST runs in one directory, as `(program, stem, log, job_stem)` sorted by stem.
 
-    Logs are recognized by their contents, whatever they were named (D2).
+    Logs are recognized by their contents, whatever they were named.
     One CREST run per directory and one xtb run per namespace: CREST writes
     fixed file names, so a second run overwrites the first, and the newest
-    log is the run (D4). A directory with an ORCA job, or with a CREST run,
-    yields xtb runs only from logs, never from xtb's files alone (D5). A
+    log is the run. A directory with an ORCA job, or with a CREST run,
+    yields xtb runs only from logs, never from xtb's files alone. A
     launcher naming a program with an existing coordinate file is a job that
     has not run yet. A stem that clashes with an ORCA stem or an earlier run
     gains its program's name.
@@ -311,7 +310,7 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
         taken.add(stem)
         runs.append((program, stem, log, job_stem))
 
-    # A job file is the run it commands (D1, D7), before every rule that
+    # A job file is the run it commands, before every rule that
     # reads logs or fixed files: it is what `run` would start, and the person
     # sees the job before it has run. Its coordinate file must be here, a
     # stem an ORCA job claims is that job's, and its log is its own
@@ -327,7 +326,7 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
         stem = Path(name).stem
         if stem in orca_stems:
             continue
-        # A CREST run is the TOML beside it when that reads as one (D6): the
+        # A CREST run is the TOML beside it when that reads as one: the
         # one-line `<stem>.crest` is the same stem's other spelling, never a
         # second run.
         if (suffix == ".crest" and f"{stem}.toml" in names
@@ -348,9 +347,9 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
         job_programs.add(program)
         add(program, stem, log, job_stem=stem)
 
-    # CREST (D4): its newest log, or none when only its files are present.
-    # Beside an ORCA job, files alone are not enough (D5). A CREST job file
-    # already claimed the run (D7).
+    # CREST: its newest log, or none when only its files are present.
+    # Beside an ORCA job, files alone are not enough. A CREST job file
+    # already claimed the run.
     crest_logs = [entry for entry in logs if entry[0] == "crest"]
     if "crest" not in job_programs and (crest_logs or any(name in CREST_FILES for name in names)):
         crest_log = (max(crest_logs, key=lambda e: (e[3], e[2]))[2]
@@ -358,8 +357,8 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
         if crest_log is not None or not orca_stems:
             add("crest", Path(crest_log).stem if crest_log else "crest", crest_log)
 
-    # xtb (D4): one run per namespace, from its newest log. The log a job
-    # file runs under is that run's, not a second one (D7).
+    # xtb: one run per namespace, from its newest log. The log a job
+    # file runs under is that run's, not a second one.
     groups: dict[str | None, list[tuple[str, str | None, str, float]]] = {}
     for entry in logs:
         if entry[0] == "xtb" and (entry[0], entry[2]) not in job_logs:
@@ -369,9 +368,8 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
         add("xtb", namespace or Path(newest[2]).stem, newest[2])
 
     # xtb's fixed-name files, only when no ORCA job and no CREST run claims
-    # the directory (D5), and only for namespaces no log already covers.
-    # The plain files are skipped when a job file is the directory's xtb run
-    # (D7).
+    # the directory, and only for namespaces no log already covers.
+    # The plain files are skipped when a job file is the directory's xtb run.
     if not orca_stems and not any(run[0] == "crest" for run in runs):
         for namespace in _fixed_namespaces(names):
             if namespace is None and "xtb" in job_programs:
@@ -379,8 +377,8 @@ def other_runs(directory: Path, names: list[str],  # noqa: C901, PLR0912, PLR091
             if namespace not in groups:
                 add("xtb", namespace or "xtb", None)
 
-    # A launch script naming a program no run was found for (D2). A job
-    # file's program is a run already (D7).
+    # A launch script naming a program no run was found for. A job
+    # file's program is a run already.
     found = {run[0] for run in runs}
     for program in ("crest", "xtb"):
         if program not in found and _script_names_run(directory, names, program):
@@ -394,8 +392,7 @@ def _refs_here(directory: Path, rel: str, stems: list[str],
     """The refs one directory's ORCA stems and xtb/CREST runs make.
 
     The label is the directory when it holds one job, else the directory and
-    the stem -- one ORCA job beside a run is two jobs, so both gain a stem
-    (D2)."""
+    the stem -- one ORCA job beside a run is two jobs, so both gain a stem."""
     count = len(stems) + len(runs)
     refs = [JobRef(directory, stem, rel if count == 1 else _join(rel, stem))
             for stem in stems]
@@ -408,7 +405,7 @@ def _refs_here(directory: Path, rel: str, stems: list[str],
 def refs_in(directory: Path, root: Path) -> list[JobRef]:
     """The refs `discover` would give for this one directory: its ORCA stems
     and its xtb and CREST runs, labelled as `discover` labels them, sorted by
-    stem (D2)."""
+    stem."""
     directory = directory.resolve()
     try:
         names = os.listdir(directory)
@@ -497,8 +494,8 @@ def discover(root: Path, exclude: tuple[str, ...] | list[str] = (),
     watching and can be large). `exclude` takes shell globs, matched
     against each job's label and against every directory's path relative to
     the root -- a matched directory is not descended into. An xtb or CREST
-    run is a job too (D2); a CREST run's scratch subdirectories are not
-    entered inside its directory (D5).
+    run is a job too; a CREST run's scratch subdirectories are not
+    entered inside its directory.
 
     With `states`, the walk also fills it with each directory's `DirListing`,
     so a `Listing` can keep the tree afterwards without walking it a second

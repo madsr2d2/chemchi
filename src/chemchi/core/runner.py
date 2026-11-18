@@ -28,12 +28,12 @@ MIN_ORCA_MODULES = 10
 SINFO_TIMEOUT_S = 10.0
 
 # What `run` leaves beside the output: `<pid> <host> <start ticks>`. It is the
-# last word on liveness when the probe cannot tell (D8), and it is ignored on
+# last word on liveness when the probe cannot tell, and it is ignored on
 # a machine that did not start the process.
 PIDFILE_SUFFIX = ".orca.pid"
 STOPPED_SUFFIX = ".stopped"
 
-# What each program's `--version` must say for the binary to be itself (D4):
+# What each program's `--version` must say for the binary to be itself:
 # xtb and CREST have no `orca_*` neighbours to recognize them by, and a
 # wrong program started on a job wastes the person's time.
 VERSION_MARKERS = {"xtb": "xtb version",
@@ -42,7 +42,7 @@ VERSION_MARKERS = {"xtb": "xtb version",
 # A `--version` that hangs must not hang `run` with it.
 VERSION_TIMEOUT_S = 10.0
 
-# The tokens that name an xtb or CREST run's thread count (D5).
+# The tokens that name an xtb or CREST run's thread count.
 THREAD_FLAGS = {"xtb": ("-P", "--parallel"), "crest": ("-T",)}
 
 
@@ -61,7 +61,7 @@ def resolution_help(program: str, flag: str, env_file: Path | None) -> str:
 
 def find_orca(explicit: str | None = None, env: Mapping[str, str] | None = None,
               env_file: Path | None = None) -> Path:
-    """The ORCA binary D5: `explicit`, else `$CHEMCHI_ORCA`, else `orca` on
+    """The ORCA binary: `explicit`, else `$CHEMCHI_ORCA`, else `orca` on
     PATH.
 
     `env` is the environment `CHEMCHI_ORCA` is looked up in -- the process
@@ -90,7 +90,7 @@ def find_orca(explicit: str | None = None, env: Mapping[str, str] | None = None,
 def find_program(program: str, explicit: str | None = None,
                  env: Mapping[str, str] | None = None,
                  env_file: Path | None = None) -> Path:
-    """D4: the xtb or CREST binary: `explicit`, else `$CHEMCHI_XTB` /
+    """The xtb or CREST binary: `explicit`, else `$CHEMCHI_XTB` /
     `$CHEMCHI_CREST`, else `xtb` / `crest` on PATH. `env` and `env_file` are
     `find_orca`'s, so the per-root environment file can name the binary too.
 
@@ -123,7 +123,7 @@ def find_program(program: str, explicit: str | None = None,
 
 
 def command_threads(program: str, tokens: list[str]) -> int | None:
-    """D5: the thread count an xtb or CREST command line names, or None when
+    """The thread count an xtb or CREST command line names, or None when
     it names none. Only the flag-then-value form counts; a value that is not
     an integer is not a thread count this runner can use. The flags are the
     program's own spelling: `-P`/`--parallel` for xtb, `-T` for CREST."""
@@ -131,7 +131,7 @@ def command_threads(program: str, tokens: list[str]) -> int | None:
 
 
 def slurm_login_node() -> str | None:
-    """D6: why this machine is a SLURM login node, or None when it is not one
+    """Why this machine is a SLURM login node, or None when it is not one
     -- or when `sinfo` cannot say, which refuses nothing."""
     if not (shutil.which("squeue") and shutil.which("sinfo")):
         return None
@@ -208,8 +208,8 @@ def start_ticks(pid: int) -> int | None:
 
 
 def pidfile_path(job_dir: Path, stem: str, program: str = "orca") -> Path:
-    """D6: where `run` records the process it started. ORCA keeps
-    `<stem>.orca.pid` (D8); xtb and CREST get `<stem>.<program>.pid`, so one
+    """Where `run` records the process it started. ORCA keeps
+    `<stem>.orca.pid`; xtb and CREST get `<stem>.<program>.pid`, so one
     directory can hold a job of each without them overwriting each other."""
     suffix = PIDFILE_SUFFIX if program == Program.ORCA else f".{program}.pid"
     return Path(job_dir) / f"{stem}{suffix}"
@@ -217,7 +217,7 @@ def pidfile_path(job_dir: Path, stem: str, program: str = "orca") -> Path:
 
 def write_pidfile(job_dir: Path, stem: str, pid: int, program: str = "orca") -> Path:
     """Record the process `run` started at the job's pid file, so a refresh
-    whose probe cannot tell can still say whether the job is dead (D8).
+    whose probe cannot tell can still say whether the job is dead.
     Ticks 0 means this machine cannot read them: the file then only says the
     pid was seen, and the pid-reuse check is skipped."""
     path = pidfile_path(job_dir, stem, program)
@@ -263,7 +263,7 @@ def clear_stopped_marker(job_dir: Path, stem: str) -> None:
 
 
 def driver_pids(job_dir: Path, stem: str) -> list[int]:
-    """D7: the pids of the `orca` drivers running `stem.inp` in `job_dir`.
+    """The pids of the `orca` drivers running `stem.inp` in `job_dir`.
 
     A module process (`orca_scf_mpi`) names no input, and one directory can
     hold several jobs, so the driver's own command line decides. Another
@@ -296,7 +296,7 @@ def driver_pids(job_dir: Path, stem: str) -> list[int]:
 
 
 def program_pids(job_dir: Path, program: str, coordinate: str) -> list[int]:
-    """D6: the pids of the `program` processes running `coordinate` in
+    """The pids of the `program` processes running `coordinate` in
     `job_dir`.
 
     xtb and CREST have no driver: the coordinate file on the process's own
@@ -365,7 +365,7 @@ def descendants(pid: int) -> list[int]:
 
 def start_orca(orca: Path, job_dir: Path, stem: str,
                settle: float, env: dict | None = None) -> tuple[int, int | None, list[str]]:
-    """D4: start ORCA on `<stem>.inp` in `job_dir`, detached, and watch it for
+    """Start ORCA on `<stem>.inp` in `job_dir`, detached, and watch it for
     `settle` seconds. Returns `(pid, returncode, tail)`: the code is None and
     the tail empty while it is still running. `env` is the child's environment
     (the merged `.chemchi.env`); None inherits this process's."""
@@ -393,7 +393,7 @@ def start_orca(orca: Path, job_dir: Path, stem: str,
 
 
 def _raise_stack_limit() -> None:
-    """D5: give the child the largest stack the machine allows. xtb asks for
+    """Give the child the largest stack the machine allows. xtb asks for
     RLIMIT_STACK's soft limit raised to its hard limit on large molecules; a
     platform that refuses leaves the inherited limit alone, and the program
     still runs."""
@@ -408,7 +408,7 @@ def _raise_stack_limit() -> None:
 def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],  # noqa: PLR0913
                   settle: float,
                   env: dict | None = None) -> tuple[int, int | None, list[str]]:
-    """D4-D5: start an xtb or CREST job, detached, and watch it for `settle`
+    """Start an xtb or CREST job, detached, and watch it for `settle`
     seconds; returns `(pid, returncode, tail)` as `start_orca` does.
 
     The command is the job file's tokens with its own first element -- the
@@ -448,7 +448,7 @@ def start_program(binary: Path, job_dir: Path, stem: str, tokens: list[str],  # 
 
 
 def stop_tree(roots: list[int], grace: float) -> tuple[list[int], list[int]]:
-    """D7: SIGTERM the roots and their descendants, then SIGKILL whatever is
+    """SIGTERM the roots and their descendants, then SIGKILL whatever is
     still alive after `grace` seconds. Returns `(pids, killed)`; only the
     pids passed in -- found by `driver_pids` -- are ever signalled."""
     pids: set[int] = set()

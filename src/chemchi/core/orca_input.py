@@ -354,7 +354,7 @@ def input_qm_atoms(inp: JobInput | None) -> set | None:
 
     The last `QMAtoms` group of a multilayer input is the region ORCA will
     treat as the QM part, so the pane can draw it before the output prints
-    one of its own (D2). A non-multilayer input has no such region."""
+    one of its own. A non-multilayer input has no such region."""
     if inp is None or not inp.multilayer or not inp.region_groups:
         return None
     for name, atoms in reversed(inp.region_groups):
@@ -368,7 +368,7 @@ def initial_hessian(text: str) -> dict | None:
 
     An `inhess Read`/`inhess Generate` line reads or writes a Hessian file,
     named by the first `InHessName "..."`; otherwise `Calc_Hess true` says
-    ORCA computes one. Both are reported in the input's own shape (D12)."""
+    ORCA computes one. Both are reported in the input's own shape."""
     text = COMMENT_RE.sub("", text)
     m = _INHESS_RE.search(text)
     if m:

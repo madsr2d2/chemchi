@@ -419,7 +419,7 @@ def _write_labelled(request: DockRequest, first, second, charges: tuple) -> Dock
 
 
 def dock_pair(request: DockRequest) -> DockAnswer:  # noqa: C901, PLR0912, PLR0915
-    """Write an ORCA-DOCKER job from HOST and GUEST (D20): the host's geometry
+    """Write an ORCA-DOCKER job from HOST and GUEST: the host's geometry
     as `host.xyz`, one `guest.xyz` record per chosen guest point with the
     guest's charge and multiplicity on its comment line, a `%DOCKER` block
     naming the guest file and, with both atoms, a guest-first

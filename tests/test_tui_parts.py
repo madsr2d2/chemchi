@@ -710,7 +710,7 @@ def test_snapshot_prints_a_text_structure():  # noqa: PLR0915
 
 
 def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
-    print("\nD14: a click on a ring, inside it, or on its bond half picks that atom")
+    print("\na click on a ring, inside it, or on its bond half picks that atom")
     import asyncio
     import math
     import tempfile
@@ -852,7 +852,7 @@ def test_a_text_click_picks_from_the_dot_owner_map():  # noqa: PLR0915
 
 
 def test_a_text_click_falls_back_when_the_map_cannot_decide():  # noqa: PLR0915
-    print("\nD14: empty space falls back to pick_atom; an animating mode or a new "
+    print("\nempty space falls back to pick_atom; an animating mode or a new "
           "view drops the map")
     import asyncio
     import tempfile
@@ -988,7 +988,7 @@ def test_the_pane_and_snapshot_need_no_numpy_or_pillow():
 
 
 def test_the_pane_opens_with_every_hydrogen_shown():
-    print("\nD10: the pane hides no hydrogen at any size")
+    print("\nthe pane hides no hydrogen at any size")
     import asyncio
     import tempfile
     import time as _time
@@ -1100,7 +1100,7 @@ def test_a_scrubbed_cycle_without_coordinates_draws_the_borrowed_cycles_orders()
 
 
 def test_the_pane_draws_bond_orders_from_the_shown_point():  # noqa: PLR0915
-    print("\nD16: orders come from the shown point, fall back to the first printed "
+    print("\norders come from the shown point, fall back to the first printed "
           "geometry while following, and are read once per point")
     import asyncio
     import tempfile
@@ -1765,7 +1765,7 @@ def test_the_border_carries_a_path_points_geometry_energy():
 
 def test_the_job_tree_folds():  # noqa: PLR0915
     print("\nthe job list is a tree of folders and files that folds and its folders count "
-          "what needs a look (D2, D8, D9, D10)")
+          "what needs a look")
     import asyncio
     import tempfile
     import time as _time
@@ -1775,7 +1775,7 @@ def test_the_job_tree_folds():  # noqa: PLR0915
 
     opened_all = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
                   "dir:b/c/deep", "b/c/deep", "dir:top", "top"]
-    # The starting folds (D2): the first job's branch open, the rest closed.
+    # The starting folds: the first job's branch open, the rest closed.
     opened_first = ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok",
                     "dir:b/c/deep", "dir:top"]
     closed_all = ["dir:a", "dir:b/c/deep", "dir:top"]
@@ -1789,7 +1789,7 @@ def test_the_job_tree_folds():  # noqa: PLR0915
             while (not (app.jobs and all(j.status_known for j in app.jobs))
                    and _time.monotonic() < deadline):
                 await pilot.pause(0.05)
-            # D2's folds are decided at the first scan after which every job
+            # The folds are decided at the first scan after which every job
             # is parsed; this pause lets that apply reach the table.
             await pilot.pause(0.3)
 
@@ -1798,7 +1798,7 @@ def test_the_job_tree_folds():  # noqa: PLR0915
 
             check("the tree opens on the first job (a/bad): its branch open and "
                   "every other folder closed, and a closed folder still counts the "
-                  "failed job under it (D2, D9, D10)",
+                  "failed job under it",
                   keys() == opened_first
                   and str(table.get_cell("dir:a", "job")) == "▾ a/"
                   and table.get_cell("dir:a", "status").plain == "1 fail"
@@ -1810,14 +1810,14 @@ def test_the_job_tree_folds():  # noqa: PLR0915
 
             await pilot.press("W")
             await pilot.pause(0.2)
-            check("W closes every folder: only the folder rows remain (D8)",
+            check("W closes every folder: only the folder rows remain",
                   keys() == closed_all, f"{keys()}")
 
             table.move_cursor(row=1)  # dir:b/c/deep
             await pilot.press("l")
             await pilot.pause(0.2)
             rows = keys()
-            check("l opens the closed folder under the cursor (D8)",
+            check("l opens the closed folder under the cursor",
                   "dir:b/c/deep" in rows and "b/c/deep" in rows
                   and rows[rows.index("dir:b/c/deep") + 1] == "b/c/deep"
                   and str(table.get_cell("dir:b/c/deep", "job")) == "▾ b/c/deep/",
@@ -1825,24 +1825,24 @@ def test_the_job_tree_folds():  # noqa: PLR0915
 
             await pilot.press("l")
             await pilot.pause(0.2)
-            check("l again steps into the open folder's first row (D8)",
+            check("l again steps into the open folder's first row",
                   cursor_key() == "b/c/deep" and app.selected_label == "b/c/deep",
                   f"{cursor_key()} {app.selected_label!r}")
 
             await pilot.press("h")
             await pilot.pause(0.2)
-            check("h steps out to the parent folder and the panes stay on the job (D8)",
+            check("h steps out to the parent folder and the panes stay on the job",
                   cursor_key() == "dir:b/c/deep" and app.selected_label == "b/c/deep",
                   f"{cursor_key()} {app.selected_label!r}")
 
             await pilot.press("h")
             await pilot.pause(0.2)
-            check("h on the open folder closes it (D8)",
+            check("h on the open folder closes it",
                   keys() == closed_all, f"{keys()}")
 
             await pilot.press("enter")
             await pilot.pause(0.2)
-            check("enter folds the folder under the cursor open (D8)",
+            check("enter folds the folder under the cursor open",
                   keys() == ["dir:a", "dir:b/c/deep", "b/c/deep", "dir:top"],
                   f"{keys()}")
 
@@ -1851,13 +1851,13 @@ def test_the_job_tree_folds():  # noqa: PLR0915
             opened = keys()
             await pilot.press("W")
             await pilot.pause(0.2)
-            check("E opens every folder and W closes every folder (D8)",
+            check("E opens every folder and W closes every folder",
                   opened == opened_all and keys() == closed_all,
                   f"{opened} {keys()}")
 
             app._select_label("a/ok")
             await pilot.pause(0.2)
-            check("a focus on a hidden job opens its folders and lands on its row (D8)",
+            check("a focus on a hidden job opens its folders and lands on its row",
                   "a/ok" in keys() and cursor_key() == "a/ok",
                   f"{keys()} {cursor_key()}")
 
@@ -1873,7 +1873,7 @@ def test_the_job_tree_folds():  # noqa: PLR0915
             await pilot.press("E")
             await pilot.pause(0.2)
             rows = keys()
-            check("a job discovered later joins its folder in discovery order (D7, D10)",
+            check("a job discovered later joins its folder in discovery order",
                   any(j.label == "b/c/later" for j in app.jobs)
                   and closed == ["dir:a", "dir:b/c", "dir:top"]
                   and rows == ["dir:a", "dir:a/bad", "a/bad", "dir:a/ok", "a/ok",
@@ -2077,7 +2077,7 @@ def test_the_sort_keys_cycle_the_job_list():  # noqa: PLR0915
 
 
 def test_the_job_list_is_name_and_status():
-    print("\nthe job list is a name and a short status, and a folder counts its worst (D5)")
+    print("\nthe job list is a name and a short status, and a folder counts its worst")
     import asyncio
     import tempfile
     import time as _time
@@ -2101,13 +2101,13 @@ def test_the_job_list_is_name_and_status():
             await pilot.pause(0.3)
 
             columns = [column.key.value for column in table.ordered_columns]
-            check("the list's columns are the name and the short status (D5)",
+            check("the list's columns are the name and the short status",
                   columns == ["job", "status"]
                   and str(table.get_cell("top", "status")) == "fin"
                   and str(table.get_cell("a/bad", "status")) == "fail",
                   f"{columns} {table.get_cell('top', 'status')!r} "
                   f"{table.get_cell('a/bad', 'status')!r}")
-            check("a folder shows only its most severe kind and its count (D5)",
+            check("a folder shows only its most severe kind and its count",
                   str(table.get_cell("dir:a", "status")) == "1 fail",
                   f"{table.get_cell('dir:a', 'status')!r}")
 
@@ -2133,7 +2133,7 @@ def test_the_job_list_is_name_and_status():
 
 
 def test_the_job_list_names_files():
-    print("\nthe job list's file rows name the file each job is read from (D8, D9)")
+    print("\nthe job list's file rows name the file each job is read from")
     import asyncio
     import tempfile
     import time as _time
@@ -2208,7 +2208,7 @@ def test_the_job_list_names_files():
 
 
 def test_the_jobs_panel_scrollbars():
-    print("\nthe jobs panel scrolls only down and its track takes the pane's surface (D3, D4)")
+    print("\nthe jobs panel scrolls only down and its track takes the pane's surface")
     import asyncio
     import tempfile
     import time as _time
@@ -2234,7 +2234,7 @@ def test_the_jobs_panel_scrollbars():
                             "scrollbar_background_active")]
             surface = Color.parse(app.theme_variables["surface"]).rgb
             geometry = app.query_one("#geometry").background_colors[0].rgb
-            check("the panel hides its horizontal bar and takes the pane's surface (D3, D4)",
+            check("the panel hides its horizontal bar and takes the pane's surface",
                   styles.overflow_x == "hidden"
                   and styles.overflow_y == "auto"
                   and table.show_horizontal_scrollbar is False
@@ -2257,7 +2257,7 @@ def test_the_jobs_panel_scrollbars():
 
 
 def test_the_job_table_fits_its_pane():
-    print("\nthe job table fits its pane and the status ▲/▼ stays whole as it scrolls (D5, sort)")
+    print("\nthe job table fits its pane and the status ▲/▼ stays whole as it scrolls")
     import asyncio
     import tempfile
     import time as _time
@@ -2340,7 +2340,7 @@ def test_the_job_table_fits_its_pane():
 
 
 def test_the_header_names_chemchi_and_the_root():
-    print("\nthe header reads chemchi and shows the root as its subtitle (D9)")
+    print("\nthe header reads chemchi and shows the root as its subtitle")
     import asyncio
     import tempfile
     from pathlib import Path
@@ -2351,7 +2351,7 @@ def test_the_header_names_chemchi_and_the_root():
         app = MonitorApp(root, liveness="mtime", notify_mode="off")
         async with app.run_test(size=(180, 50)) as pilot:
             await pilot.pause(0.1)
-            check("the header reads chemchi, with the root below it (D9)",
+            check("the header reads chemchi, with the root below it",
                   app.title == "chemchi" and app.sub_title == str(app.root),
                   f"{app.title!r} {app.sub_title!r}")
 
@@ -2362,7 +2362,7 @@ def test_the_header_names_chemchi_and_the_root():
 
 
 def test_the_header_bar_is_gone():
-    print("\nthe header bar is gone; the jobs pane's bottom border carries the root (D1)")
+    print("\nthe header bar is gone; the jobs pane's bottom border carries the root")
     import asyncio
     import tempfile
     from pathlib import Path
@@ -2386,7 +2386,7 @@ def test_the_header_bar_is_gone():
 
 
 def test_the_geometry_pane_names_its_job():
-    print("\nthe geometry pane's bottom border names the job it draws (D3)")
+    print("\nthe geometry pane's bottom border names the job it draws")
     import asyncio
     import tempfile
     import time as _time
@@ -2421,7 +2421,7 @@ def test_the_geometry_pane_names_its_job():
             deadline = _time.monotonic() + 2
             while geometry.border_subtitle != "water2" and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
-            check("the pane names the job it draws, and follows the list's cursor (D3)",
+            check("the pane names the job it draws, and follows the list's cursor",
                   first and geometry.border_subtitle == "water2",
                   f"{first} {geometry.border_subtitle!r}")
 
@@ -2432,7 +2432,7 @@ def test_the_geometry_pane_names_its_job():
 
 
 def test_the_pane_draws_an_input_qm_region():
-    print("\nthe pane draws the QM region an input-only job names (D2)")
+    print("\nthe pane draws the QM region an input-only job names")
     import asyncio
     import tempfile
     import time as _time
@@ -2465,7 +2465,7 @@ def test_the_pane_draws_an_input_qm_region():
 
 
 def test_the_chart_marks_the_point_it_selected():
-    print("\nthe chart marks the selected point in its own braille resolution (D4)")
+    print("\nthe chart marks the selected point in its own braille resolution")
     import asyncio
     import tempfile
     import time as _time
@@ -2484,7 +2484,7 @@ def test_the_chart_marks_the_point_it_selected():
                        and len(chart._points) > 1) and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
 
-            # D7: the dot is the theme's error colour, not a fixed Rich word.
+            # The dot is the theme's error colour, not a fixed Rich word.
             selection_color = Color.parse(app.theme_variables["error"]).rgb
             calls = {"vline": [], "scatter": []}
             real_vline, real_scatter = chart.plt.vline, chart.plt.scatter
@@ -2502,7 +2502,7 @@ def test_the_chart_marks_the_point_it_selected():
                       and kw.get("marker") == POINT_MARKER
                       and kw.get("color") == selection_color]
             check("the selection is the theme's error braille dot at cycle 1 "
-                  "and no vertical line (D4)",
+                  "and no vertical line",
                   marked and not calls["vline"]
                   and all(kw.get("marker") == POINT_MARKER for _, kw in calls["scatter"]),
                   f"{calls!r} expected color {selection_color!r}")
@@ -2514,7 +2514,7 @@ def test_the_chart_marks_the_point_it_selected():
 
 
 def test_question_mark_lists_every_key():
-    print("\n? lists every key of the app and its widgets, and the footer is gone (D10)")
+    print("\n? lists every key of the app and its widgets, and the footer is gone")
     import asyncio
     import tempfile
     import time as _time
@@ -2573,7 +2573,7 @@ def test_question_mark_lists_every_key():
                   closed and not isinstance(app.screen, KeysPanel),
                   f"{closed} {type(app.screen).__name__}")
 
-            check("the key panel replaces the footer (D10)",
+            check("the key panel replaces the footer",
                   len(app.query(Footer)) == 0, f"{len(app.query(Footer))}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -2583,7 +2583,7 @@ def test_question_mark_lists_every_key():
 
 
 def test_the_key_panel_is_compact_and_complete():
-    print("\nthe ? panel names every action the four widgets bind and stays compact (D6)")
+    print("\nthe ? panel names every action the four widgets bind and stays compact")
     import asyncio
     import tempfile
     import time as _time
@@ -2610,13 +2610,13 @@ def test_the_key_panel_is_compact_and_complete():
             bound = {action for _, action, _ in (
                 list(JobTree.BINDINGS) + list(ConvergencePlot.BINDINGS)
                 + list(GEOMETRY_BINDINGS) + list(MonitorApp.BINDINGS))}
-            check("the ? panel names every action the four widgets bind (D6)",
+            check("the ? panel names every action the four widgets bind",
                   listed == bound, f"{sorted(listed ^ bound)}")
             box = panel.query_one(Horizontal)
             deadline = _time.monotonic() + 2
             while box.region.width == 0 and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
-            check("the ? panel is at most 100 cells wide and 26 rows tall (D6)",
+            check("the ? panel is at most 100 cells wide and 26 rows tall",
                   box.region.width <= 100 and box.region.height <= 26,
                   f"{box.region.width}x{box.region.height}")
 
@@ -2627,7 +2627,7 @@ def test_the_key_panel_is_compact_and_complete():
 
 
 def test_the_keys_fit_a_narrow_pane():
-    print("\nthe ? panel fits an 80 x 24 pane in a container that scrolls both ways (D2)")
+    print("\nthe ? panel fits an 80 x 24 pane in a container that scrolls both ways")
     import asyncio
     import tempfile
     import time as _time
@@ -2664,7 +2664,7 @@ def test_the_keys_fit_a_narrow_pane():
             while box.virtual_size.width == 0 and _time.monotonic() < deadline:
                 await pilot.pause(0.05)
             check("at 80 x 24 the ? panel's columns fit the frame, inside a "
-                  "ScrollableContainer (D2)",
+                  "ScrollableContainer",
                   box.virtual_size.width <= 76 and box.virtual_size.height <= 22
                   and box.parent is scroller,
                   f"{box.virtual_size.width}x{box.virtual_size.height} "
@@ -3065,7 +3065,7 @@ def test_the_input_popup_fits_a_narrow_pane():
 
 
 def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
-    print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane (D1–D4)")
+    print("\nthe key map uses no Ctrl or Alt: + = - zoom, Shift+arrows pan, Tab changes pane")
     import asyncio
     import tempfile
     import time as _time
@@ -3099,7 +3099,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             )
             chords = [key for key, _action, _text in bound
                       if "ctrl+" in key or "alt+" in key]
-            check("no binding of the four widgets contains ctrl+ or alt+ (D1)",
+            check("no binding of the four widgets contains ctrl+ or alt+",
                   not chords, f"{chords}")
 
             geometry.focus()
@@ -3112,13 +3112,13 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             await pilot.press("equals_sign")
             await pilot.pause(0.2)
             zoomed_again = abs(geometry.zoom - 1.2) < 1e-9
-            check("with nothing picked, + - and = zoom the camera (D2)",
+            check("with nothing picked, + - and = zoom the camera",
                   zoomed_in and zoomed_out and zoomed_again,
                   f"{geometry.zoom} {zoomed_in} {zoomed_out} {zoomed_again}")
 
             await pilot.press("shift+right")
             await pilot.pause(0.2)
-            check("Shift+Right pans the view (D1)",
+            check("Shift+Right pans the view",
                   geometry.pan != (0.0, 0.0, 0.0), f"{geometry.pan}")
 
             geometry.focus()
@@ -3137,13 +3137,13 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             zoom_before = geometry.zoom
             await pilot.press("plus")
             await pilot.pause(0.2)
-            check("+ steps a live preview and leaves the zoom alone (D2)",
+            check("+ steps a live preview and leaves the zoom alone",
                   geometry.session.edits
                   and "to 111.0° (was 104.5°)" in title()
                   and abs(geometry.zoom - zoom_before) < 1e-9,
                   f"{title()!r} {geometry.zoom} {zoom_before}")
 
-            # D1: picks alone must not turn + into an edit key, so pick 0 1
+            # Picks alone must not turn + into an edit key, so pick 0 1
             # (the newest edit is no longer live), bring the camera back to
             # 1.0 with - and check that + zooms rather than stepping the edit
             # (#121: the edit stays).
@@ -3160,7 +3160,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             await pilot.press("plus")
             await pilot.pause(0.2)
             check("with picks but no live edit, + and - zoom the camera and "
-                  "leave the edit (D1, #121)",
+                  "leave the edit (#121)",
                   geometry.session.live_edit is None
                   and len(geometry.session.edits) == 1
                   and geometry.session.edits[-1].target == target
@@ -3173,7 +3173,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
             before = app.focused
             await pilot.press("tab")
             await pilot.pause(0.2)
-            check("Tab moves focus off the job list to another pane (D4)",
+            check("Tab moves focus off the job list to another pane",
                   before is table and app.focused is not None and app.focused is not before,
                   f"{before!r} {app.focused!r}")
 
@@ -3184,7 +3184,7 @@ def test_the_keys_need_no_ctrl_or_alt():  # noqa: PLR0915
 
 
 def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
-    print("\nthe theme picker previews a theme, keeps it and remembers it (D6)")
+    print("\nthe theme picker previews a theme, keeps it and remembers it")
     import asyncio
     import json
     import tempfile
@@ -3202,7 +3202,7 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             async with app.run_test(size=(180, 50)) as pilot:
                 await pilot.pause(0.2)
-                check("a fresh app starts on tokyo-night when nothing is saved (D6)",
+                check("a fresh app starts on tokyo-night when nothing is saved",
                       app.theme == "tokyo-night", app.theme)
 
                 await pilot.press("T")
@@ -3230,7 +3230,7 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
                 await pilot.press("enter")
                 await pilot.pause(0.2)
                 stored = json.loads(config.read_text()) if config.exists() else None
-                check("enter keeps the previewed theme and saves its name (D6)",
+                check("enter keeps the previewed theme and saves its name",
                       app.theme == "atom-one-dark" and stored == {"theme": "atom-one-dark"},
                       f"{app.theme} {stored}")
 
@@ -3240,17 +3240,17 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
             asyncio.run(drive(root))
 
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
-            check("a new app applies the saved theme at start (D6)",
+            check("a new app applies the saved theme at start",
                   app.theme == "atom-one-dark", app.theme)
 
             config.write_text(json.dumps({"theme": "no-such-theme"}))
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
-            check("an unknown saved name is ignored (D6)",
+            check("an unknown saved name is ignored",
                   app.theme == "tokyo-night", app.theme)
 
             config.write_text("not json")
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
-            check("a malformed settings file is ignored like no settings (D6)",
+            check("a malformed settings file is ignored like no settings",
                   app.theme == "tokyo-night", app.theme)
     finally:
         if previous is None:
@@ -3260,7 +3260,7 @@ def test_the_theme_picker_previews_and_remembers():  # noqa: PLR0915
 
 
 def test_statuses_take_the_theme_colours():
-    print("\nstatuses, the summary and the chart follow the theme (D7)")
+    print("\nstatuses, the summary and the chart follow the theme")
     import asyncio
     import tempfile
     import time as _time
@@ -3293,7 +3293,7 @@ def test_statuses_take_the_theme_colours():
                 await pilot.pause(0.05)
             await pilot.pause(0.2)
 
-            # UP4 backlog: _retheme clears the chart's signature, so the next
+            # _retheme clears the chart's signature, so the next
             # draw after a theme change redraws the selected dot. Record what
             # the chart passes, as test_the_chart_marks_the_point_it_selected
             # does, and read the colour after the switch.
@@ -3312,24 +3312,24 @@ def test_statuses_take_the_theme_colours():
             await pilot.pause()
             await pilot.pause()
             status_style = str(table.get_cell("water", "status").style).lower()
-            check("a finished job's status cell takes nord's success colour (D7)",
+            check("a finished job's status cell takes nord's success colour",
                   "#a3be8c" in status_style, status_style)
             summary = app._rendered_text.get("summary", "")
-            check("the summary is markup in nord's success colour (D7)",
+            check("the summary is markup in nord's success colour",
                   "#A3BE8C" in summary, summary[:200])
 
             # The chart marks the selected point in the palette's readable
-            # red (D1), not the theme's raw error colour (2.45:1 on nord).
+            # red, not the theme's raw error colour (2.45:1 on nord).
             palette_red = theme_palette(app)["red"]
             selection_color = Color.parse(palette_red).rgb
             marked = [args for args, kw in calls
                       if len(args) >= 2 and args[0] == [1] and len(args[1]) == 1
                       and kw.get("marker") == POINT_MARKER
                       and kw.get("color") == selection_color]
-            check("the chart redraws the selected dot in nord's readable red (D1)",
+            check("the chart redraws the selected dot in nord's readable red",
                   marked, f"{calls!r} expected color {selection_color!r}")
             surface = app.theme_variables["surface"]
-            check("the chart dot's red is readable on nord's surface (D1)",
+            check("the chart dot's red is readable on nord's surface",
                   contrast(palette_red, surface) >= 3.0,
                   f"{palette_red} on {surface}: {contrast(palette_red, surface)}")
 
@@ -3337,7 +3337,7 @@ def test_statuses_take_the_theme_colours():
             await pilot.pause()
             await pilot.pause()
             background = app.query_one("#geometry").view().background
-            check("the geometry pane takes the theme's surface as its background (D8)",
+            check("the geometry pane takes the theme's surface as its background",
                   background == (216, 216, 216), f"{background}")
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -3347,7 +3347,7 @@ def test_statuses_take_the_theme_colours():
 
 
 def test_every_theme_is_readable():
-    print("\nevery theme the picker offers draws every palette colour readably (D3, D4)")
+    print("\nevery theme the picker offers draws every palette colour readably")
     import asyncio
     import json
     import tempfile
@@ -3356,7 +3356,7 @@ def test_every_theme_is_readable():
     from chemchi.tui import settings
     from chemchi.tui.app import MonitorApp, contrast, pickable_themes, readable, theme_palette
 
-    check("readable() steps a colour that misses the minimum until it reaches it (D4)",
+    check("readable() steps a colour that misses the minimum until it reaches it",
           contrast(readable("#4EBF71", "#D8D8D8"), "#D8D8D8") >= 3.0
           and readable("#4EBF71", "#D8D8D8") != "#4EBF71",
           readable("#4EBF71", "#D8D8D8"))
@@ -3370,7 +3370,7 @@ def test_every_theme_is_readable():
         async def drive(root):
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
             names = pickable_themes(app)
-            check("the picker offers the 19 themes that are not ANSI (D3)",
+            check("the picker offers the 19 themes that are not ANSI",
                   len(names) == 19 and not any(name.startswith("ansi-") for name in names),
                   f"{names}")
 
@@ -3382,13 +3382,13 @@ def test_every_theme_is_readable():
                     palette = theme_palette(app)
                     surface = app.theme_variables["surface"]
                     worst = min(contrast(colour, surface) for colour in palette.values())
-                    check(f"{name}'s palette colours are readable on its surface (D4)",
+                    check(f"{name}'s palette colours are readable on its surface",
                           worst >= 3.0, f"{palette} on {surface}: {worst}")
 
                 app.theme = "nord"
                 await pilot.pause()
                 await pilot.pause()
-                check("a palette colour that is readable already is left alone (D4)",
+                check("a palette colour that is readable already is left alone",
                       theme_palette(app)["green"] == "#A3BE8C", theme_palette(app))
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -3398,7 +3398,7 @@ def test_every_theme_is_readable():
 
             config.write_text(json.dumps({"theme": "ansi-dark"}))
             app = MonitorApp(root, liveness="mtime", notify_mode="off")
-            check("a saved ANSI theme is ignored and tokyo-night stays (D3)",
+            check("a saved ANSI theme is ignored and tokyo-night stays",
                   app.theme == "tokyo-night", app.theme)
     finally:
         if previous is None:
@@ -3408,7 +3408,7 @@ def test_every_theme_is_readable():
 
 
 def test_the_command_palette_is_off():
-    print("\nTextual's ctrl+p command palette is off; the ? panel replaced it (D14)")
+    print("\nTextual's ctrl+p command palette is off; the ? panel replaced it")
     import asyncio
 
     from chemchi.tui.app import MonitorApp
@@ -3427,7 +3427,7 @@ def test_the_command_palette_is_off():
 
 
 def test_w_asks_for_the_keywords():  # noqa: PLR0915
-    print("\nw asks for the draft's keywords, pre-filled from the source (D7)")
+    print("\nw asks for the draft's keywords, pre-filled from the source")
     import asyncio
     import tempfile
     import time as _time
@@ -3515,7 +3515,7 @@ def test_w_asks_for_the_keywords():  # noqa: PLR0915
 
 def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
     print("\n] [ M and g reach the edit session's walks, the pane shows the "
-          "result, and a refusal is notified with today's text (D5, D6)")
+          "result, and a refusal is notified with today's text")
     import asyncio
     import math
     import tempfile
@@ -3654,7 +3654,7 @@ def test_the_group_keys_reach_the_session():  # noqa: C901, PLR0915
 
 
 def test_every_popup_shares_one_frame():  # noqa: PLR0915
-    print("\nevery pop-up shares one 96 x 24 frame (D2)")
+    print("\nevery pop-up shares one 96 x 24 frame")
     import asyncio
     import tempfile
     import time as _time
@@ -3682,7 +3682,7 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
 
                 async def popup(expected, title, label):
                     """Wait for `expected`'s `#popup` to lay out, then check the
-                    frame's size and title (D2)."""
+                    frame's size and title."""
                     box = None
                     deadline = _time.monotonic() + 3
                     while _time.monotonic() < deadline:
@@ -3720,7 +3720,7 @@ def test_every_popup_shares_one_frame():  # noqa: PLR0915
                 await pilot.pause(0.2)
                 await pilot.press("enter")
                 await pilot.pause(0.2)
-                check("keeping a theme closes the picker (D2)",
+                check("keeping a theme closes the picker",
                       not isinstance(app.screen, ThemePicker),
                       f"{type(app.screen).__name__}")
 
