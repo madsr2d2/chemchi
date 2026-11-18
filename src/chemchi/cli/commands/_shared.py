@@ -177,7 +177,15 @@ def runner_for(cmd: Command) -> Callable:
     def run(args) -> int:
         try:
             if cmd.takes_job:
-                job = load_job(read_common(args), args.job)
+                # A structure file is not a job: `describe` reads it itself,
+                # so a `.xyz` target loads no job and no root discovery runs.
+                from ...core.geometry import structure_suffix
+
+                target = args.job
+                if isinstance(target, str) and structure_suffix(Path(target)) is not None:
+                    job = None
+                else:
+                    job = load_job(read_common(args), args.job)
                 result = cmd.handler(args, job)
             else:
                 result = cmd.handler(args)

@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from . import barrier as barriermath
 from . import bondorders, bondset, commandjob, cresttoml, draft, edit, explore_records
@@ -1533,3 +1533,149 @@ def read_sites(request: SitesRequest) -> SitesAnswer:
                         _class_notes(rows),
                         _pair_lines(pair_doc) if request.pairs else None)
     return SitesAnswer(document=document, lines=lines, uncapped=True)
+
+
+# --- describe ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DescribeRequest:
+    """`describe`: one structure's atoms, the job they came from (or None for
+    a structure file), the geometry point they are, the flags that override
+    its charge and multiplicity, and the loader a provenance lineage is read
+    with."""
+    target: str
+    atoms: list
+    job: Job | None = None
+    where: Address = Address()
+    point: Any = None
+    product: bool = False
+    charge: int | None = None
+    mult: int | None = None
+    load: LoadJob | None = None
+
+
+@dataclass(frozen=True)
+class DescribeAnswer(Answer):
+    """`describe`'s answer: the structure document and its text lines."""
+
+
+def _signed_charge(charge: int) -> str:
+    return str(charge) if charge == 0 else f"{charge:+d}"
+
+
+def _ring_sizes_text(sizes: list[int]) -> str:
+    return f" ({', '.join(str(size) for size in sizes)})" if sizes else ""
+
+
+def _shown(value, why: dict, name: str) -> str:
+    if value is not None:
+        return str(value)
+    return f"null ({why.get(name, 'not computed')})"
+
+
+def _primitive_line(name: str, entry: dict) -> str:
+    if "bonds" in entry:
+        listed = " ".join(f"{first}-{second}" for first, second in entry["bonds"])
+    elif name == "formal_charges":
+        listed = " ".join(f"{index}:{charge:+d}" for index, charge in entry["atoms"])
+    else:
+        listed = " ".join(str(index) for index in entry["atoms"])
+    return f"  {name}  {entry['count']}" + (f": {listed}" if listed else "")
+
+
+def _describe_lines(document: dict) -> list[str]:
+    """The short text report: the headline first, then each section in the
+    document's order, with the warnings last."""
+    headline = document["headline"]
+    lines = [f"{headline['formula']}  charge {_signed_charge(document['charge'])} "
+             f"({document['charge_source']})  fragments {headline['fragments']}  "
+             f"rings {headline['rings']}{_ring_sizes_text(headline['ring_sizes'])}"]
+    lines.append("fragments")
+    if document["fragments"]:
+        for number, fragment in enumerate(document["fragments"]):
+            atoms = " ".join(str(index) for index in fragment["atoms"])
+            lines.append(f"  {number}: {fragment['formula']}  atoms {atoms}")
+    else:
+        lines.append("  none")
+    lines.append("rings")
+    if document["rings"]:
+        for ring in document["rings"]:
+            lines.append(f"  {len(ring)}-membered  "
+                         + " ".join(str(index) for index in ring))
+    else:
+        lines.append("  none")
+    why = document["why"]
+    lines.append(f"smiles      {_shown(document['smiles'], why, 'smiles')}")
+    lines.append(f"smiles (H)  {_shown(document['smiles_explicit_h'], why, 'smiles_explicit_h')}")
+    lines.append(f"inchikey    {_shown(document['inchikey'], why, 'inchikey')}")
+    lines.append(f"inchikey (fixed-H)  {_shown(document['inchikey_fixed_h'], why, 'inchikey_fixed_h')}")
+    lines.append("stereocentres")
+    if document["stereocentres"]:
+        for centre in document["stereocentres"]:
+            label = centre["cip"] if centre["cip"] is not None else "no confident label"
+            lines.append(f"  {centre['atom']}  {label}")
+    else:
+        lines.append(f"  {_shown(None if document['stereocentres'] is None else [], why, 'stereocentres')}"
+                     if document["stereocentres"] is None else "  none")
+    lines.append("primitives")
+    if document["primitives"] is None:
+        lines.append(f"  {_shown(None, why, 'primitives')}")
+    else:
+        for name, entry in document["primitives"].items():
+            lines.append(_primitive_line(name, entry))
+    lines.append(f"bonds  {len(document['bonds'])} by the one bond rule")
+    perception = document["perception"]
+    orders = perception["bond_orders"] if perception["bond_orders"] is not None else "none"
+    lines.append(f"perception  {perception['route']}  bond orders {orders}  "
+                 f"RDKit {perception['rdkit_version']}")
+    lines += [f"warning: {warning}" for warning in document["warnings"]]
+    return lines
+
+
+def read_describe(request: DescribeRequest) -> DescribeAnswer:
+    """One structure's constitution: its formula, fragments, rings, SMILES,
+    InChIKeys, stereocentres and objective primitives, with the perception
+    route and the warnings the geometry earns. No chemistry engine runs."""
+    from .describe import ChargeFlags, resolve_charge
+
+    warnings: list[str] = []
+    charge, mult, charge_source, mult_source = resolve_charge(
+        request.job, request.atoms,
+        ChargeFlags(request.charge, request.mult, request.product), warnings)
+    smiles_text = None
+    if request.job is not None and request.load is not None:
+        smiles_text = provenance_smiles(request.job, request.load, warnings)
+
+    from ..build import structure as chemistry
+
+    facts = chemistry.constitution(request.atoms, charge, smiles_text, warnings)
+    fields = facts.document
+    sizes = [len(ring) for ring in fields["rings"]]
+    document = {
+        "target": request.target,
+        "point": point_doc(request.point) if request.point is not None else None,
+        "atom_count": fields["atom_count"],
+        "charge": charge,
+        "mult": mult,
+        "charge_source": charge_source,
+        "mult_source": mult_source,
+        "headline": {"formula": fields["formula"], "charge": charge,
+                     "fragments": len(fields["fragments"]),
+                     "rings": len(fields["rings"]), "ring_sizes": sizes},
+        "formula": fields["formula"],
+        "fragments": fields["fragments"],
+        "rings": fields["rings"],
+        "atoms": fields["atoms"],
+        "bonds": fields["bonds"],
+        "smiles": fields["smiles"],
+        "smiles_explicit_h": fields["smiles_explicit_h"],
+        "inchikey": fields["inchikey"],
+        "inchikey_fixed_h": fields["inchikey_fixed_h"],
+        "stereocentres": fields["stereocentres"],
+        "primitives": fields["primitives"],
+        "perception": fields["perception"],
+        "why": facts.why,
+        "warnings": warnings,
+    }
+    return DescribeAnswer(document=document, lines=_describe_lines(document))

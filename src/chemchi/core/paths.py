@@ -608,10 +608,12 @@ def _ensemble_path(job) -> PathView | None:
 
 def _ensemble_label(job) -> str | None:
     """The runtype whose fixed-name file the job's structures land in,
-    or None when the input does not name one."""
+    or None when the input does not name one. A command-line run's labels
+    start from `Conformers` and add the screen's, so the LAST one names the
+    file that run writes."""
     if job.input is None:
         return None
-    return next((run for run in job.input.run_types
+    return next((run for run in reversed(job.input.run_types)
                  if run in cresttoml.ENSEMBLE_FILES), None)
 
 

@@ -1,0 +1,852 @@
+"""`chemchi describe`: one structure's constitution, perception and charge.
+
+Every test builds its own synthetic job or `.xyz` file and drives the
+command; expected values are hand-written from the spec or from the synthetic
+molecule's own construction, never read back from the command.
+"""
+import math
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from support.runner import (
+    FAILURES,
+    check,
+    run_script,
+    suite_tmpdir,
+)
+from support.fixtures import (
+    ACETATE_XYZ,
+    _water_job,
+    acetate_toml,
+    bench_job,
+    bench_scan,
+    irc_tree,
+    multilayer_job,
+    new_smiles_job,
+    run_chemchi,
+    run_json,
+    sites_cli,
+)
+
+# The top-level key set `describe` prints in every case, this ticket's shape.
+KEYS = {
+    "schema", "target", "point", "atom_count", "charge", "mult",
+    "charge_source", "mult_source", "headline", "formula", "fragments", "rings",
+    "atoms", "bonds", "smiles", "smiles_explicit_h", "inchikey",
+    "inchikey_fixed_h", "stereocentres", "primitives", "perception", "why",
+    "warnings",
+}
+
+
+def _smiles_atoms(smiles):
+    """A synthetic geometry from a SMILES: RDKit in the test, never the
+    package, and every hydrogen explicit so the formula is hand-countable."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=7)
+    conformer = mol.GetConformer()
+    return [(atom.GetSymbol(),) + tuple(conformer.GetAtomPosition(atom.GetIdx()))
+            for atom in mol.GetAtoms()]
+
+
+def _write_xyz(path, atoms):
+    path.write_text(str(len(atoms)) + "\n\n"
+                    + "\n".join(f"{element} {x!r} {y!r} {z!r}"
+                                for element, x, y, z in atoms) + "\n")
+    return path
+
+
+def _describe(root, *argv):
+    return run_json([*sites_cli(root), "describe", *argv])
+
+
+def _text(root, *argv):
+    return run_chemchi([*sites_cli(root), "describe", *argv])
+
+
+def _first_line(out):
+    return out.splitlines()[0] if out.splitlines() else ""
+
+
+def test_describe_is_registered_with_help_arguments_and_a_matrix_row():
+    print("\ndescribe: registered, takes a JOB, refuses a remote root, documented")
+    from chemchi.cli import build_parser, subcommands
+    from chemchi.cli.commands import COMMANDS
+    from pathlib import Path
+
+    names = [command.name for command in COMMANDS]
+    check("describe is in COMMANDS after connectivity",
+          names.index("describe") > names.index("connectivity"),
+          f"{names[max(0, names.index('describe') - 1):names.index('describe') + 2]}")
+    command = next(item for item in COMMANDS if item.name == "describe")
+    check("describe takes a JOB and is refused on a remote root",
+          command.takes_job and command.remote_refused, f"{command}")
+    parser = subcommands(build_parser())["describe"]
+    options = {action.dest for action in parser._actions}
+    check("the parser has --point, --step, --charge, --mult and --max-lines",
+          {"point", "step", "charge", "mult", "max_lines"} <= options,
+          f"{sorted(options)}")
+    root = Path(__file__).resolve().parents[1]
+    manual = (root / "docs" / "commands.md").read_text()
+    check("the manual pastes the describe --help block",
+          "### `chemchi describe`" in manual and "--charge N" in manual
+          and "--mult M" in manual, "the describe block is missing")
+    check("compare_trees has describe in its matrix and read commands",
+          "describe" in compare_matrix()[0] and "describe" in compare_matrix()[1],
+          f"{compare_matrix()[0].get('describe')}")
+
+
+def compare_matrix():
+    """The matrix entry and read command list, read through the tool's own
+    module so a command missing from either fails here."""
+    from compare_trees import MATRIX, READ_COMMANDS
+
+    return MATRIX, READ_COMMANDS
+
+
+def test_describe_headline_holds_formula_charge_fragments_and_rings():
+    print("\ndescribe: the first line holds the Hill formula, charge, fragments and rings")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ester = _smiles_atoms("CC(=O)OCC")
+        water = [(element, x + 12.0, y, z) for element, x, y, z in _smiles_atoms("O")]
+        atoms = ester + water
+        bench_job(root, "mix", "! B97-3c Opt", atoms, charge=0, mult=1)
+        code, doc, err = _describe(root, "mix")
+        check("the job's document is printed", code == 0 and doc is not None,
+              f"{code} {err!r}")
+        if doc is None:
+            return
+        check("the headline is C4H10O3, charge 0, 2 fragments, no ring",
+              doc["headline"] == {"formula": "C4H10O3", "charge": 0, "fragments": 2,
+                                  "rings": 0, "ring_sizes": []},
+              f"{doc['headline']}")
+        check("the first text line holds the same facts",
+              _first_line(_text(root, "mix")[1]).startswith(
+                  "C4H10O3  charge 0 (job input)  fragments 2  rings 0"),
+              f"{_first_line(_text(root, 'mix')[1])!r}")
+        code, doc, err = _describe(root, "mix", "--json")
+        fragments = doc["fragments"] if doc else None
+        check("the fragments carry their Hill formulas and atoms",
+              fragments == [
+                  {"formula": "C4H8O2", "atoms": list(range(14))},
+                  {"formula": "H2O", "atoms": [14, 15, 16]}],
+              f"{fragments}")
+
+
+def test_describe_lists_rings_with_size_and_atoms():
+    print("\ndescribe: a cyclohexanol has one six-membered ring of its six carbons")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "OC1CCCCC1", "cyclohexanol")
+        check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "cyclohexanol")
+        check("one ring, six atoms, the six carbons in the written order",
+              code == 0 and doc is not None
+              and doc["rings"] == [[1, 2, 3, 4, 5, 6]]
+              and doc["headline"]["rings"] == 1
+              and doc["headline"]["ring_sizes"] == [6],
+              f"{code} {(doc or {}).get('rings')} {err!r}")
+
+
+def test_describe_smiles_forms_and_both_inchikeys():
+    print("\ndescribe: canonical and H-explicit SMILES, and the standard and fixed-H keys")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        original = _smiles_atoms("OCCO")
+        moved = list(original)
+        # The H on O0 is atom 4 in this SMILES's explicit order; put it on O3,
+        # 0.97 A from O3 along the direction away from C2.
+        oxygen = moved[3][1:]
+        carbon = moved[2][1:]
+        direction = [oxygen[i] - carbon[i] for i in range(3)]
+        length = math.sqrt(sum(value * value for value in direction))
+        moved[4] = (moved[4][0],) + tuple(
+            oxygen[i] + 0.97 * direction[i] / length for i in range(3))
+        _write_xyz(root / "diol.xyz", original)
+        _write_xyz(root / "moved.xyz", moved)
+        code_a, first, err_a = _describe(root, str(root / "diol.xyz"), "--charge", "0")
+        code_b, second, err_b = _describe(root, str(root / "moved.xyz"), "--charge", "0")
+        check("both diol tautomers are read", code_a == 0 and code_b == 0,
+              f"{code_a} {code_b} {err_a!r} {err_b!r}")
+        if first is None or second is None:
+            return
+        check("the formula stays C2H6O2 while the H-explicit SMILES changes",
+              first["formula"] == second["formula"] == "C2H6O2"
+              and first["smiles_explicit_h"] != second["smiles_explicit_h"]
+              and "[H]" in first["smiles_explicit_h"],
+              f"{first['formula']} {second['formula']} "
+              f"{first['smiles_explicit_h']} {second['smiles_explicit_h']}")
+        check("the canonical SMILES holds no explicit hydrogen atom",
+              "[H]" not in first["smiles"], f"{first['smiles']}")
+
+        code, out, err = new_smiles_job(root, "CCO", "eth")
+        code, ethanol, err = _describe(root, "eth")
+        check("ethanol's standard InChIKey is the independent one",
+              code == 0 and ethanol is not None
+              and ethanol["inchikey"] == "LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+              f"{code} {(ethanol or {}).get('inchikey')} {err!r}")
+
+        _write_xyz(root / "amide.xyz", _smiles_atoms("CC(=O)N"))
+        _write_xyz(root / "imidic.xyz", _smiles_atoms("CC(O)=N"))
+        code_a, amide, err_a = _describe(root, str(root / "amide.xyz"), "--charge", "0")
+        code_b, imidic, err_b = _describe(root, str(root / "imidic.xyz"), "--charge", "0")
+        check("acetamide and acetimidic acid share a standard key but differ at fixed H",
+              code_a == 0 and code_b == 0 and amide is not None and imidic is not None
+              and amide["inchikey"] == imidic["inchikey"]
+              and amide["inchikey_fixed_h"] != imidic["inchikey_fixed_h"],
+              f"{code_a} {code_b} {err_a!r} {err_b!r} "
+              f"{(amide or {}).get('inchikey')} {(imidic or {}).get('inchikey')}")
+
+
+def test_describe_reports_cip_stereocentres_and_no_confident_flat_centre():
+    print("\ndescribe: CIP R and S, mirrored, and a near-planar centre with no label")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "CC[C@@H](C)O", "one")
+        check("the R job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "one")
+        check("one centre at atom 2 labelled R",
+              code == 0 and doc is not None
+              and doc["stereocentres"] == [{"atom": 2, "cip": "R"}],
+              f"{code} {(doc or {}).get('stereocentres')} {err!r}")
+        code, out, err = new_smiles_job(root, "CC[C@H](C)O", "other")
+        code, doc, err = _describe(root, "other")
+        check("the mirror image reports S at the same atom",
+              code == 0 and doc is not None
+              and doc["stereocentres"] == [{"atom": 2, "cip": "S"}],
+              f"{code} {(doc or {}).get('stereocentres')} {err!r}")
+
+        # CHBrClF: four distinct substituents. At z = 0.2 A out of the plane
+        # the centre is tetrahedral (RDKit says S); at 0.1 A the measured
+        # distance to the substituents' plane is 0.09 A, under the 0.10 A
+        # threshold, so no label is confident.
+        def bromo(z):
+            distances = (("H", 1.09), ("F", 1.35), ("Cl", 1.77), ("Br", 1.94))
+            angles = (0.0, 90.0, 180.0, 275.0)
+            atoms = [("C", 0.0, 0.0, 0.0)]
+            for number, ((element, length), angle) in enumerate(
+                    zip(distances, angles), 1):
+                radians = math.radians(angle)
+                atoms.append((element, length * math.cos(radians),
+                              length * math.sin(radians),
+                              z * (1 if number % 2 else -1)))
+            return atoms
+
+        _write_xyz(root / "flat.xyz", bromo(0.1))
+        _write_xyz(root / "tetra.xyz", bromo(0.2))
+        code, flat, err = _describe(root, str(root / "flat.xyz"), "--charge", "0")
+        code2, tetra, err2 = _describe(root, str(root / "tetra.xyz"), "--charge", "0")
+        check("the tetrahedral CHBrClF is labelled S",
+              code2 == 0 and tetra is not None
+              and tetra["stereocentres"] == [{"atom": 0, "cip": "S"}],
+              f"{code2} {(tetra or {}).get('stereocentres')} {err2!r}")
+        check("the flattened centre has no label and a warning names atom 0",
+              code == 0 and flat is not None
+              and flat["stereocentres"] == [{"atom": 0, "cip": None}]
+              and any("atom 0" in warning and "near-planar" in warning
+                      for warning in flat["warnings"]),
+              f"{code} {(flat or {}).get('stereocentres')} "
+              f"{(flat or {}).get('warnings')} {err!r}")
+
+
+def test_describe_prints_every_objective_primitive():
+    print("\ndescribe: bond and atom primitives, with an aromatic bond never a C=C")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cases = {
+            "mix": ("CC(=O)OOC(=O)C=C", {
+                "C=O": (2, [[1, 2], [5, 6]]), "C-O": (2, [[1, 3], [4, 5]]),
+                "O-O": (1, [[3, 4]]), "C=C": (1, [[7, 8]])}),
+            "amino": ("CNO", {"C-N": (1, [[0, 1]]), "N-O": (1, [[1, 2]])}),
+            "sulfone": ("CS(=O)(=O)C", {"S=O": (2, [[1, 2], [1, 3]])}),
+            "phos": ("CP(=O)(O)O", {"P=O": (1, [[1, 2]])}),
+        }
+        for name, (smiles, _expected) in cases.items():
+            code, out, err = new_smiles_job(root, smiles, name)
+            check(f"the {name} job is written", code == 0, f"{code} {(out + err)!r}")
+        for name, (smiles, expected) in cases.items():
+            code, doc, err = _describe(root, name)
+            if doc is None:
+                check(f"{name}'s document is printed", False, f"{code} {err!r}")
+                continue
+            for primitive, (count, bonds) in expected.items():
+                check(f"{smiles}: {primitive} is {count} with the hand-written bonds",
+                      doc["primitives"][primitive] == {"count": count, "bonds": bonds},
+                      f"{doc['primitives'][primitive]}")
+        code, out, err = new_smiles_job(root, "c1ccccc1", "benzene")
+        _, benzene, err = _describe(root, "benzene")
+        check("benzene has six aromatic atoms and no C=C or C-O",
+              benzene is not None and benzene["primitives"]["aromatic"]
+              == {"count": 6, "atoms": [0, 1, 2, 3, 4, 5]}
+              and benzene["primitives"]["C=C"] == {"count": 0, "bonds": []}
+              and benzene["primitives"]["C-O"] == {"count": 0, "bonds": []},
+              f"{(benzene or {}).get('primitives')} {err!r}")
+        code, out, err = new_smiles_job(root, "[NH4+]", "ammonium")
+        _, ammonium, err = _describe(root, "ammonium")
+        check("the ammonium N is the one formal charge",
+              ammonium is not None and ammonium["primitives"]["formal_charges"]
+              == {"count": 1, "atoms": [[0, 1]]},
+              f"{(ammonium or {}).get('primitives')} {err!r}")
+        code, out, err = new_smiles_job(root, "[CH3]", "methyl")
+        _, methyl, err = _describe(root, "methyl")
+        check("the methyl C is the one radical",
+              methyl is not None and methyl["primitives"]["radicals"]
+              == {"count": 1, "atoms": [0]},
+              f"{(methyl or {}).get('primitives')} {err!r}")
+
+
+def test_describe_prints_the_perception_route_and_rdkit_version():
+    print("\ndescribe: bond orders from SMILES, else from the geometry, with RDKit's version")
+    import tempfile
+    from pathlib import Path
+    from rdkit import rdBase
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "CCO", "from_smiles")
+        check("the SMILES job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "from_smiles")
+        check("a matching provenance SMILES gives bond orders from SMILES",
+              code == 0 and doc is not None
+              and doc["perception"] == {"route": "smiles", "bond_orders": "from SMILES",
+                                        "rdkit_version": rdBase.rdkitVersion},
+              f"{code} {(doc or {}).get('perception')} {err!r}")
+        lines = (root / "from_smiles" / "job.xyz").read_text().splitlines()
+        rows = [line.split() for line in lines[2:]]
+        # Stretch the C-H bond at atom 3 past the C-H limit, so the SMILES
+        # connectivity no longer matches the geometry; the fragments still
+        # perceive a valid bond ordering.
+        carbon, hydrogen = [float(value) for value in rows[0][1:]], \
+            [float(value) for value in rows[3][1:]]
+        direction = [hydrogen[i] - carbon[i] for i in range(3)]
+        length = math.sqrt(sum(value * value for value in direction))
+        rows[3] = [rows[3][0]] + [repr(carbon[i] + 1.35 * direction[i] / length)
+                                  for i in range(3)]
+        (root / "from_smiles" / "job.xyz").write_text(
+            "\n".join(lines[:2] + [" ".join(row) for row in rows]) + "\n")
+        code, doc, err = _describe(root, "from_smiles")
+        check("a stretched geometry falls back to perceived bond orders with a warning",
+              code == 0 and doc is not None
+              and doc["perception"]["route"] == "geometry"
+              and doc["perception"]["bond_orders"] == "perceived from geometry"
+              and any("does not match" in warning for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('perception')} "
+              f"{(doc or {}).get('warnings')} {err!r}")
+        _write_xyz(root / "bare.xyz", _smiles_atoms("CCO"))
+        code, doc, err = _describe(root, str(root / "bare.xyz"), "--charge", "0")
+        check("a bare .xyz is perceived from the geometry",
+              code == 0 and doc is not None
+              and doc["perception"]["route"] == "geometry"
+              and doc["perception"]["bond_orders"] == "perceived from geometry",
+              f"{code} {(doc or {}).get('perception')} {err!r}")
+
+
+def test_describe_uses_the_one_bond_rule():
+    print("\ndescribe: the bonds are core.geometry.bonds, and changes sees the same diff")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        code, doc, err = _describe(root, "water")
+        code2, connectivity, err2 = run_json([*sites_cli(root), "connectivity",
+                                              "water", "--list"])
+        check("describe's bond list is connectivity's current bond list",
+              code == 0 and code2 == 0 and doc is not None and connectivity is not None
+              and doc["bonds"] == [entry["atoms"] for entry in connectivity["current"]],
+              f"{code} {code2} {(doc or {}).get('bonds')} "
+              f"{[(entry['atoms']) for entry in (connectivity or {}).get('current', [])]} "
+              f"{err!r} {err2!r}")
+        from chemchi.core.geometry import bonds, read_xyz
+
+        _write_xyz(root / "rule.xyz", _smiles_atoms("CCO"))
+        _, rule, err = _describe(root, str(root / "rule.xyz"), "--charge", "0")
+        check("the bond list is the package's one bond rule",
+              rule is not None
+              and rule["bonds"] == [list(pair) for pair in
+                                    bonds(read_xyz(root / "rule.xyz"))],
+              f"{(rule or {}).get('bonds')} {err!r}")
+
+        # One H moved from a carbon to the oxygen changes exactly two bonds.
+        atoms = _smiles_atoms("CCO")
+        moved = list(atoms)
+        # H7 is on C1; place it 0.97 A from O2 along O2-C1, so it moves from
+        # the carbon to the oxygen.
+        carbon, oxygen = atoms[1][1:], atoms[2][1:]
+        direction = [oxygen[i] - carbon[i] for i in range(3)]
+        length = math.sqrt(sum(value * value for value in direction))
+        moved[7] = (moved[7][0],) + tuple(
+            oxygen[i] + 0.97 * direction[i] / length for i in range(3))
+        _write_xyz(root / "a.xyz", atoms)
+        _write_xyz(root / "b.xyz", moved)
+        _, a, err_a = _describe(root, str(root / "a.xyz"), "--charge", "0")
+        _, b, err_b = _describe(root, str(root / "b.xyz"), "--charge", "0")
+        code_c, changed, err_c = run_json([*sites_cli(root), "changes",
+                                           str(root / "a.xyz"), str(root / "b.xyz")])
+        if None in (a, b, changed):
+            check("the pair is read", False, f"{err_a!r} {err_b!r} {err_c!r}")
+            return
+        before = {tuple(pair) for pair in a["bonds"]}
+        after = {tuple(pair) for pair in b["bonds"]}
+        formed = {tuple(pair) for pair in changed["formed"]}
+        broken = {tuple(pair) for pair in changed["broken"]}
+        check("changes reports exactly the bonds describe's two lists differ by",
+              formed == after - before and broken == before - after,
+              f"formed {formed} broken {broken} "
+              f"describe {after - before} {before - after}")
+
+        import subprocess
+        from pathlib import Path as _Path
+
+        source = _Path(__file__).resolve().parents[1] / "src" / "chemchi"
+        found = subprocess.run(["grep", "-rn", "DetermineBonds(", str(source)],
+                               capture_output=True, text=True).stdout.splitlines()
+        files = {line.split(":", 1)[0] for line in found}
+        bare = {name.rsplit("/", 1)[-1] for name in files}
+        check("the only DetermineBonds call is the build command's and sites's",
+              bare <= {"core.py", "sites.py"},
+              f"{files}")
+
+
+def test_describe_warns_of_a_pair_near_the_bond_cutoff():
+    print("\ndescribe: 0.97x and 1.03x the C-O limit are borderline; 0.90x is not")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # The limit the test computes for itself, from the Cordero radii.
+        limit = 1.2 * (0.76 + 0.66)
+        for factor in (0.90, 0.97, 1.03):
+            _write_xyz(root / f"co{factor}.xyz",
+                 [("C", 0.0, 0.0, 0.0), ("O", limit * factor, 0.0, 0.0)])
+            code, doc, err = _describe(root, str(root / f"co{factor}.xyz"),
+                                       "--charge", "0")
+            warnings = (doc or {}).get("warnings", [])
+            borderline = [warning for warning in warnings
+                          if "borderline" in warning and "0 C" in warning
+                          and "1 O" in warning]
+            if factor == 0.90:
+                check("0.90x the limit draws no borderline warning",
+                      code == 0 and doc is not None and not borderline,
+                      f"{code} {warnings} {err!r}")
+            else:
+                check(f"{factor}x the limit draws a warning naming both atoms",
+                      code == 0 and doc is not None and len(borderline) == 1
+                      and f"{factor:.2f}" in borderline[0],
+                      f"{code} {warnings} {err!r}")
+
+
+def test_describe_keeps_connectivity_facts_when_bond_orders_fail():
+    print("\ndescribe: a failed perception still gives formula, fragments, rings and bonds")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # A carbon with five bonds is no valid valence.
+        atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+                 ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09)]
+        _write_xyz(root / "ch5.xyz", atoms)
+        code, doc, err = _describe(root, str(root / "ch5.xyz"), "--charge", "1")
+        check("the report still exits 0", code == 0 and doc is not None,
+              f"{code} {err!r}")
+        if doc is None:
+            return
+        check("formula, fragments, rings and bonds are present",
+              doc["formula"] == "CH5" and doc["fragments"] == [
+                  {"formula": "CH5", "atoms": [0, 1, 2, 3, 4, 5]}]
+              and doc["rings"] == [] and len(doc["bonds"]) == 5,
+              f"{doc['formula']} {doc['fragments']} {doc['rings']} {doc['bonds']}")
+        check("every field that needs bond orders is null with a why",
+              all(doc[name] is None for name in (
+                  "smiles", "smiles_explicit_h", "inchikey", "inchikey_fixed_h",
+                  "stereocentres", "primitives"))
+              and set(doc["why"]) == {"smiles", "smiles_explicit_h", "inchikey",
+                                      "inchikey_fixed_h", "stereocentres", "primitives"},
+              f"{ {name: doc[name] for name in ('smiles', 'primitives')} } {doc['why']}")
+        check("a warning names the failed perception and the charge",
+              any("bond orders cannot be perceived" in warning and "charge 1" in warning
+                  for warning in doc["warnings"]), f"{doc['warnings']}")
+        check("standard error holds no RDKit log line", err == "", repr(err))
+
+
+def test_describe_resolves_the_charge_and_multiplicity():
+    print("\ndescribe: flag, job input, total layer, and an assumed multiplicity")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        code, doc, err = _describe(root, "water", "--charge", "-1", "--mult", "2")
+        check("--charge and --mult win and the report says so",
+              code == 0 and doc is not None and doc["charge"] == -1
+              and doc["mult"] == 2 and doc["charge_source"] == "flag"
+              and doc["mult_source"] == "flag",
+              f"{code} {(doc or {}).get('charge')} {(doc or {}).get('charge_source')} "
+              f"{(doc or {}).get('mult_source')} {err!r}")
+        code, doc, err = _describe(root, "water")
+        check("a job's own input states the charge and multiplicity",
+              code == 0 and doc is not None and doc["charge"] == 0
+              and doc["charge_source"] == "job input"
+              and doc["mult_source"] == "job input",
+              f"{code} {(doc or {}).get('charge_source')} "
+              f"{(doc or {}).get('mult_source')} {err!r}")
+
+        multilayer_job(root)
+        code, doc, err = _describe(root, "multi")
+        check("a multilayer job reads the total layer's charge 0 and mult 1",
+              code == 0 and doc is not None and doc["charge"] == 0 and doc["mult"] == 1
+              and doc["charge_source"] == "job input",
+              f"{code} {(doc or {}).get('charge')} {(doc or {}).get('mult')} "
+              f"{(doc or {}).get('charge_source')} {err!r}")
+
+        # A methyl radical's nine electrons make the assumed multiplicity 2.
+        atoms = _smiles_atoms("[CH3]")
+        _write_xyz(root / "methyl.xyz", atoms)
+        code, doc, err = _describe(root, str(root / "methyl.xyz"), "--charge", "0")
+        check("an unstated multiplicity of an odd electron count is 2, assumed",
+              code == 0 and doc is not None and doc["mult"] == 2
+              and doc["mult_source"] == "assumed",
+              f"{code} {(doc or {}).get('mult')} {(doc or {}).get('mult_source')} "
+              f"{err!r}")
+        code, doc, err = _describe(root, str(root / "methyl.xyz"))
+        check("a bare .xyz with no --charge exits 2 naming the missing charge",
+              code == 2 and doc is None and "--charge" in err,
+              f"{code} {err!r}")
+
+
+def test_describe_reads_a_crest_runtype_charge():
+    print("\ndescribe: protonate +1 and deprotonate -1 from the run, tautomerize keeps it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def crest(name, runtype, charge, flags=None):
+            folder = root / name
+            folder.mkdir(parents=True)
+            (folder / "job.xyz").write_text(ACETATE_XYZ)
+            if flags is None:
+                (folder / "job.toml").write_text(acetate_toml(runtype=runtype,
+                                                              charge=charge))
+                command = "crest job.toml"
+            else:
+                command = f"crest job.xyz --{runtype} --chrg {charge}"
+            (folder / "job.out").write_text(
+                "Conformer-Rotamer Ensemble Sampling Tool\n"
+                "Command line input:\n"
+                f" $ {command}\n"
+                "CREST terminated normally.\n")
+            frame = "7\n-10.0\n" + "\n".join(ACETATE_XYZ.splitlines()[2:])
+            ensemble = {"protonate": "protonated.xyz",
+                        "deprotonate": "deprotonated.xyz",
+                        "tautomerize": "tautomers.xyz"}[runtype]
+            (folder / ensemble).write_text((frame + "\n") * 2)
+            return folder
+
+        crest("proton", "protonate", -1)
+        code, doc, err = _describe(root, "proton", "--point", "1")
+        check("a TOML protonate product is input -1 + 1 = 0, inferred from runtype",
+              code == 0 and doc is not None and doc["charge"] == 0
+              and doc["charge_source"] == "inferred from runtype",
+              f"{code} {(doc or {}).get('charge')} "
+              f"{(doc or {}).get('charge_source')} {err!r}")
+
+        crest("deprotonate_x", "protonate", 0)
+        code, doc, err = _describe(root, "deprotonate_x", "--point", "1")
+        check("a protonate job in a folder named deprotonate_x still reads +1",
+              code == 0 and doc is not None and doc["charge"] == 1
+              and doc["charge_source"] == "inferred from runtype",
+              f"{code} {(doc or {}).get('charge')} {err!r}")
+
+        crest("loss", "deprotonate", 0)
+        code, doc, err = _describe(root, "loss", "--point", "1")
+        check("a deprotonate product is input 0 - 1 = -1",
+              code == 0 and doc is not None and doc["charge"] == -1
+              and doc["charge_source"] == "inferred from runtype",
+              f"{code} {(doc or {}).get('charge')} {err!r}")
+
+        crest("taut", "tautomerize", -1)
+        code, doc, err = _describe(root, "taut", "--point", "1")
+        check("a tautomerize product keeps the input charge with CREST's charge-0 warning",
+              code == 0 and doc is not None and doc["charge"] == -1
+              and doc["charge_source"] == "job input"
+              and any("tautomerize at charge 0" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('charge')} "
+              f"{(doc or {}).get('charge_source')} {(doc or {}).get('warnings')} {err!r}")
+
+        code, doc, err = _describe(root, "proton")
+        check("a CREST job with no point reads its input charge, with no inference",
+              code == 0 and doc is not None and doc["charge"] == -1
+              and doc["charge_source"] == "job input"
+              and (doc["point"] or {}).get("source") == "input geometry, job.xyz",
+              f"{code} {(doc or {}).get('charge')} "
+              f"{(doc or {}).get('charge_source')} {(doc or {}).get('point')} {err!r}")
+
+        crest("flagrun", "protonate", -1, flags=True)
+        code, doc, err = _describe(root, "flagrun", "--point", "1")
+        check("a command-line --protonate run is read the same way",
+              code == 0 and doc is not None and doc["charge"] == 0
+              and doc["charge_source"] == "inferred from runtype",
+              f"{code} {(doc or {}).get('charge')} "
+              f"{(doc or {}).get('charge_source')} {err!r}")
+
+
+def test_describe_addresses_jobs_files_points_and_steps():
+    print("\ndescribe: a job, .inp, .out, label part, .xyz, a point, a step, and refusals")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        for argument, label in ((str(root / "water"), "folder"),
+                                (str(root / "water" / "job.inp"), ".inp file"),
+                                (str(root / "water" / "job.out"), ".out file"),
+                                ("wat", "label part")):
+            code, doc, err = _describe(root, argument)
+            check(f"the target {label} is read", code == 0 and doc is not None
+                  and doc["formula"] == "H2O", f"{code} {err!r}")
+        _write_xyz(root / "free.xyz", _smiles_atoms("O"))
+        code, doc, err = _describe(root, str(root / "free.xyz"), "--charge", "0")
+        check("a .xyz file is read with its own charge flag",
+              code == 0 and doc is not None and doc["formula"] == "H2O",
+              f"{code} {err!r}")
+
+        irc_tree(root / "irc")
+        code, doc, err = _describe(root, "irc", "--point", "-1")
+        check("--point selects an IRC end",
+              code == 0 and doc is not None and doc["formula"] == "H2O"
+              and (doc["point"] or {}).get("scan_step") is None
+              and (doc["point"] or {}).get("cycle") == 0
+              and (doc["point"] or {}).get("source"),
+              f"{code} {(doc or {}).get('point')} {err!r}")
+        code, out, err = _text(root, "irc", "--point", "99")
+        check("an out-of-range point exits 2", code == 2 and out == "",
+              f"{code} {out!r} {err!r}")
+
+        bench_scan(root, "scanjob", [-1.0, -2.0, -3.0])
+        code, doc, err = _describe(root, "scanjob", "--step", "2")
+        check("--step selects a scan step",
+              code == 0 and doc is not None
+              and (doc["point"] or {}).get("scan_step") == 2,
+              f"{code} {(doc or {}).get('point')} {err!r}")
+        code, out, err = _text(root, "scanjob", "--step", "99")
+        check("an out-of-range step exits 2", code == 2 and out == "",
+              f"{code} {out!r} {err!r}")
+
+        code, out, err = _text(root, "no-such-job")
+        check("an unreadable target exits 2", code == 2 and out == "",
+              f"{code} {out!r} {err!r}")
+        code, out, err = _text(root, str(root / "missing.xyz"))
+        check("an unreadable structure file exits 2", code == 2 and out == "",
+              f"{code} {out!r} {err!r}")
+
+
+def test_describe_warns_of_the_forms_to_doubt():
+    print("\ndescribe: bridging H, zwitterion, odd valence, radical and metal warnings")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_xyz(root / "bridge.xyz", [("O", -1.0, 0.0, 0.0), ("O", 1.0, 0.0, 0.0),
+                                   ("H", 0.0, 0.0, 0.0)])
+        code, doc, err = _describe(root, str(root / "bridge.xyz"), "--charge", "0")
+        check("a bridging H is reported shared, naming both heavy atoms",
+              code == 0 and doc is not None
+              and any("shared (bridging)" in warning and "0, 1" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('warnings')} {err!r}")
+
+        types = _smiles_atoms("OCCO")
+        zwitterion = list(types)
+        oxygen, carbon = zwitterion[3][1:], zwitterion[2][1:]
+        direction = [oxygen[i] - carbon[i] for i in range(3)]
+        length = math.sqrt(sum(value * value for value in direction))
+        zwitterion[4] = (zwitterion[4][0],) + tuple(
+            oxygen[i] + 0.97 * direction[i] / length for i in range(3))
+        _write_xyz(root / "zwitter.xyz", zwitterion)
+        code, doc, err = _describe(root, str(root / "zwitter.xyz"), "--charge", "0")
+        check("a charge-separated form is named with its atoms",
+              code == 0 and doc is not None
+              and any("charge-separated" in warning for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('warnings')} {err!r}")
+
+        atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+                 ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09)]
+        _write_xyz(root / "ch5.xyz", atoms)
+        code, doc, err = _describe(root, str(root / "ch5.xyz"), "--charge", "1")
+        check("an odd valence is named with its atom",
+              code == 0 and doc is not None
+              and any("odd valence" in warning and "atom 0" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('warnings')} {err!r}")
+
+        code, out, err = new_smiles_job(root, "[CH3]", "methyl")
+        _, doc, err = _describe(root, "methyl")
+        check("a radical is named with its atom",
+              doc is not None and any("radical electron" in warning and "0" in warning
+                                      for warning in doc["warnings"]),
+              f"{(doc or {}).get('warnings')} {err!r}")
+
+        _write_xyz(root / "metal.xyz", [("Na", 0.0, 0.0, 0.0)])
+        code, doc, err = _describe(root, str(root / "metal.xyz"), "--charge", "1")
+        check("a metal is named with its atom",
+              code == 0 and doc is not None
+              and any("metals" in warning and "0" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('warnings')} {err!r}")
+
+
+def test_describe_prints_the_same_json_key_set_in_every_case():
+    print("\ndescribe: schema 1, one key set, null with a why, fixed order, byte-identical")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        _write_xyz(root / "ch5.xyz",
+             [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+              ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0), ("H", 0.0, 0.0, 1.09)])
+        _write_xyz(root / "free.xyz", _smiles_atoms("O"))
+        cases = (("water",), (str(root / "ch5.xyz"), "--charge", "1"),
+                 (str(root / "free.xyz"), "--charge", "0"))
+        documents = []
+        for case in cases:
+            code, doc, err = _describe(root, *case)
+            check(f"{case[0]} prints every key", code == 0 and doc is not None
+                  and set(doc) == KEYS, f"{code} {set(doc or {}) ^ KEYS} {err!r}")
+            documents.append(doc)
+        check("the document is schema 1",
+              all(doc is not None and doc["schema"] == 1 for doc in documents),
+              f"{[doc and doc['schema'] for doc in documents]}")
+        check("the exact top-level key set is the same in all three",
+              all(doc is not None and set(doc) == KEYS for doc in documents),
+              f"{[set(doc or {}) for doc in documents]}")
+        check("a field that could not be computed is null and its why names it",
+              documents[1] is not None and documents[1]["smiles"] is None
+              and "smiles" in documents[1]["why"],
+              f"{(documents[1] or {}).get('why')}")
+        check("the lists are in atom order",
+              documents[0] is not None
+              and [atom["index"] for atom in documents[0]["atoms"]]
+              == list(range(documents[0]["atom_count"]))
+              and documents[0]["rings"] == sorted(documents[0]["rings"],
+                                                  key=lambda ring: (len(ring), ring)),
+              f"{(documents[0] or {}).get('rings')}")
+
+        first_run = _text(root, "water")
+        second_run = _text(root, "water")
+        first_json = _describe(root, "water", "--json")
+        second_json = _describe(root, "water", "--json")
+        check("two runs print byte-identical text and JSON",
+              first_run == second_run
+              and first_json[1] == second_json[1],
+              f"{first_run[1]!r} != {second_run[1]!r}")
+
+        from test_commands_json import EXPECTED
+
+        check("test_commands_json pins describe's shape",
+              "describe" in EXPECTED, f"{sorted(EXPECTED)}")
+
+
+def test_describe_caps_the_text_at_max_lines():
+    print("\ndescribe: --max-lines, and 60 by default, with the cap's notice")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = [("He", 5.0 * index, 0.0, 0.0) for index in range(50)]
+        _write_xyz(root / "helium.xyz", atoms)
+        code, out, err = _text(root, str(root / "helium.xyz"), "--charge", "0",
+                               "--max-lines", "10")
+        lines = out.splitlines()
+        check("--max-lines 10 prints at most 10 lines plus the notice",
+              code == 0 and len(lines) == 10
+              and "more lines" in lines[-1] and "raise --max-lines" in lines[-1],
+              f"{code} {len(lines)} {lines[-1:]!r} {err!r}")
+        code, out, err = _text(root, str(root / "helium.xyz"), "--charge", "0")
+        lines = out.splitlines()
+        check("the default cap is 60 lines",
+              code == 0 and len(lines) == 60 and "more lines" in lines[-1],
+              f"{code} {len(lines)} {lines[-1:]!r} {err!r}")
+
+
+def test_describe_numbers_atoms_from_zero():
+    print("\ndescribe: the first atom of the file is 0 in text and JSON")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_xyz(root / "water.xyz", _smiles_atoms("O"))
+        code, doc, err = _describe(root, str(root / "water.xyz"), "--charge", "0")
+        check("the first atom is index 0 and the element the file's",
+              code == 0 and doc is not None and doc["atoms"][0]["index"] == 0
+              and doc["atoms"][0]["element"] == "O",
+              f"{code} {(doc or {}).get('atoms')} {err!r}")
+        code, out, err = _text(root, str(root / "water.xyz"), "--charge", "0")
+        check("the text's fragment line starts at atom 0",
+              code == 0 and "atoms 0 1 2" in out, f"{out!r} {err!r}")
+
+
+BLACK_BOX_TESTS = []
+
+SLOW_TESTS = []
+
+TESTS = [
+    "test_describe_is_registered_with_help_arguments_and_a_matrix_row",
+    "test_describe_headline_holds_formula_charge_fragments_and_rings",
+    "test_describe_lists_rings_with_size_and_atoms",
+    "test_describe_smiles_forms_and_both_inchikeys",
+    "test_describe_reports_cip_stereocentres_and_no_confident_flat_centre",
+    "test_describe_prints_every_objective_primitive",
+    "test_describe_prints_the_perception_route_and_rdkit_version",
+    "test_describe_uses_the_one_bond_rule",
+    "test_describe_warns_of_a_pair_near_the_bond_cutoff",
+    "test_describe_keeps_connectivity_facts_when_bond_orders_fail",
+    "test_describe_resolves_the_charge_and_multiplicity",
+    "test_describe_reads_a_crest_runtype_charge",
+    "test_describe_addresses_jobs_files_points_and_steps",
+    "test_describe_warns_of_the_forms_to_doubt",
+    "test_describe_prints_the_same_json_key_set_in_every_case",
+    "test_describe_caps_the_text_at_max_lines",
+    "test_describe_numbers_atoms_from_zero",
+]
+
+
+if __name__ == "__main__":
+    if os.environ.get("CHEMCHI_TEST_WORKER_CHANNEL"):
+        code = run_script(TESTS, sys.argv[1:], globals(), FAILURES, SLOW_TESTS)
+    else:
+        with suite_tmpdir():
+            code = run_script(TESTS, sys.argv[1:], globals(), FAILURES,
+                              SLOW_TESTS)
+    raise SystemExit(code)

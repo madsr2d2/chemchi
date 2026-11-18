@@ -928,6 +928,17 @@ def test_a_remote_warm_start_follows_the_sync_not_the_stale_mirror():
               second == "opt_maxiter", f"{second!r}")
 
 
+def test_describe_refuses_a_remote_root():
+    print("\ndescribe: a remote root is refused before ssh")
+    with _Remote() as t:
+        results = [run_chemchi(["--root", t.spec, "--liveness", "mtime",
+                                "describe", "opt_done"])]
+        check("a remote root is refused, naming the local-root rule",
+              all(code == 2 and "works only on a local root" in err
+                  and "cannot reach" not in err for code, out, err in results),
+              f"{[(code, err) for code, out, err in results]}")
+
+
 def test_sites_refuses_a_bad_point_and_a_remote_root():
     print("\nsites: an unreachable --point and a remote root are refused before work")
     import tempfile
@@ -970,6 +981,7 @@ TESTS = [
     "test_derive_clean_and_files_refuse_a_remote_root",
     "test_the_tui_watches_a_remote_root",
     "test_new_and_build_refuse_a_remote_root",
+    "test_describe_refuses_a_remote_root",
     "test_sites_refuses_a_bad_point_and_a_remote_root",
 ]
 

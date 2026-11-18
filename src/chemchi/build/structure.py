@@ -1,0 +1,378 @@
+"""One structure read for `chemchi describe`: its constitution and the
+evidence behind it.
+
+The bonds come from the package's one rule (`core.geometry.bonds`); the
+molecule is built from those pairs with `supplied_bond_mol`, so RDKit asks its
+questions about exactly the graph chemchi reads. Bond orders come from the
+job's provenance SMILES when its connectivity matches the geometry and from
+`DetermineBondOrders` otherwise; a perception that fails leaves the
+connectivity-only facts in place and names what could not be computed.
+
+The module returns plain data, never an RDKit object: the caller renders the
+document and the text lines, and no chemistry type crosses the boundary.
+
+RDKit is imported at module level. Only `chemchi describe` and the chain's
+reactivity read import this module, so a command that does not describe a
+structure never loads it.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from rdkit import Chem, rdBase
+from rdkit.Chem import rdDetermineBonds
+
+from ..core.geometry import COVALENT_RADII, bond_limit, bonds
+from ..core.selection import formula, is_metal
+from . import BuildError, rdkit_version
+from .molecule import supplied_bond_mol
+from .sites import agrees_with_geometry, flexibility, parse_smiles
+
+# A tetrahedral centre with 1.45 A bonds sits 0.48 A from the plane of any
+# three substituents. The measurement behind the constant: moving a synthetic
+# centre toward one such plane gives 0.14 A at half the out-of-plane slope,
+# 0.07 A at a quarter of it and 0.00 A when it lies in the plane; RDKit keeps
+# assigning a CIP label down to 0.03 A although the arrangement is flat. A
+# centre under this distance therefore gets no confident handedness, and a
+# warning names it.
+NEAR_PLANAR_A = 0.10
+
+# The most a common-substructure search may run, in seconds. It belongs to the
+# mapping module, which reads it from here so one number states the contract.
+MCS_TIME_LIMIT_S = 2.0
+
+# The fraction of the bond rule's limit inside which a bonded or unbonded pair
+# is borderline and earns a warning.
+NEAR_CUTOFF_FRACTION = 0.05
+
+
+@dataclass
+class Constitution:
+    """What the structure reader made: the plain document fields, the
+    warnings it adds, and why a field could not be computed."""
+
+    document: dict = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    why: dict[str, str] = field(default_factory=dict)
+
+
+def _components(bond_list: list[tuple[int, int]], count: int) -> list[list[int]]:
+    """The connected components of the bond graph, each in atom order, sorted
+    by its lowest atom."""
+    neighbours: list[list[int]] = [[] for _ in range(count)]
+    for i, j in bond_list:
+        neighbours[i].append(j)
+        neighbours[j].append(i)
+    seen = [False] * count
+    found = []
+    for start in range(count):
+        if seen[start]:
+            continue
+        stack = [start]
+        seen[start] = True
+        component = []
+        while stack:
+            atom = stack.pop()
+            component.append(atom)
+            for other in neighbours[atom]:
+                if not seen[other]:
+                    seen[other] = True
+                    stack.append(other)
+        found.append(sorted(component))
+    return found
+
+
+def _rings(mol: Chem.Mol) -> list[list[int]]:
+    """RDKit's symmetrised SSSR as sorted atom lists, sorted by size and then
+    atom number."""
+    rings = [sorted(int(atom) for atom in ring) for ring in Chem.GetSymmSSSR(mol)]
+    return sorted(rings, key=lambda ring: (len(ring), ring))
+
+
+def _flatness(mol: Chem.Mol, index: int) -> float | None:
+    """The shortest distance from `index` to the plane of three of its four
+    neighbours: 0 when the centre and its substituents are coplanar, about
+    0.48 A for a tetrahedron with 1.45 A bonds."""
+    atom = mol.GetAtomWithIdx(index)
+    neighbours = [other.GetIdx() for other in atom.GetNeighbors()]
+    if len(neighbours) != 4:
+        return None
+    conformer = mol.GetConformer()
+    centre = conformer.GetAtomPosition(index)
+    points = [conformer.GetAtomPosition(other) for other in neighbours]
+    best = None
+    for drop in range(4):
+        chosen = [point for number, point in enumerate(points) if number != drop]
+        a, b, c = chosen
+        u = (b.x - a.x, b.y - a.y, b.z - a.z)
+        v = (c.x - a.x, c.y - a.y, c.z - a.z)
+        normal = (u[1] * v[2] - u[2] * v[1],
+                  u[2] * v[0] - u[0] * v[2],
+                  u[0] * v[1] - u[1] * v[0])
+        length = math.sqrt(sum(component * component for component in normal))
+        if length == 0:
+            continue
+        offset = (centre.x - a.x, centre.y - a.y, centre.z - a.z)
+        distance = abs(sum(offset[i] * normal[i] for i in range(3))) / length
+        best = distance if best is None else min(best, distance)
+    return best
+
+
+def _stereocentres(mol: Chem.Mol, warnings: list[str]) -> list[dict]:
+    """Every stereocentre with its CIP label, and a warning for one whose
+    substituents are too nearly coplanar to carry a confident handedness.
+
+    A flattened centre may drop out of `FindMolChiralCenters` altogether, so
+    the candidates come from RDKit's potential-stereo list as well."""
+    with rdBase.BlockLogs():
+        potentials = [info.centeredOn for info in Chem.FindPotentialStereo(mol)
+                      if info.type == Chem.StereoType.Atom_Tetrahedral]
+        Chem.AssignStereochemistryFrom3D(mol)
+        centred = dict(Chem.FindMolChiralCenters(mol, includeUnassigned=True,
+                                                 useLegacyImplementation=False))
+    found = []
+    for index in sorted(set(centred) | set(potentials)):
+        flatness = _flatness(mol, index)
+        label = centred.get(index)
+        if flatness is not None and flatness < NEAR_PLANAR_A:
+            warnings.append(f"atom {index} is a near-planar stereocentre: "
+                            "no confident handedness")
+            label = None
+        found.append({"atom": int(index), "cip": label if label in ("R", "S") else None})
+    return found
+
+
+# The objective bond primitives: name -> (element pair, bond order). The pair
+# order does not matter; an aromatic bond is not counted by either of them.
+_BOND_PRIMITIVES = (
+    ("C=O", ("C", "O"), "double"),
+    ("C-O", ("C", "O"), "single"),
+    ("O-O", ("O", "O"), "single"),
+    ("C=C", ("C", "C"), "double"),
+    ("C-N", ("C", "N"), "single"),
+    ("N-O", ("N", "O"), "single"),
+    ("S=O", ("O", "S"), "double"),
+    ("P=O", ("O", "P"), "double"),
+)
+_ORDER_NAMES = {Chem.BondType.SINGLE: "single", Chem.BondType.DOUBLE: "double",
+                Chem.BondType.TRIPLE: "triple"}
+
+
+def _primitives(mol: Chem.Mol) -> dict:
+    """The bond and atom primitives, each as a count and its atoms or bonds,
+    in atom order. An aromatic bond is aromatic, never a C-O or C=C."""
+    found = {}
+    for name, (first, second), order in _BOND_PRIMITIVES:
+        pairs = []
+        for bond in mol.GetBonds():
+            if bond.GetIsAromatic():
+                continue
+            if _ORDER_NAMES.get(bond.GetBondType()) != order:
+                continue
+            one, other = bond.GetBeginAtom(), bond.GetEndAtom()
+            symbols = {one.GetSymbol(), other.GetSymbol()}
+            if symbols == set((first, second)):
+                pairs.append(sorted((one.GetIdx(), other.GetIdx())))
+        pairs.sort()
+        found[name] = {"count": len(pairs), "bonds": pairs}
+    aromatic = sorted(atom.GetIdx() for atom in mol.GetAtoms() if atom.GetIsAromatic())
+    found["aromatic"] = {"count": len(aromatic), "atoms": aromatic}
+    charges = sorted((atom.GetIdx(), atom.GetFormalCharge())
+                     for atom in mol.GetAtoms() if atom.GetFormalCharge())
+    found["formal_charges"] = {"count": len(charges),
+                               "atoms": [[index, charge] for index, charge in charges]}
+    radicals = sorted(atom.GetIdx() for atom in mol.GetAtoms()
+                      if atom.GetNumRadicalElectrons() > 0)
+    found["radicals"] = {"count": len(radicals), "atoms": radicals}
+    return found
+
+
+def _molecule(atoms: list, charge: int, smiles_text: str | None,
+              warnings: list[str]) -> tuple[Chem.Mol | None, str | None, str | None]:
+    """The molecule and `(bond_orders_source, route)`, or a connectivity-only
+    molecule with a warning saying why the orders failed."""
+    bond_list = bonds(atoms)
+    if smiles_text is not None:
+        try:
+            supplied = parse_smiles(smiles_text)
+        except (ValueError, BuildError) as exc:
+            warnings.append(f"the SMILES on the new: line could not be read ({exc}): "
+                            "the bonds come from the geometry")
+        else:
+            agrees, why = agrees_with_geometry(supplied, atoms, bond_list)
+            if agrees:
+                conformer = Chem.Conformer(supplied.GetNumAtoms())
+                conformer.Set3D(True)
+                from rdkit.Geometry import Point3D
+                for index, atom in enumerate(atoms):
+                    conformer.SetAtomPosition(index, Point3D(atom[1], atom[2], atom[3]))
+                supplied.RemoveAllConformers()
+                supplied.AddConformer(conformer, assignId=True)
+                return supplied, "from SMILES", "smiles"
+            warnings.append(f"the SMILES on the new: line does not match the "
+                            f"geometry ({why}): the bonds come from the geometry")
+    molecule = supplied_bond_mol(
+        [atom[0] for atom in atoms], bond_list,
+        [(atom[1], atom[2], atom[3]) for atom in atoms])
+    with rdBase.BlockLogs():
+        try:
+            rdDetermineBonds.DetermineBondOrders(molecule, charge=charge)
+        except (ValueError, RuntimeError) as exc:
+            warnings.append(f"the bond orders cannot be perceived from the geometry "
+                            f"at charge {charge} ({exc}): the connectivity-only facts "
+                            "are reported")
+            return molecule, None, "geometry"
+    return molecule, "perceived from geometry", "geometry"
+
+
+def _bridging_warnings(atoms: list, bond_list: list[tuple[int, int]]) -> list[str]:
+    """A hydrogen the bond rule bonds to more than one atom is shared, not
+    given to one side."""
+    neighbours: list[list[int]] = [[] for _ in atoms]
+    for i, j in bond_list:
+        neighbours[i].append(j)
+        neighbours[j].append(i)
+    warnings = []
+    for index, atom in enumerate(atoms):
+        if atom[0] == "H" and len(neighbours[index]) > 1:
+            others = ", ".join(str(other) for other in sorted(neighbours[index]))
+            warnings.append(f"atom {index} H is bonded to {others}: a shared (bridging) "
+                            "proton, not given to one side")
+    return warnings
+
+
+def _near_cutoff_warnings(atoms: list) -> list[str]:
+    """Every bonded or unbonded pair within the warning fraction of the bond
+    rule's limit: the reading is not certain either way."""
+    warnings = []
+    for i in range(len(atoms)):
+        if atoms[i][0] not in COVALENT_RADII:
+            continue
+        for j in range(i + 1, len(atoms)):
+            if atoms[j][0] not in COVALENT_RADII:
+                continue
+            limit = bond_limit(atoms[i][0], atoms[j][0])
+            ratio = math.dist(atoms[i][1:], atoms[j][1:]) / limit
+            if abs(ratio - 1.0) <= NEAR_CUTOFF_FRACTION:
+                state = "bonded" if ratio < 1.0 else "unbonded"
+                warnings.append(f"atoms {i} {atoms[i][0]} and {j} {atoms[j][0]} are "
+                                f"at {ratio:.2f}× the bond limit: a borderline "
+                                f"{state} pair")
+    return warnings
+
+
+def _valence_warnings(molecule: Chem.Mol, skip_charged: bool) -> list[str]:
+    """A non-metal whose explicit valence is above its element's largest
+    accepted one: the bond order is suspect. A perceived molecule's charged
+    atom (ammonium's N) is legitimate; a connectivity-only one may carry a
+    charge a failed perception left behind, so it is still checked."""
+    table = Chem.GetPeriodicTable()
+    warnings = []
+    for atom in molecule.GetAtoms():
+        if (is_metal(atom.GetSymbol()) or atom.GetSymbol() == "H"
+                or (skip_charged and atom.GetFormalCharge() != 0)):
+            continue
+        maximum = max(table.GetValenceList(atom.GetAtomicNum()) or (0,))
+        explicit = atom.GetValence(Chem.ValenceType.EXPLICIT)
+        if explicit > maximum:
+            warnings.append(f"atom {atom.GetIdx()} {atom.GetSymbol()} has an odd "
+                            f"valence ({explicit})")
+    return warnings
+
+
+def _geometry_warnings(atoms: list, bond_list: list[tuple[int, int]],
+                       molecule: Chem.Mol | None, bond_orders: bool) -> list[str]:
+    """Warnings the geometry alone shows: a bridging hydrogen, a pair near the
+    bond rule's cutoff, and an odd valence. The molecule's formal charges,
+    radicals and metals are added by `_charge_warnings`."""
+    warnings = _bridging_warnings(atoms, bond_list)
+    warnings += _near_cutoff_warnings(atoms)
+    if molecule is not None:
+        warnings += _valence_warnings(molecule, bond_orders)
+    return warnings
+
+
+def _charge_warnings(molecule: Chem.Mol | None, atoms: list) -> list[str]:
+    """Warnings for a charge-separated form, a radical and a metal."""
+    warnings = []
+    if molecule is None:
+        return warnings
+    components = _components(
+        [(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()) for bond in molecule.GetBonds()],
+        molecule.GetNumAtoms())
+    for component in components:
+        positive = [index for index in component
+                    if molecule.GetAtomWithIdx(index).GetFormalCharge() > 0]
+        negative = [index for index in component
+                    if molecule.GetAtomWithIdx(index).GetFormalCharge() < 0]
+        if positive and negative:
+            charge = sum(molecule.GetAtomWithIdx(index).GetFormalCharge()
+                         for index in component)
+            warnings.append("atoms " + ", ".join(map(str, sorted(positive + negative)))
+                            + f" carry separated formal charges (net {charge:+d}): "
+                            "a charge-separated (zwitterionic) form")
+    radicals = [atom.GetIdx() for atom in molecule.GetAtoms()
+                if atom.GetNumRadicalElectrons() > 0]
+    if radicals:
+        warnings.append("atoms " + ", ".join(map(str, sorted(radicals)))
+                        + " carry a radical electron")
+    metals = [index for index, atom in enumerate(atoms) if is_metal(atom[0])]
+    if metals:
+        warnings.append("atoms " + ", ".join(map(str, sorted(metals)))
+                        + " are metals")
+    return warnings
+
+
+def constitution(atoms: list, charge: int, smiles_text: str | None = None,
+                 warnings: list[str] | None = None) -> Constitution:
+    """The constitution's plain fields. `warnings` is a list the caller owns;
+    the reader appends to it and also returns it, so both a caller gathering
+    several sections and one reading this alone see the same warnings."""
+    warnings = [] if warnings is None else warnings
+    bond_list = bonds(atoms)
+    molecule, bond_orders_source, route = _molecule(atoms, charge, smiles_text, warnings)
+    ordered = bond_orders_source is not None
+    result = Constitution(warnings=warnings)
+    result.document["bonds"] = [list(pair) for pair in bond_list]
+    result.document["atom_count"] = len(atoms)
+    atom_fields = []
+    for index, atom in enumerate(atoms):
+        entry = {"index": index, "element": atom[0],
+                 "formal_charge": None, "radical_electrons": None}
+        if ordered and molecule is not None:
+            rdkit_atom = molecule.GetAtomWithIdx(index)
+            entry["formal_charge"] = rdkit_atom.GetFormalCharge()
+            entry["radical_electrons"] = rdkit_atom.GetNumRadicalElectrons()
+        atom_fields.append(entry)
+    result.document["atoms"] = atom_fields
+    result.document["perception"] = {"route": route,
+                                     "bond_orders": bond_orders_source,
+                                     "rdkit_version": rdkit_version()}
+    fragments = [{"formula": formula(atoms, component),
+                  "atoms": component} for component in _components(bond_list, len(atoms))]
+    result.document["fragments"] = fragments
+    result.document["formula"] = formula(atoms)
+    with rdBase.BlockLogs():
+        result.document["rings"] = _rings(molecule) if molecule is not None else []
+        if ordered and molecule is not None:
+            result.document["smiles"] = Chem.MolToSmiles(Chem.RemoveHs(molecule))
+            result.document["smiles_explicit_h"] = Chem.MolToSmiles(molecule)
+            bare = Chem.RemoveHs(molecule)
+            result.document["inchikey"] = Chem.MolToInchiKey(bare)
+            result.document["inchikey_fixed_h"] = Chem.MolToInchiKey(bare, options="/FixedH")
+            result.document["stereocentres"] = _stereocentres(molecule, warnings)
+            result.document["primitives"] = _primitives(molecule)
+        else:
+            for name in ("smiles", "smiles_explicit_h", "inchikey",
+                         "inchikey_fixed_h", "stereocentres", "primitives"):
+                result.document[name] = None
+                result.why[name] = ("the bond orders could not be perceived from the "
+                                    "geometry at charge " + str(charge))
+        result.document["flexibility"] = (flexibility(molecule)
+                                          if ordered and molecule is not None else None)
+    if result.document.get("flexibility") is None and ordered:
+        result.why["flexibility"] = "the bond orders were perceived, but no molecule was made"
+    warnings.extend(_geometry_warnings(atoms, bond_list, molecule, ordered))
+    warnings.extend(_charge_warnings(molecule, atoms))
+    return result
