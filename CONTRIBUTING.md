@@ -20,7 +20,7 @@ python3 docs/skill-evals/run.py --check                   # every command a scen
 .venv/bin/mypy                                            # the type checker over core and cli
 .venv/bin/python tools/annotations.py                     # every public parameter is annotated
 .venv/bin/python tools/reachability.py                    # no definition nothing reaches
-.venv/bin/python tools/issue_references.py                # comments cite no issue, ADR or plan code
+.venv/bin/python tools/issue_references.py                # comments cite no issue or plan code
 ```
 
 CI runs the same gates on Python 3.11 and 3.15. `tests/run_all.py` runs each
@@ -51,8 +51,8 @@ runs the parser over a real tree, for a person to read against the outputs.
 - No part of ORCA, xtb or CREST ships, and no real ORCA output enters the
   repository: no fixture, example or skill file comes from a real job
   ([docs/licence-and-scope.md](docs/licence-and-scope.md) says why).
-- A comment or docstring gives the present reason and cites no issue, ADR or
-  plan code; `tools/issue_references.py` fails on each.
+- A comment or docstring gives the present reason and cites no issue or plan
+  code; `tools/issue_references.py` fails on each.
 - After changing a command or flag, reinstall the skill where it is installed
   (`chemchi skill --check --project DIR` says whether it is stale).
 

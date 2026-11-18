@@ -1,17 +1,16 @@
-"""Fail when a comment or docstring under a package names an issue, an ADR or a
-plan code.
+"""Fail when a comment or docstring names an issue or a plan code.
 
     python tools/issue_references.py [PACKAGE]
 
 Every comment token and every docstring is read with the tokenizer, so a `#`
 followed by digits inside a program's own string is not a reference and is
-not flagged. A reference to an issue (`#123`, `#123, gate 4`), to an ADR
-(the word ADR, an optional `s`, an optional space or hyphen and four digits;
-a list is flagged by its first number) or to a plan decision by its code (a
-two-letter or one-letter prefix and one or two digits, such as the D and
-digits of a decision list) is not allowed, because the reason a line gives
-must be the present one and neither the tracker, a decision record nor a
-retired plan is where it lives.
+not flagged. A reference to an issue (`#123`, `#123, gate 4`) or to a plan
+decision by its code (a two-letter or one-letter prefix and one or two digits,
+such as the D and digits of a decision list) is not allowed, because the
+reason a line gives must be the present one and neither the tracker nor a
+retired plan is where it lives. A citation of an ADR is allowed: a decision
+record holds a reason that outlives the line, and the resolution test in
+`tests/test_docs.py` holds every citation to one record.
 
 A plan code is flagged in four shapes and no other: a whole item of a
 parenthesised group (the code, or a run of codes joined by a dash, slash,
@@ -41,10 +40,8 @@ import sys
 import tokenize
 from pathlib import Path
 
-# `#` and two or more digits: an issue number. `ADR`, an optional `s`, an
-# optional space or hyphen and four digits: an ADR citation. A list of numbers
-# is flagged by its first.
-REFERENCE = re.compile(r"#\d{2,}|\bADRs?[- ]?[0-9]{4}")
+# `#` and two or more digits: an issue number.
+REFERENCE = re.compile(r"#\d{2,}")
 
 # The prefixes of the plan codes. CO, CS, CF, BF, PB, AR and SP are left out:
 # each is the stem of a chemical formula or a hybridisation label.
@@ -104,8 +101,8 @@ def docstrings(text: str) -> set[tuple[int, int, int, int]]:
 
 
 def references(path: Path) -> list[tuple[int, str]]:
-    """(line, text) of every issue, ADR or plan-code reference in a file's
-    comments and docstrings, one per line."""
+    """(line, text) of every issue or plan-code reference in a file's comments
+    and docstrings, one per line."""
     text = path.read_text(encoding="utf-8")
     spans = docstrings(text)
     found = []
@@ -143,10 +140,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{path}:{line}: {text}")
             found += 1
     if found:
-        print(f"{found} issue, ADR or plan-code reference(s) in comments and docstrings under {root}",
+        print(f"{found} issue or plan-code reference(s) in comments and docstrings under {root}",
               file=sys.stderr)
         return 1
-    print(f"0 issue, ADR or plan-code references in comments and docstrings of {len(files)} files under {root}")
+    print(f"0 issue or plan-code references in comments and docstrings of {len(files)} files under {root}")
     return 0
 
 

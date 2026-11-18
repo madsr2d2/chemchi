@@ -331,11 +331,77 @@ def _skill_md_mentions(text):
     return found
 
 
-# An ADR citation: the word, an optional `s`, an optional space or hyphen and
-# four digits, case-sensitive, anywhere on a line; a list flags on its first
-# number. The tests that plant citations build them from split strings, so
-# no file is skipped.
-ADR_CITATION = re.compile(r"\bADRs?[- ]?[0-9]{4}")
+# An ADR citation, case-sensitive: the word, an optional `s`, a hyphen or at
+# most one whitespace run that may hold one line break (a Markdown wrap), and
+# four digits with no fifth; a list continues it, each further number after a
+# comma, `and` or `, and`. A citation wrapped inside a `#` comment is not read.
+# The tests that plant citations build them from split strings, so no file is
+# skipped.
+_LIST_GAP = r"(?:[ \t]+|[ \t]*\n[ \t]*)"
+ADR_CITE = re.compile(
+    r"\bADRs?(?:-|[ \t]*\n?[ \t]*)([0-9]{4})(?![0-9])"
+    r"((?:(?:,|[ \t]+and|,[ \t]+and)" + _LIST_GAP + r"[0-9]{4}(?![0-9]))*)")
+
+# Where a citation is held to one ADR: everything under these folders but
+# `docs/plans/`, build folders and egg-info, and these top-level files.
+ADR_SCOPE_FOLDERS = ("src", "tests", "tools", "docs")
+ADR_SCOPE_FILES = ("README.md", "CONTRIBUTING.md", "CLAUDE.md", "GLOSSARY.md")
+
+
+def adr_numbers(text):
+    """The ADR numbers `text` cites, in order of appearance, a list read whole."""
+    found = []
+    for match in ADR_CITE.finditer(text):
+        found.extend(int(number) for number in
+                     (match.group(1), *re.findall(r"[0-9]{4}", match.group(2))))
+    return found
+
+
+def _adr_cite(number):
+    """An ADR citation of `number`, assembled so this file's own examples are
+    never read as citations: the check scans the test tier, and a literal
+    example here would be flagged as dangling."""
+    return "AD" "R-%04d" % int(number)
+
+
+def _adr_scope_files(root):
+    """The files under `root` whose ADR citations are checked."""
+    found = [path for folder in ADR_SCOPE_FOLDERS
+             for path in (root / folder).rglob("*") if path.is_file()]
+    found.extend(root / name for name in ADR_SCOPE_FILES if (root / name).is_file())
+    plans = root / "docs" / "plans"
+    return sorted(path for path in found
+                  if plans not in path.parents and path.suffix not in {".pyc", ".pyo"}
+                  and not any(part == "__pycache__" or part.endswith(".egg-info")
+                              for part in path.parts))
+
+
+def adr_problems(root):
+    """The ADR problems under `root`, each a string naming what is wrong: a
+    `docs/adr/` numeric prefix shared by more than one file, and a citation, in
+    any file `_adr_scope_files` lists, of a number that matches no ADR file or
+    more than one, named by its path. An ADR number is the leading digits of a
+    `docs/adr/*.md` file name, so `INDEX.md` is not an ADR. `root` is a
+    checkout, so the check runs as well on a synthetic tree."""
+    from pathlib import Path
+
+    root = Path(root)
+    by_number = {}
+    for path in sorted((root / "docs" / "adr").glob("*.md")):
+        match = re.match(r"(\d+)", path.name)
+        if match:
+            by_number.setdefault(int(match.group(1)), []).append(path.name)
+    problems = [f"ADR number {_adr_cite(number)} is shared by {', '.join(names)}"
+                for number, names in sorted(by_number.items()) if len(names) > 1]
+    for path in _adr_scope_files(root):
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for number in sorted(set(adr_numbers(text))):
+            matches = len(by_number.get(number, []))
+            if matches != 1:
+                problems.append(
+                    f"{path.relative_to(root)}: {_adr_cite(number)} matches "
+                    + ("no ADR" if matches == 0 else f"{matches} ADRs"))
+    return problems
 
 
 def _public_tier_files(root):
@@ -354,19 +420,6 @@ def _public_tier_files(root):
     return sorted(path for path in set(found) if path.is_file()
                   and not any(part == "__pycache__" or part.endswith(".egg-info")
                               for part in path.parts))
-
-
-def adr_citations(root):
-    """`path:line: text` for every ADR citation in the public tier under
-    `root`."""
-    found = []
-    for path in _public_tier_files(root):
-        rel = path.relative_to(root).as_posix()
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for number, line in enumerate(text.splitlines(), 1):
-            if ADR_CITATION.search(line):
-                found.append(f"{rel}:{number}: {line.strip()[:100]}")
-    return found
 
 
 def _plan_code_grammar():
@@ -3632,57 +3685,115 @@ def test_the_docs_name_the_start_pool():
           "--starts N" in skill and "default 2" in skill, skill[:400])
 
 
-def test_the_public_tier_cites_no_adr():
-    print("\nthe public tier cites no ADR, and the scan names a planted citation")
+def _plant(tree, files):
+    for name, text in files.items():
+        path = tree / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+# The grammar: (text, the numbers it resolves).
+_ADR_GRAMMAR = [
+    ("(" + _adr_cite(54) + ")", [54]),
+    ("(AD" "R 0054)", [54]),
+    (_adr_cite(5), [5]),
+    ("AD" "R0024", [24]),
+    ("AD" "Rs 0024 and 0025", [24, 25]),
+    ("AD" "Rs 0012, 0013 and 0014", [12, 13, 14]),
+    ("AD" "Rs 0012, and 0013", [12, 13]),
+    ("AD" "R 0012 and 0013", [12, 13]),
+    ("ad" "r 0024", []),
+    ("AD" "R 00241", []),
+    ("the AD" "R says", []),
+    ("AD" "R at a line end\nAD" "R\n0024", [24]),
+    ("AD" "R\n\n0024", []),
+    ("AD" "R 0024 and then 0025", [24]),
+]
+
+
+def _check_the_adr_grammar():
+    for text, numbers in _ADR_GRAMMAR:
+        found = adr_numbers(text)
+        check(f"{text!r} resolves {numbers or 'nothing'}", found == numbers,
+              f"found {found}")
+
+
+# Where a dangling citation is named, by path: each scope entry of the check.
+_ADR_PLACES = ("src/pkg/mod.py", "tests/test_mod.py", "tools/tool.py",
+               "docs/adr/0001-first.md", "docs/agents/domain.md", "README.md",
+               "CONTRIBUTING.md", "CLAUDE.md", "GLOSSARY.md")
+
+
+def _check_the_adr_scope(tree):
+    _plant(tree, {path: f"see {_adr_cite(9001 + index)}\n"
+                  for index, path in enumerate(_ADR_PLACES)})
+    problems = adr_problems(tree)
+    for index, path in enumerate(_ADR_PLACES):
+        check(f"a dangling citation in {path} is named by its path",
+              f"{path}: {_adr_cite(9001 + index)} matches no ADR" in problems,
+              f"{problems}")
+    _plant(tree, {
+        "docs/plans/x.md": f"see {_adr_cite(9100)}\n",
+        "src/pkg/__pycache__/mod.txt": f"see {_adr_cite(9101)}\n",
+        "src/x.egg-info/PKG-INFO": f"see {_adr_cite(9102)}\n",
+        "docs/adr/INDEX.md": "no number here\n",
+        "docs/adr/NOTES.md": "no number either\n"})
+    problems = adr_problems(tree)
+    named = "; ".join(problems)
+    check("a dangling citation under docs/plans, in a build folder or in an "
+          "egg-info folder is not reported",
+          not any(_adr_cite(number) in named for number in (9100, 9101, 9102)),
+          f"{problems}")
+    check("INDEX.md and another file with no number share no ADR number",
+          not any("shared by" in problem for problem in problems), f"{problems}")
+
+
+def _check_the_adr_numbers(tree):
+    _plant(tree, {"docs/adr/0001-first.md": "# first\n",
+                  "docs/adr/0002-second.md": "# second\n",
+                  "docs/adr/0002-collision.md": "# collision\n",
+                  "src/mod.py": f"see {_adr_cite(1)} and {_adr_cite(2)}\n"})
+    problems = adr_problems(tree)
+    check("a shared numeric prefix is named, with both files",
+          any("0002" in p and "collision" in p and "second" in p for p in problems),
+          f"{problems}")
+    check("a citation of a number two files share is named as ambiguous",
+          f"src/mod.py: {_adr_cite(2)} matches 2 ADRs" in problems, f"{problems}")
+    check("a resolvable citation is not named",
+          not any("src/mod.py" in p and _adr_cite(1) in p for p in problems),
+          f"{problems}")
+    (tree / "docs" / "adr" / "0002-collision.md").unlink()
+    (tree / "docs" / "adr" / "0004-gap.md").write_text("# fourth\n")
+    check("a corrected tree with a numbering gap is green",
+          not adr_problems(tree), f"{adr_problems(tree)}")
+
+
+def _check_a_wrapped_citation(tree):
+    wrap = "AD" "R\n"
+    _plant(tree, {"docs/adr/0024-x.md": "# x\n",
+                  "docs/agents/wrapped.md": f"as the {wrap}0024 says\n"})
+    check("a Markdown wrap of a citation, with a number that exists, is green",
+          not adr_problems(tree), f"{adr_problems(tree)}")
+    _plant(tree, {"docs/agents/wrapped.md": f"as the {wrap}9999 says\n"})
+    check("a Markdown wrap of a citation, with a number that does not, is named",
+          adr_problems(tree) == [f"docs/agents/wrapped.md: {_adr_cite(9999)} matches no ADR"],
+          f"{adr_problems(tree)}")
+
+
+def test_adr_citations_and_numbers_are_sound():
+    print("\nADR numbers are unique and every ADR citation resolves")
     import tempfile
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    found = adr_citations(root)
-    check("the checkout's public tier holds no ADR citation", not found,
-          "; ".join(found[:5]))
-
-    planted = "AD" "R 0024"
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp)
-        files = {
-            "tests/test_planted.py": f"# see {planted}\n",
-            "src/pkg/skill/topic.md": f"A sentence ({planted}).\n",
-            "tools/tool.py": f'"""A tool, {planted}."""\n',
-            "docs/skill-evals/scenario.json": f'{{"why": "{planted}"}}\n',
-            "README.md": f"{planted}\n",
-            "CONTRIBUTING.md": f"{planted}\n",
-            "docs/page.md": f"{planted}\n",
-            "tests/test_issue_references.py": f"# {planted}\n",
-            "tests/test_docs.py": f"# {planted}\n",
-            "docs/adr/0001-private.md": f"{planted}\n",
-            "docs/sub/page.md": f"{planted}\n",
-            "tests/data/records/sample.txt": f"{planted}\n",
-            "tests/clean.py": "VALUE = 1\n",
-        }
-        for name, text in files.items():
-            path = tree / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        found = adr_citations(tree)
-        named = sorted(line.split(":", 1)[0] for line in found)
-        check("it names each planted citation in a test file (the two that plant "
-              "citations on purpose included), a skill file, a tool, "
-              "a skill eval, the README, CONTRIBUTING and a top-level page",
-              named == sorted(["tests/test_planted.py", "tests/test_issue_references.py",
-                               "tests/test_docs.py", "src/pkg/skill/topic.md",
-                               "tools/tool.py", "docs/skill-evals/scenario.json",
-                               "README.md", "CONTRIBUTING.md", "docs/page.md"]),
-              f"{named}")
-        check("it skips the private ADR folder, subfolders of docs, other test "
-              "data and a clean file",
-              not any(name in ("docs/adr/0001-private.md", "docs/sub/page.md",
-                               "tests/data/records/sample.txt", "tests/clean.py")
-                      for name in named), f"{named}")
-        (tree / "tests/test_planted.py").write_text("# nothing\n", encoding="utf-8")
-        check("a file with the citation removed is no longer named",
-              not any(line.startswith("tests/test_planted.py:")
-                      for line in adr_citations(tree)), "")
+    problems = adr_problems(root)
+    check("the real checkout has no ADR collision or dangling citation",
+          not problems, "; ".join(problems))
+    _check_the_adr_grammar()
+    for planted in (_check_the_adr_scope, _check_the_adr_numbers,
+                    _check_a_wrapped_citation):
+        with tempfile.TemporaryDirectory() as tmp:
+            planted(Path(tmp))
 
 
 def test_the_public_tier_cites_no_plan_code():
@@ -3955,7 +4066,7 @@ SLOW_TESTS = [
 ]
 
 TESTS = [
-    "test_the_public_tier_cites_no_adr",
+    "test_adr_citations_and_numbers_are_sound",
     "test_the_public_tier_cites_no_plan_code",
     "test_the_readme_is_a_front_door",
     "test_the_manual_pages_exist_and_the_old_licence_page_does_not",

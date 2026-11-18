@@ -24,7 +24,7 @@ repos:
         language: system
         pass_filenames: false
       - id: issue-references
-        name: comments cite no issue, ADR or plan code
+        name: comments cite no issue or plan code
         entry: .venv/bin/python tools/issue_references.py
         language: system
         pass_filenames: false

@@ -4,9 +4,7 @@ chemchi watches and queries ORCA jobs, and the standalone xtb and CREST runs
 beside them: a Textual TUI for a person and `chemchi <command>` for agents,
 built on one parser (`core/parser.py`) and one report model
 (`core/report.py`). `README.md` is the front door and `docs/` the manual; this file has the rules.
-`docs/plans/archive/` holds the old plans it was built from and why; the
-workflow that wrote them is retired, and work is tracked as GitHub issues
-(`docs/agents/issue-tracker.md`).
+Work is tracked as GitHub issues (`docs/agents/issue-tracker.md`).
 
 ## Tests
 
@@ -16,7 +14,7 @@ HERDR_ENV=0 .venv/bin/python tests/run_all.py --harness   # every suite: last li
 .venv/bin/mypy                                            # the type checker over core and cli: "Success: no issues found in 106 source files"
 .venv/bin/python tools/annotations.py                     # "0 unannotated public parameters in 106 modules under src/chemchi/core and src/chemchi/cli"
 .venv/bin/python tools/reachability.py                    # "0 unreachable definitions in 134 modules under src/chemchi"
-.venv/bin/python tools/issue_references.py                # "0 issue, ADR or plan-code references in comments and docstrings of 134 files under src/chemchi"
+.venv/bin/python tools/issue_references.py                # "0 issue or plan-code references in comments and docstrings of 134 files under src/chemchi"
 ```
 
 `mypy`, `ruff`, `annotations`, `reachability` and `issue_references` run both
@@ -160,8 +158,7 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   README sample, skill file or committed dataset taken from a real job: the
   licence calls that DATA and requires any software using it to carry its
   conditions (§1e, §3e). No ORCA manual text is copied either, since §1c puts
-  the documentation inside the licence. `transcripts/` holds real logs and
-  stays private.
+  the documentation inside the licence. Real logs stay outside the repository.
 - **Never start, stop or signal a real ORCA job** unless the person asked for
   that job.
 - **The skill is package data** (`src/chemchi/skill/`): every file in it is
@@ -210,12 +207,14 @@ scroll is four event classes: `MouseScrollUp`, `MouseScrollDown`,
   current name. `tests/test_legacy_names.py` is the one test file that spells
   it. Nothing else falls back to it: not an environment variable, an `.env`
   file, an XDG directory or an installed skill.
-- **A comment gives the present reason and cites neither a ticket, an ADR nor
-  a plan code.** A comment or docstring explains why the code is the way it is
-  now; it does not narrate what the code used to do, name the issue that
-  changed it, point at a decision record or cite a plan decision by its code.
-  `tools/issue_references.py` fails on each, and a test in `tests/test_docs.py`
-  refuses a plan code anywhere in the public tier.
+- **A comment gives the present reason and cites neither a ticket nor a plan
+  code.** A comment or docstring explains why the code is the way it is now; it
+  does not narrate what the code used to do, name the issue that changed it or
+  cite a plan decision by its code. `tools/issue_references.py` fails on each,
+  and a test in `tests/test_docs.py` refuses a plan code anywhere in the public
+  tier. It may cite an ADR whose record holds the reason, and
+  `test_adr_citations_and_numbers_are_sound` holds every citation to exactly
+  one ADR file.
 - The `--help` blocks in `docs/commands.md` are pasted at `COLUMNS=90` under
   Python 3.11 or 3.12 (ADR 0057): from 3.13 argparse renders them differently.
 - **Work lands on `master` when green**: feature work, including a
