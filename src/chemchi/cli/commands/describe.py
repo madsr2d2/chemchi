@@ -14,11 +14,11 @@ import argparse
 import glob
 from pathlib import Path
 
-from ...core.geometry import FileGeometry, read_structure, read_xyz, structure_suffix
+from ...core.geometry import read_structure, structure_suffix
 from ...core.job import Job
 from ...core.parser import Program
 from ...core.points import requested_point
-from ...core.reads import DescribeRequest, read_describe
+from ...core.reads import DescribeRequest, crest_input_geometry, read_describe
 from ..constants import EXIT_OK
 from ._shared import (
     Command, Kind, Result, UsageError, geometry_address, load_job, output, read_address,
@@ -46,21 +46,17 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--smarts", action="append", default=[], metavar="PATTERN",
                    help="also match this SMARTS against the structure; repeat it to "
                         "check several motifs")
+    p.add_argument("--ref", metavar="REF",
+                   help="a second structure to compare with: a job, a job file, "
+                        "(part of) a label, or an .xyz file")
+    ref = p.add_mutually_exclusive_group()
+    geometry_address(ref, order=("point", "step"), prefix="ref-",
+                     help_map={"step": "reference scan step (its last cycle)"})
+    p.add_argument("--ref-charge", type=int, metavar="N",
+                   help="the reference's total charge (its own input is used otherwise)")
+    p.add_argument("--ref-mult", type=int, metavar="M",
+                   help="the reference's multiplicity (its own input is used otherwise)")
     output(p)
-
-
-def _crest_input(job: Job) -> FileGeometry:
-    """The geometry a CREST job was given, which is what it describes when no
-    point is named: its input file, not a sorted product."""
-    names = []
-    if job.input is not None and job.input.coords_file:
-        names.append(job.input.coords_file)
-    names.append("job.xyz")
-    for name in names:
-        atoms = read_xyz(job.state.path / name)
-        if atoms:
-            return FileGeometry(atoms, f"input geometry, {name}")
-    raise UsageError(f"{job.label}: no input geometry to describe")
 
 
 def _target(args) -> tuple[str, list, object | None, bool]:
@@ -86,10 +82,35 @@ def _job_target(args, job: Job) -> tuple[str, list, Job, object, bool]:
     where = read_address(args)
     if (job.state.program == Program.CREST and where.point is None
             and where.step is None):
-        point = _crest_input(job)
+        point = crest_input_geometry(job)
         return job.label, point.atoms, job, point, False
     point = requested_point(job, where)
     return job.label, point.atoms, job, point, where.point is not None
+
+
+def _ref_target(args, opts):
+    """The reference's label, atoms, job, point and product flag, read like
+    the target: a structure file has no job and needs --ref-charge."""
+    ref = args.ref
+    if ref is None:
+        return None, [], None, None, False
+    path = Path(ref).expanduser()
+    if structure_suffix(path) is not None:
+        if getattr(args, "ref_point", None) is not None or getattr(args, "ref_step", None) is not None:
+            raise UsageError(f"{ref}: --ref-point and --ref-step need a job, "
+                             "not a structure file")
+        atoms = read_structure(path)
+        if not atoms or structure_suffix(path) != ".xyz":
+            raise UsageError(f"{ref}: describe reads a .xyz reference file")
+        return ref, atoms, None, None, False
+    ref_job = load_job(opts, ref)
+    where = read_address(args, "ref")
+    if (ref_job.state.program == Program.CREST and where.point is None
+            and where.step is None):
+        point = crest_input_geometry(ref_job)
+        return ref_job.label, point.atoms, ref_job, point, False
+    point = requested_point(ref_job, where)
+    return ref_job.label, point.atoms, ref_job, point, where.point is not None
 
 
 def _read(args, job: Job | None) -> DescribeRequest:
@@ -102,10 +123,14 @@ def _read(args, job: Job | None) -> DescribeRequest:
         target, atoms, point, product = _target(args)
     else:
         target, atoms, job, point, product = _job_target(args, job)
+    ref, ref_atoms, ref_job, ref_point, ref_product = _ref_target(args, opts)
     return DescribeRequest(target=target, atoms=atoms, job=job,
                            where=read_address(args), point=point, product=product,
                            charge=args.charge, mult=args.mult, load=load,
-                           smarts=tuple(args.smarts))
+                           smarts=tuple(args.smarts), ref=ref, ref_atoms=ref_atoms,
+                           ref_job=ref_job, ref_where=read_address(args, "ref"),
+                           ref_point=ref_point, ref_product=ref_product,
+                           ref_charge=args.ref_charge, ref_mult=args.ref_mult)
 
 
 def _render(answer) -> Result:
@@ -117,7 +142,8 @@ def handler(args: argparse.Namespace, job: Job | None) -> Result:
     """What one structure is: its formula, fragments, rings, SMILES, InChIKeys,
     stereocentres and objective primitives, the perception route and the
     warnings, at a charge the flag, the job's input or a CREST runtype states."""
-    return _render(read_describe(_read(args, job)))
+    request = _read(args, job)
+    return _render(read_describe(request))
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,

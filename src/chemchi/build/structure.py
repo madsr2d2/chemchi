@@ -159,6 +159,20 @@ _ORDER_NAMES = {Chem.BondType.SINGLE: "single", Chem.BondType.DOUBLE: "double",
                 Chem.BondType.TRIPLE: "triple"}
 
 
+def _bond_orders(mol: Chem.Mol) -> list[dict]:
+    """Every bond's order, sorted by its two atoms: what a reference diff
+    compares when a bond is present on both sides."""
+    found = []
+    for bond in mol.GetBonds():
+        if bond.GetIsAromatic():
+            order = "aromatic"
+        else:
+            order = _ORDER_NAMES.get(bond.GetBondType())
+        found.append({"atoms": sorted((bond.GetBeginAtomIdx(), bond.GetEndAtomIdx())),
+                      "order": order})
+    return sorted(found, key=lambda entry: entry["atoms"])
+
+
 def _primitives(mol: Chem.Mol) -> dict:
     """The bond and atom primitives, each as a count and its atoms or bonds,
     in atom order. An aromatic bond is aromatic, never a C-O or C=C."""
@@ -339,7 +353,7 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
     result.document["atom_count"] = len(atoms)
     atom_fields = []
     for index, atom in enumerate(atoms):
-        entry = {"index": index, "element": atom[0],
+        entry = {"index": index, "element": atom[0], "ref": None,
                  "formal_charge": None, "radical_electrons": None}
         if ordered and molecule is not None:
             rdkit_atom = molecule.GetAtomWithIdx(index)
@@ -364,9 +378,11 @@ def constitution(atoms: list, charge: int, smiles_text: str | None = None,
             result.document["inchikey_fixed_h"] = Chem.MolToInchiKey(bare, options="/FixedH")
             result.document["stereocentres"] = _stereocentres(molecule, warnings)
             result.document["primitives"] = _primitives(molecule)
+            result.document["bond_orders"] = _bond_orders(molecule)
         else:
             for name in ("smiles", "smiles_explicit_h", "inchikey",
-                         "inchikey_fixed_h", "stereocentres", "primitives"):
+                         "inchikey_fixed_h", "stereocentres", "primitives",
+                         "bond_orders"):
                 result.document[name] = None
                 result.why[name] = ("the bond orders could not be perceived from the "
                                     "geometry at charge " + str(charge))

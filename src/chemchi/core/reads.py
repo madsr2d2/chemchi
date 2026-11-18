@@ -18,17 +18,17 @@ import math
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from . import barrier as barriermath
-from . import bondorders, bondset, commandjob, cresttoml, draft, edit, explore_records
+from . import atomorder, bondorders, bondset, commandjob, cresttoml, draft, diff, edit, explore_records
 from . import graph, legacy, paths, rings, selection, vibrations
 from . import runner
 from .envfile import root_environment
 from .errors import UsageError
-from .geometry import bonds
+from .geometry import FileGeometry, bonds
 from .job import Job
 from .orca_input import describe_spin
 from .parser import HISTORY_LEN, Program
@@ -1554,11 +1554,167 @@ class DescribeRequest:
     mult: int | None = None
     load: LoadJob | None = None
     smarts: tuple[str, ...] = ()
+    ref: str | None = None
+    ref_atoms: list = field(default_factory=list)
+    ref_job: Job | None = None
+    ref_where: Address = Address()
+    ref_point: Any = None
+    ref_product: bool = False
+    ref_charge: int | None = None
+    ref_mult: int | None = None
 
 
 @dataclass(frozen=True)
 class DescribeAnswer(Answer):
     """`describe`'s answer: the structure document and its text lines."""
+
+
+def crest_input_geometry(job: Job) -> FileGeometry:
+    """The geometry a CREST job was given: the input it describes when no
+    point is named, never a sorted product."""
+    from .geometry import read_xyz
+
+    names = []
+    if job.input is not None and job.input.coords_file:
+        names.append(job.input.coords_file)
+    names.append("job.xyz")
+    for name in names:
+        atoms = read_xyz(job.state.path / name)
+        if atoms:
+            return FileGeometry(atoms, f"input geometry, {name}")
+    raise UsageError(f"{job.label}: no input geometry to describe")
+
+
+def _same_geometry(one: list, other: list, tolerance: float = 1e-4) -> bool:
+    """Whether two atom lists are the same structure in the same order: the
+    same elements and every coordinate within `tolerance` angstrom."""
+    if len(one) != len(other):
+        return False
+    for first, second in zip(one, other):
+        if first[0] != second[0]:
+            return False
+        if any(abs(first[i] - second[i]) > tolerance for i in (1, 2, 3)):
+            return False
+    return True
+
+
+def _heavy_map(order: list[int | None], forward: bool) -> dict[int, int]:
+    """An atom-order map as target -> reference for heavy atoms. `forward`
+    maps the input side (target) to the output (reference); the other
+    direction is its inverse."""
+    found = {}
+    for input_atom, output_atom in enumerate(order):
+        if output_atom is None:
+            continue
+        if forward:
+            found[input_atom] = output_atom
+        else:
+            found[output_atom] = input_atom
+    return found
+
+
+def _crest_mapping(request: DescribeRequest, target_atoms: list,
+                   ref_atoms: list, warnings: list) -> dict[int, int] | None:
+    """CREST's atom order when one side is a CREST product point and the other
+    is that job's input; None when the pair is not that case or the file does
+    not fit."""
+    job = request.job
+    if job is not None and job.state.program == Program.CREST and request.product:
+        try:
+            supplied = crest_input_geometry(job).atoms
+        except UsageError:
+            return None
+        if _same_geometry(supplied, ref_atoms) or (
+                request.ref_job is job and not request.ref_product):
+            order = _read_atom_order(job, supplied, target_atoms, warnings)
+            return None if order is None else _heavy_map(order, forward=False)
+    job = request.ref_job
+    if job is not None and job.state.program == Program.CREST and request.ref_product:
+        try:
+            supplied = crest_input_geometry(job).atoms
+        except UsageError:
+            return None
+        if _same_geometry(supplied, target_atoms) or (
+                request.job is job and not request.product):
+            order = _read_atom_order(job, supplied, ref_atoms, warnings)
+            return None if order is None else _heavy_map(order, forward=True)
+    return None
+
+
+def _read_atom_order(job: Job, input_atoms: list, output_atoms: list,
+                     warnings: list) -> list[int | None] | None:
+    """CREST's `original.atomorder`, with a warning naming the file when it is
+    missing or does not fit either structure."""
+    path = job.state.path / "original.atomorder"
+    try:
+        return atomorder.read(path, len(input_atoms), len(output_atoms))
+    except FileNotFoundError:
+        warnings.append(f"{path}: no CREST atom order: the map is the graph match")
+    except atomorder.AtomOrderError as exc:
+        warnings.append(f"{exc}: the map is the graph match")
+    except OSError as exc:
+        warnings.append(f"{path}: the CREST atom order cannot be read ({exc}): "
+                        "the map is the graph match")
+    return None
+
+
+def _mapping_document(result, target_atoms: list, ref_atoms: list) -> dict:
+    return {"method": result.method,
+            "map": [[target, reference]
+                    for target, reference in sorted(result.mapping.items())],
+            "unmapped_target": result.target_unmapped,
+            "unmapped_ref": result.ref_unmapped,
+            "ambiguous": result.ambiguous,
+            "timed_out": result.timed_out}
+
+
+def _map(request: DescribeRequest, target_atoms: list, ref_atoms: list,
+         warnings: list) -> Any:
+    """The mapping result for the two structures: identity for one job's or one
+    CREST ensemble's frames, CREST's atom order for a product against its
+    input, then the graph match and the MCS fallback."""
+    from ..build.mapping import map_structures
+
+    same_job = (request.job is not None and request.ref_job is not None
+                and request.job.state.path == request.ref_job.state.path)
+    crest_split = False
+    if same_job:
+        assert request.job is not None and request.ref_job is not None
+        crest_split = ((request.job.state.program == Program.CREST
+                        or request.ref_job.state.program == Program.CREST)
+                       and request.product != request.ref_product)
+    if same_job and not crest_split:
+        return map_structures(target_atoms, ref_atoms, identity=True)
+    crest = _crest_mapping(request, target_atoms, ref_atoms, warnings)
+    if crest is not None:
+        return map_structures(target_atoms, ref_atoms, crest_order=crest)
+    return map_structures(target_atoms, ref_atoms)
+
+
+def _atom_label(index: int, ref_of: dict, elements: dict) -> str:
+    element = elements.get(index, "")
+    if index in ref_of:
+        reference = ref_of[index]
+        return f"{element}{index} (ref {element}{reference})"
+    return f"{element}{index} (ref -)"
+
+
+def _atoms_text(indices, ref_of: dict, elements: dict | None = None) -> str:
+    if not ref_of:
+        return " ".join(str(index) for index in indices)
+    elements = elements or {}
+    return " ".join(_atom_label(index, ref_of, elements) for index in indices)
+
+
+def _reference_document(request: DescribeRequest, fields: dict,
+                        resolved: tuple[int, int, str, str], warnings: list[str]) -> dict:
+    charge, mult, charge_source, mult_source = resolved
+    return {"target": request.ref,
+            "point": point_doc(request.ref_point) if request.ref_point is not None else None,
+            "formula": fields["formula"], "charge": charge, "mult": mult,
+            "charge_source": charge_source, "mult_source": mult_source,
+            "smiles": fields["smiles"], "inchikey": fields["inchikey"],
+            "inchikey_fixed_h": fields["inchikey_fixed_h"], "warnings": warnings}
 
 
 def _signed_charge(charge: int) -> str:
@@ -1575,9 +1731,11 @@ def _shown(value, why: dict, name: str) -> str:
     return f"null ({why.get(name, 'not computed')})"
 
 
-def _primitive_line(name: str, entry: dict) -> str:
+def _primitive_line(name: str, entry: dict, ref_of: dict, elements: dict) -> str:
     if "bonds" in entry:
-        listed = " ".join(f"{first}-{second}" for first, second in entry["bonds"])
+        listed = ", ".join(
+            f"{_atoms_text([first], ref_of, elements)}-{_atoms_text([second], ref_of, elements)}"
+            for first, second in entry["bonds"])
     elif name == "formal_charges":
         listed = " ".join(f"{index}:{charge:+d}" for index, charge in entry["atoms"])
     else:
@@ -1585,29 +1743,28 @@ def _primitive_line(name: str, entry: dict) -> str:
     return f"  {name}  {entry['count']}" + (f": {listed}" if listed else "")
 
 
-def _fragment_lines(document: dict) -> list[str]:
+def _fragment_lines(document: dict, ref_of: dict, elements: dict) -> list[str]:
     lines = ["fragments"]
     if document["fragments"]:
         for number, fragment in enumerate(document["fragments"]):
-            atoms = " ".join(str(index) for index in fragment["atoms"])
-            lines.append(f"  {number}: {fragment['formula']}  atoms {atoms}")
+            lines.append(f"  {number}: {fragment['formula']}  "
+                         f"atoms {_atoms_text(fragment['atoms'], ref_of, elements)}")
     else:
         lines.append("  none")
     return lines
 
 
-def _ring_lines(document: dict) -> list[str]:
+def _ring_lines(document: dict, ref_of: dict, elements: dict) -> list[str]:
     lines = ["rings"]
     if document["rings"]:
         for ring in document["rings"]:
-            lines.append(f"  {len(ring)}-membered  "
-                         + " ".join(str(index) for index in ring))
+            lines.append(f"  {len(ring)}-membered  {_atoms_text(ring, ref_of, elements)}")
     else:
         lines.append("  none")
     return lines
 
 
-def _stereo_lines(document: dict) -> list[str]:
+def _stereo_lines(document: dict, ref_of: dict, elements: dict) -> list[str]:
     lines = ["stereocentres"]
     centres = document["stereocentres"]
     if centres is None:
@@ -1617,11 +1774,11 @@ def _stereo_lines(document: dict) -> list[str]:
     else:
         for centre in centres:
             label = centre["cip"] if centre["cip"] is not None else "no confident label"
-            lines.append(f"  {centre['atom']}  {label}")
+            lines.append(f"  {_atoms_text([centre['atom']], ref_of, elements)}  {label}")
     return lines
 
 
-def _group_lines(document: dict) -> list[str]:
+def _group_lines(document: dict, ref_of: dict, elements: dict) -> list[str]:
     lines = ["groups (catalogue schema 1; not exhaustive)"]
     if document["groups"] is None:
         lines.append(f"  {_shown(None, document['why'], 'groups')}")
@@ -1629,12 +1786,12 @@ def _group_lines(document: dict) -> list[str]:
         lines.append("  none: no catalogue group matched; the catalogue is not exhaustive")
     else:
         for group in document["groups"]:
-            atoms = " ".join(str(index) for index in group["atoms"])
-            lines.append(f"  {group['name']}  {group['smarts']}  atoms {atoms}")
+            lines.append(f"  {group['name']}  {group['smarts']}  "
+                         f"atoms {_atoms_text(group['atoms'], ref_of, elements)}")
     return lines
 
 
-def _pattern_lines(document: dict) -> list[str]:
+def _pattern_lines(document: dict, ref_of: dict, elements: dict) -> list[str]:
     lines = ["your patterns"]
     if not document["your_patterns"]:
         lines.append("  none")
@@ -1644,45 +1801,163 @@ def _pattern_lines(document: dict) -> list[str]:
         if not entry["matches"]:
             lines.append("    no match")
         for match in entry["matches"]:
-            lines.append("    atoms " + " ".join(str(index) for index in match))
+            lines.append("    atoms " + _atoms_text(match, ref_of, elements))
     return lines
 
+
+def _reference_lines(document: dict) -> list[str]:
+    reference = document["reference"]
+    if reference is None:
+        return []
+    lines = [f"reference  {reference['formula']}  "
+             f"charge {_signed_charge(reference['charge'])} "
+             f"({reference['charge_source']})  mult {reference['mult']} "
+             f"({reference['mult_source']})"]
+    lines.append(f"  smiles      {_shown(reference['smiles'], {}, 'smiles')}")
+    lines.append(f"  inchikey    {_shown(reference['inchikey'], {}, 'inchikey')}")
+    lines.append(f"  inchikey (fixed-H)  "
+                 f"{_shown(reference['inchikey_fixed_h'], {}, 'inchikey_fixed_h')}")
+    lines += [f"  warning: {warning}" for warning in reference["warnings"]]
+    return lines
+
+
+def _mapping_lines(document: dict) -> list[str]:
+    mapping = document["mapping"]
+    if mapping is None:
+        return []
+    line = (f"mapping  {mapping['method']}; {len(mapping['map'])} heavy atoms mapped")
+    if mapping["ambiguous"]:
+        line += "; a symmetry tie settled by RMSD (ambiguous)"
+    if mapping["timed_out"]:
+        line += "; the MCS search timed out and the best partial map is used"
+    lines = [line]
+    if mapping["unmapped_target"]:
+        lines.append("  unmapped target atoms  "
+                     + " ".join(str(index) for index in mapping["unmapped_target"]))
+    if mapping["unmapped_ref"]:
+        lines.append("  unmapped reference atoms  "
+                     + " ".join(str(index) for index in mapping["unmapped_ref"]))
+    return lines
+
+
+def _pairs_text(pairs) -> str:
+    return "none" if not pairs else ", ".join(f"{i}-{j}" for i, j in pairs)
+
+
+def _bond_diff_lines(bonds: dict) -> list[str]:
+    lines = ["  bonds formed  " + _pairs_text(bonds["formed"]),
+             "  bonds broken  " + _pairs_text(bonds["broken"])]
+    if bonds["changed"] is None:
+        lines.append(f"  bonds changed  null ({bonds['why'].get('changed', 'not computed')})")
+    elif not bonds["changed"]:
+        lines.append("  bonds changed  none")
+    else:
+        for entry in bonds["changed"]:
+            lines.append(f"  bond changed  {entry['atoms'][0]}-{entry['atoms'][1]}  "
+                         f"{entry['from']} -> {entry['to']}")
+    for entry in bonds["unmapped"]:
+        lines.append(f"  bond {entry['atoms'][0]}-{entry['atoms'][1]} on the "
+                     f"{entry['side']} {entry['reason']}")
+    return lines
+
+
+def _hydrogen_diff_lines(hydrogens: dict) -> list[str]:
+    lines = []
+    for entry in hydrogens["per_heavy"]:
+        ambiguous = " (ambiguous: a bridging proton)" if entry["ambiguous"] else ""
+        lines.append(f"  H  {entry['atom']} {entry['delta']:+d} H{ambiguous}")
+    for entry in hydrogens["bridging"]:
+        between = " ".join(str(index) for index in entry["between"])
+        lines.append(f"  H shared between {between}: not given to one side")
+    return lines
+
+
+def _ring_diff_lines(rings: dict) -> list[str]:
+    lines = []
+    for label, ring_list in (("ring formed", rings["formed"]),
+                             ("ring opened", rings["opened"]),
+                             ("ring retained", rings["retained"])):
+        for ring in ring_list:
+            lines.append(f"  {label}  {len(ring)}-membered  "
+                         + " ".join(str(index) for index in ring))
+    if not any((rings["formed"], rings["opened"], rings["retained"])):
+        lines.append("  rings  none changed")
+    return lines
+
+
+def _diff_lines(document: dict) -> list[str]:
+    found = document["diff"]
+    if found is None:
+        return []
+    return (["diff (reference numbering)"]
+            + _bond_diff_lines(found["bonds"])
+            + _hydrogen_diff_lines(found["hydrogens"])
+            + _ring_diff_lines(found["rings"]))
 
 def _describe_lines(document: dict) -> list[str]:
     """The short text report: the headline first, then each section in the
     document's order, with the warnings last."""
     headline = document["headline"]
+    ref_of = ({atom["index"]: atom["ref"] for atom in document["atoms"]
+               if atom.get("ref") is not None}
+              if document["reference"] is not None else {})
+    elements = {atom["index"]: atom["element"] for atom in document["atoms"]}
     lines = [f"{headline['formula']}  charge {_signed_charge(document['charge'])} "
              f"({document['charge_source']})  fragments {headline['fragments']}  "
              f"rings {headline['rings']}{_ring_sizes_text(headline['ring_sizes'])}"]
-    lines += _fragment_lines(document)
-    lines += _ring_lines(document)
+    lines += _reference_lines(document)
+    lines += _fragment_lines(document, ref_of, elements)
+    lines += _ring_lines(document, ref_of, elements)
     why = document["why"]
     lines.append(f"smiles      {_shown(document['smiles'], why, 'smiles')}")
     lines.append(f"smiles (H)  {_shown(document['smiles_explicit_h'], why, 'smiles_explicit_h')}")
     lines.append(f"inchikey    {_shown(document['inchikey'], why, 'inchikey')}")
     lines.append(f"inchikey (fixed-H)  {_shown(document['inchikey_fixed_h'], why, 'inchikey_fixed_h')}")
-    lines += _stereo_lines(document)
+    lines += _stereo_lines(document, ref_of, elements)
     lines.append("primitives")
     if document["primitives"] is None:
         lines.append(f"  {_shown(None, why, 'primitives')}")
     else:
         for name, entry in document["primitives"].items():
-            lines.append(_primitive_line(name, entry))
-    lines += _group_lines(document)
-    lines += _pattern_lines(document)
+            lines.append(_primitive_line(name, entry, ref_of, elements))
+    lines += _group_lines(document, ref_of, elements)
+    lines += _pattern_lines(document, ref_of, elements)
     lines.append(f"bonds  {len(document['bonds'])} by the one bond rule")
     perception = document["perception"]
     orders = perception["bond_orders"] if perception["bond_orders"] is not None else "none"
     lines.append(f"perception  {perception['route']}  bond orders {orders}  "
                  f"RDKit {perception['rdkit_version']}")
+    lines += _mapping_lines(document)
+    lines += _diff_lines(document)
     lines += [f"warning: {warning}" for warning in document["warnings"]]
     return lines
+
+def _read_reference(request: DescribeRequest) -> tuple:
+    """The reference's constitution, its resolved charge and multiplicity, and
+    its own warnings (kept in the reference block, not the target's)."""
+    from .describe import ChargeFlags, resolve_charge
+
+    warnings: list[str] = []
+    resolved = resolve_charge(
+        request.ref_job, request.ref_atoms,
+        ChargeFlags(request.ref_charge, request.ref_mult, request.ref_product),
+        warnings)
+    smiles_text = None
+    if request.ref_job is not None and request.load is not None:
+        smiles_text = provenance_smiles(request.ref_job, request.load, warnings)
+    from ..build import structure as chemistry
+
+    facts = chemistry.constitution(request.ref_atoms, resolved[0], smiles_text,
+                                   warnings)
+    return facts, resolved, warnings
+
 
 def read_describe(request: DescribeRequest) -> DescribeAnswer:
     """One structure's constitution: its formula, fragments, rings, SMILES,
     InChIKeys, stereocentres and objective primitives, with the perception
-    route and the warnings the geometry earns. No chemistry engine runs."""
+    route and the warnings the geometry earns. With a reference, its mapping
+    and the atom-mapped diff in the reference's numbering. No chemistry engine
+    runs."""
     from .describe import ChargeFlags, resolve_charge
 
     warnings: list[str] = []
@@ -1701,6 +1976,18 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
     except ValueError as exc:
         raise UsageError(f"--smarts {exc}") from None
     fields = facts.document
+    reference = mapping_document = diff_document = None
+    if request.ref is not None:
+        ref_facts, resolved, ref_warnings = _read_reference(request)
+        ref_fields = ref_facts.document
+        for entry in ref_fields["atoms"]:
+            entry["ref"] = entry["index"]
+        mapping = _map(request, request.atoms, request.ref_atoms, warnings)
+        mapping_document = _mapping_document(mapping, request.atoms, request.ref_atoms)
+        for entry in fields["atoms"]:
+            entry["ref"] = mapping.mapping.get(entry["index"])
+        diff_document = diff.read_diff(fields, ref_fields, mapping_document)
+        reference = _reference_document(request, ref_fields, resolved, ref_warnings)
     sizes = [len(ring) for ring in fields["rings"]]
     document = {
         "target": request.target,
@@ -1718,6 +2005,7 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "rings": fields["rings"],
         "atoms": fields["atoms"],
         "bonds": fields["bonds"],
+        "bond_orders": fields["bond_orders"],
         "smiles": fields["smiles"],
         "smiles_explicit_h": fields["smiles_explicit_h"],
         "inchikey": fields["inchikey"],
@@ -1728,6 +2016,9 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
         "your_patterns": fields["your_patterns"],
         "catalogue": fields["catalogue"],
         "perception": fields["perception"],
+        "reference": reference,
+        "mapping": mapping_document,
+        "diff": diff_document,
         "why": facts.why,
         "warnings": warnings,
     }

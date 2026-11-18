@@ -33,9 +33,9 @@ from support.fixtures import (
 KEYS = {
     "schema", "target", "point", "atom_count", "charge", "mult",
     "charge_source", "mult_source", "headline", "formula", "fragments", "rings",
-    "atoms", "bonds", "smiles", "smiles_explicit_h", "inchikey",
+    "atoms", "bonds", "bond_orders", "smiles", "smiles_explicit_h", "inchikey",
     "inchikey_fixed_h", "stereocentres", "primitives", "groups", "your_patterns",
-    "catalogue", "perception", "why", "warnings",
+    "catalogue", "perception", "reference", "mapping", "diff", "why", "warnings",
 }
 
 
@@ -57,6 +57,40 @@ def _write_xyz(path, atoms):
                     + "\n".join(f"{element} {x!r} {y!r} {z!r}"
                                 for element, x, y, z in atoms) + "\n")
     return path
+
+
+CREST_ENSEMBLES = {"protonate": "protonated.xyz",
+                   "deprotonate": "deprotonated.xyz",
+                   "tautomerize": "tautomers.xyz",
+                   "conformers": "crest_conformers.xyz"}
+
+
+def _crest_product(root, name, runtype, charge, input_atoms, output_atoms,  # noqa: PLR0913
+                   order=None):
+    """A finished CREST screen: its TOML input and geometry, a log, the
+    runtype's ensemble file and (optionally) `original.atomorder`."""
+    from support.fixtures import ACETATE_XYZ  # noqa: F401  (the suite's import)
+
+    from support.fixtures import acetate_toml
+
+    folder = root / name
+    folder.mkdir(parents=True)
+    _write_xyz(folder / "job.xyz", input_atoms)
+    (folder / "job.toml").write_text(
+        acetate_toml(runtype=runtype, charge=charge, geometry="job.xyz"))
+    (folder / "job.out").write_text(
+        "Conformer-Rotamer Ensemble Sampling Tool\n"
+        "Command line input:\n"
+        " $ crest job.toml\n"
+        "CREST terminated normally.\n")
+    frame = (str(len(output_atoms)) + "\n-10.0\n"
+             + "\n".join(f"{element} {x!r} {y!r} {z!r}"
+                          for element, x, y, z in output_atoms) + "\n")
+    (folder / CREST_ENSEMBLES[runtype]).write_text(frame * 2)
+    if order is not None:
+        (folder / "original.atomorder").write_text(
+            "".join(f"{was} {now}\n" for was, now in order))
+    return folder
 
 
 def _describe(root, *argv):
@@ -484,7 +518,7 @@ def test_describe_keeps_connectivity_facts_when_bond_orders_fail():
                   "stereocentres", "primitives"))
               and set(doc["why"]) == {"smiles", "smiles_explicit_h", "inchikey",
                                       "inchikey_fixed_h", "stereocentres", "primitives",
-                                      "groups"},
+                                      "bond_orders", "groups"},
               f"{ {name: doc[name] for name in ('smiles', 'primitives')} } {doc['why']}")
         check("a warning names the failed perception and the charge",
               any("bond orders cannot be perceived" in warning and "charge 1" in warning
@@ -1042,6 +1076,357 @@ def test_describe_groups_are_null_when_bond_orders_fail_but_smarts_still_runs():
               f"{(doc or {}).get('catalogue')}")
 
 
+
+def test_describe_atom_order_reads_both_directions_and_refuses_malformed():
+    print("\ndescribe: CREST's original.atomorder is 1-based input -> output")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core import atomorder
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "original.atomorder"
+        # An asymmetric permutation: input 1->3, 2->1, 3->5, 4->2, 5->4.
+        path.write_text("# atom was at  atom is now\n"
+                        "1 3\n2 1\n3 5\n4 2\n5 4\n")
+        check("the map is 0-based and points input -> output",
+              atomorder.read(path, 5, 5) == [2, 0, 4, 1, 3],
+              f"{atomorder.read(path, 5, 5)}")
+        check("the wrong direction is a different map (the test that would fail)",
+              atomorder.read(path, 5, 5) != [1, 3, 0, 4, 2],
+              "the two directions agree")
+        # A deprotonation's input atom with no output line maps to None.
+        path.write_text("1 1\n2 2\n")
+        check("an input atom with no output line is None",
+              atomorder.read(path, 3, 2) == [0, 1, None],
+              f"{atomorder.read(path, 3, 2)}")
+        for text, why in (("1 x\n", "not two integers"),
+                          ("9 1\n", "input atom outside"),
+                          ("1 9\n", "output atom outside"),
+                          ("1 1\n2 1\n", "the same output atom twice")):
+            path.write_text(text)
+            try:
+                atomorder.read(path, 3, 3)
+            except atomorder.AtomOrderError as exc:
+                check(f"a malformed file ({why}) is refused naming the line",
+                      "line 1" in str(exc) or "line 2" in str(exc),
+                      f"{exc}")
+            else:
+                check(f"a malformed file ({why}) is refused", False, "no error")
+
+
+def test_describe_maps_one_jobs_frames_by_identity_and_two_jobs_by_graph():
+    print("\ndescribe: one job's points map by identity; a separate job maps by graph")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.geometry import read_xyz
+    from support.fixtures import bench_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        irc_tree(root / "irc")
+        code, doc, err = _describe(root, "irc", "--point", "-1",
+                                   "--ref", "irc", "--ref-point", "1")
+        check("two points of one IRC job map by identity",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "identity"
+              and doc["mapping"]["unmapped_target"] == []
+              and doc["mapping"]["unmapped_ref"] == [],
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+        atoms = read_xyz(root / "irc" / "start.xyz")
+        bench_job(root, "ts", "! B97-3c OptTS", atoms, charge=0, mult=1)
+        code, doc, err = _describe(root, "irc", "--ref", "ts")
+        check("a separate OptTS job with the same order maps by graph, never identity",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "graph",
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+
+
+def test_describe_maps_a_crest_product_through_the_atom_order():
+    print("\ndescribe: a CREST product and its input map through original.atomorder")
+    import tempfile
+    from pathlib import Path
+
+    water = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0), ("H", -0.24, 0.93, 0.0)]
+    hydroxide = [("O", 0.0, 0.0, 0.0), ("H", 0.96, 0.0, 0.0)]
+    hydronium = water + [("H", -0.24, -0.93, 0.0)]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _crest_product(root, "loss", "deprotonate", 0, water, hydroxide,
+                       order=[(1, 1), (2, 2)])
+        code, doc, err = _describe(root, "loss", "--point", "1", "--ref", "loss")
+        check("the product against its input maps by crest-atomorder",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "crest-atomorder"
+              and doc["mapping"]["unmapped_target"] == []
+              and doc["mapping"]["unmapped_ref"] == [],
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+        check("the deprotonation is one O -1 H in the reference's numbering",
+              doc is not None and doc["diff"]["hydrogens"]["per_heavy"]
+              == [{"atom": 0, "delta": -1, "ambiguous": False}],
+              f"{(doc or {}).get('diff')}")
+        code, doc, err = _describe(root, "loss", "--ref", "loss", "--ref-point", "1")
+        check("the reverse direction maps too, with the H gained",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "crest-atomorder"
+              and doc["diff"]["hydrogens"]["per_heavy"]
+              == [{"atom": 0, "delta": 1, "ambiguous": False}],
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('diff')} {err!r}")
+
+        _crest_product(root, "gain", "protonate", 0, water, hydronium,
+                       order=[(1, 1), (2, 2), (3, 3)])
+        code, doc, err = _describe(root, "gain", "--point", "1", "--ref", "gain")
+        check("a protonate product with one atom more maps and gains an H",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "crest-atomorder"
+              and doc["diff"]["hydrogens"]["per_heavy"]
+              == [{"atom": 0, "delta": 1, "ambiguous": False}],
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('diff')} {err!r}")
+
+        # A conformer screen whose output reverses the atom order: the diff
+        # must hold no false formed or broken bond in either direction.
+        reordered = [water[2], water[1], water[0]]
+        _crest_product(root, "sorted", "conformers", 0, water, reordered,
+                       order=[(1, 3), (2, 2), (3, 1)])
+        code, doc, err = _describe(root, "sorted", "--point", "1", "--ref", "sorted")
+        check("a sorted conformer maps through the atom order with an empty bond diff",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "crest-atomorder"
+              and doc["diff"]["bonds"]["formed"] == []
+              and doc["diff"]["bonds"]["broken"] == [],
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('diff')} {err!r}")
+        code, doc, err = _describe(root, "sorted", "--ref", "sorted", "--ref-point", "1")
+        check("the reverse direction is also clean",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "crest-atomorder"
+              and doc["diff"]["bonds"]["formed"] == []
+              and doc["diff"]["bonds"]["broken"] == [],
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('diff')} {err!r}")
+
+        _crest_product(root, "missing", "protonate", 0, water, hydronium)
+        code, doc, err = _describe(root, "missing", "--point", "1", "--ref", "missing")
+        check("a missing atom-order file falls back with a warning naming it",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] != "crest-atomorder"
+              and any("original.atomorder" in warning for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('warnings')} {err!r}")
+
+        _crest_product(root, "broken", "deprotonate", 0, water, hydroxide,
+                       order=[(1, 1), (2, 9)])
+        code, doc, err = _describe(root, "broken", "--point", "1", "--ref", "broken")
+        check("an atom-order file that does not fit falls back with its line named",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] != "crest-atomorder"
+              and any("line 2" in warning and "original.atomorder" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('warnings')} {err!r}")
+
+
+def test_describe_diffs_pent_4_en_1_ol_and_2_methyltetrahydrofuran():
+    print("\ndescribe: an MCS pair reports the ring, the C=C change and the H move")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_xyz(root / "ref.xyz", _smiles_atoms("OCCCC=C"))
+        _write_xyz(root / "target.xyz", _smiles_atoms("CC1CCOC1"))
+        code, doc, err = _describe(root, str(root / "target.xyz"), "--charge", "0",
+                                   "--ref", str(root / "ref.xyz"), "--ref-charge", "0")
+        check("the pair maps by mcs", code == 0 and doc is not None
+              and doc["mapping"]["method"] == "mcs",
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+        diff = (doc or {}).get("diff") or {}
+        bonds, hydrogens, rings = diff.get("bonds"), diff.get("hydrogens"), diff.get("rings")
+        check("one O-C bond is formed in the reference's numbering",
+              bonds is not None and [0, 2] in bonds["formed"], f"{bonds}")
+        check("the C=C is changed to a C-C",
+              bonds is not None and bonds["changed"] == [
+                  {"atoms": [4, 5], "from": "double", "to": "single"}],
+              f"{bonds}")
+        check("one five-membered ring is formed in the reference's numbering",
+              rings is not None and len(rings["formed"]) == 1
+              and len(rings["formed"][0]) == 5, f"{rings}")
+        check("the O loses one H and a carbon gains one",
+              hydrogens is not None
+              and {"atom": 0, "delta": -1, "ambiguous": False} in hydrogens["per_heavy"]
+              and any(entry["atom"] != 0 and entry["delta"] == 1
+                      for entry in hydrogens["per_heavy"]),
+              f"{hydrogens}")
+        code, doc, err = _describe(root, str(root / "ref.xyz"), "--charge", "0",
+                                   "--ref", str(root / "target.xyz"), "--ref-charge", "0")
+        check("the reverse pair reports the ring opened",
+              code == 0 and doc is not None
+              and len(doc["diff"]["rings"]["opened"]) == 1
+              and len(doc["diff"]["rings"]["opened"][0]) == 5,
+              f"{code} {(doc or {}).get('diff')} {err!r}")
+
+
+def test_describe_marks_a_bridging_proton_ambiguous_and_a_symmetry_tie():
+    print("\ndescribe: a shared H is ambiguous; a symmetric map is settled by RMSD")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # A bridging H between two O, in both structures.
+        bridging = [("O", -1.0, 0.0, 0.0), ("O", 1.0, 0.0, 0.0), ("H", 0.0, 0.0, 0.0)]
+        _write_xyz(root / "bridge_a.xyz", bridging)
+        _write_xyz(root / "bridge_b.xyz", bridging)
+        code, doc, err = _describe(root, str(root / "bridge_a.xyz"), "--charge", "0",
+                                   "--ref", str(root / "bridge_b.xyz"),
+                                   "--ref-charge", "0")
+        check("a bridging proton makes its heavy atoms' H diff ambiguous",
+              code == 0 and doc is not None
+              and doc["diff"]["hydrogens"]["bridging"]
+              and any(entry["ambiguous"] for entry in
+                      doc["diff"]["hydrogens"]["per_heavy"]),
+              f"{code} {(doc or {}).get('diff')} {err!r}")
+
+        _write_xyz(root / "diol_a.xyz", _smiles_atoms("OCCO"))
+        _write_xyz(root / "diol_b.xyz", _smiles_atoms("OCCO"))
+        code, doc, err = _describe(root, str(root / "diol_a.xyz"), "--charge", "0",
+                                   "--ref", str(root / "diol_b.xyz"),
+                                   "--ref-charge", "0")
+        check("a symmetric diol's tie is settled and reported ambiguous",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "graph"
+              and doc["mapping"]["ambiguous"] is True,
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+
+
+def test_describe_lists_an_unmapped_fragment_and_an_unmapped_bond():
+    print("\ndescribe: an extra fragment stays unmapped and its bonds say so")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ethanol = _smiles_atoms("CCO")
+        water = [(element, x + 12.0, y, z)
+                 for element, x, y, z in _smiles_atoms("O")]
+        _write_xyz(root / "target.xyz", ethanol + water)
+        _write_xyz(root / "ref.xyz", ethanol)
+        code, doc, err = _describe(root, str(root / "target.xyz"), "--charge", "0",
+                                   "--ref", str(root / "ref.xyz"), "--ref-charge", "0")
+        check("the extra water's heavy atom is unmapped on the target side",
+              code == 0 and doc is not None
+              and len(doc["mapping"]["unmapped_target"]) == 1,
+              f"{code} {(doc or {}).get('mapping')} {err!r}")
+        check("a bond involving it is reported as involving an unmapped atom",
+              doc is not None
+              and any("unmapped atom" in entry["reason"]
+                      for entry in doc["diff"]["bonds"]["unmapped"]),
+              f"{(doc or {}).get('diff')}")
+
+
+def test_describe_mcs_timeout_says_so_and_returns_a_partial_map():
+    print("\ndescribe: a tiny MCS limit reports timed_out")
+    from chemchi.build.mapping import map_structures
+    from test_describe import _smiles_atoms
+
+    result = map_structures(_smiles_atoms("CCO"), _smiles_atoms("CCCCCC"), limit=1e-9)
+    check("the search reports timed_out and a dictionary of a partial map",
+          result.timed_out is True and isinstance(result.mapping, dict),
+          f"{result}")
+    normal = map_structures(_smiles_atoms("CCO"), _smiles_atoms("CCO"))
+    check("the default limit does not report a timeout for a small pair",
+          normal.timed_out is False, f"{normal}")
+
+
+def test_describe_reference_addressing_charge_and_numbering():
+    print("\ndescribe: REF takes the same addresses, needs --ref-charge, and is numbered")
+    import tempfile
+    from pathlib import Path
+
+    from support.fixtures import _water_job
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _water_job(root)
+        _write_xyz(root / "free.xyz", _smiles_atoms("O"))
+        for argument, label in ((str(root / "water"), "a job folder"),
+                                (str(root / "water" / "job.inp"), "a .inp"),
+                                (str(root / "water" / "job.out"), "a .out"),
+                                ("wat", "a label part")):
+            code, doc, err = _describe(root, "water", "--ref", argument)
+            check(f"REF accepts {label}", code == 0 and doc is not None,
+                  f"{code} {err!r}")
+        code, doc, err = _describe(root, "water", "--ref", str(root / "free.xyz"),
+                                   "--ref-charge", "0")
+        check("REF accepts an .xyz with --ref-charge",
+              code == 0 and doc is not None
+              and doc["reference"]["charge_source"] == "flag",
+              f"{code} {err!r}")
+        code, out, err = _text(root, "water", "--ref", str(root / "free.xyz"))
+        check("a bare .xyz REF without --ref-charge exits 2",
+              code == 2 and out == "", f"{code} {out!r} {err!r}")
+        code, out, err = _text(root, "water", "--ref", "water", "--ref-point", "99")
+        check("an out-of-range --ref-point exits 2",
+              code == 2 and out == "", f"{code} {out!r} {err!r}")
+        code, doc, err = _describe(root, "water", "--ref", "water")
+        check("REF resolves the same charge order as the target",
+              code == 0 and doc is not None
+              and doc["reference"]["charge"] == 0
+              and doc["reference"]["charge_source"] == "job input",
+              f"{code} {(doc or {}).get('reference')} {err!r}")
+        code, text, err = _text(root, "water", "--ref", "water")
+        check("the reference text names both numberings beside each atom",
+              code == 0 and "O0 (ref O0)" in text,
+              f"{code} {text!r} {err!r}")
+        code, doc, err = _describe(root, "water", "--ref", "water")
+        check("the JSON atom carries its reference number",
+              doc is not None
+              and all((entry["ref"] == entry["index"] if entry["element"] != "H"
+                       else entry["ref"] is None) for entry in doc["atoms"]),
+              f"{(doc or {}).get('atoms')} {err!r}")
+
+
+def test_describe_connectivity_diff_when_bond_orders_fail():
+    print("\ndescribe: a failed side still gives formed/broken with changed null")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        ethane = _smiles_atoms("CC")
+        # A carbon with five bonds cannot be perceived; the second methane
+        # keeps the atom count and elements equal, so the graph maps.
+        target = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0), ("H", -1.09, 0.0, 0.0),
+                  ("H", 0.0, 1.09, 0.0), ("H", 0.0, -1.09, 0.0),
+                  ("H", 0.0, 0.0, 1.09)]
+        target += [(element, x + 3.0, y, z)
+                   for element, x, y, z in _smiles_atoms("C")]
+        _write_xyz(root / "ref.xyz", ethane)
+        _write_xyz(root / "target.xyz", target)
+        code, doc, err = _describe(root, str(root / "target.xyz"), "--charge", "0",
+                                   "--ref", str(root / "ref.xyz"), "--ref-charge", "0")
+        bonds = ((doc or {}).get("diff") or {}).get("bonds") or {}
+        check("the C-C bond is broken and changed is null with a why",
+              code == 0 and doc is not None
+              and [0, 1] in bonds.get("broken", [])
+              and bonds.get("changed") is None
+              and "changed" in bonds.get("why", {}),
+              f"{code} {bonds} {err!r}")
+
+
+def test_the_diff_reader_imports_no_rdkit():
+    print("\ndescribe: core.diff is plain data and imports no chemistry engine")
+    import subprocess
+    from support.runner import child_environment
+
+    done = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from chemchi.core import diff; "
+         "print('rdkit' in sys.modules)"],
+        capture_output=True, text=True, env=child_environment())
+    check("a child importing the diff reader has no rdkit in sys.modules",
+          done.returncode == 0 and done.stdout.strip() == "False",
+          f"{done.returncode} {done.stdout!r} {done.stderr[-400:]!r}")
+
+
 BLACK_BOX_TESTS = []
 
 SLOW_TESTS = []
@@ -1070,6 +1455,16 @@ TESTS = [
     "test_describe_prints_groups_and_says_the_catalogue_is_not_exhaustive",
     "test_describe_smarts_lists_every_match_and_refuses_a_bad_pattern",
     "test_describe_groups_are_null_when_bond_orders_fail_but_smarts_still_runs",
+    "test_describe_atom_order_reads_both_directions_and_refuses_malformed",
+    "test_describe_maps_one_jobs_frames_by_identity_and_two_jobs_by_graph",
+    "test_describe_maps_a_crest_product_through_the_atom_order",
+    "test_describe_diffs_pent_4_en_1_ol_and_2_methyltetrahydrofuran",
+    "test_describe_marks_a_bridging_proton_ambiguous_and_a_symmetry_tie",
+    "test_describe_lists_an_unmapped_fragment_and_an_unmapped_bond",
+    "test_describe_mcs_timeout_says_so_and_returns_a_partial_map",
+    "test_describe_reference_addressing_charge_and_numbering",
+    "test_describe_connectivity_diff_when_bond_orders_fail",
+    "test_the_diff_reader_imports_no_rdkit",
 ]
 
 

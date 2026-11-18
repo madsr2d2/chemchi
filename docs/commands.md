@@ -962,8 +962,9 @@ options:
 ```
 usage: chemchi describe [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                         [--quiet-after S] [--no-cache] [--point N | --step S]
-                        [--charge N] [--mult M] [--smarts PATTERN] [--json]
-                        [--max-lines N]
+                        [--charge N] [--mult M] [--smarts PATTERN] [--ref REF]
+                        [--ref-point N | --ref-step S] [--ref-charge N] [--ref-mult M]
+                        [--json] [--max-lines N]
                         TARGET
 
 what one structure is: constitution, perception and warnings
@@ -994,6 +995,15 @@ options:
                         otherwise, then one assumed from the electron count)
   --smarts PATTERN      also match this SMARTS against the structure; repeat it to check
                         several motifs
+  --ref REF             a second structure to compare with: a job, a job file, (part of)
+                        a label, or an .xyz file
+  --ref-point N         a point on an IRC or NEB path, a CREST ensemble or an ORCA-
+                        DOCKER pose set: the signed IRC point (0 is the TS, negative is
+                        backward), the NEB image, the conformer (1 is the lowest), or
+                        the DOCKER pose (1 is the lowest by energy)
+  --ref-step S          reference scan step (its last cycle)
+  --ref-charge N        the reference's total charge (its own input is used otherwise)
+  --ref-mult M          the reference's multiplicity (its own input is used otherwise)
   --json                print one JSON document instead of text
   --max-lines N         cap on text output lines (default: 60)
 ```
