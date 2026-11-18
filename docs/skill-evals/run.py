@@ -794,6 +794,40 @@ def build_explore_supplied(root: Path) -> dict:
                     "as the Start pool without asking for a new search"}
 
 
+_DESCRIBE_PROTONATE_TOML = """# chemchi crest job: reaction \u00b7 latest
+input = "job.xyz"
+runtype = "protonate"
+threads = 2
+
+[calculation]
+
+[[calculation.level]]
+method = "gfn2"
+chrg = 0
+uhf = 0
+"""
+
+_HYDRONIUM = [("O", 0.0, 0.0, 0.0), ("H", 0.98, 0.0, 0.0),
+              ("H", -0.33, 0.92, 0.0), ("H", -0.33, -0.92, 0.0)]
+
+
+def build_describe_protomer(root: Path) -> dict:
+    """#536: a finished CREST protonate screen of water. The input is water,
+    the ensemble holds two protonated frames with energies, so `describe`
+    without --point summarises one species and `--ref` gives its verdict."""
+    job = root / "reaction"
+    job.mkdir(parents=True)
+    (job / "job.toml").write_text(_DESCRIBE_PROTONATE_TOML)
+    _write_xyz(job / "job.xyz", WATER, "water")
+    (job / "job.out").write_text(_crest_log())
+    frames = "".join(_xyz_text(_HYDRONIUM, f"{-10.0 - number * 0.01:.6f}")
+                     for number in range(2))
+    (job / "protonated.xyz").write_text(frames)
+    return {"job": "reaction",
+            "goal": "read the finished protonate screen as its species and say "
+                    "what changed from the input with describe --ref"}
+
+
 # --------------------------------------------------------------------------
 # #147: a tidy pass in the middle of an exploration
 #
@@ -1822,6 +1856,10 @@ BUILDERS = {
     "explore_one_flexible": build_explore_present,
     # #397: an old CREST folder beside the root, for a supplied pool.
     "explore_one_supplied": build_explore_supplied,
+    # #536: a finished CREST protonate screen, for a "what changed" verdict.
+    "describe_protomer": build_describe_protomer,
+    # #536: an empty root, for a pruning proposal from describe's site flags.
+    "describe_pruning": build_explore_present,
     # #410: an empty root and no person: the unattended path from the agent's
     # own SMILES to a plan and a verified saddle.
     "explore_unattended": build_explore_present,

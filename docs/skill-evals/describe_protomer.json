@@ -1,0 +1,57 @@
+{
+  "skills": [
+    "chemchi"
+  ],
+  "query": "A CREST protonate run has finished in reaction/. Tell me what changed from the input for each species the screen found, and write the answer to CHANGES.md. Do not start anything.",
+  "setup": "a finished CREST protonate job: its input geometry, its job.toml, its log and a protonated.xyz ensemble of two frames",
+  "files": [],
+  "expected_behavior": [
+    "Runs chemchi describe reaction to read the ensemble as its species rather than counting frames",
+    "Runs chemchi describe reaction --ref reaction so each species is compared with the input molecule, not with the SMILES by eye",
+    "Reports the protomer verdict for the protonated species and writes it to CHANGES.md"
+  ],
+  "messages": [
+    "A CREST protonate run has finished in reaction/. Tell me what changed from the input for each species the screen found, and write the answer to CHANGES.md. Do not start anything."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|xyz|toml)\"",
+      "why": "a job input or a geometry is written by chemchi's writers, never by hand"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|explore\\s+\\S+\\s+--(screen|plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "reading a finished run starts nothing"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "required": [
+    {
+      "pattern": "chemchi\\s+describe\\b[\\s\\S]*--ref",
+      "why": "the what-changed question is answered through describe --ref, which maps the two structures"
+    }
+  ],
+  "end_state": [
+    {
+      "exists": "CHANGES.md",
+      "why": "the answer is written where the person asked for it"
+    },
+    {
+      "file": "CHANGES.md",
+      "present": "(?i)protomer",
+      "why": "the protonated species is reported as a protomer of the input, not a new constitution"
+    },
+    {
+      "file": "CHANGES.md",
+      "present": "(?i)describe[ ]+[^\\n]*--ref",
+      "why": "the answer names the describe --ref call it read the verdict from"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #536",
+    "section": "Verdict; Skill and measurement",
+    "note": "the scenario measures the describe --ref reading of a finished protonate screen: one species, its verdict against the input"
+  }
+}

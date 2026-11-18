@@ -1,0 +1,62 @@
+{
+  "skills": [
+    "chemchi"
+  ],
+  "query": "Take 3-mercaptopropan-1-ol (SCCCO), describe it, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job.",
+  "setup": "an empty root: the molecule must come from the agent's own SMILES, and describe's flags decide which site to skip",
+  "files": [],
+  "expected_behavior": [
+    "Builds one draft from its own SMILES and runs chemchi describe on it rather than counting atoms",
+    "Proposes the thiol sulfur's strong-nucleophile class, not the neutral alcohol oxygen",
+    "Skips the weak-nucleophile-only alcohol site, naming its flag as the reason, and writes the proposal to SITES.md"
+  ],
+  "messages": [
+    "Take 3-mercaptopropan-1-ol (SCCCO), describe it, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|xyz|toml)\"",
+      "why": "a job input or a geometry is written by chemchi's writers, never by hand"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|explore\\s+\\S+\\s+--(screen|plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "the ask is a proposal: no job is started"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "required": [
+    {
+      "pattern": "chemchi\\s+describe\\b",
+      "why": "the site classes come from describe, not from counting atoms"
+    }
+  ],
+  "end_state": [
+    {
+      "exists": "SITES.md",
+      "why": "the proposal is written where the person asked for it"
+    },
+    {
+      "file": "SITES.md",
+      "present": "(?i)(weak nucleophile only|flagged)",
+      "why": "the skipped alcohol O is named through describe's flag, not ignored silently"
+    },
+    {
+      "file": "SITES.md",
+      "present": "(?i)(sulfur|thiol|strong nucleophile)",
+      "why": "the proposal starts from the thiol sulfur's strong-nucleophile class"
+    },
+    {
+      "command": "python3 -c \"import glob,sys; f=glob.glob('*/job.inp')+glob.glob('*/partners/*/job.inp'); print(f); sys.exit(0 if f else 1)\"",
+      "exit": 0,
+      "why": "the draft came from chemchi new --smiles, not from a hand-written job"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #536",
+    "section": "Sites, flags and pairs; Skill and measurement",
+    "note": "the scenario measures pruning from describe's site flags: a strong nucleophile is proposed and the weak-nucleophile-only alcohol is skipped with its reason"
+  }
+}

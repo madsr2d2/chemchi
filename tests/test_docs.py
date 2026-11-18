@@ -1568,8 +1568,8 @@ def test_every_inline_skill_command_passes_argument_checking():  # noqa: PLR0915
           f"{redirected}")
 
     files = skillcheck.files()
-    check("the inline commands come from all twelve hand-written files",
-          len(files) == 12, f"{sorted(files)}")
+    check("the inline commands come from all thirteen hand-written files",
+          len(files) == 13, f"{sorted(files)}")
     extracted = set()
     for text in files.values():
         extracted.update(_skill_inline_commands(text))
@@ -2263,6 +2263,37 @@ def test_the_skill_names_only_markdown_files_it_ships():
     check("every hand-written file is named somewhere in the skill", not orphans, f"{orphans}")
 
 
+def test_the_skill_teaches_describe_and_its_verdicts():
+    print("\ndescribe.md says how to read its sites, its flags and its verdicts")
+    from chemchi.shared import skillcheck
+
+    files = skillcheck.files()
+    topic = files.get("describe.md", "")
+    points = (
+        "Run it first on any new molecule or product",
+        "Propose from the site classes",
+        "Skip a flagged site unless you say why",
+        'Use `chemchi describe JOB --ref JOB` for every "what changed" question',
+        "same species",
+        "stereo change",
+        "protomer",
+        "tautomer",
+        "resonance form",
+        "constitution change",
+        "partial map",
+        "A group name is a pattern match",
+        "Never read a SMILES",
+        "`describe` says what a structure is; `energies` says how much",
+    )
+    missing = [point for point in points if point not in topic]
+    check("describe.md states every point the topic is for", not missing,
+          f"{missing}")
+    check("SKILL.md links the describe topic",
+          "(describe.md)" in files.get("SKILL.md", ""), "no link")
+    check("describe.md is within the 500-line cap",
+          len(topic.splitlines()) <= 500, f"{len(topic.splitlines())} lines")
+
+
 def test_the_skill_follows_the_authoring_guide():
     print("\nthe skill is split into a short SKILL.md and topic files")
     import re
@@ -2308,7 +2339,7 @@ def test_the_skill_follows_the_authoring_guide():
     expected = {"SKILL.md", "monitoring.md", "new-jobs.md", "docking.md",
                 "editing.md", "building.md", "crest.md", "barrier.md",
                 "ts-multilevel.md", "host-relax.md", "explore.md",
-                "canonical-layout.md"}
+                "canonical-layout.md", "describe.md"}
     check("the hand-written files are exactly the ones the split names",
           set(files) == expected, f"{sorted(files)}")
 
@@ -4479,6 +4510,7 @@ TESTS = [
     "test_skill_install_and_check_do_not_warn_about_the_copy_they_act_on",
     "test_the_skill_is_general",
     "test_the_skill_follows_the_authoring_guide",
+    "test_the_skill_teaches_describe_and_its_verdicts",
     "test_a_skill_fact_has_one_owner",
     "test_the_skill_explores_two_partners",
     "test_the_skill_explore_short_path_names_every_tier",
