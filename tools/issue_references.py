@@ -59,8 +59,10 @@ _BODY = r"(?:" + "|".join(PLAN_PREFIXES) + r")[0-9]{1,2}(?![A-Za-z0-9_])"
 _FIRST = r"(?:(?<![A-Za-z0-9_.#/$\[-])|(?<=\\n))" + _BODY
 _UNIT = r"(?:" + _FIRST + r"(?:\s*(?:[-\u2013/&,]|\band\b)\s*" + _BODY + r")*)"
 PLAN_CODE_SHAPES = (
-    # a whole item of a parenthesised group
-    re.compile(r"\((?:[^()]*[,;:]\s*)?" + _UNIT + r"\s*(?=[,;:)])"),
+    # a whole item of a parenthesised group; an earlier item may hold one
+    # nested pair of parentheses, as a call does
+    re.compile(r"\(\s*(?:(?:[^()]|\([^()]*\))*[,;:]\s*)?" + _UNIT
+               + r"\s*(?=[,;:)])"),
     # a leading label
     re.compile(r"(?:^|[#\"']|\\n)[ \t]*" + _UNIT + r"\s*:", re.MULTILINE),
     # a possessive

@@ -23,6 +23,8 @@ _ROWS = [
     ("(#202, D|5, D|9)", True),
     ("(P1, D|7)", True),
     ("(D|8, \u00a7 Facts)", True),
+    ("(see `cuts()`, D|8)", True),
+    ("( D|8)", True),
     ("(after D|7's merging)", True),
     ("# D|5: a new job opens", True),
     ('print("\\nD|7: v cycles")', True),

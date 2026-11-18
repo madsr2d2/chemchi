@@ -1581,7 +1581,7 @@ def test_selection_rings_and_cuts():
 
     adj = adjacency(10, bonds(SELECT_ATOMS))
 
-    check("the non-metals are the 24 elements H to Rn; every other table element is a metal",
+    check("NON_METALS holds 24 elements; every other table element is a metal",
           len(NON_METALS) == 24 and "S" in NON_METALS and "Fe" not in NON_METALS
           and is_metal("Fe") and not is_metal("Xx"))
     check("a ring bond is a bond that is not a bridge",

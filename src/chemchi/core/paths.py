@@ -470,8 +470,11 @@ def _irc_point(state, row, index: int, label: str, atoms: list, source: str) -> 
 def _irc_points(job, backward: list, forward: list) -> list:  # noqa: C901
     """The IRC's points in path order: the backward rows reversed, the TS,
     then the forward rows, each with ORCA's own dE and monitors and
-    the geometry found for it. A point whose frame is not written yet has
-    no atoms and is never borrowed from another point."""
+    its geometry. The geometries come from the full trajectory when it
+    holds every point; otherwise each side's point comes from the backward
+    or forward trajectory, and the TS from the input geometry when its atom
+    count matches. A point whose frame is not written yet has no atoms and
+    is never borrowed from another point."""
     state = job.state
     full_name = state.irc.files.get("full")
     full_frames = _frames(state.path / full_name) if full_name else []
