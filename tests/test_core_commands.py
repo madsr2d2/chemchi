@@ -2460,10 +2460,13 @@ def test_the_candidates_file_keys_are_stable():
         code, doc, err = run_json(["--root", str(root), "--liveness", "mtime",
                                 "--no-cache", "propose", "partners/A", "partners/B",
                                 "--enumerate", "--out", str(path)])
-        check("propose --json prints exactly schema, path, replaced and candidates",
+        check("propose --json prints exactly schema, path, replaced, "
+              "candidates and widen",
               failed is None and code == 0 and doc is not None
-              and list(doc) == ["schema", "path", "replaced", "candidates"]
-              and doc["candidates"] == document and doc["replaced"] is True,
+              and list(doc) == ["schema", "path", "replaced", "candidates",
+                                "widen"]
+              and doc["candidates"] == document and doc["replaced"] is True
+              and doc["widen"] == [],
               f"{failed or ''} {code} {list(doc) if doc else None} "
               f"{err.strip()[:200]}")
 

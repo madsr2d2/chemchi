@@ -514,8 +514,10 @@ def test_view_names_the_geometry_its_numbers_belong_to():
                   picked in lines and lines[lines.index(picked) + 1] == "elements   O-O-H",
                   f"{lines}")
 
-            check("view hands over both ready commands, measure above XYZ",
-                  lines[-2] == f"as measure chemchi measure {file} 133 134 135 --point 0"
+            check("view hands over both ready commands and the region line, "
+                  "measure above XYZ",
+                  lines[-3] == f"as measure chemchi measure {file} 133 134 135 --point 0"
+                  and lines[-2] == "as region: none"
                   and lines[-1] == f"as XYZ     chemchi geom {file} --point 0",
                   f"{lines}")
 
@@ -586,11 +588,12 @@ def test_view_hands_over_an_edit():
             code, lines, err = view()
             check("view prints the note, the unwritten draft and the edit command "
                   "above the ready measure command",
-                  code == 0 and lines[-5:] == [
+                  code == 0 and lines[-6:] == [
                       f"note       {note}",
                       f"draft      {action}, in the TUI, not written",
                       f"as edit    {as_edit}",
                       f"as measure chemchi measure {file} 1 0 2",
+                      "as region: none",
                       f"as XYZ     chemchi geom {file}",
                   ],
                   f"{code} {lines} {err!r}")
@@ -732,9 +735,10 @@ def test_view_shows_a_pending_qm_change():  # noqa: PLR0915
             code, lines, err = view()
             check("view prints the pending QM region and the derive command "
                   "that writes it, above as XYZ",
-                  code == 0 and lines[-3:] == [
+                  code == 0 and lines[-4:] == [
                       "QM region  4 -> 7 atoms {0:3 7:9}, in the TUI, not written",
                       f"as derive  chemchi derive {file} --qm-atoms 0:3,7:9 --draft DIR",
+                      "as region: none",
                       f"as XYZ     chemchi geom {file}",
                   ],
                   f"{code} {lines} {err!r}")
@@ -1161,6 +1165,81 @@ def test_focus_and_view_carry_a_group():
             check("focus without --group queues a null group",
                   code == 0 and request is not None and request.get("group") is None,
                   f"{code} {out!r} {err!r} {request}")
+        finally:
+            if saved is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = saved
+
+
+def test_view_offers_the_selection_as_a_region():
+    print("\nview: a reaction folder's partner selection becomes --atoms tokens")
+    import tempfile
+    import time as _time
+    from pathlib import Path
+
+    from chemchi.core import steer
+
+    saved = os.environ.get("XDG_STATE_HOME")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "jobs"
+        root.mkdir()
+        partners = root / "reaction" / "partners"
+        _water_job(partners, "A")
+        _water_job(partners, "B")
+        _water_job(root, "water")
+        os.environ["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+        file_a = str((partners / "A" / "job.inp").resolve())
+        file_b = str((partners / "B" / "job.inp").resolve())
+        base = {
+            "schema": 1, "pid": os.getpid(), "host": steer.host_name(),
+            "root": str(root.resolve()), "updated_unix_s": _time.time(),
+            "job": {"label": "A", "file": file_a},
+            "geometry": {"shown": "input geometry", "following": True, "args": []},
+            "atoms_shown": 3, "mode": None,
+            "selection": [0, 2],
+            "selection_atoms": [{"atom": 0, "element": "O"},
+                                {"atom": 2, "element": "H"}],
+            "measurement": None, "focus": None,
+        }
+
+        def view():
+            code, out, err = run_chemchi(["view"])
+            return code, out.strip().split("\n"), err
+
+        try:
+            steer.write_json(steer.view_path(), base)
+            code, lines, err = view()
+            check("a partner selection prints the atoms with their letter",
+                  code == 0 and "as region: --atoms a0 a2" in lines,
+                  f"{code} {lines} {err!r}")
+            code, document, err = run_json(["view"])
+            check("the JSON carries the same tokens",
+                  code == 0 and (document or {}).get("as_region")
+                  == "--atoms a0 a2", f"{code} {document} {err!r}")
+
+            outside = {**base,
+                       "job": {"label": "water",
+                               "file": str((root / "water" / "job.inp").resolve())}}
+            steer.write_json(steer.view_path(), outside)
+            code, lines, err = view()
+            check("outside a reaction folder the line says none",
+                  code == 0 and "as region: none" in lines,
+                  f"{code} {lines} {err!r}")
+            code, document, err = run_json(["view"])
+            check("and the JSON key is null",
+                  code == 0 and (document or {}).get("as_region") is None,
+                  f"{code} {document} {err!r}")
+
+            pair = {**base,
+                    "beside": {"label": "B", "file": file_b, "atoms_shown": 3},
+                    "picks": [{"job": "A", "atom": 0, "element": "O"},
+                              {"job": "B", "atom": 1, "element": "H"}]}
+            steer.write_json(steer.view_path(), pair)
+            code, lines, err = view()
+            check("the pair view maps each pick to its partner letter",
+                  code == 0 and "as region: --atoms a0 b1" in lines,
+                  f"{code} {lines} {err!r}")
         finally:
             if saved is None:
                 os.environ.pop("XDG_STATE_HOME", None)
@@ -2143,7 +2222,8 @@ def test_view_prints_the_pair():
             check("view prints the pair line and the picks with their jobs",
                   code == 0 and "pair       A | B" in lines
                   and "selection  A:1 (O) · B:0 (C)" in lines
-                  and not any(line.startswith("as ") for line in lines),
+                  and not any(line.startswith("as ") and line != "as region: none"
+                              for line in lines),
                   f"{code} {lines} {err!r}")
         finally:
             if saved is None:
@@ -2710,6 +2790,7 @@ TESTS = [
     "test_the_tui_takes_the_agents_focus",
     "test_the_view_document_lists_every_pending_edit",
     "test_focus_and_view_carry_a_group",
+    "test_view_offers_the_selection_as_a_region",
     "test_view_hands_over_a_build",
     "test_focus_beside_shows_the_pair_in_one_view",
     "test_focus_beside_refuses_bad_requests_before_the_tui",

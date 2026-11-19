@@ -3,9 +3,9 @@ command lives here."""
 from __future__ import annotations
 
 import argparse
-
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from ...core import remote, selection, steer
 from ...core.geometry import measurement_text
@@ -43,6 +43,38 @@ def _render(answer: ViewAnswer) -> Result:
                   error=answer.error)
 
 
+def _partner_letter(file: str | None) -> str | None:
+    """The partner letter a job file sits under, when it is in a reaction
+    folder's `partners/A` or `partners/B`."""
+    if not file:
+        return None
+    folder = Path(file).parent
+    if folder.name in ("A", "B") and folder.parent.name == "partners":
+        return folder.name.lower()
+    return None
+
+
+def _as_region(doc: dict) -> str | None:
+    """The person's current selection as `--atoms` region tokens, when every
+    picked atom belongs to a reaction folder's partner; None otherwise. The
+    pair view's picks name their own job, so each maps to its own partner."""
+    if doc.get("beside"):
+        files = {item.get("label"): item.get("file")
+                 for item in (doc.get("job"), doc.get("beside")) if item}
+        tokens = []
+        for pick in doc.get("picks") or []:
+            letter = _partner_letter(files.get(pick.get("job")))
+            if letter is None:
+                return None
+            tokens.append(f"{letter}{pick['atom']}")
+    else:
+        letter = _partner_letter((doc.get("job") or {}).get("file"))
+        if letter is None:
+            return None
+        tokens = [f"{letter}{index}" for index in doc.get("selection") or []]
+    return "--atoms " + " ".join(tokens) if tokens else None
+
+
 def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR0915
     """What the person's chemchi TUI shows: the job, the geometry and the
     number of atoms in it, the atoms they picked with their elements and the
@@ -52,7 +84,8 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
     if doc is None:
         return ViewAnswer(code=EXIT_USAGE, error=no_tui())
     age = max(0.0, request.now - doc.get("updated_unix_s", request.now))
-    json_doc = {**doc, "age_s": round(age, 1)}
+    as_region = _as_region(doc)
+    json_doc = {**doc, "age_s": round(age, 1), "as_region": as_region}
     where = doc["root"]
     mirror = remote.Mirror.containing(doc["root"])
     if mirror is not None:
@@ -135,6 +168,7 @@ def read_view(request: ViewRequest) -> ViewAnswer:  # noqa: C901, PLR0912, PLR09
         lines.append(f"{'as select':<11}{doc['as_select']}")
     if doc.get("as_measure"):
         lines.append(f"{'as measure':<11}{doc['as_measure']}")
+    lines.append("as region: " + (as_region or "none"))
     # A provisional geometry has no command: the document's `as_*`
     # values are all None for it, and the geometry line already says why.
     if doc.get("as_xyz"):

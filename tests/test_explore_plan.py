@@ -1015,6 +1015,57 @@ def test_propose_enumerate_drops_a_one_molecule_no_change_set():
               found is not None and int(found.group(1)) > 0, f"{out!r}")
 
 
+def test_propose_region_names_the_atoms_that_widen_it():
+    print("\npropose: a region that admits no Candidate prints the both-ends "
+          "rule and the atoms whose addition admits one")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
+        base = ["--root", str(root), "--liveness", "mtime", "--no-cache",
+                "propose", "partners/A", "partners/B", "--enumerate",
+                "--atoms", "a1", "b1", "--out", str(root / "empty.json")]
+        code, out, err = run_chemchi(base)
+        path = root / "empty.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("the too-small region exits 0 and still writes its file",
+              failed is None and code == 0 and document is not None
+              and document["candidates"] == [],
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        check("the text prints candidates: 0 and the both-ends rule",
+              "candidates: 0" in out
+              and "a region must hold both atoms of every bond a Candidate "
+                  "forms or breaks" in out,
+              f"{out!r}")
+        check("the widening lines name the dioxirane's ring carbon b0",
+              "add b0 to the region:" in out, f"{out!r}")
+        code, answer, err = run_json(base)
+        widen = (answer or {}).get("widen") or []
+        ring = [entry for entry in widen if entry.get("atom") == "b0"]
+        check("the JSON widen list carries b0 with a positive count",
+              code == 0 and len(ring) == 1 and ring[0]["candidates"] > 0,
+              f"{code} {answer} {err!r}")
+
+        code, out, err = _propose_enumerate(
+            root, "--atoms", "a1", "b1", "b0", out="wider.json")
+        wider = (json.loads((root / "wider.json").read_text())
+                 if code == 0 else None)
+        check("a region that admits Candidates prints no rule and no widening",
+              code == 0 and wider is not None and wider["candidates"]
+              and "both-ends rule" not in out and "add b0 to the region"
+              not in out, f"exit {code} {out!r}")
+        code, answer, err = run_json(
+            ["--root", str(root), "--liveness", "mtime", "--no-cache",
+             "propose", "partners/A", "partners/B", "--enumerate",
+             "--atoms", "a1", "b1", "b0", "--out", str(root / "wider2.json")])
+        check("its JSON widen list is empty",
+              code == 0 and answer is not None and answer.get("widen") == [],
+              f"{code} {answer} {err!r}")
+
+
 def test_propose_enumerate_takes_a_search_region():
     print("\n#304: --atoms is the Search region, the marked O brings its "
           "hydrogens, and the count is printed with and without it")
@@ -1377,8 +1428,8 @@ def test_propose_region_prints_no_total():
 
     enumeration.enumerate_sets = counting
     try:
-        document, without_region, pruned, unchanged = propose._enumerated(
-            partners, flags)
+        document, without_region, pruned, unchanged, widen = (
+            propose._enumerated(partners, flags))
     finally:
         enumeration.enumerate_sets = original
     check("the enumeration ran once, with the region",
@@ -6751,6 +6802,7 @@ BLACK_BOX_TESTS = [
     'test_propose_enumerate_counts_h2_and_a_carbene_by_hand',
     'test_propose_enumerate_caps_the_total_changes',
     'test_propose_enumerate_takes_a_search_region',
+    'test_propose_region_names_the_atoms_that_widen_it',
     'test_propose_enumerate_drops_a_set_whose_products_are_the_partners',
     'test_propose_enumerate_drops_a_one_molecule_no_change_set',
     'test_propose_enumerate_refuses_a_charge_separated_product',
@@ -6827,6 +6879,7 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_propose_region_names_the_atoms_that_widen_it",
     "test_propose_enumerate_drops_a_set_whose_products_are_the_partners",
     "test_propose_enumerate_drops_a_one_molecule_no_change_set",
     "test_shared_charge_selection_preserves_multilayer_fallbacks",

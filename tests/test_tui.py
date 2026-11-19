@@ -3831,7 +3831,8 @@ def test_the_tui_follows_a_running_crest_searchs_conformers():  # noqa: PLR0915
                   code == 0
                   and any(line.startswith("geometry   conformer 2 · provisional (not a result)")
                           for line in out.split("\n"))
-                  and not any(line.startswith("as ") for line in out.split("\n")),
+                  and not any(line.startswith("as ") and line != "as region: none"
+                              for line in out.split("\n")),
                   f"{code} {out!r} {err!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
