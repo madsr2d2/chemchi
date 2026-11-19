@@ -2485,6 +2485,16 @@ def test_describe_summarises_a_crest_ensemble_by_species():
               f"{code2} {pointed and pointed.get('ensemble')} "
               f"{pointed and pointed.get('point')} {err2!r}")
 
+        code3, compared, err3 = _describe(root, "screen", "--ref", "screen")
+        verdicts = [group["verdict"] for group in
+                    (compared or {}).get("ensemble", {}).get("groups", [])]
+        check("with --ref every group carries a verdict, and protonated ethanol "
+              "is a protomer of the input",
+              code3 == 0 and len(verdicts) == 3
+              and all(verdict is not None for verdict in verdicts)
+              and any(verdict["name"] == "protomer" for verdict in verdicts),
+              f"{code3} {verdicts} {err3!r}")
+
 
 def test_describe_ensemble_groups_carry_their_verdict_against_the_reference():
     print("\ndescribe --ref: each ensemble group carries its own verdict, and "
