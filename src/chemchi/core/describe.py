@@ -76,13 +76,16 @@ class ChargeFlags:
 
 
 def resolve_charge(job: Job | None, atoms: list, flags: ChargeFlags,
-                   warnings: list[str]) -> tuple[int, int, str, str]:
+                   warnings: list[str], *,
+                   role: str = "target") -> tuple[int, int, str, str]:
     """`(charge, mult, charge_source, mult_source)` for the structure.
 
     `flags.product` says the geometry is a CREST product point, where a
     protonate or deprotonate run moves the input charge by one; a job's input
     geometry is read at its input charge. A charge the input does not state,
-    and no flag, is refused rather than read as 0."""
+    and no flag, is refused rather than read as 0; `role` says whether the
+    structure is the target or the reference, so the refusal names the flag
+    that would supply its charge."""
     input_charge, input_mult = job.charge_and_mult() if job is not None else (None, None)
     runtype = crest_runtype(job)
 
@@ -95,9 +98,13 @@ def resolve_charge(job: Job | None, atoms: list, flags: ChargeFlags,
         else:
             resolved, charge_source = input_charge, CHARGE_INPUT
     else:
-        where = ("the target structure has no charge" if job is None
-                 else f"{job.label} has no input charge")
-        raise UsageError(f"{where}: pass --charge")
+        reference = role == "reference"
+        subject = "the reference structure" if reference else "the target structure"
+        flag = "--ref-charge" if reference else "--charge"
+        where = (f"{subject} has no charge" if job is None
+                 else f"{'the reference ' if reference else ''}{job.label} "
+                      "has no input charge")
+        raise UsageError(f"{where}: pass {flag}")
 
     if runtype == CREST_TAUTOMERIZE and input_charge not in (None, 0):
         warnings.append(f"CREST 3.0.2 runs tautomerize at charge 0, not "

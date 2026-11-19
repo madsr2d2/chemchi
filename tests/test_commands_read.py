@@ -260,6 +260,33 @@ def test_the_chains_reads_answer_what_the_commands_print():
               f"{reader.show('nothing here')}")
 
 
+def test_only_describe_takes_a_structure_file_as_a_job():
+    print("\nthe commands that take a JOB refuse a .xyz JOB, and describe reads it")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        structure = root / "w.xyz"
+        structure.write_text("1\n\nO 0 0 0\n")
+        names = ["show", "files", "conv", "energies", "geom", "measure",
+                 "connectivity", "freqs", "input", "notes", "errors", "tail",
+                 "check"]
+        wrong = []
+        for name in names:
+            code, out, err = run_chemchi(["--root", str(root), "--no-cache",
+                                          name, str(structure)])
+            if (code != 2 or "Traceback" in err
+                    or f"{structure.resolve()} is not a job's input or log" not in err):
+                wrong.append((name, code, (out + err)[-160:]))
+        check("every job-taking command refuses a .xyz JOB with exit 2 and a refusal",
+              not wrong, f"{wrong}")
+        code, out, err = run_chemchi(["--root", str(root), "describe",
+                                      str(structure), "--charge", "0"])
+        check("describe still reads the structure file",
+              code == 0 and "O  charge" in out, f"{code} {out[:160]!r} {err!r}")
+
+
 def test_two_readers_on_two_threads_each_read_their_own_environment_and_tree():
     print("\n#458: the route reads from worker threads; each Reader answers from "
           "its own environment and tree, never the process's")
@@ -4244,6 +4271,7 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_the_command_is_named_chemchi",
+    "test_only_describe_takes_a_structure_file_as_a_job",
     "test_two_readers_on_two_threads_each_read_their_own_environment_and_tree",
     "test_the_chains_reads_answer_what_the_commands_print",
     "test_a_relative_tree_reads_the_jobs_in_it",

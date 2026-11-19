@@ -589,8 +589,7 @@ def _ensemble_path(job) -> PathView | None:
     if not state.normal_completion:
         return None
     label = _ensemble_label(job)
-    name = (cresttoml.ENSEMBLE_FILES.get(label) if label is not None else None)
-    name = name or "crest_conformers.xyz"
+    name = ensemble_name(job)
     file = state.path / name
     if not _frames(file):
         return None
@@ -604,6 +603,14 @@ def _ensemble_path(job) -> PathView | None:
     view = PathView("ensemble", points, 0)
     job.path_view = (signature, view)
     return view
+
+
+def ensemble_name(job: JobLike) -> str:
+    """The fixed-name file a CREST run's structures land in, whether or not it
+    is there yet: the runtype's file, else a conformer run's."""
+    label = _ensemble_label(job)
+    name = (cresttoml.ENSEMBLE_FILES.get(label) if label is not None else None)
+    return name or "crest_conformers.xyz"
 
 
 def _ensemble_label(job) -> str | None:

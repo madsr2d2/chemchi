@@ -92,7 +92,8 @@ def _crest_product(root, name, runtype, charge, input_atoms, output_atoms,  # no
     (folder / CREST_ENSEMBLES[runtype]).write_text(frame * 2)
     if order is not None:
         (folder / "original.atomorder").write_text(
-            "".join(f"{was} {now}\n" for was, now in order))
+            "  <atom was at>  <atom is now>\n"
+            + "".join(f"{was} {now}\n" for was, now in order))
     return folder
 
 
@@ -119,7 +120,8 @@ def _crest_ensemble(root, name, runtype, charge, input_smiles, frames,  # noqa: 
     (folder / CREST_ENSEMBLES[runtype]).write_text("".join(blocks))
     if order is not None:
         (folder / "original.atomorder").write_text(
-            "".join(f"{was} {now}\n" for was, now in order))
+            "  <atom was at>  <atom is now>\n"
+            + "".join(f"{was} {now}\n" for was, now in order))
     return folder
 
 
@@ -148,6 +150,10 @@ def test_describe_is_registered_with_help_arguments_and_a_matrix_row():
     command = next(item for item in COMMANDS if item.name == "describe")
     check("describe takes a JOB and is refused on a remote root",
           command.takes_job and command.remote_refused, f"{command}")
+    check("describe is the one command that declares a structure-file JOB",
+          command.takes_structure
+          and [item.name for item in COMMANDS if item.takes_structure] == ["describe"],
+          f"{[item.name for item in COMMANDS if item.takes_structure]}")
     parser = subcommands(build_parser())["describe"]
     options = {action.dest for action in parser._actions}
     check("the parser has --point, --step, --charge, --mult and --max-lines",
@@ -1125,7 +1131,7 @@ def test_describe_groups_are_null_when_bond_orders_fail_but_smarts_still_runs():
 
 
 def test_describe_atom_order_reads_both_directions_and_refuses_malformed():
-    print("\ndescribe: CREST's original.atomorder is 1-based input -> output")
+    print("\ndescribe: CREST's original.atomorder is one line per input atom")
     import tempfile
     from pathlib import Path
 
@@ -1142,15 +1148,33 @@ def test_describe_atom_order_reads_both_directions_and_refuses_malformed():
         check("the wrong direction is a different map (the test that would fail)",
               atomorder.read(path, 5, 5) != [1, 3, 0, 4, 2],
               "the two directions agree")
-        # A deprotonation's input atom with no output line maps to None.
-        path.write_text("1 1\n2 2\n")
-        check("an input atom with no output line is None",
+        # CREST 3.0.2 writes the header its columns are named by.
+        path.write_text("  <atom was at>  <atom is now>\n"
+                        "1 3\n2 1\n3 5\n4 2\n5 4\n")
+        check("the header line is skipped",
+              atomorder.read(path, 5, 5) == [2, 0, 4, 1, 3],
+              f"{atomorder.read(path, 5, 5)}")
+        # A deprotonation writes a line for every input atom, including the
+        # dropped proton, whose sorted position is past the product.
+        path.write_text("  <atom was at>  <atom is now>\n"
+                        "1 1\n2 2\n3 3\n")
+        check("a dropped input atom maps to None, and both columns are input positions",
               atomorder.read(path, 3, 2) == [0, 1, None],
               f"{atomorder.read(path, 3, 2)}")
-        for text, why in (("1 x\n", "not two integers"),
-                          ("9 1\n", "input atom outside"),
-                          ("1 9\n", "output atom outside"),
-                          ("1 1\n2 1\n", "the same output atom twice")):
+        path.write_text("1 1\n2 2\n")
+        try:
+            atomorder.read(path, 3, 3)
+        except atomorder.AtomOrderError as exc:
+            check("a file with a line for every input atom is required",
+                  "2 atom lines" in str(exc) and "3 input atoms" in str(exc),
+                  f"{exc}")
+        else:
+            check("a file with a line for every input atom is required", False,
+                  "no error")
+        for text, why in (("1 1\n2 x\n3 3\n", "not two integers"),
+                          ("9 1\n2 2\n3 3\n", "input atom outside"),
+                          ("1 9\n2 2\n3 3\n", "sorted position outside"),
+                          ("1 1\n2 1\n3 3\n", "the same position twice")):
             path.write_text(text)
             try:
                 atomorder.read(path, 3, 3)
@@ -1202,7 +1226,7 @@ def test_describe_maps_a_crest_product_through_the_atom_order():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _crest_product(root, "loss", "deprotonate", 0, water, hydroxide,
-                       order=[(1, 1), (2, 2)])
+                       order=[(1, 1), (2, 2), (3, 3)])
         code, doc, err = _describe(root, "loss", "--point", "1", "--ref", "loss")
         check("the product against its input maps by crest-atomorder",
               code == 0 and doc is not None
@@ -1266,12 +1290,21 @@ def test_describe_maps_a_crest_product_through_the_atom_order():
               f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('warnings')} {err!r}")
 
         _crest_product(root, "broken", "deprotonate", 0, water, hydroxide,
-                       order=[(1, 1), (2, 9)])
+                       order=[(1, 1), (2, 9), (3, 3)])
         code, doc, err = _describe(root, "broken", "--point", "1", "--ref", "broken")
         check("an atom-order file that does not fit falls back with its line named",
               code == 0 and doc is not None
               and doc["mapping"]["method"] != "crest-atomorder"
-              and any("line 2" in warning and "original.atomorder" in warning
+              and any("line 3" in warning and "original.atomorder" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('warnings')} {err!r}")
+        _crest_product(root, "short", "deprotonate", 0, water, hydroxide,
+                       order=[(1, 1), (2, 2)])
+        code, doc, err = _describe(root, "short", "--point", "1", "--ref", "short")
+        check("a short atom-order file falls back to the graph match, with a warning",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] != "crest-atomorder"
+              and any("atom lines" in warning and "original.atomorder" in warning
                       for warning in doc["warnings"]),
               f"{code} {(doc or {}).get('mapping')} {(doc or {}).get('warnings')} {err!r}")
 
@@ -1284,16 +1317,20 @@ def test_describe_diffs_pent_4_en_1_ol_and_2_methyltetrahydrofuran():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _write_xyz(root / "ref.xyz", _smiles_atoms("OCCCC=C"))
-        _write_xyz(root / "target.xyz", _smiles_atoms("CC1CCOC1"))
+        _write_xyz(root / "target.xyz", _smiles_atoms("CC1CCCO1"))
         code, doc, err = _describe(root, str(root / "target.xyz"), "--charge", "0",
                                    "--ref", str(root / "ref.xyz"), "--ref-charge", "0")
-        check("the pair maps by mcs", code == 0 and doc is not None
-              and doc["mapping"]["method"] == "mcs",
+        check("the pair maps by mcs, because the heavy graphs differ",
+              code == 0 and doc is not None
+              and doc["mapping"]["method"] == "mcs"
+              and doc["mapping"]["unmapped_target"] == []
+              and doc["mapping"]["unmapped_ref"] == [],
               f"{code} {(doc or {}).get('mapping')} {err!r}")
         diff = (doc or {}).get("diff") or {}
         bonds, hydrogens, rings = diff.get("bonds"), diff.get("hydrogens"), diff.get("rings")
-        check("one O-C bond is formed in the reference's numbering",
-              bonds is not None and [0, 2] in bonds["formed"], f"{bonds}")
+        check("exactly one O-C bond is formed in the reference's numbering",
+              bonds is not None and bonds["formed"] == [[0, 4]]
+              and bonds["broken"] == [], f"{bonds}")
         check("the C=C is changed to a C-C",
               bonds is not None and bonds["changed"] == [
                   {"atoms": [4, 5], "from": "double", "to": "single"}],
@@ -1301,11 +1338,11 @@ def test_describe_diffs_pent_4_en_1_ol_and_2_methyltetrahydrofuran():
         check("one five-membered ring is formed in the reference's numbering",
               rings is not None and len(rings["formed"]) == 1
               and len(rings["formed"][0]) == 5, f"{rings}")
-        check("the O loses one H and a carbon gains one",
+        check("the O loses one H and C5 gains one",
               hydrogens is not None
-              and {"atom": 0, "delta": -1, "ambiguous": False} in hydrogens["per_heavy"]
-              and any(entry["atom"] != 0 and entry["delta"] == 1
-                      for entry in hydrogens["per_heavy"]),
+              and hydrogens["per_heavy"] == [
+                  {"atom": 0, "delta": -1, "ambiguous": False},
+                  {"atom": 5, "delta": 1, "ambiguous": False}],
               f"{hydrogens}")
         code, doc, err = _describe(root, str(root / "ref.xyz"), "--charge", "0",
                                    "--ref", str(root / "target.xyz"), "--ref-charge", "0")
@@ -1347,6 +1384,32 @@ def test_describe_marks_a_bridging_proton_ambiguous_and_a_symmetry_tie():
               and doc["mapping"]["method"] == "graph"
               and doc["mapping"]["ambiguous"] is True,
               f"{code} {(doc or {}).get('mapping')} {err!r}")
+
+        # butane-1,4-diol vs tetrahydrofuran and water: the heavy graphs differ
+        # (so the equal-count fallback, not the graph match, maps them), and
+        # either diol oxygen can be the ring oxygen with the same bonds kept.
+        _write_xyz(root / "diol.xyz", _smiles_atoms("OCCCCO"))
+        thf = _smiles_atoms("C1CCOC1")
+        water = [(element, x + 8.0, y, z)
+                 for element, x, y, z in _smiles_atoms("O")]
+        _write_xyz(root / "thf_water.xyz", thf + water)
+        code, doc, err = _describe(root, str(root / "thf_water.xyz"), "--charge", "0",
+                                   "--ref", str(root / "diol.xyz"),
+                                   "--ref-charge", "0")
+        mapping = (doc or {}).get("mapping") or {}
+        check("a tie in the equal-count fallback is settled and reported ambiguous",
+              code == 0 and mapping.get("method") == "mcs"
+              and mapping.get("ambiguous") is True
+              and mapping.get("unmapped_target") == []
+              and mapping.get("unmapped_ref") == [],
+              f"{code} {mapping} {err!r}")
+        by_target = dict(map(tuple, mapping.get("map") or []))
+        oxygens = {index for index, atom in enumerate(doc["atoms"])
+                   if atom["element"] == "O"}
+        check("the two oxygens are assigned one to each diol oxygen",
+              len(oxygens) == 2
+              and {by_target.get(index) for index in oxygens} == {0, 5},
+              f"{oxygens} {by_target}")
 
 
 def test_describe_lists_an_unmapped_fragment_and_an_unmapped_bond():
@@ -1413,8 +1476,12 @@ def test_describe_reference_addressing_charge_and_numbering():
               and doc["reference"]["charge_source"] == "flag",
               f"{code} {err!r}")
         code, out, err = _text(root, "water", "--ref", str(root / "free.xyz"))
-        check("a bare .xyz REF without --ref-charge exits 2",
-              code == 2 and out == "", f"{code} {out!r} {err!r}")
+        check("a bare .xyz REF without --ref-charge exits 2 and names the reference "
+              "and its flag",
+              code == 2 and out == ""
+              and "the reference structure has no charge" in err
+              and "pass --ref-charge" in err,
+              f"{code} {out!r} {err!r}")
         code, out, err = _text(root, "water", "--ref", "water", "--ref-point", "99")
         check("an out-of-range --ref-point exits 2",
               code == 2 and out == "", f"{code} {out!r} {err!r}")
@@ -1434,6 +1501,62 @@ def test_describe_reference_addressing_charge_and_numbering():
               and all((entry["ref"] == entry["index"] if entry["element"] != "H"
                        else entry["ref"] is None) for entry in doc["atoms"]),
               f"{(doc or {}).get('atoms')} {err!r}")
+
+
+def test_describe_marks_every_named_atom_with_its_reference_number():
+    print("\ndescribe --ref: the site, no-role and pair lines name both numberings")
+    import re
+    import tempfile
+    from pathlib import Path
+
+    label = r"[A-Z][a-z]?\d+ \(ref (?:[A-Z][a-z]?\d+|-)\)"
+    sequence = re.compile(rf"{label}(?: {label})*")
+    one = re.compile(r"([A-Z][a-z]?)(\d+) \(ref ([A-Z][a-z]?)(\d+|-)\)")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _smiles_atoms("OC(C)CC=C")
+        _write_xyz(root / "ref.xyz", atoms)
+        _write_xyz(root / "target.xyz", list(reversed(atoms)))
+        argv = [str(root / "target.xyz"), "--charge", "0", "--ref",
+                str(root / "ref.xyz"), "--ref-charge", "0", "--pairs"]
+        code, doc, err = _describe(root, *argv)
+        code2, text, err2 = _text(root, *argv, "--max-lines", "200")
+        ref_of = {entry["index"]: entry["ref"]
+                  for entry in (doc or {}).get("atoms", [])}
+        elements = {entry["index"]: entry["element"]
+                    for entry in (doc or {}).get("atoms", [])}
+
+        def consistent(segment):
+            segment = segment.strip()
+            if not sequence.fullmatch(segment):
+                return False
+            return all(elements.get(int(index)) == element
+                       and ref_of.get(int(index)) == (None if reference == "-"
+                                                      else int(reference))
+                       for element, index, _symbol, reference
+                       in one.findall(segment))
+
+        named = []
+        for line in (text or "").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("site ") and "  atoms " in line:
+                named.append(("site", line.split("  atoms ", 1)[1].split("  roles", 1)[0]))
+            elif stripped.startswith("no role ") and ": " in line:
+                named.append(("no role", line.split(": ", 1)[1]))
+            elif ") -> " in line:
+                first, rest = line.split(") -> ", 1)
+                second = rest.split("  ", 1)[0]
+                named.append(("pair", first + ")"))
+                named.append(("pair", second))
+        check("every atom the site, no-role and pair lines name shows its reference "
+              "number, and it is the mapped one",
+              code == 0 and code2 == 0 and named
+              and all(consistent(segment) for _kind, segment in named),
+              f"{code} {code2} {named} {text!r} {err!r} {err2!r}")
+        check("all three kinds of line were read",
+              {kind for kind, _segment in named} == {"site", "no role", "pair"},
+              f"{sorted({kind for kind, _segment in named})} {text!r}")
 
 
 def test_describe_connectivity_diff_when_bond_orders_fail():
@@ -2128,7 +2251,7 @@ def test_describe_sites_read_a_smiles_through_every_lineage():
         check("a CREST job of a new --smiles draft reads its parent's SMILES, "
               "and says its ensemble is not there yet",
               got[0] == 0 and got[1] == "from SMILES"
-              and got[2] == ["no ensemble file (crest_conformers.xyz): its "
+              and got[2] == ["no finished ensemble (crest_conformers.xyz): its "
                              "input geometry is described"],
               f"{got}")
         got = bonds_from("ba-orca")
@@ -2567,11 +2690,68 @@ def test_describe_describes_the_input_when_a_crest_ensemble_is_missing():
         check("it describes the input geometry and says the ensemble is absent",
               code == 0 and doc["ensemble"] is None
               and doc["headline"]["formula"] == "C2H6O"
-              and any("no ensemble file" in warning and "protonated.xyz" in warning
+              and any("no finished ensemble" in warning and "protonated.xyz" in warning
                       and "input geometry" in warning
                       for warning in doc["warnings"]),
               f"{code} {doc and doc.get('headline')} "
               f"{doc and doc.get('warnings')} {err!r}")
+
+
+def test_describe_does_not_summarise_an_unfinished_crest_ensemble():
+    print("\ndescribe: a killed CREST run's leftover file is not its ensemble")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _crest_ensemble(root, "killed", "protonate", 0, "CCO",
+                        [("[OH2+]CC", -10.0)])
+        (root / "killed" / "job.out").write_text(
+            "Conformer-Rotamer Ensemble Sampling Tool\n"
+            "Command line input:\n"
+            " $ crest job.toml\n")
+        code, doc, err = _describe(root, "killed")
+        check("it describes the input geometry, because no ensemble finished",
+              code == 0 and doc is not None and doc["ensemble"] is None
+              and doc["headline"]["formula"] == "C2H6O"
+              and any("no finished ensemble" in warning
+                      and "protonated.xyz" in warning
+                      and "input geometry" in warning
+                      for warning in doc["warnings"]),
+              f"{code} {doc and doc.get('headline')} "
+              f"{doc and doc.get('ensemble')} {doc and doc.get('warnings')} {err!r}")
+        code, out, err = _text(root, "killed", "--point", "1")
+        check("a leftover point the summary would have listed is not addressable",
+              code == 2 and "finished CREST ensemble" in err,
+              f"{code} {out!r} {err!r}")
+
+
+def test_describe_smarts_applies_to_an_ensemble():
+    print("\ndescribe: --smarts runs on an ensemble's frames, and a bad pattern "
+          "is refused")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _crest_ensemble(root, "screen", "conformers", 0, "CCO",
+                        [("CCO", -10.0), ("CCO", -10.1)])
+        code, doc, err = _describe(root, "screen", "--smarts", "[OX2H]")
+        check("the pattern's matches are reported for the ensemble",
+              code == 0 and doc is not None
+              and doc["your_patterns"] == [{"smarts": "[OX2H]",
+                                             "matches": [[2]]}],
+              f"{code} {(doc or {}).get('your_patterns')} {err!r}")
+        code2, pointed, err2 = _describe(root, "screen", "--point", "1",
+                                         "--smarts", "[OX2H]")
+        check("the ensemble's answer is the point's answer",
+              code2 == 0 and pointed is not None
+              and pointed["your_patterns"] == doc["your_patterns"],
+              f"{code2} {(pointed or {}).get('your_patterns')} {err2!r}")
+        code, out, err = _text(root, "screen", "--smarts", "C[")
+        check("an invalid pattern on the ensemble exits 2 and names it",
+              code == 2 and "C[" in err and "SMARTS" in err,
+              f"{code} {out!r} {err!r}")
 
 
 BLACK_BOX_TESTS = []
@@ -2610,6 +2790,7 @@ TESTS = [
     "test_describe_lists_an_unmapped_fragment_and_an_unmapped_bond",
     "test_describe_mcs_timeout_says_so_and_returns_a_partial_map",
     "test_describe_reference_addressing_charge_and_numbering",
+    "test_describe_marks_every_named_atom_with_its_reference_number",
     "test_describe_connectivity_diff_when_bond_orders_fail",
     "test_the_diff_reader_imports_no_rdkit",
     "test_describe_verdict_is_one_of_the_seven",
@@ -2636,6 +2817,8 @@ TESTS = [
     "test_describe_ensemble_groups_carry_their_verdict_against_the_reference",
     "test_describe_describes_a_non_crest_multi_point_job_by_default",
     "test_describe_describes_the_input_when_a_crest_ensemble_is_missing",
+    "test_describe_does_not_summarise_an_unfinished_crest_ensemble",
+    "test_describe_smarts_applies_to_an_ensemble",
 ]
 
 

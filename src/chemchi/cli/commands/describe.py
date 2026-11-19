@@ -179,4 +179,4 @@ def handler(args: argparse.Namespace, job: Job | None) -> Result:
 
 
 COMMAND = Command(NAME, HELP, EXAMPLE, add_arguments, handler, takes_job=True,
-                  remote_refused=True)
+                  takes_structure=True, remote_refused=True)

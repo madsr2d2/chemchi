@@ -80,9 +80,14 @@ def _rmsd(target_mol, ref_mol, mapping: dict[int, int]) -> float:
 
 def _graph(target_mol, ref_mol, target_heavy: list[int],
            ref_heavy: list[int]) -> MappingResult | None:
-    """The graph embeddings of `ref` in `target`, or None when there is none.
-    Several embeddings are a symmetry tie: the lowest RMSD after alignment
-    settles it and the result is marked ambiguous."""
+    """The graph isomorphisms of `ref` and `target`, or None when they are not
+    isomorphic. Equal heavy-atom and bond counts are required, so a substructure
+    of the target never reads as the graph match; a pair that formed or broke a
+    bond goes to the MCS route. Several embeddings are a symmetry tie: the
+    lowest RMSD after alignment settles it and the result is marked ambiguous."""
+    if (target_mol.GetNumAtoms() != ref_mol.GetNumAtoms()
+            or target_mol.GetNumBonds() != ref_mol.GetNumBonds()):
+        return None
     matches = [tuple(int(atom) for atom in match)
                for match in target_mol.GetSubstructMatches(ref_mol, uniquify=False)]
     if not matches:
@@ -157,10 +162,11 @@ def _kept_bonds(mapping: dict[int, int], target_adj: dict, target_orders: dict,
 
 
 def _complete_mapping(target_mol, ref_mol, target_heavy: list[int],
-                      ref_heavy: list[int]) -> dict[int, int] | None:
+                      ref_heavy: list[int]) -> tuple[dict[int, int], bool] | None:
     """The element-consistent bijection of two equal heavy-atom sets that keeps
-    the most bonds, and among those maps a multiple bond, with the lowest atom
-    pairs as the last tie-break. It is what reports the edge that changed in a
+    the most bonds, and among those maps a multiple bond. A tie between equally
+    good bijections is a symmetry tie: the lowest RMSD after alignment settles
+    it and the result says so. It is what reports the edge that changed in a
     pair whose graphs differ but whose atoms line up, and it is bounded so a
     large symmetric molecule falls back to the MCS partial map."""
     choices = _element_choices(target_mol, ref_mol)
@@ -168,20 +174,28 @@ def _complete_mapping(target_mol, ref_mol, target_heavy: list[int],
         return None
     target_adj, target_orders = _graph_facts(target_mol)
     ref_adj, ref_orders = _graph_facts(ref_mol)
-    best = None
+    best_key = None
+    tied: list[dict[int, int]] = []
     for combination in product(*(options for _left, options in choices)):
         mapping: dict[int, int] = {}
         for (left, _options), option in zip(choices, combination):
             mapping.update(zip(left, option))
-        common, multiple = _kept_bonds(mapping, target_adj, target_orders,
-                                       ref_adj, ref_orders)
-        key = ((common, multiple), sorted(mapping.items()))
-        if best is None or key > best[0]:
-            best = (key, mapping)
-    if best is None:
+        key = _kept_bonds(mapping, target_adj, target_orders,
+                          ref_adj, ref_orders)
+        if best_key is None or key > best_key:
+            best_key, tied = key, [mapping]
+        elif key == best_key:
+            tied.append(mapping)
+    if best_key is None:
         return None
-    return {target_heavy[target]: ref_heavy[reference]
-            for target, reference in best[1].items()}
+    if len(tied) == 1:
+        chosen, ambiguous = tied[0], False
+    else:
+        scored = sorted((_rmsd(target_mol, ref_mol, mapping),
+                         sorted(mapping.items()), mapping) for mapping in tied)
+        chosen, ambiguous = scored[0][2], True
+    return ({target_heavy[target]: ref_heavy[reference]
+             for target, reference in chosen.items()}, ambiguous)
 
 def _mcs(target_mol, ref_mol, target_heavy: list[int], ref_heavy: list[int],
          limit: float) -> MappingResult:
@@ -243,5 +257,7 @@ def map_structures(target_atoms: list, ref_atoms: list, *,
     complete = (_complete_mapping(target_mol, ref_mol, target_heavy, ref_heavy)
                 if len(target_heavy) == len(ref_heavy) else None)
     if complete is not None:
-        return _result(complete, "mcs", (target_heavy, ref_heavy))
+        mapping, ambiguous = complete
+        return _result(mapping, "mcs", (target_heavy, ref_heavy),
+                       ambiguous=ambiguous)
     return _mcs(target_mol, ref_mol, target_heavy, ref_heavy, limit)

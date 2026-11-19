@@ -2,8 +2,9 @@
 loader, the argument groups and the small helpers more than one command uses.
 
 A command module declares its name, help line and example, the function that
-adds its arguments, its handler and two facts -- whether it takes a JOB and
-whether it is refused on a remote root. A handler reads its flags into plain
+adds its arguments, its handler and three facts -- whether it takes a JOB,
+whether that JOB may be a structure file, and whether it is refused on a
+remote root. A handler reads its flags into plain
 values, does the work and returns a `Result`; the shared emitter prints it. A
 command the chain reads in-process instead reads its flags into a
 `core.reads` request and wraps that module's answer in a `Result`.
@@ -89,13 +90,18 @@ class Answer:
 @dataclass(frozen=True)
 class Command:
     """One command module's declaration. The parser builder walks a list of
-    these; the shared runner calls the handler and emits its result."""
+    these; the shared runner calls the handler and emits its result.
+
+    `takes_structure` is a command's own statement that its JOB may be a
+    structure file, which reaches the handler with no job; every other
+    command's JOB is resolved as a job."""
     name: str
     help: str
     example: str
     add_arguments: Callable[[argparse.ArgumentParser], None]
     handler: Callable
     takes_job: bool = False
+    takes_structure: bool = False
     remote_refused: bool = False
 
 
@@ -177,15 +183,18 @@ def runner_for(cmd: Command) -> Callable:
     def run(args) -> int:
         try:
             if cmd.takes_job:
-                # A structure file is not a job: `describe` reads it itself,
-                # so a `.xyz` target loads no job and no root discovery runs.
-                from ...core.geometry import structure_suffix
+                # A command that declares `takes_structure` reads a structure
+                # file itself, so a `.xyz` target loads no job and no root
+                # discovery runs; every other command's JOB must resolve to a
+                # job and is refused otherwise.
+                structure = False
+                if cmd.takes_structure:
+                    from ...core.geometry import structure_suffix
 
-                target = args.job
-                if isinstance(target, str) and structure_suffix(Path(target)) is not None:
-                    job = None
-                else:
-                    job = load_job(read_common(args), args.job)
+                    target = args.job
+                    structure = (isinstance(target, str)
+                                 and structure_suffix(Path(target)) is not None)
+                job = None if structure else load_job(read_common(args), args.job)
                 result = cmd.handler(args, job)
             else:
                 result = cmd.handler(args)

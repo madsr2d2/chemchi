@@ -29,7 +29,7 @@ from .pairs import PAIR_CUTOFF_A
 from . import runner
 from .envfile import root_environment
 from .errors import UsageError
-from .geometry import FileGeometry, bonds, read_xyz_frames
+from .geometry import FileGeometry, bonds
 from .job import Job
 from .orca_input import describe_spin
 from .parser import HISTORY_LEN, Program
@@ -1259,8 +1259,8 @@ def _provenance_line(bonds_from: str | None, fukui: dict | None) -> str:
     return f"fukui: {method} · bonds: {bonds_from or 'none'}"
 
 
-def _site_line(site: dict) -> str:
-    atoms = " ".join(str(atom) for atom in site["atoms"])
+def _site_line(site: dict, ref_of: dict, elements: dict) -> str:
+    atoms = _atoms_text(site["atoms"], ref_of, elements)
     roles = ", ".join(f"{role} ({environment})" for role, environment
                       in zip(site["roles"], site["environments"]))
     group = site["group"] if site["group"] is not None else "none"
@@ -1272,9 +1272,13 @@ def _site_line(site: dict) -> str:
             f"group {group}  charge {site['charge']}  fukui {index}")
 
 
-def _reactivity_lines(document: dict) -> list[str]:
+def _reactivity_lines(document: dict, ref_of: dict | None = None,
+                      elements: dict | None = None) -> list[str]:
     """The reactivity section: the sites, the heavy atoms with no role, the
-    flexibility, the Fukui provenance and the candidate pairs."""
+    flexibility, the Fukui provenance and the candidate pairs. With a
+    reference, every atom named also shows its reference number."""
+    ref_of = ref_of or {}
+    elements = elements or {}
     why = document.get("why") or {}
     bonds_from = (document.get("bonds_from")
                   or (document.get("perception") or {}).get("bond_orders"))
@@ -1288,7 +1292,7 @@ def _reactivity_lines(document: dict) -> list[str]:
     else:
         lines.append(f"reacting sites ({len(sites)})")
         for site in sites:
-            lines.append(_site_line(site))
+            lines.append(_site_line(site, ref_of, elements))
             for flag in site["flags"]:
                 lines.append(f"    flag: {flag['name']} ({flag['reason']})")
     no_role = document.get("no_role")
@@ -1296,7 +1300,7 @@ def _reactivity_lines(document: dict) -> list[str]:
         lines.append(f"no role  {_shown(None, why, 'no_role')}")
     else:
         count = len(no_role)
-        atoms = " ".join(str(atom) for atom in no_role) if no_role else "none"
+        atoms = _atoms_text(no_role, ref_of, elements) if no_role else "none"
         lines.append(f"no role  {count} heavy atom{'s' if count != 1 else ''}: {atoms}")
     flex = document.get("flexibility")
     lines.append(f"flexibility  {_flexibility_line(flex) if flex is not None else 'null'}")
@@ -1304,22 +1308,33 @@ def _reactivity_lines(document: dict) -> list[str]:
     pairs = document.get("pairs") or []
     three = document.get("three_membered") or []
     if pairs or three:
-        lines += _pair_lines(pairs, three)
+        lines += _pair_lines(pairs, three, ref_of, elements)
     return lines
 
 
-def _pair_text(entry: dict) -> str:
+def _pair_atom(atom: list, ref_of: dict, elements: dict) -> str:
+    """One end of a pair: its element and index, with its reference number
+    when a map is given (a pair keeps the element beside the index, which a
+    site's atom list does not)."""
+    if not ref_of:
+        return f"{atom[0]} {atom[1]}"
+    return _atom_label(atom[0], ref_of, elements)
+
+
+def _pair_text(entry: dict, ref_of: dict, elements: dict) -> str:
     ring = (f"{entry['ring_size']}-membered" if entry["ring_size"] is not None
             else "no ring")
-    line = (f"    {entry['first'][0]} {entry['first'][1]} -> "
-            f"{entry['second'][0]} {entry['second'][1]}  "
+    first = _pair_atom(entry["first"], ref_of, elements)
+    second = _pair_atom(entry["second"], ref_of, elements)
+    line = (f"    {first} -> {second}  "
             f"{entry['distance_a']:.2f} A  {ring}")
     if entry["kind"] is not None:
         line += f"  {entry['kind']}"
     return line
 
 
-def _pair_lines(pairs: list[dict], three: list[dict]) -> list[str]:
+def _pair_lines(pairs: list[dict], three: list[dict], ref_of: dict,
+                elements: dict) -> list[str]:
     """The opt-in pair block: the ranked pairs by group, then the 3-membered
     block unranked, each pair with its distance and the ring it would close."""
     lines = [f"forming pairs within {PAIR_CUTOFF_A:g} Å"]
@@ -1328,10 +1343,10 @@ def _pair_lines(pairs: list[dict], three: list[dict]) -> list[str]:
         if not members:
             continue
         lines.append(f"  {group}")
-        lines += [_pair_text(entry) for entry in members]
+        lines += [_pair_text(entry, ref_of, elements) for entry in members]
     if three:
         lines.append("  3-membered closures (not ranked by distance)")
-        lines += [_pair_text(entry) for entry in three]
+        lines += [_pair_text(entry, ref_of, elements) for entry in three]
     if len(lines) == 1:
         lines.append("  none")
     return lines
@@ -1448,14 +1463,15 @@ def crest_input_geometry(job: Job) -> FileGeometry:
 
 def crest_ensemble(job: Job) -> tuple[list, str] | None:
     """A CREST job's ensemble frames and the file its runtype writes, or None
-    for a job that is not CREST. An empty list means the file is not there
-    yet; the caller then describes the input geometry."""
+    for a job that is not CREST. An empty list means no finished ensemble is
+    there yet; the caller then describes the input geometry."""
     if job.state.program != Program.CREST or job.input is None:
         return None
-    label = next((run for run in reversed(job.input.run_types)
-                  if run in cresttoml.ENSEMBLE_FILES), None)
-    name = cresttoml.ENSEMBLE_FILES.get(label or "", "crest_conformers.xyz")
-    return read_xyz_frames(job.state.path / name), name
+    name = paths.ensemble_name(job)
+    view = paths.reaction_path(job)
+    if view is None or view.kind != "ensemble" or not view.points:
+        return [], name
+    return [(point.label, point.atoms) for point in view.points], name
 
 
 def _same_geometry(one: list, other: list, tolerance: float = 1e-4) -> bool:
@@ -1811,7 +1827,7 @@ def _describe_lines(document: dict) -> list[str]:
             lines.append(_primitive_line(name, entry, ref_of, elements))
     lines += _group_lines(document, ref_of, elements)
     lines += _pattern_lines(document, ref_of, elements)
-    lines += _reactivity_lines(document)
+    lines += _reactivity_lines(document, ref_of, elements)
     lines.append(f"bonds  {len(document['bonds'])} by the one bond rule")
     perception = document["perception"]
     orders = perception["bond_orders"] if perception["bond_orders"] is not None else "none"
@@ -1832,7 +1848,7 @@ def _read_reference(request: DescribeRequest) -> tuple:
     resolved = resolve_charge(
         request.ref_job, request.ref_atoms,
         ChargeFlags(request.ref_charge, request.ref_mult, request.ref_product),
-        warnings)
+        warnings, role="reference")
     smiles_text = None
     if request.ref_job is not None and request.load is not None:
         smiles_text = provenance_smiles(request.ref_job, request.load, warnings)
@@ -1929,9 +1945,13 @@ def read_ensemble(request: DescribeRequest) -> DescribeAnswer:
     groups: list[dict] = []
     for number, (_comment, atoms) in enumerate(frames, 1):
         local: list[str] = []
-        facts = chemistry.constitution(atoms, charge, None, local,
-                                      chemistry.AnalysisOptions(
-                                          reactivity=True, pairs=request.pairs))
+        try:
+            facts = chemistry.constitution(
+                atoms, charge, None, local,
+                chemistry.AnalysisOptions(smarts=request.smarts, reactivity=True,
+                                          pairs=request.pairs))
+        except ValueError as exc:
+            raise UsageError(f"--smarts {exc}") from None
         fields = facts.document
         key = ((fields["inchikey_fixed_h"], charge)
                if fields["inchikey_fixed_h"] is not None else ("point", number))
@@ -2033,8 +2053,8 @@ def read_describe(request: DescribeRequest) -> DescribeAnswer:
 
     warnings: list[str] = []
     if request.ensemble_file is not None and request.ensemble is None:
-        warnings.append(f"no ensemble file ({request.ensemble_file}): its input "
-                        "geometry is described")
+        warnings.append(f"no finished ensemble ({request.ensemble_file}): its "
+                        "input geometry is described")
     charge, mult, charge_source, mult_source = resolve_charge(
         request.job, request.atoms,
         ChargeFlags(request.charge, request.mult, request.product), warnings)
