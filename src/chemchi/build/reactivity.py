@@ -303,13 +303,6 @@ def agrees_with_geometry(mol: Chem.Mol, atoms: list, bonds) -> tuple[bool, str]:
     return True, ""
 
 
-# The display cutoff for candidate forming pairs: long enough to cover a
-# forming bond in this geometry, short enough to leave the background out. It
-# is not a reaction rule.
-PAIR_CUTOFF_A = 4.5
-# The most pairs one group lists, so a large molecule cannot flood the context
-# and one group's close contacts cannot hide the other group.
-PAIR_CAP = 12
 # The ring a pair closes when its atoms share a bonded neighbour.
 THREE_MEMBERED = 3
 
@@ -500,6 +493,8 @@ def _pair_candidates(found: dict, atoms: list, adjacency: dict[int, list[int]],
                      classes: dict[int, int], bonded: set) -> list[dict]:
     """Every candidate pair between a role-bearing class and a role-bearing
     class, within the cutoff, with the ring it would close."""
+    from ..core.reads import PAIR_CUTOFF_A
+
     by_atom: dict[int, set[str]] = {}
     for atom, role in found:
         by_atom.setdefault(atom, set()).add(role)
@@ -567,6 +562,8 @@ def _pairs(found: dict, atoms: list, bond_list: list[tuple[int, int]],
     """The regular pair block and the 3-membered block. Both are collapsed to
     the shortest pair of each class pair; only the regular block is capped,
     per group, and the 3-membered block is never ranked by distance."""
+    from ..core.reads import PAIR_CAP
+
     adjacency = _neighbours(bond_list, len(atoms))
     bonded = {tuple(sorted(pair)) for pair in bond_list}
     elements = {index: atom[0] for index, atom in enumerate(atoms)}

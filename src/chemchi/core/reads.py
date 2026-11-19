@@ -1046,6 +1046,14 @@ def read_barrier(request: BarrierRequest) -> BarrierAnswer:
 
 # --- reactivity -------------------------------------------------------------
 
+# The display cutoff for candidate forming pairs: long enough to cover a
+# forming bond in this geometry, short enough to leave the background out. It
+# is not a reaction rule.
+PAIR_CUTOFF_A = 4.5
+# The most pairs one group lists, so a large molecule cannot flood the context
+# and one group's close contacts cannot hide the other group.
+PAIR_CAP = 12
+
 # The one limit on the xtb calculation, as a module constant so a test can
 # lower it in-process and reach the timeout it promises.
 FUKUI_TIMEOUT_S = 30.0
@@ -1321,8 +1329,6 @@ def _pair_text(entry: dict) -> str:
 def _pair_lines(pairs: list[dict], three: list[dict]) -> list[str]:
     """The opt-in pair block: the ranked pairs by group, then the 3-membered
     block unranked, each pair with its distance and the ring it would close."""
-    from ..build.reactivity import PAIR_CUTOFF_A
-
     lines = [f"forming pairs within {PAIR_CUTOFF_A:g} Å"]
     for group in ("nucleophile -> electrophile", "H donor -> H acceptor"):
         members = [entry for entry in pairs if entry["group"] == group]
