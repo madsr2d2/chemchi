@@ -5430,6 +5430,49 @@ def _region_choice_and_draft_checks(repo, tmp):
           f"{run} {output[-1200:]}")
 
 
+def test_a_plan_command_ends_at_a_comment_or_a_prose_marker():
+    print("\na plan's propose command ends at a comment, a pipe or an arrow")
+    import json
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    forms = {
+        "arrow then a count":
+            "- without the region: chemchi propose partners/A partners/B --enumerate -> 7349 Candidates",
+        "trailing shell comment":
+            "chemchi propose partners/A partners/B --enumerate  # 7349 candidates",
+        "table cell without backticks":
+            "| chemchi propose partners/A partners/B --enumerate | 7349 |",
+        "comment after the region":
+            "chemchi propose partners/A --atoms a0 a1 --enumerate   # the region",
+        "partners after the flags":
+            "chemchi propose --enumerate partners/A partners/B --atoms a0 a1 b0 b3",
+    }
+    expected = {
+        "arrow then a count": (["partners/A", "partners/B"], None),
+        "trailing shell comment": (["partners/A", "partners/B"], None),
+        "table cell without backticks": (["partners/A", "partners/B"], None),
+        "comment after the region": (["partners/A"], ["a0", "a1"]),
+        "partners after the flags": (["partners/A", "partners/B"], ["a0", "a1", "b0", "b3"]),
+    }
+    script = ("import json, sys\n"
+              "sys.path.insert(0, %r)\n"
+              "import run\n"
+              "forms = json.loads(%r)\n"
+              "out = {}\n"
+              "for name, text in forms.items():\n"
+              "    p = run.plan_proposals(text)[-1]\n"
+              "    out[name] = [p['partners'], p['atoms']]\n"
+              "print(json.dumps(out))\n"
+              % (str(repo / "docs" / "skill-evals"), json.dumps(forms)))
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    got = json.loads(done.stdout) if done.returncode == 0 else {}
+    for name, (partners, atoms) in expected.items():
+        check(f"{name}: partners and region", got.get(name) == [partners, atoms],
+              f"{got.get(name)} {done.stderr[-300:]}")
+
+
 def test_the_region_grammar_and_rightness():
     print("\nthe region is read form by form and judged against its cover and exclude")
     import json
@@ -6093,6 +6136,7 @@ TESTS = [
     "test_the_scenarios_name_only_live_commands_and_flags",
     "test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree",
     "test_the_region_grammar_and_rightness",
+    "test_a_plan_command_ends_at_a_comment_or_a_prose_marker",
     "test_the_runner_counts_the_candidates_a_region_leaves",
     "test_the_no_region_count_is_keyed_on_the_partner_files",
     "test_the_region_medians_leave_out_unscorable_runs",

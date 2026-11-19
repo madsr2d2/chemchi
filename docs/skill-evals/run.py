@@ -628,12 +628,24 @@ _VALUE_FLAGS = frozenset({
 _BOUND_FLAGS = ("--max-form", "--max-break", "--max-changes")
 
 
+# A word that ends a plan's command: a shell comment, a pipe or list operator,
+# or the arrow and table bar that prose puts after a command.
+_COMMAND_ENDS = frozenset({"|", "||", ";", "&&", "->", "=>", "\u2192"})
+
+
+def _ends_command(word: str) -> bool:
+    """Whether `word` ends the command it follows, so prose or a comment after
+    it never becomes a partner or a region atom."""
+    return word.startswith("#") or word in _COMMAND_ENDS
+
+
 def _atom_values(words: list, index: int, equals: str, value: str) -> tuple:
     """One `--atoms` flag's values: its `=` value and the words after it up to
     the next flag, with the index of the last word read."""
     values = [value] if equals else []
     index += 1
-    while index < len(words) and not words[index].startswith("--"):
+    while (index < len(words) and not words[index].startswith("--")
+           and not _ends_command(words[index])):
         values.append(words[index])
         index += 1
     return values, index
@@ -644,6 +656,8 @@ def _one_proposal(words: list, start: int) -> dict:
     the command word. A partner may stand on either side of the flags: every
     positional that is not a flag or a known flag's value is a partner."""
     partners, bounds, atoms, enumerate_flag = [], {}, None, False
+    words = words[:next((at for at, word in enumerate(words)
+                         if at > start and _ends_command(word)), len(words))]
     index = start + 1
     while index < len(words):
         word = words[index]
@@ -2847,7 +2861,9 @@ def _partner_content(root, folder, partner: str) -> str:
                          if place.exists() and place.is_dir())
         found = matches[0] if matches else None
     if found is None:
-        return f"unresolved:{partner}"
+        # A label resolved by chemchi's substring rule is not found here; the
+        # key then names this run's tree, so no other run can share its count.
+        return f"unresolved:{Path(root).resolve()}:{partner}"
     folder = found.parent if found.is_file() else found
     digest = hashlib.sha256()
     for file in sorted(candidate for candidate in folder.rglob("*")
