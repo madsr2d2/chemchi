@@ -136,6 +136,14 @@ def _products(labels, bonds, charge, *, allow_charged_fragments=True):
             for fragment in fragments]
 
 
+def _partner_molecules(products) -> tuple | None:
+    """The molecules a product list stands for, as a multiset of canonical
+    SMILES with formal charge: the identity a no-change set is judged by."""
+    if products is None:
+        return None
+    return tuple(sorted((item["smiles"], item["charge"]) for item in products))
+
+
 def _products_within(labels, bonds, charge, limit, *, allow_radicals=True):
     """The product molecules `bonds` give at `charge` when their Charge
     separation is no greater than `limit`, preferring RDKit's charged
@@ -275,7 +283,7 @@ def products_for(partners, changes) -> list:
 
 def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: C901, PLR0912, PLR0913, PLR0915
                    max_changes: int = 5, region=None, product=None, charge=None,
-                   progress=None, pruned=None):
+                   progress=None, pruned=None, unchanged=None):
     """Every distinct Bond-change set the partners may undergo within the
     bounds, ranked fewest changes first. Two partners break ties by symmetry
     class, one molecule by its changed atoms' `(label, index)` order. A set
@@ -285,6 +293,12 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     partners. A set that breaks a bond and is a neutral homolysis is retried
     as a radical pair before it is refused; a formed-only addition is not.
     A given `product` bypasses that rule.
+
+    A set whose products are the partners' own molecules -- the same
+    canonical SMILES with formal charge, as a multiset -- is no reaction and
+    is refused. `unchanged`, when given, grows by one entry per such set,
+    with the charge rule's unit: every set for one molecule, one per symmetry
+    class for two partners.
 
     One partner: the between-partners rule does not apply, a set may
     form no bond (a ring opening or a dissociation), and the writer puts the
@@ -306,6 +320,9 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
     charge = total_charge(partners) if charge is None else charge
     separation = (_partner_separation(labels, before, charge)
                   if product is None else 0)
+    partner_molecules = (_partner_molecules(_products(labels, sorted(before),
+                                                       charge))
+                         if product is None else None)
     degrees = [0] * n
     for first, second in before:
         degrees[first] += 1
@@ -332,6 +349,7 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
 
     found: list = [] if single else {}
     pruned_keys: set = set()
+    unchanged_keys: set = set()
     for formed_count in range(0 if single else 1, max_form + 1):
         if progress is not None:
             progress(f"enumerate: forming up to {formed_count} "
@@ -393,6 +411,21 @@ def enumerate_sets(partners, *, max_form: int = 2, max_break: int = 2,  # noqa: 
                                     if key not in pruned_keys:
                                         pruned_keys.add(key)
                                         pruned.append(tuple(after))
+                            continue
+                        # A set whose products are the partners is no reaction;
+                        # it is refused beside the charge-separated ones, with
+                        # the same unit: one per set, or per symmetry class.
+                        if (unchanged is not None
+                                and partner_molecules is not None
+                                and _partner_molecules(products)
+                                == partner_molecules):
+                            if single:
+                                unchanged.append(tuple(after))
+                            else:
+                                key = _symmetry_key(labels, before, set(after))
+                                if key not in unchanged_keys:
+                                    unchanged_keys.add(key)
+                                    unchanged.append(tuple(after))
                             continue
                     if not single:
                         # Two partners' symmetry images are one Candidate. A

@@ -863,21 +863,24 @@ def test_propose_enumerate_counts_h2_and_a_carbene_by_hand():
     #   - Form C2-H0 and C2-H1, break H0-H1: CH4, 3 changes. One Candidate.
     #   - Form C2-H0 and H1-H3, break H0-H1 and C2-H3: H2 + CH2 again, with
     #     each partner's symmetry making H0/H1 and H3/H4 one entry, 4 changes.
-    #     One Candidate.
+    #     Its products are the partners, so the no-change rule prunes it.
     #   - Forming one C-H alone leaves the other H bare, or the C with five
     #     bonds, so no other combination survives.
-    # Two Candidates.
+    # One Candidate.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         failed = partner_drafts(root, [("A", "[H][H]"), ("B", "[CH2]")])
         code, out, err = _propose_enumerate(root)
         path = root / "candidates.json"
         document = json.loads(path.read_text()) if path.is_file() else None
-        check("H2 + carbene at 2/2 has exactly two Candidates",
+        check("H2 + carbene at 2/2 has exactly one Candidate: the H exchange "
+              "gives the partners back",
               failed is None and code == 0 and document is not None
-              and len(document["candidates"]) == 2,
+              and len(document["candidates"]) == 1,
               f"{failed or ''} exit {code} {(out + err).strip()[:300]} "
               f"{len(document['candidates']) if document else None}")
+        check("the exchange is counted as no change", "pruned: 1 no change" in out,
+              f"{out!r}")
         check("the first Candidate is methane: two C–H bonds form and H–H breaks",
               document is not None and _candidate_shapes(document)[0]
               == [("formed", ("H", "C")), ("formed", ("H", "C")),
@@ -913,6 +916,103 @@ def test_propose_enumerate_caps_the_total_changes():
               and [("formed", ("O", "C"))] not in shapes
               and [("formed", ("O", "O")), ("broken", ("C", "O"))] in shapes,
               f"{shapes}")
+
+
+def test_propose_enumerate_drops_a_set_whose_products_are_the_partners():
+    print("\nenumeration: a set whose products are the partners is no reaction")
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    def canonical(smiles):
+        return Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+    def products_of(candidate):
+        return {canonical(item["smiles"]) for item in candidate["products"]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        failed = partner_drafts(root, [("A", "OCc1ccccc1"), ("B", "C1OO1")])
+        code, out, err = _propose_enumerate(root, "--atoms",
+                                            "a1", "b0", "b1", "b2")
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("the region run exits 0 and writes its Candidates",
+              failed is None and code == 0 and document is not None,
+              f"{failed or ''} exit {code} {(out + err).strip()[:300]}")
+        if document is None:
+            return
+        # The tokens name the benzylic carbon (a1) and the dioxirane's ring
+        # carbon and two oxygens (b0, b1, b2): assert their element and
+        # environment so a changed atom order fails loudly.
+        a = next(item for item in document["partners"] if item["label"] == "A")
+        b = next(item for item in document["partners"] if item["label"] == "B")
+        check("a1 is the benzylic carbon, bonded to the alcohol O and a ring C",
+              a["elements"][1] == "C" and [0, 1] in a["bonds"]
+              and [1, 2] in a["bonds"]
+              and a["elements"][0] == "O" and a["elements"][2] == "C",
+              f"{a['elements']} {a['bonds']}")
+        check("b0 b1 b2 are the dioxirane ring: C, O, O",
+              b["elements"][0] == "C" and b["elements"][1] == "O"
+              and b["elements"][2] == "O"
+              and [0, 1] in b["bonds"] and [0, 2] in b["bonds"]
+              and [1, 2] in b["bonds"],
+              f"{b['elements']} {b['bonds']}")
+        partners = {canonical("OCc1ccccc1"), canonical("C1OO1")}
+        same = [candidate["rank"] for candidate in document["candidates"]
+                if products_of(candidate) == partners]
+        check("no Candidate's products are the partners themselves",
+              same == [], f"ranks {same}")
+        insertion = {canonical("OC(O)c1ccccc1"), canonical("C=O")}
+        inserted = [candidate["rank"] for candidate in document["candidates"]
+                    if products_of(candidate) == insertion]
+        check("the O-insertion set is still a Candidate",
+              len(inserted) == 1, f"ranks {inserted}")
+        check("the output prints the one no-change symmetry class",
+              "pruned: 1 no change" in out, f"{out!r}")
+
+
+def test_propose_enumerate_drops_a_one_molecule_no_change_set():
+    print("\nenumeration: acetone's cross-methyl H exchange is no reaction, "
+          "its keto-enol set is kept")
+    import json
+    import re
+    import tempfile
+    from pathlib import Path
+
+    from rdkit import Chem
+
+    def canonical(smiles):
+        return Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+    def products_of(candidate):
+        return {canonical(item["smiles"]) for item in candidate["products"]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = _one_partner_draft(root, "CC(=O)C")
+        code, out, err = _propose_enumerate_one(root)
+        path = root / "candidates.json"
+        document = json.loads(path.read_text()) if path.is_file() else None
+        check("the acetone run exits 0 and writes its Candidates",
+              code == 0 and document is not None,
+              f"exit {code} {(out + err).strip()[:300]}")
+        if document is None:
+            return
+        acetone = canonical("CC(=O)C")
+        exchange = [candidate["rank"] for candidate in document["candidates"]
+                    if products_of(candidate) == {acetone}]
+        check("no Candidate is the cross-methyl H exchange (products acetone)",
+              exchange == [], f"ranks {exchange}")
+        enol = canonical("CC(O)=C")
+        enols = [candidate["rank"] for candidate in document["candidates"]
+                 if products_of(candidate) == {enol}]
+        check("the keto to enol set is kept", enols != [], f"ranks {enols}")
+        found = re.search(r"pruned: ([0-9]+) no change", out)
+        check("the output counts the no-change sets",
+              found is not None and int(found.group(1)) > 0, f"{out!r}")
 
 
 def test_propose_enumerate_takes_a_search_region():
@@ -1193,14 +1293,16 @@ def test_propose_enumerate_refuses_a_charge_separated_product():
                   for candidate in (document or {}).get("candidates", []))
         clean = [("formed", ("O", "O")), ("broken", ("O", "O"))]
         shapes = list(shapes)
-        check("with one breaking bond the two clean form-and-break Candidates "
-              "and the local addition are kept, and the remote one is not",
+        check("with one breaking bond the clean form-and-break Candidate and "
+              "the local addition are kept, and the O-O swap that gives the "
+              "partners and the remote addition are not",
               failed[0] == 0 and code == 0 and document is not None
-              and len(shapes) == 3 and shapes.count(clean) == 2
+              and len(shapes) == 2 and shapes.count(clean) == 1
               and [("formed", ("O", "O"))] in shapes,
               f"{failed} exit {code} {shapes}")
-        check("the kept run still prints its one refusal",
-              "pruned: 1 charge-separated" in out, f"{out!r}")
+        check("the kept run prints its charge refusal and its no-change set",
+              "pruned: 1 charge-separated" in out
+              and "pruned: 1 no change" in out, f"{out!r}")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1275,7 +1377,8 @@ def test_propose_region_prints_no_total():
 
     enumeration.enumerate_sets = counting
     try:
-        document, without_region, pruned = propose._enumerated(partners, flags)
+        document, without_region, pruned, unchanged = propose._enumerated(
+            partners, flags)
     finally:
         enumeration.enumerate_sets = original
     check("the enumeration ran once, with the region",
@@ -1339,10 +1442,10 @@ def test_propose_pick_writes_candidate_n_as_a_set():
               f"{failed or ''} exit {code} {message} {(out + err).strip()[:200]}")
         code, out, err = run_chemchi([
             "--root", str(root), "--liveness", "mtime", "--no-cache",
-            "propose", "--pick", "3", "--candidates", str(root / "candidates.json"),
+            "propose", "--pick", "2", "--candidates", str(root / "candidates.json"),
             "--out", str(root / "past.json")])
         check("a rank past the Candidates is refused, naming the range",
-              code == 2 and "2 Candidates (1-2)" in (out + err)
+              code == 2 and "1 Candidate (1-1)" in (out + err)
               and not (root / "past.json").exists(),
               f"exit {code} {(out + err).strip()[:300]}")
 
@@ -6648,6 +6751,8 @@ BLACK_BOX_TESTS = [
     'test_propose_enumerate_counts_h2_and_a_carbene_by_hand',
     'test_propose_enumerate_caps_the_total_changes',
     'test_propose_enumerate_takes_a_search_region',
+    'test_propose_enumerate_drops_a_set_whose_products_are_the_partners',
+    'test_propose_enumerate_drops_a_one_molecule_no_change_set',
     'test_propose_enumerate_refuses_a_charge_separated_product',
     'test_propose_enumerates_three_breaking_bonds_by_default',
     'test_propose_prints_no_reacting_pair',
@@ -6722,6 +6827,8 @@ TESTS = [
     "test_propose_enumerate_counts_h2_and_a_carbene_by_hand",
     "test_propose_enumerate_caps_the_total_changes",
     "test_propose_enumerate_takes_a_search_region",
+    "test_propose_enumerate_drops_a_set_whose_products_are_the_partners",
+    "test_propose_enumerate_drops_a_one_molecule_no_change_set",
     "test_shared_charge_selection_preserves_multilayer_fallbacks",
     "test_propose_enumerate_refuses_a_charge_separated_product",
     "test_propose_enumerates_three_breaking_bonds_by_default",

@@ -623,10 +623,11 @@ def _product_bounds(sets: list, flags: ProposeRequest) -> dict:
 
 
 def _product_candidates(partners: list, flags: ProposeRequest,
-                        progress=None) -> tuple[dict, int | None, int]:
+                        progress=None) -> tuple[dict, int | None, int, int]:
     """The Candidates a given product's enumeration leaves, ranked fewest
-    changes first, the count without the Search region, and the refused count
-    (always 0: a given product bypasses the charge rule)."""
+    changes first, the count without the Search region, and the refused
+    counts (always 0, 0: a given product bypasses the charge and no-change
+    rules)."""
     from ...build import enumeration
 
     if flags.product is None:  # the flags require one of the three sources
@@ -652,10 +653,10 @@ def _product_candidates(partners: list, flags: ProposeRequest,
         "starts": 2,
         "candidates": chosen,
     }
-    return document, None, 0
+    return document, None, 0, 0
 
 
-def _mapped_candidates(partners: list, flags: ProposeRequest) -> tuple[dict, None, int]:
+def _mapped_candidates(partners: list, flags: ProposeRequest) -> tuple[dict, None, int, int]:
     """A given mapped reaction as the one Candidate."""
     from ...build import enumeration
 
@@ -680,7 +681,7 @@ def _mapped_candidates(partners: list, flags: ProposeRequest) -> tuple[dict, Non
                         "products": enumeration.products_for(partners, changes),
                         "screen": None}],
     }
-    return document, None, 0
+    return document, None, 0, 0
 
 
 def _product_set(document: dict, flags: ProposeRequest) -> dict:
@@ -763,12 +764,13 @@ def _nonbond_count(partners: list) -> int:
 
 
 def _enumerated(partners: list, flags: ProposeRequest,
-                progress=None, charge=None) -> tuple[dict, int | None, int]:
+                progress=None, charge=None) -> tuple[dict, int | None, int, int]:
     """The Candidates document the partners enumerate, the count without the
-    Search region, and how many sets the charge rule refused. A run with a
-    Search region enumerates only that region, once: the whole space's count
-    is neither computed nor printed. A one-partner run with no region
-    is refused above REGIONLESS_NONBONDS, printing the exact count."""
+    Search region, how many sets the charge rule refused, and how many were
+    no reaction. A run with a Search region enumerates only that region, once:
+    the whole space's count is neither computed nor printed. A one-partner run
+    with no region is refused above REGIONLESS_NONBONDS, printing the exact
+    count."""
     from ...build import enumeration
 
     region = _search_region(partners, flags.atoms)
@@ -782,12 +784,16 @@ def _enumerated(partners: list, flags: ProposeRequest,
                 "atoms whose bonds may change")
     extra = {"charge": charge} if charge is not None else {}
     pruned: list = []
+    unchanged: list = []
     chosen = (enumeration.enumerate_sets(partners, region=region,
                                          progress=progress, pruned=pruned,
+                                         unchanged=unchanged,
                                          **extra, **bounds)
               if region is not None
               else enumeration.enumerate_sets(partners, progress=progress,
-                                              pruned=pruned, **extra, **bounds))
+                                              pruned=pruned,
+                                              unchanged=unchanged,
+                                              **extra, **bounds))
     without_region = None
     document = {
         "schema": candidates.SCHEMA,
@@ -801,7 +807,7 @@ def _enumerated(partners: list, flags: ProposeRequest,
         "starts": 2,
         "candidates": chosen,
     }
-    return document, without_region, len(pruned)
+    return document, without_region, len(pruned), len(unchanged)
 
 
 def _prior_candidates(out: str) -> candidates.Candidates | None:
@@ -818,11 +824,11 @@ def _prior_candidates(out: str) -> candidates.Candidates | None:
 
 
 def _enumerate_lines(document: dict, without_region: int | None,
-                     pruned: int = 0) -> list:
+                     pruned: int = 0, unchanged: int = 0) -> list:
     """What `--enumerate` prints: the Candidates' count, for one molecule how
-    many of them are symmetry images of an earlier Candidate, and the
-    number the Charge separation rule refused when any. A run with a
-    Search region has no whole-space total to print."""
+    many of them are symmetry images of an earlier Candidate, the number the
+    Charge separation rule refused when any, and the number that were no
+    reaction. A run with a Search region has no whole-space total to print."""
     line = f"candidates: {len(document['candidates'])}"
     if len(document.get("partners") or []) == 1:
         from ...build import enumeration
@@ -831,6 +837,8 @@ def _enumerate_lines(document: dict, without_region: int | None,
     lines = [line]
     if pruned:
         lines.append(f"pruned: {pruned} charge-separated")
+    if unchanged:
+        lines.append(f"pruned: {unchanged} no change")
     return lines
 
 
@@ -1030,10 +1038,11 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                 if flags.atoms:
                     raise UsageError("--enumerate --mapped is the one Candidate: it "
                                      "takes no Search region")
-                document, without_region, pruned = _mapped_candidates(partners, flags)
+                document, without_region, pruned, unchanged = _mapped_candidates(
+                    partners, flags)
             elif flags.product is not None:
-                document, without_region, pruned = _product_candidates(
-                    partners, flags, progress)
+                document, without_region, pruned, unchanged = (
+                    _product_candidates(partners, flags, progress))
             else:
                 charge = None
                 if single:
@@ -1043,14 +1052,15 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                             f"{flags.partners[0]}: its input states no charge: a "
                             "one-molecule enumeration needs the molecule's own "
                             "charge")
-                document, without_region, pruned = _enumerated(
+                document, without_region, pruned, unchanged = _enumerated(
                     partners, flags, progress, charge=charge)
             document["starts"] = 3 if single else 2
             document["consent"] = consent.enumeration(
                 prior, bounds=flags.mapped is not None or flags.bounds_supplied(),
                 region=bool(flags.atoms))
             replaced = explore_records.write_candidates(out, document)
-            lines = _enumerate_lines(document, without_region, pruned)
+            lines = _enumerate_lines(document, without_region, pruned,
+                                     unchanged)
             lines.append(f"{'replaced' if replaced else 'wrote'} {out}")
             return ProposeAnswer({"path": out, "replaced": replaced,
                                   "candidates": document}, lines)
@@ -1060,7 +1070,8 @@ def propose_set(request: ProposeRequest) -> ProposeAnswer:  # noqa: C901, PLR091
                                  "it does not apply to --mapped")
             document = _from_mapped(partners, flags.mapped)
         elif flags.product is not None:
-            found, _without_region, _pruned = _product_candidates(partners, flags)
+            found, _without_region, _pruned, _unchanged = (
+                _product_candidates(partners, flags))
             document = _product_set(found, flags)
         else:
             raise UsageError("propose needs one source for the set: --mapped "
