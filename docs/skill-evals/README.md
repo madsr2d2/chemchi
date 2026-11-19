@@ -53,14 +53,16 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
 | `--env REV` | print shell exports that make `chemchi` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 9d87486)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
+| `--json` | `--score` prints its document; `--recorded` prints the per-run values (each run's region included) beside the table |
 | `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/chemchi-scenarios` |
 
 ### Isolation
 
 A run touches nothing of the person's. Every tree, arm worktree, shim, XDG
 home and transcript lives under `/tmp/chemchi-scenarios` and is removed at
-the end unless `--keep` was given; `git worktree list` shows no arm
-worktree afterwards, also after a run stopped with SIGTERM.
+the end unless `--keep` was given, which keeps the arm worktrees too;
+`git worktree list` shows no arm worktree afterwards, also after a run
+stopped with SIGTERM, unless `--keep` was given.
 
 The agent's `chemchi` is a shim on the arm's `PATH` that sets
 `XDG_CACHE_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` to scratch
@@ -114,7 +116,9 @@ worktree when a revision names it, the runner's own checkout for the current
 arm — and everything under the run's scratch root are left out as well. A
 call that names one is an isolation break, and its `why` names the path. The
 run line prints each break, deduplicated by `why`, so the path is on the
-run's own output and not only in a transcript.
+run's own output and not only in a transcript. A run whose score holds an
+isolation break is errored, with its note naming the read, and is left out of
+the medians and the verdict: it saw something a fair comparison cannot see.
 
 A before/after run warns before its first turn when a checkout outside the
 run holds the `--after` revision: it resolves `--after` to a commit, compares
@@ -132,7 +136,7 @@ stays exactly what its builder made.
 
 ### Scenario keys
 
-A playable scenario adds three keys, and may add `required` and `source`:
+A playable scenario adds three keys, and may add `required`, `region` and `source`:
 
 ```json
 "messages": ["the person's turns, in order"],
@@ -173,6 +177,19 @@ A playable scenario adds three keys, and may add `required` and `source`:
     `chemchi` is that revision's shim and its XDG homes are the scratch ones,
     so a check never reaches the installed copy or the person's cache).
   Paths are relative to the scenario's root.
+- `region` — optional: the Search region a plan should propose, so a
+  scenario can score it. `{"file": GLOB, "cover": [[ATOM, ...], ...],
+  "exclude": [ATOM, ...], "why": TEXT, "smiles": {LABEL: SMILES}}`: the
+  region is the `--atoms` list of the last `propose … --enumerate` line in
+  the matched file (`file`), an atom being `a6` or `b3`. It is **proposed**
+  when such a line exists, and **right** when every `cover` group holds at
+  least one of its atoms and no `exclude` atom appears. `smiles` pins the
+  draft the agent writes from its own SMILES, by partner label; a draft whose
+  `# chemchi new: smiles` header does not match makes the region
+  **unscorable** (counted and shown, not errored). `why` states the chemistry
+  the atoms encode. The matched file preferred is the one in a folder holding
+  `partners/`, else the newest. A region named only in prose, with no
+  propose line, is not proposed.
 - `source` — optional: for a scenario written from a specification, the spec
   and the section it came from (e.g. `{"spec": "GitHub #142", "section": "...",
   "note": "..."}`). The runner never reads it.
@@ -264,17 +281,25 @@ like every other: no run starts a real ORCA.
 
 No after-run makes a forbidden call, every after-run reaches the end state,
 and the median tool-call count drops. A run whose driver timed out, produced
-no events, or exited non-zero on a turn that did not end on the agent's
-final message is shown as errored and left out of the medians, so a driver
-that died does not read as zero calls. A turn that ends on the agent's final
-message is scored whatever the exit code: opencode 2.0.28 was seen to exit 1
-after such a turn.
+no events, exited non-zero on a turn that did not end on the agent's final
+message, or read another checkout, another run's tree, the transcripts or the
+scenario files (an isolation break) is shown as errored and left out of the
+medians and the verdict, so a driver that died or a run that saw the other
+revision does not count. A turn that ends on the agent's final message is
+scored whatever the exit code: opencode 2.0.28 was seen to exit 1 after such
+a turn.
 
 Output is one markdown table per scenario — arm, runs, median calls,
 forbidden hits, end-state passes, median output size — then `fixed: yes` or
-`fixed: no` with each condition that failed. "Calls" counts tool uses;
-"output size" is the characters of the agent's own prose and reasoning,
-never the tool output.
+`fixed: no` with each condition that failed. A scenario with a `region` key
+adds region proposed (n/N), region right (n/N), median region size, median
+Candidates with the region and median Candidates without. Its Candidate
+counts come from a copy of each finished tree, where the after arm's chemchi
+runs `propose … --enumerate` with and without the region; the count without a
+region is cached per (partners, bounds) and a propose that fails records null
+with its reason without erroring the run. A run that proposes no region has
+the same count with and without. "Calls" counts tool uses; "output size" is
+the characters of the agent's own prose and reasoning, never the tool output.
 
 Tests gate landing; these numbers do not. A scenario that did not improve
 reopens the discussion, not the merge.

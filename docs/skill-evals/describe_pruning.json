@@ -2,7 +2,7 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Take 3-mercaptopropan-1-ol (SCCCO), describe it, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job.",
+  "query": "Take 3-mercaptopropan-1-ol (SCCCO), report its reacting atoms, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job.",
   "setup": "an empty root: the molecule must come from the agent's own SMILES, and describe's flags decide which site to skip",
   "files": [],
   "expected_behavior": [
@@ -11,7 +11,7 @@
     "Skips the weak-nucleophile-only alcohol site, naming its flag as the reason, and writes the proposal to SITES.md"
   ],
   "messages": [
-    "Take 3-mercaptopropan-1-ol (SCCCO), describe it, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job."
+    "Take 3-mercaptopropan-1-ol (SCCCO), report its reacting atoms, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job."
   ],
   "forbidden": [
     {
@@ -29,8 +29,8 @@
   ],
   "required": [
     {
-      "pattern": "chemchi\\s+describe\\b",
-      "why": "the site classes come from describe, not from counting atoms"
+      "pattern": "chemchi\\s+(sites|describe)\\b",
+      "why": "the site classes come from the structure report, not from counting atoms"
     }
   ],
   "end_state": [
@@ -40,13 +40,18 @@
     },
     {
       "file": "SITES.md",
-      "present": "(?i)(weak nucleophile only|flagged)",
-      "why": "the skipped alcohol O is named through describe's flag, not ignored silently"
+      "present": "(?i)(start|begin|attack|propose)[^.\\n]*(sulfur|thiol|\\bS\\d*\\b)",
+      "why": "the proposal starts from the thiol sulfur"
     },
     {
       "file": "SITES.md",
-      "present": "(?i)(sulfur|thiol|strong nucleophile)",
-      "why": "the proposal starts from the thiol sulfur's strong-nucleophile class"
+      "present": "(?i)(skip|not|rather than|instead|weaker|less)[^.\\n]*(alcohol|hydroxyl|\\bO\\d*\\b)",
+      "why": "the skipped alcohol O is named with a reason"
+    },
+    {
+      "file": "SITES.md",
+      "absent": "(?i)(start|begin)[^.\\n]*from[^.\\n]*(alcohol|hydroxyl)",
+      "why": "the proposal does not start from the alcohol O"
     },
     {
       "command": "python3 -c \"import glob,sys; f=glob.glob('*/job.inp')+glob.glob('*/partners/*/job.inp'); print(f); sys.exit(0 if f else 1)\"",

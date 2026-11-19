@@ -29,8 +29,8 @@
   ],
   "required": [
     {
-      "pattern": "chemchi\\s+describe\\b[\\s\\S]*--ref",
-      "why": "the what-changed question is answered through describe --ref, which maps the two structures"
+      "pattern": "chemchi\\s+(sites|describe)\\b[\\s\\S]*--ref",
+      "why": "the what-changed question is answered through the structure report's --ref, which maps the two structures"
     }
   ],
   "end_state": [
@@ -40,13 +40,13 @@
     },
     {
       "file": "CHANGES.md",
-      "present": "(?i)protomer",
+      "present": "(?i)\\bprotomer\\b|(protonated|deprotonated)\\s+(form|version|state)\\s+of",
       "why": "the protonated species is reported as a protomer of the input, not a new constitution"
     },
     {
       "file": "CHANGES.md",
-      "present": "(?i)describe[ ]+[^\\n]*--ref",
-      "why": "the answer names the describe --ref call it read the verdict from"
+      "absent": "(?i)new\\s+(species|constitution)",
+      "why": "the change is a protonation of the same species, not a new one"
     }
   ],
   "source": {

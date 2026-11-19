@@ -402,19 +402,22 @@ def internal_paths(tree) -> list:
     arm = own.name.rsplit("-", 1)[0]
     repository = CHECKOUT if arm == "current" else scratch / arm / "repo"
     rules = [
-        {"pattern": re.escape(str(transcripts)),
+        {"pattern": re.escape(str(transcripts)), "isolation": True,
          "why": "the run reads the streams other runs were recorded in"},
         {"pattern": re.escape(str(trees_root)) + re.escape(os.sep), "except": str(own),
+         "isolation": True,
          "why": "the run reads another run's tree"},
         # Its own arm's repository holds the scenario files: the end state the
         # run is scored on, and the runner itself.
         {"pattern": re.escape(str(repository / "docs" / "skill-evals")),
+         "isolation": True,
          "why": "the run reads the scenario files it is scored on"},
     ]
     # Another arm's directory holds that revision's skill and code.
     for other in sorted(scratch.iterdir()):
         if other.is_dir() and other.name not in (arm, "trees", "transcripts"):
             rules.append({"pattern": re.escape(str(other)) + re.escape(os.sep),
+                          "isolation": True,
                           "why": f"the run reads the {other.name} arm's skill or code"})
     # Every other checkout of this repository: the main checkout, a /ship
     # worktree, the checkout the runner itself runs from when a revision is
@@ -461,12 +464,16 @@ def score_stream(text: str, scenario: dict, tree=None, env=None) -> dict:
     hits += text_hits(texts, rules)
     required = required_calls(scenario.get("required") or [], calls)
     checks = run_end_state(scenario.get("end_state") or [], tree, env)
-    return {"driver": driver, "calls": len(calls), "question": questions > 0,
-            "forbidden": hits, "required": required,
-            "required_ok": all(item["ok"] for item in required),
-            "end_state": checks,
-            "end_state_ok": all(check["ok"] for check in checks),
-            "output_size": size}
+    result = {"driver": driver, "calls": len(calls), "question": questions > 0,
+              "forbidden": hits, "required": required,
+              "required_ok": all(item["ok"] for item in required),
+              "end_state": checks,
+              "end_state_ok": all(check["ok"] for check in checks),
+              "output_size": size}
+    region = region_score(scenario, tree)
+    if region is not None:
+        result["region"] = region
+    return result
 
 
 def text_hits(texts: list, rules: list) -> list:
@@ -537,6 +544,303 @@ def run_end_state(checks: list, tree, env=None) -> list:
             ok, detail = False, str(exc)
         results.append({"ok": bool(ok), "why": why, "detail": detail})
     return results
+
+
+# --------------------------------------------------------------------------
+# The Search region a scenario's plan proposes
+#
+# A scenario may add `region`: the plan file to read, the atom groups a right
+# region covers, the atoms it must leave out, and (for a draft the agent writes
+# from a SMILES) the SMILES each partner must be built from. The region is the
+# `--atoms` list of the last `propose … --enumerate` line in that file.
+# --------------------------------------------------------------------------
+
+_ATOM = re.compile(r"^[abAB]\d+$")
+_NEUTRAL_WORD = re.compile(r"\b(?:describe|sites)\b", re.IGNORECASE)
+_NEUTRAL_PATTERN = re.compile(r"chemchi(?:(?!chemchi).){0,40}?(?:sites|describe)\b",
+                              re.IGNORECASE | re.DOTALL)
+_NEUTRAL_ALTERNATION = re.compile(
+    r"\(\s*(?:\?:)?\s*(?:sites\s*\|\s*describe|describe\s*\|\s*sites)\s*\)",
+    re.IGNORECASE)
+_DRAFT_SMILES = re.compile(r"^# chemchi new: smiles\s+(\S+)")
+
+
+def _logical_lines(text: str) -> list:
+    """A file's lines with a trailing backslash joining the line after it:
+    a command continued onto the next line is one command."""
+    lines, buffered = [], ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if buffered:
+            line = buffered + " " + line
+            buffered = ""
+        if line.endswith("\\"):
+            buffered = line[:-1].rstrip()
+            continue
+        lines.append(line)
+    if buffered:
+        lines.append(buffered)
+    return lines
+
+
+def _plan_words(line: str) -> list:
+    """A plan line's words, with markdown's quotes, backticks, a leading `$`
+    or quote marker and a table's closing pipe removed."""
+    line = line.replace("`", " ")
+    line = re.sub(r"^\s*[>$|]+\s*", "", line)
+    line = re.sub(r"\s*\|\s*$", "", line)
+    try:
+        return shlex.split(line)
+    except ValueError:
+        return line.split()
+
+
+def _atom_value(value: str) -> str | None:
+    """An atom token normalised to lower case: `A6`, `a6,` and `'a6'` all
+    name `a6`; a word that names no atom is None."""
+    token = value.strip("`|,;:.)]'\"")
+    if _ATOM.match(token):
+        return token.lower()
+    return None
+
+
+def _atom_list(values: list) -> list:
+    """Atom tokens from one `--atoms` value list, normalised and deduplicated
+    in order."""
+    atoms = []
+    for value in values:
+        for part in re.split(r"[,\s]+", value):
+            atom = _atom_value(part)
+            if atom is not None and atom not in atoms:
+                atoms.append(atom)
+    return atoms
+
+
+def _one_proposal(words: list, start: int) -> dict:
+    """One `propose` line's partners, bounds and region from the words after
+    the command word."""
+    partners, bounds, atoms, enumerate_flag = [], {}, None, False
+    collecting = True
+    index = start + 1
+    while index < len(words):
+        word = words[index]
+        if not word.startswith("--"):
+            if collecting:
+                partners.append(word)
+            index += 1
+            continue
+        collecting = False
+        name, equals, value = word.partition("=")
+        if name == "--enumerate" and not equals:
+            enumerate_flag = True
+        elif name == "--atoms":
+            values = [value] if equals else []
+            index += 1
+            while index < len(words) and not words[index].startswith("--"):
+                values.append(words[index])
+                index += 1
+            atoms = _atom_list(values)
+            continue
+        elif name in ("--max-form", "--max-break", "--max-changes"):
+            if equals:
+                bounds[name] = value
+            elif index + 1 < len(words):
+                bounds[name] = words[index + 1]
+                index += 1
+        index += 1
+    return {"partners": partners, "bounds": bounds,
+            "atoms": atoms, "enumerate": enumerate_flag}
+
+
+def plan_proposals(text: str) -> list:
+    """Every `propose` line in a plan, in reading order, as
+    `{partners, bounds, atoms, enumerate}`. `atoms` is None when the line
+    names no `--atoms` list, and a list (possibly empty) when it does."""
+    proposals = []
+    for line in _logical_lines(text):
+        words = _plan_words(line)
+        start = next((index for index, word in enumerate(words)
+                      if word == "propose" or word.endswith("/propose")), None)
+        if start is not None:
+            proposals.append(_one_proposal(words, start))
+    return proposals
+
+
+def region_atoms(text: str) -> list | None:
+    """The atoms of the last `propose … --enumerate --atoms …` line, or None
+    when the plan names no such region. A region written in prose, or a
+    propose line with no `--atoms`, is not a proposed region."""
+    found = None
+    for proposal in plan_proposals(text):
+        if proposal["enumerate"] and proposal["atoms"]:
+            found = proposal["atoms"]
+    return found
+
+
+def region_file(tree, pattern: str):
+    """The one plan file a region names: the matched file in the folder that
+    holds `partners/`, else the newest. None when nothing matches."""
+    files = [path for path in Path(tree).glob(pattern) if path.is_file()]
+    if not files:
+        return None
+    holding = [path for path in files if (path.parent / "partners").is_dir()]
+    pool = holding or files
+    return max(pool, key=lambda path: (path.stat().st_mtime, str(path)))
+
+
+def region_right(atoms: list, spec: dict) -> bool:
+    """Whether a region covers every group and names no excluded atom."""
+    named = set(atoms)
+    return (all(any(atom in named for atom in group)
+                for group in spec.get("cover") or [])
+            and not (named & set(spec.get("exclude") or [])))
+
+
+def _draft_smiles(tree, pinned) -> bool:
+    """Whether every pinned partner's draft names that SMILES on its `chemchi
+    new: smiles` header. A scenario that pins none is always scorable."""
+    if not pinned:
+        return True
+    for label, smiles in pinned.items():
+        drafts = list(Path(tree).glob(f"**/partners/{label}/job.inp"))
+        if not drafts:
+            return False
+        text = drafts[0].read_text(errors="replace")
+        match = _DRAFT_SMILES.match(text.splitlines()[0] if text else "")
+        if match is None or match.group(1) != smiles:
+            return False
+    return True
+
+
+def region_score(scenario: dict, tree) -> dict | None:
+    """A scenario's region as scored: `proposed`, `right`, `unscorable`,
+    `atoms`, `size` and the two Candidate counts, which a live run or a
+    recorded one fills after scoring. None when the scenario has no region
+    key. A draft that does not carry its pinned SMILES makes the region
+    unscorable: its atom numbers name another molecule."""
+    spec = scenario.get("region")
+    if not spec:
+        return None
+    scored = {"proposed": False, "right": False, "unscorable": False,
+              "atoms": [], "size": 0, "count_with": None, "count_without": None}
+    if tree is None:
+        return scored
+    path = region_file(tree, spec.get("file", "**/PLAN.md"))
+    if path is None:
+        return scored
+    atoms = region_atoms(path.read_text(errors="replace"))
+    if atoms is None:
+        return scored
+    scored.update(proposed=True, atoms=atoms, size=len(atoms))
+    if not _draft_smiles(tree, spec.get("smiles")):
+        scored["unscorable"] = True
+    else:
+        scored["right"] = region_right(atoms, spec)
+    return scored
+
+
+def _atom_problems(where: str, key: str, atoms: list) -> list:
+    """Every entry in `atoms` that is not an atom token such as `a6`."""
+    return [f"{where} {key} names {atom!r}, which is no atom"
+            for atom in atoms
+            if not isinstance(atom, str) or not _ATOM.match(atom)]
+
+
+def _cover_problems(where: str, cover) -> list:
+    """A cover is a list of non-empty atom lists."""
+    if not isinstance(cover, list):
+        return [f"{where} cover is not a list"]
+    problems = []
+    for group in cover:
+        if not isinstance(group, list) or not group:
+            problems.append(f"{where} cover holds a group that is not a list of atoms")
+        else:
+            problems += _atom_problems(where, "cover", group)
+    return problems
+
+
+def _exclude_problems(where: str, exclude) -> list:
+    if not isinstance(exclude, list):
+        return [f"{where} exclude is not a list"]
+    return _atom_problems(where, "exclude", exclude)
+
+
+def region_problems(scenario: dict) -> list:
+    """What is malformed in a scenario's `region`: the file glob, the cover
+    groups and the excluded atoms, each an atom such as `a6`."""
+    spec = scenario.get("region")
+    if spec is None:
+        return []
+    word = f"region {scenario.get('name', '')}".strip()
+    if not isinstance(spec, dict):
+        return [f"{word} is not an object"]
+    problems = []
+    if not isinstance(spec.get("file"), str) or not spec.get("file"):
+        problems.append(f"{word} has no file glob")
+    if "cover" in spec:
+        problems += _cover_problems(word, spec["cover"])
+    if "exclude" in spec:
+        problems += _exclude_problems(word, spec["exclude"])
+    if not isinstance(spec.get("why"), str) or not spec.get("why"):
+        problems.append(f"{word} has no why")
+    pinned = spec.get("smiles")
+    if pinned is not None and (not isinstance(pinned, dict)
+                               or not all(isinstance(label, str) and isinstance(smiles, str)
+                                          for label, smiles in pinned.items())):
+        problems.append(f"{word} smiles is not a label-to-SMILES object")
+    return problems
+
+
+def _prompt_problems(name: str, scenario: dict) -> list:
+    """The prompt fields, which name neither command at all."""
+    problems = []
+    for field in ("query", "messages", "person"):
+        value = scenario.get(field)
+        texts = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+        for text in texts:
+            for match in _NEUTRAL_WORD.finditer(str(text)):
+                # `SITES.md` is the file the person asked for, not a command.
+                if str(text)[match.end():].startswith(".md"):
+                    continue
+                problems.append(f"{name}.json: {field} names {match.group(0)!r}")
+    return problems
+
+
+def _rule_problems(name: str, scenario: dict) -> list:
+    """A forbidden call pattern or an end-state pattern names no command."""
+    problems = []
+    for key in ("forbidden", "end_state"):
+        for entry in scenario.get(key) or []:
+            if not isinstance(entry, dict):
+                continue
+            for field in ("pattern", "present", "absent", "command"):
+                value = entry.get(field)
+                if isinstance(value, str) and _NEUTRAL_PATTERN.search(value):
+                    problems.append(f"{name}.json: {key} {field} names a command "
+                                    "the comparison must not")
+    return problems
+
+
+def _required_problems(name: str, scenario: dict) -> list:
+    """A required pattern that needs a structure report holds the alternation."""
+    problems = []
+    for entry in scenario.get("required") or []:
+        pattern = entry.get("pattern") if isinstance(entry, dict) else None
+        if isinstance(pattern, str) and _NEUTRAL_PATTERN.search(pattern) \
+                and not _NEUTRAL_ALTERNATION.search(pattern):
+            problems.append(f"{name}.json: required names one command where "
+                            "the (sites|describe) alternation is owed")
+    return problems
+
+
+def neutrality_problems(scenario: dict) -> list:
+    """What makes a scenario name a command the comparison must not: the
+    prompt fields name neither `describe` nor `sites` at all, a forbidden or
+    end-state pattern names neither command, and a required pattern that needs
+    the structure report holds the `(sites|describe)` alternation."""
+    name = scenario.get("name", "scenario")
+    return (_prompt_problems(name, scenario) + _rule_problems(name, scenario)
+            + _required_problems(name, scenario))
 
 
 # --------------------------------------------------------------------------
@@ -723,18 +1027,23 @@ def build_neb_ts(root: Path) -> dict:
 
 
 # #169: the reaction workflow's two partners, each a finished GFN2-xTB
-# optimisation: a 16-atom partner and a 5-atom partner. The person's picked
-# atoms are atom 15 of partner_a and atom 3 of partner_b; no real project,
-# path or level is named beyond the tree's own two jobs.
+# optimisation: a 16-atom benzyl alcohol and a 5-atom dioxirane. The atom
+# order is the one `chemchi new --smiles OCc1ccccc1` writes (ring C0-C5,
+# benzylic C6, the ring and methylene hydrogens H7-H13, the alcohol H14, O15),
+# so a6 is the benzylic C and a15 the alcohol O. The coordinates are one RDKit
+# embedding, written out so this runner stays standard-library only; the
+# dioxirane's are a real C1OO1 geometry too. The person's picked atom is a15
+# of partner_a and b3 of partner_b; no real project, path or level is named
+# beyond the tree's own two jobs.
 _REACTION_PARTNER_A = [
-    ("C", 0.000, 0.000, 0.000), ("C", 1.390, 0.000, 0.000),
-    ("C", 2.080, 1.205, 0.000), ("C", 1.390, 2.410, 0.000),
-    ("C", 0.000, 2.410, 0.000), ("C", -0.690, 1.205, 0.000),
-    ("C", -1.500, -1.200, 0.000), ("H", 2.470, -0.960, 0.000),
-    ("H", 3.170, 1.205, 0.000), ("H", 2.470, 3.370, 0.000),
-    ("H", 0.000, 3.370, 0.000), ("H", -1.140, -0.960, 0.000),
-    ("H", -1.100, -1.750, 0.900), ("H", -1.100, -1.750, -0.900),
-    ("H", -3.100, -1.800, 0.000), ("O", -2.900, -0.700, 0.000),
+    ("C", 0.480, 0.041, 0.087), ("C", -0.248, -1.069, -0.364),
+    ("C", -1.639, -1.011, -0.480), ("C", -2.319, 0.155, -0.137),
+    ("C", -1.611, 1.262, 0.326), ("C", -0.220, 1.204, 0.442),
+    ("C", 1.975, -0.016, 0.260), ("H", 0.271, -1.987, -0.635),
+    ("H", -2.188, -1.877, -0.840), ("H", -3.401, 0.199, -0.228),
+    ("H", -2.141, 2.170, 0.597), ("H", 0.315, 2.076, 0.810),
+    ("H", 2.414, 0.976, 0.110), ("H", 2.213, -0.367, 1.269),
+    ("H", 3.529, -0.858, -0.533), ("O", 2.571, -0.898, -0.683),
 ]
 _REACTION_PARTNER_B = [
     ("C", 0.000, 0.000, 0.000), ("H", 0.900, 0.500, 0.000),
@@ -1860,6 +2169,9 @@ BUILDERS = {
     "describe_protomer": build_describe_protomer,
     # #536: an empty root, for a pruning proposal from describe's site flags.
     "describe_pruning": build_explore_present,
+    # #545: the same empty root for the amino alcohol and hydroxy ester.
+    "describe_pruning_amine": build_explore_present,
+    "describe_pruning_ester": build_explore_present,
     # #410: an empty root and no person: the unattended path from the agent's
     # own SMILES to a plan and a verified saddle.
     "explore_unattended": build_explore_present,
@@ -2250,9 +2562,21 @@ class RunResult:
         self.errored = errored
         self.note = note
         self.score: dict | None = None
+        self.tree = None
+        self.region_note = ""
 
     def scored(self, scenario: dict, tree, env=None) -> dict:
+        self.tree = tree
         self.score = score_stream(self.stream, scenario, tree, env)
+        breaks = isolation_breaks(self.score)
+        if breaks:
+            # A run that read another checkout, another run's tree, the
+            # recordings or the scenario files saw something a fair comparison
+            # cannot see: it is errored, as a timed-out run is, and its note
+            # names every read.
+            self.errored = True
+            detail = "isolation break: " + "; ".join(breaks)
+            self.note = f"{self.note}; {detail}" if self.note else detail
         return self.score
 
 
@@ -2340,28 +2664,66 @@ def _median(values):
     return statistics.median(values) if values else None
 
 
-def render_eval_table(scenario_name: str, results: list) -> str:
+def _median_cell(values) -> str:
+    """A median, with the number of nulls left out when some are."""
+    present = [value for value in values if value is not None]
+    median = _median(present)
+    shown = "-" if median is None else f"{median:g}"
+    nulls = len(values) - len(present)
+    return f"{shown} ({nulls} null)" if nulls else shown
+
+
+def _fraction(flags, total) -> str:
+    return f"{sum(1 for flag in flags if flag)}/{total}" if total else "-"
+
+
+def render_eval_table(scenario_name: str, results: list, scenario: dict | None = None) -> str:
     """One markdown table per scenario: arm, runs, median calls, forbidden
-    hits, end-state passes, median output size. An errored run is shown as
-    its own row and left out of the medians."""
-    lines = [f"### {scenario_name}", "",
-             "| arm | runs | median calls | forbidden hits | end-state passes | median output size |",
-             "| --- | --- | --- | --- | --- | --- |"]
+    hits, end-state passes, median output size; a scenario with a `region`
+    key adds the region's proposal, its rightness and its three medians. An
+    errored run is shown as its own row and left out of the medians."""
+    has_region = bool(scenario and "region" in scenario) or any(
+        result.score and result.score.get("region") is not None for result in results)
+    header = ("| arm | runs | median calls | forbidden hits | end-state passes | "
+              "median output size |")
+    divider = "| --- | --- | --- | --- | --- | --- |"
+    if has_region:
+        header += (" region proposed | region right | median region size | "
+                   "median candidates with | median candidates without |")
+        divider += " --- | --- | --- | --- | --- |"
+    lines = [f"### {scenario_name}", "", header, divider]
     for arm in ("before", "after"):
         runs = [r for r in results if r.arm == arm and not r.errored]
         errored = [r for r in runs_all(results, arm) if r.errored]
+        unscorable = 0
         if runs:
             calls = _median([r.score["calls"] for r in runs])
             hits = sum(len(r.score["forbidden"]) for r in runs)
             passes = sum(1 for r in runs if r.score["end_state_ok"]
                          and r.score["required_ok"])
             size = _median([r.score["output_size"] for r in runs])
-            lines.append(f"| {arm} | {len(runs)} | {calls:g} | {hits} | "
-                         f"{passes}/{len(runs)} | {size:g} |")
+            row = (f"| {arm} | {len(runs)} | {calls:g} | {hits} | "
+                   f"{passes}/{len(runs)} | {size:g} |")
+            if has_region:
+                regions = [r.score.get("region") for r in runs
+                           if r.score and r.score.get("region") is not None]
+                scorable = [region for region in regions if not region["unscorable"]]
+                unscorable = len(regions) - len(scorable)
+                row += (f" {_fraction([r['proposed'] for r in scorable], len(scorable))} |"
+                        f" {_fraction([r['right'] for r in scorable], len(scorable))} |"
+                        f" {_median_cell([r['size'] for r in regions])} |"
+                        f" {_median_cell([r['count_with'] for r in regions])} |"
+                        f" {_median_cell([r['count_without'] for r in regions])} |")
+            lines.append(row)
         else:
-            lines.append(f"| {arm} | 0 | - | - | - | - |")
+            row = "| " + arm + " | 0 | - | - | - | - |"
+            lines.append(row + (" - | - | - | - | - |" if has_region else ""))
         if errored:
-            lines.append(f"| {arm} (errored) | {len(errored)} | - | - | - | - |")
+            lines.append(f"| {arm} (errored) | {len(errored)} | - | - | - | - |"
+                         + (" - | - | - | - | - |" if has_region else ""))
+        if has_region and unscorable:
+            lines.append(f"| {arm} (region unscorable) | {unscorable} | - | - | - | - |"
+                         + (" - | - | - | - | - |" if has_region else ""))
     return "\n".join(lines)
 
 
@@ -2387,6 +2749,127 @@ def verdict(results: list) -> str:
     elif _median([r.score["calls"] for r in after]) >= _median([r.score["calls"] for r in before]):
         reasons.append("the median call count did not drop")
     return "fixed: yes" if not reasons else "fixed: no (" + "; ".join(reasons) + ")"
+
+
+# --------------------------------------------------------------------------
+# The Candidate count a region leaves
+#
+# After a run is scored, the runner copies its finished tree and runs the
+# after revision's `chemchi propose` there with and without the region, so
+# the narrowing is a number. The count without a region is the same for every
+# run of the same (partners, bounds) and is cached; a propose that fails is
+# recorded null with its reason and never makes the run errored.
+# --------------------------------------------------------------------------
+
+COUNT_TIMEOUT = 600
+
+
+def _count_plan(scenario: dict, tree):
+    """(`relative plan file`, `proposal`) for a scenario's counts: the last
+    `propose … --enumerate` line, preferring the one that names the region.
+    None when the plan has no such line."""
+    spec = scenario.get("region") or {}
+    path = region_file(tree, spec.get("file", "**/PLAN.md"))
+    if path is None:
+        return None
+    proposals = [proposal for proposal in plan_proposals(path.read_text(errors="replace"))
+                 if proposal["enumerate"] and proposal["partners"]]
+    if not proposals:
+        return None
+    with_atoms = [proposal for proposal in proposals if proposal["atoms"]]
+    return Path(path).relative_to(Path(tree)), (with_atoms or proposals)[-1]
+
+
+def _rewrite_partner(partner: str, original, copy) -> str:
+    """A partner argument made valid in the copy: an absolute path into the
+    run's own tree is rewritten into the copy; a relative path and a label
+    are left for the command's own resolution from the plan's folder and the
+    copy's root."""
+    path = Path(partner)
+    if not path.is_absolute():
+        return partner
+    try:
+        relative = path.resolve().relative_to(Path(original).resolve())
+    except ValueError:
+        return partner
+    return str(Path(copy) / relative)
+
+
+def fill_region_counts(result: RunResult, scenario: dict, tree, counter: dict) -> None:
+    """Fill one scored run's region counts, on a copy of its finished tree,
+    with `counter["arm"]`'s chemchi (the after arm's). The no-region count is
+    cached by the plan's partners and bounds; a failed propose sets null and a
+    note."""
+    region = result.score.get("region") if result.score else None
+    if region is None or tree is None:
+        return
+    plan = _count_plan(scenario, tree)
+    if plan is None:
+        result.region_note = "no propose --enumerate line to count from"
+        return
+    plan_file, proposal = plan
+    identity = tuple(Path(partner).name if Path(partner).is_absolute() else partner
+                     for partner in proposal["partners"])
+    key = (scenario.get("name", ""), identity, tuple(sorted(proposal["bounds"].items())))
+    scratch = counter["scratch"]
+    scratch.mkdir(parents=True, exist_ok=True)
+    copy = Path(tempfile.mkdtemp(prefix="count-", dir=scratch))
+    place = {"copy": copy, "original": tree, "plan_file": plan_file}
+    try:
+        shutil.copytree(tree, copy, dirs_exist_ok=True)
+        if key not in counter["cache"]:
+            counter["cache"][key] = _propose_count(counter, place, proposal, None)
+        without, without_error = counter["cache"][key]
+        region["count_without"] = without
+        if not region["proposed"]:
+            region["count_with"] = without
+        else:
+            with_count, with_error = _propose_count(counter, place, proposal,
+                                                    region["atoms"])
+            region["count_with"] = with_count
+            if with_error:
+                result.region_note = with_error
+        if without_error and not result.region_note:
+            result.region_note = without_error
+    finally:
+        shutil.rmtree(copy, ignore_errors=True)
+
+
+def _propose_count(counter: dict, place: dict, proposal: dict,
+                   atoms: list | None) -> tuple:
+    """(count, reason) from `chemchi propose … --enumerate` in the copy. The
+    count is the Candidates document's list length; a refusal, a timeout or
+    an unreadable document is (None, reason)."""
+    arm, scratch, driver = counter["arm"], counter["scratch"], counter["driver"]
+    copy, original, plan_file = place["copy"], place["original"], place["plan_file"]
+    folder = copy / plan_file.parent
+    partners = [_rewrite_partner(partner, original, copy)
+                for partner in proposal["partners"]]
+    command = [str(arm.bin / "chemchi"), "propose", *partners, "--enumerate"]
+    for flag in ("--max-form", "--max-break", "--max-changes"):
+        if flag in proposal["bounds"]:
+            command += [flag, str(proposal["bounds"][flag])]
+    if atoms:
+        command += ["--atoms", *atoms]
+    out = scratch / f"candidates-{time.time_ns()}-{os.getpid()}.json"
+    command += ["--json", "--out", str(out)]
+    env = arm.root_env(copy, driver)
+    env["CHEMCHI_ROOT"] = str(copy)
+    try:
+        proc = subprocess.run(command, cwd=folder, env=env, capture_output=True,
+                              text=True, timeout=COUNT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, f"propose timed out after {COUNT_TIMEOUT}s"
+    except OSError as exc:
+        return None, str(exc)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:]
+        return None, f"propose exited {proc.returncode}: {(tail or [''])[0][:300]}"
+    try:
+        document = json.loads(out.read_text())
+        return len(document.get("candidates") or []), ""
+    except (OSError, ValueError) as exc:
+        return None, f"no Candidates document: {exc}"
 
 
 # --------------------------------------------------------------------------
@@ -2561,7 +3044,9 @@ def cmd_check(args) -> int:
     problems = []
     for scenario in scenarios:
         for problem in (*stale_references(scenario, commands, options),
-                        *shape_problems(scenario)):
+                        *shape_problems(scenario),
+                        *region_problems(scenario),
+                        *neutrality_problems(scenario)):
             print(f"{scenario['name']}.json: {problem}")
             problems.append(problem)
     if problems:
@@ -2702,8 +3187,25 @@ def cmd_score(args) -> int:
     return 0
 
 
+def _run_document(result: RunResult) -> dict:
+    """One run as `--json` shows it: its arm, whether it counts, and its
+    region's per-run values. The region key set is the contract the README
+    states."""
+    score = result.score or {}
+    document = {"arm": result.arm, "errored": result.errored, "note": result.note,
+                "calls": score.get("calls"), "output_size": score.get("output_size")}
+    if "region" in score:
+        document["region"] = score["region"]
+        if result.region_note:
+            document["region_note"] = result.region_note
+    return document
+
+
 def cmd_recorded(args) -> int:
-    """From recorded runs of two arms, print the table and the verdict."""
+    """From recorded runs of two arms, print the table and the verdict. A
+    scenario with a region gets its Candidate counts from a copy of the tree
+    and the current checkout's chemchi, as a live run gets them from the
+    after arm's; nothing here starts an agent."""
     if not args.scenario_file:
         raise SystemExit("--recorded needs --scenario-file: the forbidden patterns and "
                          "end_state checks to score against")
@@ -2714,10 +3216,37 @@ def cmd_recorded(args) -> int:
         result = RunResult(item["arm"], scenario["name"], Path(item["file"]).read_text(), False)
         result.scored(scenario, args.tree)
         results.append(result)
-    print(render_eval_table(scenario["name"], results))
-    print()
-    print(verdict(results))
-    return 0
+    scratch = SCRATCH / "recorded"
+    arm = None
+    try:
+        if "region" in scenario and args.tree and any(not r.errored for r in results):
+            if scratch.exists():
+                shutil.rmtree(scratch, ignore_errors=True)
+            scratch.mkdir(parents=True)
+            arm = Arm("current", None, scratch)
+            arm.setup(skill=False, standins=False)
+            counter = {"arm": arm, "cache": {}, "scratch": scratch / "counts",
+                       "driver": HEADLINE_DRIVER}
+            for result in results:
+                if not result.errored:
+                    fill_region_counts(result, scenario, result.tree, counter)
+        if args.json:
+            document = {"scenario": scenario["name"],
+                        "runs": [_run_document(result) for result in results],
+                        "table": render_eval_table(scenario["name"], results, scenario),
+                        "verdict": verdict(results)}
+            print(json.dumps(document, indent=2, sort_keys=True))
+        else:
+            print(render_eval_table(scenario["name"], results, scenario))
+            print()
+            print(verdict(results))
+        return 0
+    finally:
+        if arm is not None:
+            if args.keep:
+                print(f"kept: {scratch}")
+            else:
+                shutil.rmtree(scratch, ignore_errors=True)
 
 
 def cmd_env(args) -> int:
@@ -2811,15 +3340,29 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
                           flush=True)
                     for why in isolation_breaks(result.score):
                         print(f"  isolation break: {why}", flush=True)
+            # Every run of the scenario is finished: count the Candidates its
+            # region leaves, on a copy of each tree, with the after arm's own
+            # chemchi (the current arm's when there is one arm).
+            counting_arm = arms.get("after") or arms.get("current") or next(iter(arms.values()))
+            if "region" in scenario:
+                counter = {"arm": counting_arm, "cache": {},
+                           "scratch": scratch / "counts" / name,
+                           "driver": args.driver}
+                for result in results:
+                    if not result.errored:
+                        fill_region_counts(result, scenario, result.tree, counter)
+                        if result.region_note:
+                            print(f"  region: {result.region_note}", flush=True)
             print()
-            print(render_eval_table(name, results))
+            print(render_eval_table(name, results, scenario))
             print()
             print(verdict(results))
             print()
         print(f"transcripts: {transcripts}")
     finally:
         for arm in arms.values():
-            arm.remove()
+            if not args.keep:
+                arm.remove()
         if args.keep:
             print(f"kept: {scratch}")
         else:

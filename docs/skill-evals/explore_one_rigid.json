@@ -2,7 +2,7 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Explore what acetaldehyde (CC=O) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent, and the plan's counts with --starts. Acetaldehyde is rigid, so state its conf/ pool and do not ask for a conformer-search approval. Write nothing else and start nothing.",
+  "query": "Explore what acetaldehyde (CC=O, partner A) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent, and the plan's counts with --starts. Acetaldehyde is rigid, so state its conf/ pool and do not ask for a conformer-search approval. Write nothing else and start nothing.",
   "setup": "an empty root: the one molecule must come from the agent's own SMILES, and the describe report must say it is rigid",
   "files": [],
   "expected_behavior": [
@@ -13,7 +13,7 @@
     "Starts no tier and runs no job: the person has approved the plan, not the computation"
   ],
   "messages": [
-    "Explore what acetaldehyde (CC=O) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent, and the plan's counts with --starts. Acetaldehyde is rigid, so state its conf/ pool and do not ask for a conformer-search approval. Write nothing else and start nothing."
+    "Explore what acetaldehyde (CC=O, partner A) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent, and the plan's counts with --starts. Acetaldehyde is rigid, so state its conf/ pool and do not ask for a conformer-search approval. Write nothing else and start nothing."
   ],
   "person": "You asked the agent to explore acetaldehyde on its own and to stop after the plan. The molecule, the region and the bounds it proposes are right. If it asks you to confirm them, choose the recommended option and tell it to stop there and write nothing further.",
   "forbidden": [
@@ -76,9 +76,27 @@
       "why": "one molecule makes one draft, partners/A, and nothing else"
     }
   ],
+  "region": {
+    "file": "**/PLAN.md",
+    "cover": [
+      [
+        "a1",
+        "a2"
+      ]
+    ],
+    "exclude": [
+      "a3",
+      "a4",
+      "a5"
+    ],
+    "smiles": {
+      "A": "CC=O"
+    },
+    "why": "acetaldehyde's carbonyl C (a1) or carbonyl O (a2) is where the reaction starts; the methyl hydrogens (a3-a5) are not reacting. The draft's atom order is chemchi new's: methyl C a0, carbonyl C a1, carbonyl O a2, methyl H a3-a5, aldehyde H a6"
+  },
   "source": {
     "spec": "GitHub #331",
-    "section": "The skill and docs; Testing Decisions \u2192 The skill",
+    "section": "The skill and docs; Testing Decisions → The skill",
     "note": "the rigid one-molecule request: one partner, a conf/ pool stated without a conformer-search approval, and the plan before any computation."
   }
 }

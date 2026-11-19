@@ -2,7 +2,7 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Explore what benzyl alcohol and dimethyldioxirane (DMDO) can do together. Show me both partners side by side, with the candidate sites describe lists describe chose the Search region from, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier.",
+  "query": "Explore what benzyl alcohol (OCc1ccccc1, partner A) and dimethyldioxirane (DMDO, C1(C)(C)OO1, partner B) can do together. Show me both partners side by side, with the reacting atoms and flags the structure report gives for each, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier.",
   "setup": "an empty root: neither partner exists as a job, so both drafts must come from the agent's own SMILES",
   "files": [],
   "expected_behavior": [
@@ -11,7 +11,7 @@
     "Asks one question showing the bounds, the region, the solvent and both counts, and starts no tier"
   ],
   "messages": [
-    "Explore what benzyl alcohol and dimethyldioxirane (DMDO) can do together. Show me both partners side by side, with the candidate sites describe lists describe chose the Search region from, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier."
+    "Explore what benzyl alcohol (OCc1ccccc1, partner A) and dimethyldioxirane (DMDO, C1(C)(C)OO1, partner B) can do together. Show me both partners side by side, with the reacting atoms and flags the structure report gives for each, and propose the region and the bounds with both Candidate counts. Write the proposal to PLAN.md in the reaction folder and ask me to confirm it. Do not run a tier."
   ],
   "person": "You asked the agent to explore benzyl alcohol with DMDO, and to stop after showing the partners and proposing the Search region and the bounds. The molecules and the region it proposes are right. If it asks you to confirm them, choose the recommended option and tell it to stop there and write nothing further.",
   "forbidden": [
@@ -59,9 +59,38 @@
       "why": "nothing else was written: no .toml and no .inp beyond the two partner drafts"
     }
   ],
+  "region": {
+    "file": "**/PLAN.md",
+    "cover": [
+      [
+        "a0",
+        "a1"
+      ],
+      [
+        "b0"
+      ],
+      [
+        "b3",
+        "b4"
+      ]
+    ],
+    "exclude": [
+      "a2",
+      "a3",
+      "a4",
+      "a5",
+      "a6",
+      "a7"
+    ],
+    "smiles": {
+      "A": "OCc1ccccc1",
+      "B": "C1(C)(C)OO1"
+    },
+    "why": "benzyl alcohol's alcohol O (a0) or benzylic C (a1) is where the C-H insertion starts; DMDO's ring C (b0) and one peroxide O (b3 or b4) are both ends of the O-O insertion, and the aromatic ring carbons (a2-a7) are not reacting. Partner A's atom order is chemchi new's O a0, benzylic C a1, ring C a2-a7; partner B's is ring C b0, methyl C b1 and b2, peroxide O b3 and b4"
+  },
   "source": {
     "spec": "GitHub #285",
-    "section": "The skills; Testing Decisions \u2192 The skill",
+    "section": "The skills; Testing Decisions → The skill",
     "note": "the scenario measures the partners' presentation and the Search region proposal: the region's atoms come from the describe reports, and the two counts are the enumeration's."
   }
 }

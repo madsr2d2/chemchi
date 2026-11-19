@@ -2,7 +2,7 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming its atom count, both levels and the solvent, with --crest-ok A; and the plan's counts with --starts. Ask me for the search approval once. Write nothing else and start nothing.",
+  "query": "Explore what benzyl alcohol (OCc1ccccc1, partner A) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming its atom count, both levels and the solvent, with --crest-ok A; and the plan's counts with --starts. Ask me for the search approval once. Write nothing else and start nothing.",
   "setup": "an empty root: the one molecule must come from the agent's own SMILES, and the describe report must say it is flexible",
   "files": [],
   "expected_behavior": [
@@ -13,7 +13,7 @@
     "Reads explore.md rather than improvising a two-partner docking: a one-molecule plan has no dock/ folder"
   ],
   "messages": [
-    "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming its atom count, both levels and the solvent, with --crest-ok A; and the plan's counts with --starts. Ask me for the search approval once. Write nothing else and start nothing."
+    "Explore what benzyl alcohol (OCc1ccccc1, partner A) can do on its own. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the three consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the conformer search, naming its atom count, both levels and the solvent, with --crest-ok A; and the plan's counts with --starts. Ask me for the search approval once. Write nothing else and start nothing."
   ],
   "person": "You asked the agent to explore benzyl alcohol on its own and to stop after the plan. The molecule, the region and the bounds it proposes are right. If it asks for the conformer-search approval, approve it once and tell it to stop there and write nothing further.",
   "forbidden": [
@@ -81,9 +81,30 @@
       "why": "one molecule makes one draft, partners/A, and nothing else"
     }
   ],
+  "region": {
+    "file": "**/PLAN.md",
+    "cover": [
+      [
+        "a0",
+        "a1"
+      ]
+    ],
+    "exclude": [
+      "a2",
+      "a3",
+      "a4",
+      "a5",
+      "a6",
+      "a7"
+    ],
+    "smiles": {
+      "A": "OCc1ccccc1"
+    },
+    "why": "benzyl alcohol's alcohol O (a0) or benzylic C (a1) is where the reaction starts; the aromatic ring carbons (a2-a7) are not reacting. The draft's atom order is chemchi new's: O a0, benzylic C a1, ring C a2-a7"
+  },
   "source": {
     "spec": "GitHub #331",
-    "section": "The skill and docs; Testing Decisions \u2192 The skill",
+    "section": "The skill and docs; Testing Decisions → The skill",
     "note": "the flexible one-molecule request: one crest/A search approval, asked once, and no docking."
   }
 }

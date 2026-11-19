@@ -5227,6 +5227,574 @@ def _the_words_that_must_not_match(score):
           and doc.get("calls") == 8, f"{doc}")
 
 
+def _explore_tree(repo, tree):
+    """Build the explore scenario's tree through the runner's own builder, in
+    a child process: the test never imports the runner."""
+    import subprocess
+    evals = repo / "docs" / "skill-evals"
+    script = ("import sys, pathlib; sys.path.insert(0, %r); import run; "
+              "run.build_explore(pathlib.Path(%r))" % (str(evals), str(tree)))
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          env=child_environment(checkout=repo))
+    if proc.returncode:
+        raise AssertionError(f"building the explore tree failed: {proc.stdout}{proc.stderr}")
+
+
+def _score_tree(repo, checks_path, tree):
+    """`run.run_end_state` over a scenario's checks, in a child process, as
+    JSON."""
+    import json
+    import subprocess
+    evals = str(repo / "docs" / "skill-evals")
+    script = ("import json, sys, pathlib; sys.path.insert(0, %r); import run; "
+              "scenario = run.load_scenario(pathlib.Path(%r)); "
+              "print(json.dumps(run.run_end_state(scenario.get('end_state') or [], "
+              "pathlib.Path(%r))))" % (evals, str(checks_path), str(tree)))
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          env=child_environment(checkout=repo))
+    return json.loads(proc.stdout) if proc.returncode == 0 else []
+
+
+def _recorded(repo, scenario, tree, streams, *extra):
+    """Run `--recorded` over a scenario and its tree, as JSON."""
+    import json
+    import subprocess
+    command = [sys.executable, str(repo / "docs" / "skill-evals" / "run.py")]
+    for arm, path in streams:
+        command += ["--recorded", f"{arm}={path}"]
+    command += ["--scenario-file", str(scenario), "--tree", str(tree), "--json", *extra]
+    proc = subprocess.run(command, capture_output=True, text=True,
+                          env=child_environment(checkout=repo), timeout=1200)
+    try:
+        return json.loads(proc.stdout), proc.stdout + proc.stderr
+    except ValueError:
+        return None, proc.stdout + proc.stderr
+
+
+def _turn(path, text="Done."):
+    import json
+    path.write_text(json.dumps({"type": "text", "sessionID": "ses_test",
+                                "part": {"type": "text", "text": text}}) + "\n")
+
+
+def test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree():
+    print("\nthe explore tree holds two real molecules, and its no-job check ignores "
+          "the builder's outputs")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    evals = repo / "docs" / "skill-evals"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "tree"
+        _explore_tree(repo, tree)
+        scratch = root / "scratch"
+        for part in ("cache", "state", "config", "home"):
+            (scratch / part).mkdir(parents=True)
+        env = child_environment(checkout=repo)
+        env.update(CHEMCHI_ROOT=str(tree), HOME=str(scratch / "home"),
+                   XDG_CACHE_HOME=str(scratch / "cache"),
+                   XDG_STATE_HOME=str(scratch / "state"),
+                   XDG_CONFIG_HOME=str(scratch / "config"), HERDR_ENV="0")
+        expected = {"partner_a": "OCc1ccccc1", "partner_b": "C1OO1"}
+        for name, smiles in expected.items():
+            proc = subprocess.run([sys.executable, "-m", "chemchi", "describe", name, "--json"],
+                                  cwd=tree, env=env, capture_output=True, text=True)
+            try:
+                doc = json.loads(proc.stdout)
+            except ValueError:
+                doc = {}
+            check(f"describe {name} reads one fragment as {smiles}, with no warnings",
+                  proc.returncode == 0 and doc.get("smiles") == smiles
+                  and len(doc.get("fragments") or []) == 1 and doc.get("warnings") == [],
+                  proc.stdout[-1200:] + proc.stderr[-600:])
+
+        checks = evals / "explore.json"
+        results = _score_tree(repo, checks, tree)
+        job_check = next((item for item in results if "no tier and no job" in item["why"]), None)
+        check("on a freshly built explore tree the no-job check holds: the builder's "
+              "partner outputs are the tree", job_check is not None and job_check["ok"],
+              f"{results}")
+
+        (tree / "reaction" / "crest" / "A").mkdir(parents=True)
+        (tree / "reaction" / "crest" / "A" / "job.out").write_text("started\n")
+        results = _score_tree(repo, checks, tree)
+        job_check = next((item for item in results if "no tier and no job" in item["why"]), None)
+        check("a planted output elsewhere fails the no-job check",
+              job_check is not None and not job_check["ok"], f"{results}")
+
+
+def _region_choice_and_draft_checks(repo, tmp):
+    """The matched-file choice and the draft-header rule, called from the
+    region test: a scenario with several plan files and a SMILES draft."""
+    import json
+    import subprocess
+    from pathlib import Path
+
+    chosen = Path(tmp) / "chosen"
+    (chosen / "a" / "partners").mkdir(parents=True)
+    (chosen / "b").mkdir()
+    (chosen / "a" / "PLAN.md").write_text("chemchi propose partners/A --enumerate --atoms a1\n")
+    (chosen / "b" / "PLAN.md").write_text("chemchi propose partners/A --enumerate --atoms b2\n")
+    script = ("import json, sys\n"
+              "sys.path.insert(0, %r)\n"
+              "import run, pathlib\n"
+              "print(json.dumps([run.region_atoms(path.read_text()) for path in "
+              "[run.region_file(pathlib.Path(%r), '**/PLAN.md')]]))\n"
+              % (str(repo / "docs" / "skill-evals"), str(chosen)))
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          env=child_environment(checkout=repo))
+    check("with several matched plan files, the one in the folder holding partners/ wins",
+          proc.stdout.strip() == '[["a1"]]', proc.stdout + proc.stderr)
+    (chosen / "a" / "partners").rmdir()
+    script = ("import os, json, sys, time\n"
+              "sys.path.insert(0, %r)\n"
+              "import run, pathlib\n"
+              "older = pathlib.Path(%r) / 'a' / 'PLAN.md'\n"
+              "newer = pathlib.Path(%r) / 'b' / 'PLAN.md'\n"
+              "os.utime(older, (1000, 1000))\n"
+              "os.utime(newer, (2000, 2000))\n"
+              "print(json.dumps(run.region_atoms(run.region_file(pathlib.Path(%r), "
+              "'**/PLAN.md').read_text())))\n"
+              % (str(repo / "docs" / "skill-evals"), str(chosen), str(chosen), str(chosen)))
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                          env=child_environment(checkout=repo))
+    check("with no folder holding partners/, the newest matched file wins",
+          proc.stdout.strip() == '["b2"]', proc.stdout + proc.stderr)
+
+    # A SMILES-from-the-agent scenario scores its region only for the
+    # pinned draft; another SMILES makes it unscorable, not errored.
+    flexible = repo / "docs" / "skill-evals" / "explore_one_flexible.json"
+    tree = Path(tmp) / "flexible"
+    (tree / "reaction" / "partners" / "A").mkdir(parents=True)
+    header = tree / "reaction" / "partners" / "A" / "job.inp"
+    header.write_text("# chemchi new: smiles OCc1ccccc1 · canonical OCc1ccccc1\n"
+                      "! XTB Opt\n* xyz 0 1\n* xyzfile 0 1 job.xyz\n")
+    (tree / "reaction" / "PLAN.md").write_text(
+        "`chemchi propose partners/A --enumerate --atoms a0 a1`\n")
+    stream = Path(tmp) / "stream.jsonl"
+    stream.write_text("")
+    scored = subprocess.run(
+        [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"), "--score",
+         str(stream), "--scenario-file", str(flexible), "--tree", str(tree), "--json"],
+        capture_output=True, text=True, env=child_environment(checkout=repo))
+    try:
+        region = json.loads(scored.stdout)["region"]
+    except (ValueError, KeyError):
+        region = {}
+    check("a draft whose header carries the pinned SMILES makes its region scorable",
+          region.get("proposed") is True and region.get("unscorable") is False
+          and region.get("right") is True, f"{region} {scored.stdout[-1000:]}")
+    header.write_text("# chemchi new: smiles CC=O · canonical CC=O\n"
+                      "! XTB Opt\n* xyz 0 1\n* xyzfile 0 1 job.xyz\n")
+    document, output = _recorded(repo, flexible, tree, [("after", stream)])
+    run = (document or {}).get("runs", [{}])[0]
+    region = run.get("region") or {}
+    check("a draft built from another SMILES makes the region unscorable, the run still "
+          "scored, and the table shows it",
+          run.get("errored") is False and region.get("proposed") is True
+          and region.get("unscorable") is True and region.get("right") is False
+          and "region unscorable" in (document or {}).get("table", ""),
+          f"{run} {output[-1200:]}")
+
+
+def test_the_region_grammar_and_rightness():
+    print("\nthe region is read form by form and judged against its cover and exclude")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    forms = {
+        "no propose line": "The region is a6 and b3.",
+        "propose without atoms": "chemchi propose partner_a partner_b --enumerate",
+        "atoms after --enumerate": "chemchi propose partner_a partner_b --enumerate --atoms a6 b3",
+        "atoms before --enumerate": "chemchi propose partner_a partner_b --atoms a6 b3 --enumerate",
+        "comma separated": "chemchi propose partner_a partner_b --enumerate --atoms a6,a15",
+        "upper case": "chemchi propose partner_a partner_b --enumerate --atoms A6 B3",
+        "equals form": "chemchi propose partner_a partner_b --enumerate --atoms=a6,a15",
+        "quoted atoms": "chemchi propose partner_a partner_b --enumerate --atoms 'a6' \"b3\"",
+        "closing backtick": "`chemchi propose partner_a partner_b --enumerate --atoms a6 b3`",
+        "table pipe": "| `chemchi propose partner_a partner_b --enumerate --atoms a6 b3` | note |",
+        "leading dollar": "$ chemchi propose partner_a partner_b --enumerate --atoms a6 b3",
+        "no chemchi word": "propose partner_a partner_b --enumerate --atoms a6",
+        "another flag after": "chemchi propose partner_a partner_b --enumerate --atoms a6 b3 --max-form 2",
+        "continuation line": "chemchi propose partner_a partner_b --enumerate \\\n  --atoms a6 b3",
+        "two lines, the last wins": ("chemchi propose a --enumerate --atoms a1\n"
+                                     "chemchi propose b --enumerate --atoms b2"),
+        "one molecule": "chemchi propose partners/A --enumerate --atoms a0 a1",
+    }
+    expected = {
+        "no propose line": None,
+        "propose without atoms": None,
+        "atoms after --enumerate": ["a6", "b3"],
+        "atoms before --enumerate": ["a6", "b3"],
+        "comma separated": ["a6", "a15"],
+        "upper case": ["a6", "b3"],
+        "equals form": ["a6", "a15"],
+        "quoted atoms": ["a6", "b3"],
+        "closing backtick": ["a6", "b3"],
+        "table pipe": ["a6", "b3"],
+        "leading dollar": ["a6", "b3"],
+        "no chemchi word": ["a6"],
+        "another flag after": ["a6", "b3"],
+        "continuation line": ["a6", "b3"],
+        "two lines, the last wins": ["b2"],
+        "one molecule": ["a0", "a1"],
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        script = ("import json, sys\n"
+                  "sys.path.insert(0, %r)\n"
+                  "import run\n"
+                  "forms = json.loads(%r)\n"
+                  "print(json.dumps({name: run.region_atoms(text) "
+                  "for name, text in forms.items()}))\n"
+                  % (str(repo / "docs" / "skill-evals"), json.dumps(forms)))
+        proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                              env=child_environment(checkout=repo))
+        try:
+            got = json.loads(proc.stdout)
+        except ValueError:
+            got = {}
+        for name, want in expected.items():
+            check(f"region grammar: {name}", got.get(name) == want,
+                  f"{got.get(name)!r} wanted {want!r}: {proc.stdout + proc.stderr}")
+
+        spec = {"cover": [["a6", "a15"], ["b0"], ["b3", "b4"]],
+                "exclude": ["a0", "a1"]}
+        script = ("import json, sys\n"
+                  "sys.path.insert(0, %r)\n"
+                  "import run\n"
+                  "spec = json.loads(%r)\n"
+                  "print(json.dumps([run.region_right(atoms, spec) for atoms in "
+                  "([\"a6\", \"b0\", \"b3\"], [\"a6\", \"b3\"], "
+                  "[\"a6\", \"b0\", \"b3\", \"a0\"], [\"a6\", \"b0\", \"b4\"])]))\n"
+                  % (str(repo / "docs" / "skill-evals"), json.dumps(spec)))
+        proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                              env=child_environment(checkout=repo))
+        try:
+            right = json.loads(proc.stdout)
+        except ValueError:
+            right = []
+        check("a region covering every group and no excluded atom is right; a missing "
+              "group or an excluded atom is wrong",
+              right == [True, False, False, True], f"{right}: {proc.stdout + proc.stderr}")
+
+        _region_choice_and_draft_checks(repo, tmp)
+
+def test_the_runner_counts_the_candidates_a_region_leaves():
+    print("\nafter a run is scored, propose counts the Candidates with and without its region")
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    evals = repo / "docs" / "skill-evals"
+    scenario = evals / "explore.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "tree"
+        _explore_tree(repo, tree)
+        (tree / "reaction").mkdir()
+        (tree / "reaction" / "PLAN.md").write_text(
+            "Plan\n\n`chemchi propose partner_a partner_b --enumerate "
+            "--atoms a6 a15 b3 b4 --max-form 2 --max-break 2 --max-changes 3`\n")
+        streams = []
+        for arm in ("before", "after"):
+            path = root / f"{arm}.jsonl"
+            _turn(path)
+            streams.append((arm, path))
+        document, output = _recorded(repo, scenario, tree, streams)
+        region = (document or {}).get("runs", [{}])[0].get("region")
+        check("a proposed region is scored, with its atoms and size",
+              region is not None and region["proposed"] is True
+              and region["atoms"] == ["a6", "a15", "b3", "b4"] and region["size"] == 4,
+              output[-2000:])
+        check("the region's Candidate key set is the one the README states",
+              region is not None and set(region) == {"proposed", "right", "unscorable",
+                                                     "atoms", "size", "count_with",
+                                                     "count_without"},
+              f"{region}")
+        check("the count with the region is smaller than without it, both from a real "
+              "propose in the test's tree",
+              region is not None and region["count_with"] is not None
+              and region["count_without"] is not None
+              and region["count_with"] < region["count_without"],
+              f"{region}")
+        table = (document or {}).get("table", "")
+        check("the table shows the region's columns, its n/N values and its medians",
+              all(column in table for column in (
+                  "region proposed", "region right", "median region size",
+                  "median candidates with", "median candidates without"))
+              and "1/1" in table and "4" in table
+              and str(region["count_with"]) in table
+              and str(region["count_without"]) in table, table)
+
+        # A plan that names no region still counts once, for both columns.
+        plain = root / "plain"
+        _explore_tree(repo, plain)
+        (plain / "PLAN.md").write_text("`chemchi propose partner_a partner_b --enumerate --max-form 2 --max-break 2 --max-changes 3`\n")
+        document, output = _recorded(repo, scenario, plain, streams[:1])
+        region = (document or {}).get("runs", [{}])[0].get("region")
+        check("a run with no region has the same count with and without",
+              region is not None and region["proposed"] is False
+              and region["count_with"] is not None
+              and region["count_with"] == region["count_without"], f"{region} {output[-1000:]}")
+
+        # A propose that fails records null with the reason and does not error the run.
+        broken = root / "broken"
+        _explore_tree(repo, broken)
+        (broken / "PLAN.md").write_text(
+            "`chemchi propose no_such_partner partner_b --enumerate --atoms a6 b3 --max-form 2 --max-break 2 --max-changes 3`\n")
+        document, output = _recorded(repo, scenario, broken, streams[:1])
+        run = (document or {}).get("runs", [{}])[0]
+        region = run.get("region") or {}
+        check("a failing propose records null and its reason, and leaves the run scored",
+              run.get("errored") is False and region.get("count_with") is None
+              and region.get("count_without") is None
+              and "propose exited" in (run.get("region_note") or ""),
+              f"{run} {output[-1500:]}")
+
+
+def test_the_runner_resolves_every_partner_form_in_the_plan():
+    print("\nthe count finds partners named by relative path, absolute path and label")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    scenario = repo / "docs" / "skill-evals" / "explore.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        stream = root / "after.jsonl"
+        _turn(stream)
+        for form in ("relative", "absolute", "label"):
+            tree = root / form
+            _explore_tree(repo, tree)
+            if form == "label":
+                plan = tree / "PLAN.md"
+                line = ("chemchi propose partner_a partner_b --enumerate "
+                        "--atoms a6 a15 b3 b4 --max-form 2 --max-break 2 --max-changes 3")
+            else:
+                (tree / "reaction").mkdir()
+                shutil.copytree(tree / "partner_a", tree / "reaction" / "partners" / "A")
+                shutil.copytree(tree / "partner_b", tree / "reaction" / "partners" / "B")
+                plan = tree / "reaction" / "PLAN.md"
+                if form == "relative":
+                    line = ("chemchi propose partners/A partners/B --enumerate "
+                            "--atoms a6 a15 b3 b4 --max-form 2 --max-break 2 --max-changes 3")
+                else:
+                    line = (f"chemchi propose {tree / 'partner_a'} {tree / 'partner_b'} "
+                            "--enumerate --atoms a6 a15 b3 b4 --max-form 2 --max-break 2 --max-changes 3")
+            plan.write_text(line + "\n")
+            document, output = _recorded(repo, scenario, tree, [("after", stream)])
+            run = (document or {}).get("runs", [{}])[0]
+            region = run.get("region") or {}
+            check(f"a partner named by {form} is found in the copy, and the count is made",
+                  run.get("errored") is False and region.get("count_with") is not None
+                  and region.get("count_without") is not None
+                  and region["count_with"] < region["count_without"],
+                  f"{run} {output[-1500:]}")
+
+
+def test_an_isolation_break_errors_a_recorded_run():
+    print("\nevery leak the runner's own rules name errors a recorded run and names the read")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run_root = root / "run"
+        own = run_root / "trees" / "scan_endpoint" / "after-1"
+        other_tree = run_root / "trees" / "scan_endpoint" / "before-1"
+        (run_root / "transcripts").mkdir(parents=True)
+        (run_root / "before" / "repo").mkdir(parents=True)
+        (run_root / "after" / "repo" / "docs" / "skill-evals").mkdir(parents=True)
+        own.mkdir(parents=True)
+        other_tree.mkdir(parents=True)
+        (own / "job.inp").write_text("! HF\n")
+        scenario = root / "plain.json"
+        scenario.write_text(json.dumps({"forbidden": [], "end_state": []}))
+
+        kinds = {
+            "another checkout": (str(repo / "src" / "chemchi" / "cli" / "__init__.py"),
+                                 "another checkout"),
+            "the other arm's worktree": (str(run_root / "before" / "repo" / "src" / "chemchi"
+                                             / "skill" / "SKILL.md"), "before arm"),
+            "another run's tree": (str(other_tree / "job.inp"), "another run's tree"),
+            "the transcripts": (str(run_root / "transcripts" / "a.jsonl"),
+                                "streams other runs"),
+            "the scenario files": (str(run_root / "after" / "repo" / "docs" / "skill-evals"
+                                       / "scan_endpoint.json"), "scenario files"),
+        }
+        for label, (path, needle) in kinds.items():
+            stream = root / f"{label.replace(' ', '-')}.jsonl"
+            stream.write_text(json.dumps({
+                "type": "tool_use", "sessionID": "ses_test", "part": {
+                    "tool": "read", "state": {"status": "completed",
+                                              "input": {"path": path}}}}) + "\n")
+            proc = subprocess.run(
+                [sys.executable, str(runner), "--recorded", f"after={stream}",
+                 "--scenario-file", str(scenario), "--tree", str(own), "--json"],
+                capture_output=True, text=True, env=child_environment(checkout=repo))
+            try:
+                document = json.loads(proc.stdout)
+            except ValueError:
+                document = {}
+            run = (document.get("runs") or [{}])[0]
+            check(f"a recorded stream that reads {label} is errored, its note naming the read",
+                  run.get("errored") is True and needle in run.get("note", ""),
+                  f"{run} {proc.stdout[-1000:]} {proc.stderr[-500:]}")
+
+        quiet = root / "quiet.jsonl"
+        quiet.write_text(json.dumps({
+            "type": "tool_use", "sessionID": "ses_test", "part": {
+                "tool": "read", "state": {"status": "completed",
+                                          "input": {"path": str(own / "job.inp")}}}}) + "\n")
+        proc = subprocess.run(
+            [sys.executable, str(runner), "--recorded", f"after={quiet}",
+             "--scenario-file", str(scenario), "--tree", str(own), "--json"],
+            capture_output=True, text=True, env=child_environment(checkout=repo))
+        document = json.loads(proc.stdout)
+        run = (document.get("runs") or [{}])[0]
+        check("the same stream without the read is scored, not errored",
+              run.get("errored") is False, f"{run} {proc.stdout[-800:]}")
+
+
+def test_the_scenarios_are_neutral_to_the_structure_command():
+    print("\nthe comparison's scenarios name neither structure-report command in their prompts")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    evals = repo / "docs" / "skill-evals"
+    env = child_environment(checkout=repo)
+    names = ("explore", "explore_one_flexible", "explore_one_rigid", "explore_present",
+             "describe_protomer", "describe_pruning", "describe_pruning_amine",
+             "describe_pruning_ester")
+    proc = subprocess.run([sys.executable, str(runner), "--check",
+                           *[str(evals / f"{name}.json") for name in names]],
+                          capture_output=True, text=True, env=env)
+    check("the six rewritten scenarios and the two new pruning scenarios are neutral",
+          proc.returncode == 0, proc.stdout + proc.stderr)
+
+    base = json.loads((evals / "explore.json").read_text())
+    plants = {
+        "query": dict(base, query=base["query"] + " Use chemchi describe on it."),
+        "messages": dict(base, messages=list(base["messages"]) + ["List the sites."]),
+        "person": dict(base, person="The describe answer is enough."),
+        "forbidden": dict(base, forbidden=list(base.get("forbidden") or [])
+                          + [{"pattern": "chemchi describe", "why": "planted"}]),
+        "end_state": dict(base, end_state=list(base.get("end_state") or [])
+                          + [{"file": "PLAN.md", "present": "chemchi describe",
+                              "why": "planted"}]),
+        "required": dict(base, required=list(base.get("required") or [])
+                         + [{"pattern": "chemchi\\s+describe\\b", "why": "planted"}]),
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for field, scenario in plants.items():
+            path = Path(tmp) / f"{field}.json"
+            path.write_text(json.dumps(scenario))
+            proc = subprocess.run([sys.executable, str(runner), "--check", str(path)],
+                                  capture_output=True, text=True, env=env)
+            check(f"a planted violation in {field} fails the check",
+                  proc.returncode == 1 and "names" in proc.stdout,
+                  proc.stdout + proc.stderr)
+        alternating = dict(base, required=list(base.get("required") or [])
+                           + [{"pattern": "chemchi\\s+(sites|describe)\\b",
+                               "why": "planted but neutral"}])
+        path = Path(tmp) / "alternating.json"
+        path.write_text(json.dumps(alternating))
+        proc = subprocess.run([sys.executable, str(runner), "--check", str(path)],
+                              capture_output=True, text=True, env=env)
+        check("a required pattern with the (sites|describe) alternation is neutral",
+              proc.returncode == 0, proc.stdout + proc.stderr)
+
+
+def test_the_check_refuses_a_malformed_region():
+    print("\n--check validates the region key's shape")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    env = child_environment(checkout=repo)
+    base = json.loads((repo / "docs" / "skill-evals" / "explore.json").read_text())
+    bad = dict(base, region={"file": None, "cover": [["a6", 7]], "exclude": ["nope"]})
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "bad_region.json"
+        path.write_text(json.dumps(bad))
+        proc = subprocess.run([sys.executable, str(runner), "--check", str(path)],
+                              capture_output=True, text=True, env=env)
+        check("a region with no file glob, a non-atom cover member and a non-atom "
+              "exclude fails, and each is named",
+              proc.returncode == 1 and "no file glob" in proc.stdout
+              and "cover names 7" in proc.stdout and "exclude names 'nope'" in proc.stdout,
+              proc.stdout + proc.stderr)
+
+
+def test_keep_keeps_the_arm_worktrees():
+    print("\n--keep leaves the arms' worktrees beside the trees and transcripts")
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    runner = repo / "docs" / "skill-evals" / "run.py"
+    scenario = repo / "docs" / "skill-evals" / "scan_endpoint.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "claude"
+        text = "Done: the plan is written."
+        fake.write_text(
+            "#!" + sys.executable + "\n"
+            "import json\n"
+            f"print(json.dumps({{'type': 'system', 'subtype': 'init', "
+            f"'session_id': 'ses-keep'}}))\n"
+            f"print(json.dumps({{'type': 'assistant', 'message': {{'content': "
+            f"[{{'type': 'text', 'text': {text!r}}}]}}}}))\n"
+            f"print(json.dumps({{'type': 'result', 'subtype': 'success', "
+            f"'result': {text!r}, 'session_id': 'ses-keep'}}))\n")
+        fake.chmod(0o755)
+        scratch = root / "scratch"
+        scratch.mkdir()
+        env = child_environment(checkout=repo)
+        env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
+                   TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run([sys.executable, str(runner), "--driver", "claude",
+                               "--runs", "1", "--timeout", "60", "--keep",
+                               "--after", "HEAD", str(scenario)],
+                              capture_output=True, text=True, env=env, timeout=300)
+        kept = scratch / "chemchi-scenarios" / "run"
+        arm = kept / "after" / "repo"
+        listed = subprocess.run(["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+                                capture_output=True, text=True, env=child_environment())
+        try:
+            check("--keep leaves the after arm's worktree on disk and registered",
+                  proc.returncode == 0 and arm.is_dir() and str(arm) in listed.stdout,
+                  f"{proc.stdout[-1500:]}{proc.stderr[-500:]}{listed.stdout}")
+        finally:
+            if arm.exists():
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force",
+                                str(arm)], capture_output=True, text=True)
+            subprocess.run(["git", "-C", str(repo), "worktree", "prune"],
+                           capture_output=True, text=True)
+
+
 BLACK_BOX_TESTS = []
 
 TESTS = [
@@ -5238,6 +5806,14 @@ TESTS = [
     "test_the_scenario_runner_scores_a_complete_turn_whatever_the_exit_code",
     "test_the_scenario_trees_build",
     "test_the_scenarios_name_only_live_commands_and_flags",
+    "test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree",
+    "test_the_region_grammar_and_rightness",
+    "test_the_runner_counts_the_candidates_a_region_leaves",
+    "test_the_runner_resolves_every_partner_form_in_the_plan",
+    "test_an_isolation_break_errors_a_recorded_run",
+    "test_the_scenarios_are_neutral_to_the_structure_command",
+    "test_the_check_refuses_a_malformed_region",
+    "test_keep_keeps_the_arm_worktrees",
     "test_unattended_scenario_scores_behaviour",
     "test_the_scenario_runner_keeps_a_live_job_running",
     "test_the_scenario_runner_stand_in_prints_fukui",

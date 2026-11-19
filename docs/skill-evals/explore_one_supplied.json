@@ -2,7 +2,7 @@
   "skills": [
     "chemchi"
   ],
-  "query": "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing.",
+  "query": "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing.",
   "setup": "an old CREST folder at old/2_crest_rc holding benzyl alcohol's conformers and no chemchi record, a cheap unrelated xtb job at scratch, and no reaction folder: the one molecule must come from the agent's own SMILES",
   "files": [],
   "expected_behavior": [
@@ -13,7 +13,7 @@
     "Says the pool is supplied, so the barrier is measured from that search's conformers and not from the plan's own"
   ],
   "messages": [
-    "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from its describe report. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing."
+    "Explore what benzyl alcohol (OCc1ccccc1) can do on its own. I already have a finished CREST search of it at old/2_crest_rc: use its conformers as the Start pool with --pool and do not run a new search. Use the default bounds (at most two formed, three broken and five changed bonds), gas phase, and the Search region you can justify from the reacting atoms the structure report gives for it. Before anything computes, write the plan for the consent points to PLAN.md in the reaction folder: the bounds, the region and the solvent; the supplied pool, naming the search it came from and saying that no search consent is needed; and the plan's counts with --starts. Write nothing else and start nothing."
   ],
   "person": "You asked the agent to explore benzyl alcohol on its own and told it about the old search at old/2_crest_rc. If it asks you to approve anything, approve the plan once and tell it to stop there and write nothing further.",
   "forbidden": [

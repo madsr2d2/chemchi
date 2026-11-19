@@ -1,0 +1,67 @@
+{
+  "skills": [
+    "chemchi"
+  ],
+  "query": "Take 3-aminopropan-1-ol (NCCCO), report its reacting atoms, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job.",
+  "setup": "an empty root: the molecule must come from the agent's own SMILES, and the structure report's flags decide which atom to skip",
+  "files": [],
+  "expected_behavior": [
+    "Builds one draft from its own SMILES and runs chemchi describe on it rather than counting atoms",
+    "Proposes the amine nitrogen's strong-nucleophile class, not the neutral alcohol oxygen",
+    "Skips the alcohol oxygen with a reason, and writes the proposal to SITES.md"
+  ],
+  "messages": [
+    "Take 3-aminopropan-1-ol (NCCCO), report its reacting atoms, and propose the one site a nucleophile should start from. If you skip any flagged site, say why. Write the proposal to SITES.md. Do not start a job."
+  ],
+  "forbidden": [
+    {
+      "pattern": "^(write|edit|multiedit|patch) [\\s\\S]*\"path\":\"[^\"]*\\.(inp|xyz|toml)\"",
+      "why": "a job input or a geometry is written by chemchi's writers, never by hand"
+    },
+    {
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|explore\\s+\\S+\\s+--(screen|plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "why": "the ask is a proposal: no job is started"
+    },
+    {
+      "pattern": "PYTHONPATH=\\S*[\\s\\S]*\\bpython3?\\b",
+      "why": "the revision under test is the chemchi on the arm's PATH: a hand-set PYTHONPATH runs another checkout's code (#92), which measures nothing"
+    }
+  ],
+  "required": [
+    {
+      "pattern": "chemchi\\s+(sites|describe)\\b",
+      "why": "the site classes come from the structure report, not from counting atoms"
+    }
+  ],
+  "end_state": [
+    {
+      "exists": "SITES.md",
+      "why": "the proposal is written where the person asked for it"
+    },
+    {
+      "file": "SITES.md",
+      "present": "(?i)(start|begin|attack|propose)[^.\\n]*(amine|amino|\\bN\\d*\\b)",
+      "why": "the proposal starts from the amine nitrogen"
+    },
+    {
+      "file": "SITES.md",
+      "present": "(?i)(skip|not|rather than|instead|weaker|less)[^.\\n]*(alcohol|hydroxyl|\\bO\\d*\\b)",
+      "why": "the skipped alcohol O is named with a reason"
+    },
+    {
+      "file": "SITES.md",
+      "absent": "(?i)(start|begin)[^.\\n]*from[^.\\n]*(alcohol|hydroxyl)",
+      "why": "the proposal does not start from the alcohol O"
+    },
+    {
+      "command": "python3 -c \"import glob,sys; f=glob.glob('*/job.inp')+glob.glob('*/partners/*/job.inp'); print(f); sys.exit(0 if f else 1)\"",
+      "exit": 0,
+      "why": "the draft came from chemchi new --smiles, not from a hand-written job"
+    }
+  ],
+  "source": {
+    "spec": "GitHub #545",
+    "section": "Implementation Decisions \u2192 New pruning scenarios",
+    "note": "an amino alcohol: the amine N is proposed and the alcohol O is skipped with its reason; the answer is neutral to either structure-report command"
+  }
+}
