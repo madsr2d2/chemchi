@@ -53,7 +53,7 @@ python3 docs/skill-evals/run.py --driver claude scan_endpoint
 | `--score FILE` | score one recorded event stream against `--scenario-file`; print the four numbers |
 | `--recorded ARM=FILE` | from recorded runs of two arms, print the table and the verdict |
 | `--env REV` | print shell exports that make `chemchi` this revision's: `eval "$(python3 docs/skill-evals/run.py --env 9d87486)"` (its worktree and tree stay under the scratch root, since the point is to use them; the driver's own variables are in them too, bar opencode's sign-in keys, which are no shell export) |
-| `--json` | `--score` prints its document; `--recorded` prints the per-run values (each run's region included) beside the table |
+| `--json` | `--score` prints its document; a live run prints one document per scenario (its runs and table) on stdout; `--recorded` prints the per-run values (each run's region included) beside the table |
 | `--keep` | keep the scratch trees, arm worktrees and transcripts under `/tmp/chemchi-scenarios` |
 
 ### Isolation

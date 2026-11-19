@@ -3278,6 +3278,14 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
     transcripts = scratch / "transcripts"
     trees = scratch / "trees"
     transcripts.mkdir()
+    documents = []
+
+    def say(message="", **kwargs):
+        """Run progress and tables go to stdout, or to stderr when `--json`
+        reserves stdout for the per-run document."""
+        print(message, file=sys.stderr if args.json else sys.stdout,
+              flush=True, **kwargs)
+
     before_rev, after_rev = args.before, args.after
     if before_rev is not None and after_rev is None:
         after_rev = "HEAD"
@@ -3293,7 +3301,7 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
     # arm found in #169, and the person decides whether to remove it.
     if "after" in arms:
         for note in exposed_checkouts(after_rev, scratch):
-            print(note, flush=True)
+            say(note)
     # A SIGTERM (a timeout, a session that ends) would skip `finally` and leave
     # the arms' worktrees registered in this repository, and a stand-in
     # running: exit through it.
@@ -3303,19 +3311,19 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
             arm.setup()
         names = playable_names(args)
         if not names:
-            print("no playable scenario: nothing with `messages` was found")
+            say("no playable scenario: nothing with `messages` was found")
             return 1
         runs = args.runs or DEFAULT_RUNS.get(args.driver, 5)
         if args.driver == HEADLINE_DRIVER and not provider_keys():
-            print("note: no API key in the person's opencode auth.json, so the opencode "
-                  "driver cannot sign in", flush=True)
+            say("note: no API key in the person's opencode auth.json, so the opencode "
+                "driver cannot sign in")
         for name in names:
             scenario = find_scenario(name)
             # A scenario named by its path still builds the tree its stem
             # names (see find_scenario).
             name = scenario["name"]
-            print(f"{name}: {runs} run(s) per arm on {args.driver}, each in a tree of its "
-                  f"own under {trees / name}", flush=True)
+            say(f"{name}: {runs} run(s) per arm on {args.driver}, each in a tree of its "
+                f"own under {trees / name}")
             results = []
             for label, arm in arms.items():
                 for index in range(1, runs + 1):
@@ -3335,11 +3343,10 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
                     # end-state checks see the tree it left.
                     result.scored(scenario, tree, arm.check_env(tree))
                     results.append(result)
-                    print(f"{name} · {label} · {args.driver} run {index}: "
-                          f"{'errored: ' + result.note if result.errored else 'scored'}",
-                          flush=True)
+                    say(f"{name} · {label} · {args.driver} run {index}: "
+                        f"{'errored: ' + result.note if result.errored else 'scored'}")
                     for why in isolation_breaks(result.score):
-                        print(f"  isolation break: {why}", flush=True)
+                        say(f"  isolation break: {why}")
             # Every run of the scenario is finished: count the Candidates its
             # region leaves, on a copy of each tree, with the after arm's own
             # chemchi (the current arm's when there is one arm).
@@ -3352,19 +3359,28 @@ def cmd_run(args) -> int:  # noqa: C901, PLR0912, PLR0915
                     if not result.errored:
                         fill_region_counts(result, scenario, result.tree, counter)
                         if result.region_note:
-                            print(f"  region: {result.region_note}", flush=True)
-            print()
-            print(render_eval_table(name, results, scenario))
-            print()
-            print(verdict(results))
-            print()
-        print(f"transcripts: {transcripts}")
+                            say(f"  region: {result.region_note}")
+            table = render_eval_table(name, results, scenario)
+            verdict_text = verdict(results)
+            if args.json:
+                documents.append({"scenario": name,
+                                  "runs": [_run_document(result) for result in results],
+                                  "table": table, "verdict": verdict_text})
+            else:
+                say()
+                say(table)
+                say()
+                say(verdict_text)
+                say()
+        if args.json:
+            print(json.dumps(documents, indent=2, sort_keys=True))
+        say(f"transcripts: {transcripts}")
     finally:
         for arm in arms.values():
             if not args.keep:
                 arm.remove()
         if args.keep:
-            print(f"kept: {scratch}")
+            say(f"kept: {scratch}")
         else:
             shutil.rmtree(scratch, ignore_errors=True)
     return 0

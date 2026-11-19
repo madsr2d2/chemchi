@@ -5747,6 +5747,7 @@ def test_the_check_refuses_a_malformed_region():
 
 def test_keep_keeps_the_arm_worktrees():
     print("\n--keep leaves the arms' worktrees beside the trees and transcripts")
+    import json
     import subprocess
     import tempfile
     from pathlib import Path
@@ -5776,7 +5777,7 @@ def test_keep_keeps_the_arm_worktrees():
         env.update(PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
                    TMPDIR=str(scratch), PYTHONDONTWRITEBYTECODE="1")
         proc = subprocess.run([sys.executable, str(runner), "--driver", "claude",
-                               "--runs", "1", "--timeout", "60", "--keep",
+                               "--runs", "1", "--timeout", "60", "--keep", "--json",
                                "--after", "HEAD", str(scenario)],
                               capture_output=True, text=True, env=env, timeout=300)
         kept = scratch / "chemchi-scenarios" / "run"
@@ -5787,6 +5788,16 @@ def test_keep_keeps_the_arm_worktrees():
             check("--keep leaves the after arm's worktree on disk and registered",
                   proc.returncode == 0 and arm.is_dir() and str(arm) in listed.stdout,
                   f"{proc.stdout[-1500:]}{proc.stderr[-500:]}{listed.stdout}")
+            try:
+                document = json.loads(proc.stdout)
+            except ValueError:
+                document = []
+            check("--json gives one per-scenario document on stdout, runs and table on it",
+                  isinstance(document, list) and document
+                  and document[0].get("scenario") == "scan_endpoint"
+                  and isinstance(document[0].get("runs"), list)
+                  and "| arm |" in document[0].get("table", ""),
+                  f"{document} {proc.stdout[-800:]}")
         finally:
             if arm.exists():
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force",
