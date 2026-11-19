@@ -1268,8 +1268,11 @@ def _site_line(site: dict, ref_of: dict, elements: dict) -> str:
         index = "null"
     else:
         index = f"{_index_label(site['fukui']['role'])} {site['fukui']['index']:.3f}"
+    on = "null" if site["on"] is None else str(site["on"])
+    region = _atoms_text(site["region_atoms"], ref_of, elements)
     return (f"  site {site['name']}  atoms {atoms}  roles {roles}  "
-            f"group {group}  charge {site['charge']}  fukui {index}")
+            f"group {group}  charge {site['charge']}  on {on}  "
+            f"region_atoms {region}  fukui {index}")
 
 
 def _reactivity_lines(document: dict, ref_of: dict | None = None,

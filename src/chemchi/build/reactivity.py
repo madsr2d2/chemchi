@@ -315,6 +315,13 @@ PAIR_GROUPS = (
 )
 NUCLEOPHILES = frozenset({"strong nucleophile", "weak nucleophile"})
 
+# The catalogue groups whose reaction opens the ring: a site in one of them
+# names every heavy atom of the group, not only its own, as a region atom.
+RING_OPENING_GROUPS = frozenset({
+    "dioxirane", "epoxide", "peroxy acid", "peroxycarboxylate",
+    "hydroperoxide", "peroxide anion", "peroxide",
+})
+
 
 @dataclass
 class Reactivity:
@@ -336,15 +343,88 @@ def _class_of(atoms: list, bond_list: list[tuple[int, int]]) -> dict[int, int]:
         [atom[0] for atom in atoms], [(i, j, "") for i, j in bond_list]))))
 
 
+def _hydrogen_on_atoms(by_class: dict[int, dict], class_atoms: dict[int, list[int]],
+                       atoms: list, bond_list: list[tuple[int, int]]
+                       ) -> tuple[dict[int, int], set[int]]:
+    """Each H-donor site's heavy atom, by site name, and the set of them. The
+    hydrogen is the class's lowest atom, and it has one heavy neighbour."""
+    adjacency = _neighbours(bond_list, len(atoms))
+    on_by_class = {}
+    for name, roles_here in by_class.items():
+        if "H donor" not in roles_here:
+            continue
+        hydrogen = next((atom for atom in sorted(class_atoms[name])
+                         if atoms[atom][0] == "H"), None)
+        if hydrogen is None:
+            continue
+        heavy = next((atom for atom in adjacency.get(hydrogen, ())
+                      if atoms[atom][0] != "H"), None)
+        if heavy is not None:
+            on_by_class[name] = heavy
+    return on_by_class, set(on_by_class.values())
+
+
+def _region_atoms(name: int, class_atoms: dict[int, list[int]], atoms: list,
+                  match: dict | None,
+                  on_by_class: dict[int, int]) -> list[int]:
+    """The heavy atoms a Search region must mark for the site to react: the
+    atom an H site sits on, else its own heavy atoms plus, for a group whose
+    reaction opens the ring, every heavy atom of that group."""
+    if name in on_by_class:
+        return [on_by_class[name]]
+    region = {atom for atom in class_atoms[name] if atoms[atom][0] != "H"}
+    if match is not None and match["name"] in RING_OPENING_GROUPS:
+        region |= set(match["atoms"])
+    return sorted(region)
+
+
+def _fukui_index(found: dict, classes: dict[int, int], roles_here: list[str],
+                 name: int, fukui: dict | None) -> dict | None:
+    """The site's highest index for its first role, or None without `--fukui`."""
+    if fukui is None:
+        return None
+    primary = roles_here[0]
+    values = fukui[ROLE_INDEX[primary]]
+    primary_atoms = [atom for (atom, found_role) in found
+                     if found_role == primary and classes[atom] == name]
+    return {"role": primary, "index": max(values[atom] for atom in primary_atoms)}
+
+
+def _site_flags(roles_here: list[str], atoms_of_class: set[int],
+                on_atoms: set[int], index: dict | None) -> list[dict]:
+    """The weak-nucleophile, H-acceptor-only and non-positive-index flags. The
+    weak flag names its role and is left off an atom whose hydrogen can leave
+    as an H donor."""
+    flags = []
+    if ("weak nucleophile" in roles_here
+            and "strong nucleophile" not in roles_here
+            and not (atoms_of_class & on_atoms)):
+        flags.append({"name": "weak nucleophile only",
+                      "role": "weak nucleophile",
+                      "reason": "its only nucleophilic role needs "
+                                "deprotonation or activation"})
+    if roles_here == ["H acceptor"]:
+        flags.append({"name": "H acceptor only",
+                      "reason": "it accepts a hydrogen bond and has no "
+                                "other role"})
+    if index is not None and index["index"] <= 0:
+        flags.append({"name": "Fukui index ≤ 0",
+                      "reason": f"its {_index_name(index['role'])} is "
+                                f"{index['index']:.3f}, so it is not a site"})
+    return flags
+
+
 def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: PLR0913
                     charges: dict[int, int], groups: list[dict],
+                    bond_list: list[tuple[int, int]],
                     fukui: dict | None) -> list[dict]:
     """One site per class holding a role: its atoms, roles and environments,
-    catalogue group, formal charge, Fukui index and flags."""
+    catalogue group, formal charge, Fukui index, on atom, region atoms and
+    flags."""
     group_of = {}
     for group in groups:
         for atom in group["atoms"]:
-            group_of.setdefault(atom, group["name"])
+            group_of.setdefault(atom, group)
     by_class: dict[int, dict[str, tuple[str, int]]] = {}
     for (atom, role), environment in found.items():
         by_class.setdefault(classes[atom], {}).setdefault(
@@ -352,33 +432,15 @@ def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: 
     class_atoms: dict[int, list[int]] = {}
     for atom, name in classes.items():
         class_atoms.setdefault(name, []).append(atom)
+    on_by_class, on_atoms = _hydrogen_on_atoms(
+        by_class, class_atoms, atoms, bond_list)
     sites = []
     for name in sorted(by_class):
         roles_here = [role for role in ROLE_ORDER if role in by_class[name]]
-        group = next((group_of[atom] for atom in sorted(class_atoms[name])
+        match = next((group_of[atom] for atom in sorted(class_atoms[name])
                       if atom in group_of), None)
-        flags = []
-        if ("weak nucleophile" in roles_here
-                and "strong nucleophile" not in roles_here):
-            flags.append({"name": "weak nucleophile only",
-                          "reason": "its only nucleophilic role needs "
-                                    "deprotonation or activation"})
-        if roles_here == ["H acceptor"]:
-            flags.append({"name": "H acceptor only",
-                          "reason": "it accepts a hydrogen bond and has no "
-                                    "other role"})
-        index = None
-        if fukui is not None:
-            primary = roles_here[0]
-            values = fukui[ROLE_INDEX[primary]]
-            primary_atoms = [atom for (atom, found_role) in found
-                             if found_role == primary and classes[atom] == name]
-            value = max(values[atom] for atom in primary_atoms)
-            index = {"role": primary, "index": value}
-            if value <= 0:
-                flags.append({"name": "Fukui index ≤ 0",
-                              "reason": f"its {_index_name(primary)} is {value:.3f}, "
-                                        "so it is not a site"})
+        group = match["name"] if match is not None else None
+        index = _fukui_index(found, classes, roles_here, name, fukui)
         sites.append({
             "name": name,
             "atoms": sorted(class_atoms[name]),
@@ -386,8 +448,12 @@ def _site_documents(found: dict, classes: dict[int, int], atoms: list,  # noqa: 
             "environments": [by_class[name][role][0] for role in roles_here],
             "group": group,
             "charge": charges.get(name),
+            "on": on_by_class.get(name),
+            "region_atoms": _region_atoms(name, class_atoms, atoms, match,
+                                          on_by_class),
             "fukui": index,
-            "flags": flags,
+            "flags": _site_flags(roles_here, set(class_atoms[name]),
+                                 on_atoms, index),
         })
     return sites
 
@@ -601,7 +667,8 @@ def analyse(molecule: Chem.Mol, atoms: list, bond_list: list[tuple[int, int]],  
                           pairs=[], three_membered=[], why={})
     classes = _class_of(atoms, bond_list)
     charges = {atom.GetIdx(): atom.GetFormalCharge() for atom in molecule.GetAtoms()}
-    sites = _site_documents(found, classes, atoms, charges, groups, fukui)
+    sites = _site_documents(found, classes, atoms, charges, groups, bond_list,
+                            fukui)
     rows = _role_rows(found, classes, atoms, charges, fukui)
     role_classes = {classes[atom] for atom, _role in found}
     no_role = sorted(index for index, atom in enumerate(atoms)

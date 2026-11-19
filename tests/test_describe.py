@@ -1814,14 +1814,118 @@ def test_describe_sites_flags_weak_nucleophile_and_h_acceptor_only():
         code, doc, err = _describe(root, "hoo")
         weak = next(site for site in (doc or {}).get("sites", [])
                     if "weak nucleophile" in site["roles"])
-        check("the neutral peroxide O is a weak nucleophile only, flagged",
+        check("the weak nucleophile whose H is an H-donor site carries no flag",
               code == 0 and "strong nucleophile" not in weak["roles"]
-              and [flag["name"] for flag in weak["flags"]]
-              == ["weak nucleophile only"], f"{code} {weak} {err!r}")
+              and weak["flags"] == [], f"{code} {weak} {err!r}")
         strong = next(site for site in doc["sites"]
                       if "strong nucleophile" in site["roles"])
         check("the anion is a strong nucleophile with no weak-only flag",
               strong["flags"] == [], f"{strong}")
+
+
+def test_describe_sites_give_the_on_atom_and_the_region_atoms():
+    print("\ndescribe: an H site names the heavy atom it sits on, and every "
+          "site names the atoms a region must mark")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        code, out, err = new_smiles_job(root, "OCc1ccccc1", "benzyl")
+        check("the benzyl alcohol job is written", code == 0, f"{code} {(out + err)!r}")
+        code, doc, err = _describe(root, "benzyl")
+        if doc is None or "on" not in doc["sites"][0]:
+            check("the benzylic site carries an on atom and region_atoms", False,
+                  f"{code} {doc} {err!r}")
+            return
+        # OCc1ccccc1: O0, the benzylic C1, the ring C2..C7, then H8 on O,
+        # H9 and H10 on C1, and the ring H11..H15.
+        hydroxyl = next(site for site in doc["sites"]
+                        if site["atoms"] == [8])
+        check("the hydroxyl H site sits on the alcohol O",
+              code == 0 and hydroxyl["on"] == 0
+              and hydroxyl["region_atoms"] == [0], f"{code} {hydroxyl} {err!r}")
+        benzylic = next(site for site in doc["sites"] if site["atoms"] == [9, 10])
+        check("the benzylic H site reports the benzylic carbon as its on atom",
+              benzylic["on"] == 1, f"{benzylic}")
+        check("its region_atoms is exactly that carbon",
+              benzylic["region_atoms"] == [1], f"{benzylic}")
+        check("a heavy site's on atom is null",
+              all(site["on"] is None for site in doc["sites"]
+                  if site["atoms"] != [8] and site["atoms"] != [9, 10]),
+              f"{[(site['name'], site['on']) for site in doc['sites']]}")
+        code, text, err = _text(root, "benzyl")
+        check("the text prints on and region_atoms for the benzylic H site",
+              code == 0 and "site 9  atoms 9 10  roles H donor (benzylic C–H)  "
+                            "group none  charge 0  on 1  region_atoms 1" in text,
+              f"{code} {text!r} {err!r}")
+
+        code, out, err = new_smiles_job(root, "C1OO1", "dioxirane")
+        code, doc, err = _describe(root, "dioxirane")
+        electrophile = next(site for site in (doc or {}).get("sites", [])
+                            if "electrophile" in site["roles"])
+        # C1OO1: the ring C0 and the two O1 O2.
+        check("the dioxirane electrophile's region_atoms is the whole ring",
+              code == 0 and set(electrophile["region_atoms"]) == {0, 1, 2},
+              f"{code} {electrophile} {err!r}")
+
+        code, out, err = new_smiles_job(root, "C1CO1", "epoxide")
+        code, doc, err = _describe(root, "epoxide")
+        ring_site = next(site for site in (doc or {}).get("sites", [])
+                         if "electrophile" in site["roles"])
+        # C1CO1: C0, C1 and O2.
+        check("an epoxide site's region_atoms is the whole ring",
+              code == 0 and sorted(ring_site["region_atoms"]) == [0, 1, 2],
+              f"{code} {ring_site} {err!r}")
+
+        code, out, err = new_smiles_job(root, "CCOO", "hydroperoxide")
+        code, doc, err = _describe(root, "hydroperoxide")
+        # CCOO: C0, C1, O2, O3 with H on O3; the O-H oxygen is site 3.
+        hydroxyl = next(site for site in (doc or {}).get("sites", [])
+                        if site["atoms"] == [3])
+        check("the hydroperoxide O-H oxygen's region_atoms is both O atoms",
+              code == 0 and sorted(hydroxyl["region_atoms"]) == [2, 3],
+              f"{code} {hydroxyl} {err!r}")
+
+
+def test_describe_sites_scope_the_weak_nucleophile_flag_to_its_role():
+    print("\ndescribe: the weak-nucleophile flag names its role and is left "
+          "off a site whose atom carries a transferable H")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for smiles, name in (("CCO", "ethanol"), ("OCc1ccccc1", "benzyl")):
+            code, out, err = new_smiles_job(root, smiles, name)
+            code, doc, err = _describe(root, name)
+            if doc is None:
+                check(f"{name} describes", False, f"{code} {err!r}")
+                return
+            if "on" not in doc["sites"][0]:
+                check(f"{name}'s sites carry an on atom", False, f"{doc['sites']}")
+                return
+            oxygen = next(site for site in doc["sites"]
+                          if "weak nucleophile" in site["roles"])
+            donor = next(site for site in doc["sites"]
+                         if "H donor" in site["roles"]
+                         and site["on"] == oxygen["name"])
+            check(f"{name}'s O-H oxygen carries no weak-nucleophile flag",
+                  code == 0 and oxygen["flags"] == []
+                  and "weak nucleophile" in oxygen["roles"],
+                  f"{code} {oxygen} {err!r}")
+            check(f"{name}'s H-donor site sits on that oxygen",
+                  donor["on"] == oxygen["name"], f"{donor} {oxygen}")
+
+        code, out, err = new_smiles_job(root, "COC", "dme")
+        code, doc, err = _describe(root, "dme")
+        ether = next(site for site in (doc or {}).get("sites", [])
+                     if "weak nucleophile" in site["roles"])
+        flag = next(flag for flag in ether["flags"]
+                    if flag["name"] == "weak nucleophile only")
+        check("dimethyl ether's O keeps the flag, which names its role",
+              code == 0 and flag["role"] == "weak nucleophile",
+              f"{code} {ether} {err!r}")
 
 
 def test_describe_sites_headline_counts_distinct_sites_per_role():
@@ -2799,6 +2903,8 @@ TESTS = [
     "test_describe_verdict_is_null_when_the_bond_orders_are_missing",
     "test_describe_sites_lists_each_class_once_and_keeps_every_atom",
     "test_describe_sites_flags_weak_nucleophile_and_h_acceptor_only",
+    "test_describe_sites_give_the_on_atom_and_the_region_atoms",
+    "test_describe_sites_scope_the_weak_nucleophile_flag_to_its_role",
     "test_describe_sites_headline_counts_distinct_sites_per_role",
     "test_describe_sites_fukui_fills_each_site_from_the_stand_in_xtb",
     "test_describe_sites_keep_roles_when_the_fukui_indices_are_absent",

@@ -21,10 +21,21 @@ nucleophile, electrophile, H donor, H acceptor and radical, each with the
 environment phrase that says what the atom looks like.
 
 Skip a flagged site unless you say why not. The flags are "weak nucleophile
-only" (it needs deprotonation or activation the workflow never does), "H
-acceptor only" (it has no other role) and "Fukui index ≤ 0" (with `--fukui`,
-the index says it is not a site in this geometry). Heavy atoms with no role
-are counted in the headline and listed only in the JSON.
+only" (its nucleophilic role needs deprotonation or activation the workflow
+never does), "H acceptor only" (it has no other role) and "Fukui index ≤ 0"
+(with `--fukui`, the index says it is not a site in this geometry). The
+weak-nucleophile flag names its role and is left off an oxygen whose hydrogen
+can leave as an H donor, because that site's own reaction is the transfer.
+Heavy atoms with no role are counted in the headline and listed only in the
+JSON.
+
+Each site also names `on` and `region_atoms`. `on` is the heavy atom an
+H-donor site's hydrogen sits on (null for every other site). `region_atoms`
+is the heavy atoms a Search region must mark for that site to react: the
+site's own heavy atoms; every heavy atom of a group whose reaction opens the
+ring (dioxirane, epoxide and the peroxide family); and, for an H site, only
+the atom `on` names. Build a region from the `region_atoms` of the sites you
+mean to react.
 
 `--pairs` adds candidate forming pairs within 4.5 Å, each class pair once at
 its shortest, at most 12 per group. A pair whose atoms share a bonded
