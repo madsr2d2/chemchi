@@ -25,6 +25,7 @@ from typing import Any, Callable
 from . import barrier as barriermath
 from . import atomorder, bondorders, bondset, commandjob, cresttoml, draft, diff, edit, explore_records
 from . import graph, legacy, paths, rings, selection, vibrations
+from .pairs import PAIR_CUTOFF_A
 from . import runner
 from .envfile import root_environment
 from .errors import UsageError
@@ -1045,14 +1046,6 @@ def read_barrier(request: BarrierRequest) -> BarrierAnswer:
 
 
 # --- reactivity -------------------------------------------------------------
-
-# The display cutoff for candidate forming pairs: long enough to cover a
-# forming bond in this geometry, short enough to leave the background out. It
-# is not a reaction rule.
-PAIR_CUTOFF_A = 4.5
-# The most pairs one group lists, so a large molecule cannot flood the context
-# and one group's close contacts cannot hide the other group.
-PAIR_CAP = 12
 
 # The one limit on the xtb calculation, as a module constant so a test can
 # lower it in-process and reach the timeout it promises.

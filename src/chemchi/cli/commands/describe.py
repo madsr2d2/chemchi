@@ -19,9 +19,8 @@ from ...core.geometry import read_structure, structure_suffix
 from ...core.job import Job
 from ...core.parser import Program
 from ...core.points import requested_point
+from ...core.pairs import PAIR_CAP, PAIR_CUTOFF_A
 from ...core.reads import (
-    PAIR_CAP,
-    PAIR_CUTOFF_A,
     DescribeRequest,
     crest_ensemble,
     crest_input_geometry,

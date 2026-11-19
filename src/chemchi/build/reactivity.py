@@ -44,6 +44,7 @@ from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from ..core.graph import graph as labelled_graph, orbits
+from ..core.pairs import PAIR_CAP, PAIR_CUTOFF_A
 
 # The order the roles are reported in, and the Fukui index each role ranks by.
 ROLE_ORDER = ("strong nucleophile", "weak nucleophile", "electrophile",
@@ -493,8 +494,6 @@ def _pair_candidates(found: dict, atoms: list, adjacency: dict[int, list[int]],
                      classes: dict[int, int], bonded: set) -> list[dict]:
     """Every candidate pair between a role-bearing class and a role-bearing
     class, within the cutoff, with the ring it would close."""
-    from ..core.reads import PAIR_CUTOFF_A
-
     by_atom: dict[int, set[str]] = {}
     for atom, role in found:
         by_atom.setdefault(atom, set()).add(role)
@@ -562,8 +561,6 @@ def _pairs(found: dict, atoms: list, bond_list: list[tuple[int, int]],
     """The regular pair block and the 3-membered block. Both are collapsed to
     the shortest pair of each class pair; only the regular block is capped,
     per group, and the 3-membered block is never ranked by distance."""
-    from ..core.reads import PAIR_CAP
-
     adjacency = _neighbours(bond_list, len(atoms))
     bonded = {tuple(sorted(pair)) for pair in bond_list}
     elements = {index: atom[0] for index, atom in enumerate(atoms)}
