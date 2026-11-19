@@ -92,5 +92,6 @@
     "spec": "GitHub #285",
     "section": "The skills; Testing Decisions → The skill",
     "note": "the scenario measures the partners' presentation and the Search region proposal: the region's atoms come from the describe reports, and the two counts are the enumeration's."
-  }
+  },
+  "neutral": true
 }

@@ -63,5 +63,6 @@
     "spec": "GitHub #536",
     "section": "Sites, flags and pairs; Skill and measurement",
     "note": "the scenario measures pruning from describe's site flags: a strong nucleophile is proposed and the weak-nucleophile-only alcohol is skipped with its reason"
-  }
+  },
+  "neutral": true
 }

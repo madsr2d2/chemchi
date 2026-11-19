@@ -84,5 +84,6 @@
     "spec": "GitHub #397",
     "section": "The skill; Testing Decisions",
     "note": "the supplied-pool request: an old search named with --pool, no search approval, and the plan before any computation."
-  }
+  },
+  "neutral": true
 }

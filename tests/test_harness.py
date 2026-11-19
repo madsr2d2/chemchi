@@ -5227,6 +5227,19 @@ def _the_words_that_must_not_match(score):
           and doc.get("calls") == 8, f"{doc}")
 
 
+def _xyz_block(path):
+    """The atoms of a job input's `* xyz` block as `(element, x, y, z)`."""
+    lines = path.read_text().splitlines()
+    start = lines.index("* xyz 0 1") + 1
+    atoms = []
+    for line in lines[start:]:
+        if line.strip() == "*":
+            break
+        element, x, y, z = line.split()[:4]
+        atoms.append((element, float(x), float(y), float(z)))
+    return atoms
+
+
 def _explore_tree(repo, tree):
     """Build the explore scenario's tree through the runner's own builder, in
     a child process: the test never imports the runner."""
@@ -5300,6 +5313,22 @@ def test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree():
                    XDG_STATE_HOME=str(scratch / "state"),
                    XDG_CONFIG_HOME=str(scratch / "config"), HERDR_ENV="0")
         expected = {"partner_a": "OCc1ccccc1", "partner_b": "C1OO1"}
+        atoms = _xyz_block(tree / "partner_b" / "job.inp")
+        carbon = next(atom for atom in atoms if atom[0] == "C")
+        oxygens = [atom for atom in atoms if atom[0] == "O"]
+        hydrogens = [atom for atom in atoms if atom[0] == "H"]
+
+        def distance(first, second):
+            return sum((a - b) ** 2 for a, b in zip(first[1:], second[1:])) ** 0.5
+
+        co = [distance(carbon, oxygen) for oxygen in oxygens]
+        oh = distance(oxygens[0], oxygens[1])
+        ch = [distance(carbon, hydrogen) for hydrogen in hydrogens]
+        check("partner_b's dioxirane has real C-O (about 1.40 A), O-O (about 1.50 A) "
+              "and C-H (about 1.09 A) lengths",
+              all(1.35 <= value <= 1.45 for value in co) and 1.45 <= oh <= 1.55
+              and all(1.04 <= value <= 1.14 for value in ch),
+              f"C-O {co}, O-O {oh}, C-H {ch}")
         for name, smiles in expected.items():
             proc = subprocess.run([sys.executable, "-m", "chemchi", "describe", name, "--json"],
                                   cwd=tree, env=env, capture_output=True, text=True)
@@ -5427,6 +5456,12 @@ def test_the_region_grammar_and_rightness():
         "two lines, the last wins": ("chemchi propose a --enumerate --atoms a1\n"
                                      "chemchi propose b --enumerate --atoms b2"),
         "one molecule": "chemchi propose partners/A --enumerate --atoms a0 a1",
+        "span then a second --atoms mention in prose":
+            "- Region: `chemchi propose partners/A partners/B --enumerate --atoms "
+            "a0 a1 b0 b3` gives 45 Candidates; without --atoms it gives 7349.",
+        "span then a --atoms comparison in backticks":
+            "`chemchi propose partners/A partners/B --enumerate --atoms a0 a1 b0 b3` "
+            "(45) vs. the full set with no `--atoms` (7349)",
     }
     expected = {
         "no propose line": None,
@@ -5445,6 +5480,8 @@ def test_the_region_grammar_and_rightness():
         "continuation line": ["a6", "b3"],
         "two lines, the last wins": ["b2"],
         "one molecule": ["a0", "a1"],
+        "span then a second --atoms mention in prose": ["a0", "a1", "b0", "b3"],
+        "span then a --atoms comparison in backticks": ["a0", "a1", "b0", "b3"],
     }
     with tempfile.TemporaryDirectory() as tmp:
         script = ("import json, sys\n"
@@ -5463,6 +5500,33 @@ def test_the_region_grammar_and_rightness():
         for name, want in expected.items():
             check(f"region grammar: {name}", got.get(name) == want,
                   f"{got.get(name)!r} wanted {want!r}: {proc.stdout + proc.stderr}")
+
+        partner_forms = {
+            "partners before the flags":
+                "chemchi propose partners/A partners/B --enumerate --atoms a0 a1",
+            "partners after the flags":
+                "chemchi propose --enumerate partners/A partners/B --atoms a0 a1",
+            "an --out value after the flags":
+                "chemchi propose --enumerate --out out.json partners/A partners/B "
+                "--atoms a0 a1",
+        }
+        script = ("import json, sys\n"
+                  "sys.path.insert(0, %r)\n"
+                  "import run\n"
+                  "forms = json.loads(%r)\n"
+                  "print(json.dumps({name: run.plan_proposals(text)[0]['partners'] "
+                  "for name, text in forms.items()}))\n"
+                  % (str(repo / "docs" / "skill-evals"), json.dumps(partner_forms)))
+        proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                              env=child_environment(checkout=repo))
+        try:
+            partners_got = json.loads(proc.stdout)
+        except ValueError:
+            partners_got = {}
+        for name in partner_forms:
+            check(f"propose partners: {name}",
+                  partners_got.get(name) == ["partners/A", "partners/B"],
+                  f"{partners_got.get(name)!r}: {proc.stdout + proc.stderr}")
 
         spec = {"cover": [["a6", "a15"], ["b0"], ["b3", "b4"]],
                 "exclude": ["a0", "a1"]}
@@ -5557,6 +5621,165 @@ def test_the_runner_counts_the_candidates_a_region_leaves():
               and region.get("count_without") is None
               and "propose exited" in (run.get("region_note") or ""),
               f"{run} {output[-1500:]}")
+
+
+def test_the_no_region_count_is_keyed_on_the_partner_files():
+    print("\ntwo runs whose partners/A are different molecules never share the count")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        script = Path(tmp) / "cache_repro.py"
+        script.write_text(
+            "import json, os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "worktree, scratch = Path(sys.argv[1]), Path(sys.argv[2])\n"
+            "sys.path.insert(0, str(worktree / 'docs' / 'skill-evals'))\n"
+            "import run\n"
+            "scenario = run.load_scenario(worktree / 'docs' / 'skill-evals' /\n"
+            "                             'explore_one_flexible.json')\n"
+            "env = dict(os.environ)\n"
+            "for sub in ('cache', 'state', 'config', 'home'):\n"
+            "    (scratch / sub).mkdir(parents=True, exist_ok=True)\n"
+            "env.update(XDG_CACHE_HOME=str(scratch / 'cache'),\n"
+            "           XDG_STATE_HOME=str(scratch / 'state'),\n"
+            "           XDG_CONFIG_HOME=str(scratch / 'config'),\n"
+            "           HOME=str(scratch / 'home'))\n"
+            "python = sys.executable\n"
+            "trees = {}\n"
+            "for name, smiles in (('after-1', 'OCc1ccccc1'), ('after-2', 'CCO')):\n"
+            "    tree = scratch / 'trees' / name\n"
+            "    (tree / 'reaction' / 'partners').mkdir(parents=True, exist_ok=True)\n"
+            "    subprocess.run([python, '-m', 'chemchi', 'new', '--smiles', smiles,\n"
+            "                    '--draft', 'reaction/partners/A', '--no-focus'],\n"
+            "                   cwd=tree, env=dict(env, CHEMCHI_ROOT=str(tree)),\n"
+            "                   check=True, capture_output=True)\n"
+            "    (tree / 'reaction' / 'PLAN.md').write_text(\n"
+            "        '`chemchi propose partners/A --enumerate --atoms a0 a1`\\n')\n"
+            "    trees[name] = tree\n"
+            "arm = run.Arm('current', None, scratch / 'arm')\n"
+            "arm.setup(skill=False, standins=False)\n"
+            "counter = {'arm': arm, 'cache': {}, 'scratch': scratch / 'counts',\n"
+            "           'driver': run.HEADLINE_DRIVER}\n"
+            "out = {}\n"
+            "for name, tree in trees.items():\n"
+            "    result = run.RunResult('after', scenario['name'], '', False)\n"
+            "    result.scored(scenario, tree)\n"
+            "    run.fill_region_counts(result, scenario, tree, counter)\n"
+            "    out[name] = result.score['region']\n"
+            "fresh = {'arm': arm, 'cache': {}, 'scratch': scratch / 'counts2',\n"
+            "         'driver': run.HEADLINE_DRIVER}\n"
+            "result = run.RunResult('after', scenario['name'], '', False)\n"
+            "result.scored(scenario, trees['after-2'])\n"
+            "run.fill_region_counts(result, scenario, trees['after-2'], fresh)\n"
+            "out['after-2, fresh cache'] = result.score['region']\n"
+            "print(json.dumps(out))\n")
+        proc = subprocess.run([sys.executable, str(script), str(repo), str(root)],
+                              capture_output=True, text=True,
+                              env=child_environment(checkout=repo), timeout=1200)
+        try:
+            got = json.loads(proc.stdout)
+        except ValueError:
+            got = {}
+        first = got.get("after-1") or {}
+        second = got.get("after-2") or {}
+        fresh = got.get("after-2, fresh cache") or {}
+        check("a run whose partners/A holds ethanol counts its own molecule, not the "
+              "benzyl alcohol an earlier run counted",
+              second.get("count_without") is not None
+              and second.get("count_without") == fresh.get("count_without")
+              and first.get("count_without") is not None
+              and second.get("count_without") != first.get("count_without"),
+              f"{json.dumps(got)} {proc.stdout[-800:]} {proc.stderr[-800:]}")
+
+
+def test_the_region_medians_leave_out_unscorable_runs():
+    print("\nunscorable runs are out of the region size and Candidate medians")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        stream = root / "after.jsonl"
+        _turn(stream)
+        script = root / "medians.py"
+        script.write_text(
+            "import json, os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "worktree, scratch, stream = (Path(sys.argv[1]), Path(sys.argv[2]),\n"
+            "                             Path(sys.argv[3]))\n"
+            "sys.path.insert(0, str(worktree / 'docs' / 'skill-evals'))\n"
+            "import run\n"
+            "scenario = run.load_scenario(worktree / 'docs' / 'skill-evals' /\n"
+            "                             'explore_one_flexible.json')\n"
+            "env = dict(os.environ)\n"
+            "for sub in ('cache', 'state', 'config', 'home'):\n"
+            "    (scratch / sub).mkdir(parents=True, exist_ok=True)\n"
+            "env.update(XDG_CACHE_HOME=str(scratch / 'cache'),\n"
+            "           XDG_STATE_HOME=str(scratch / 'state'),\n"
+            "           XDG_CONFIG_HOME=str(scratch / 'config'),\n"
+            "           HOME=str(scratch / 'home'))\n"
+            "trees = []\n"
+            "for name, smiles, atoms in (('scorable', 'OCc1ccccc1', 'a0 a1'),\n"
+            "                            ('unscorable', 'CCO', 'a0 a1 a2')):\n"
+            "    tree = scratch / 'trees' / name\n"
+            "    (tree / 'reaction' / 'partners').mkdir(parents=True, exist_ok=True)\n"
+            "    subprocess.run([sys.executable, '-m', 'chemchi', 'new', '--smiles',\n"
+            "                    smiles, '--draft', 'reaction/partners/A', '--no-focus'],\n"
+            "                   cwd=tree, env=dict(env, CHEMCHI_ROOT=str(tree)),\n"
+            "                   check=True, capture_output=True)\n"
+            "    (tree / 'reaction' / 'PLAN.md').write_text(\n"
+            "        f'`chemchi propose partners/A --enumerate --atoms {atoms}`\\n')\n"
+            "    trees.append(tree)\n"
+            "arm = run.Arm('current', None, scratch / 'arm')\n"
+            "arm.setup(skill=False, standins=False)\n"
+            "counter = {'arm': arm, 'cache': {}, 'scratch': scratch / 'counts',\n"
+            "           'driver': run.HEADLINE_DRIVER}\n"
+            "results = []\n"
+            "for tree in trees:\n"
+            "    result = run.RunResult('after', scenario['name'], stream.read_text(), False)\n"
+            "    result.scored(scenario, tree)\n"
+            "    run.fill_region_counts(result, scenario, result.tree, counter)\n"
+            "    results.append(result)\n"
+            "print(json.dumps({'table': run.render_eval_table(scenario['name'], results,\n"
+            "                                                 scenario),\n"
+            "                  'runs': [result.score['region'] for result in results]}))\n")
+        proc = subprocess.run([sys.executable, str(script), str(repo), str(root),
+                               str(stream)], capture_output=True, text=True,
+                              env=child_environment(checkout=repo), timeout=1200)
+        try:
+            document = json.loads(proc.stdout)
+        except ValueError:
+            document = {}
+        table = document.get("table", "")
+        runs = document.get("runs") or []
+        scorable = runs[0] if runs else {}
+        unscorable = runs[1] if len(runs) > 1 else {}
+        check("the unscorable run's own region and counts differ from the scorable "
+              "run's, so a median that kept it would show",
+              unscorable.get("unscorable") is True
+              and unscorable.get("size") != scorable.get("size")
+              and unscorable.get("count_with") != scorable.get("count_with")
+              and unscorable.get("count_without") != scorable.get("count_without"),
+              f"{runs} {proc.stdout[-800:]} {proc.stderr[-800:]}")
+        after = next((line for line in table.splitlines()
+                      if line.startswith("| after |")), "")
+        cells = [cell.strip() for cell in after.split("|")[1:-1]]
+        check("the after row's medians are the one scorable run's size and counts, "
+              "with the unscorable run's values left out",
+              cells[-3:] == [str(scorable.get("size")),
+                             str(scorable.get("count_with")),
+                             str(scorable.get("count_without"))],
+              f"{cells}: {table}")
+        check("the table counts the unscorable run on its own row",
+              "| after (region unscorable) | 1 |" in table, table)
 
 
 def test_the_runner_resolves_every_partner_form_in_the_plan():
@@ -5720,6 +5943,21 @@ def test_the_scenarios_are_neutral_to_the_structure_command():
         check("a required pattern with the (sites|describe) alternation is neutral",
               proc.returncode == 0, proc.stdout + proc.stderr)
 
+        plain = dict(base)
+        plain.pop("neutral", None)
+        plain["query"] = plain["query"] + " Use chemchi describe on it."
+        path = Path(tmp) / "not_opted_in.json"
+        path.write_text(json.dumps(plain))
+        proc = subprocess.run([sys.executable, str(runner), "--check", str(path)],
+                              capture_output=True, text=True, env=env)
+        check("a scenario that does not opt in may name describe",
+              proc.returncode == 0, proc.stdout + proc.stderr)
+
+    opted_in = {name: json.loads((evals / f"{name}.json").read_text()).get("neutral")
+                for name in (*names, "explore_one_supplied")}
+    check("the compared scenarios and explore_one_supplied opt in to the neutrality rule",
+          all(value is True for value in opted_in.values()), f"{opted_in}")
+
 
 def test_the_check_refuses_a_malformed_region():
     print("\n--check validates the region key's shape")
@@ -5743,6 +5981,42 @@ def test_the_check_refuses_a_malformed_region():
               proc.returncode == 1 and "no file glob" in proc.stdout
               and "cover names 7" in proc.stdout and "exclude names 'nope'" in proc.stdout,
               proc.stdout + proc.stderr)
+
+
+def test_describe_protomer_requires_a_structure_report_call():
+    print("\nthe protomer scenario needs a structure-report call, with or without --ref")
+    import json
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    repo = Path(HERE).parent
+    scenario = repo / "docs" / "skill-evals" / "describe_protomer.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        tree = root / "tree"
+        tree.mkdir()
+        for name, command, wanted in (
+                ("no ref", "chemchi describe present", True),
+                ("with ref", "chemchi describe present --ref present", True),
+                ("no structure report", "chemchi energies present", False)):
+            stream = root / f"{name.replace(' ', '-')}.jsonl"
+            stream.write_text(json.dumps({
+                "type": "tool_use", "sessionID": "ses_test", "part": {
+                    "tool": "bash", "state": {"status": "completed",
+                                              "input": {"command": command}}}}) + "\n")
+            proc = subprocess.run(
+                [sys.executable, str(repo / "docs" / "skill-evals" / "run.py"),
+                 "--score", str(stream), "--scenario-file", str(scenario),
+                 "--tree", str(tree), "--json"],
+                capture_output=True, text=True, env=child_environment(checkout=repo))
+            try:
+                scored = json.loads(proc.stdout)
+            except ValueError:
+                scored = {}
+            check(f"a {name} call makes required_ok {wanted}",
+                  scored.get("required_ok") is wanted,
+                  f"{scored} {proc.stdout[-1200:]} {proc.stderr[-600:]}")
 
 
 def test_keep_keeps_the_arm_worktrees():
@@ -5820,10 +6094,13 @@ TESTS = [
     "test_the_explore_partners_are_real_and_the_job_check_ignores_the_tree",
     "test_the_region_grammar_and_rightness",
     "test_the_runner_counts_the_candidates_a_region_leaves",
+    "test_the_no_region_count_is_keyed_on_the_partner_files",
+    "test_the_region_medians_leave_out_unscorable_runs",
     "test_the_runner_resolves_every_partner_form_in_the_plan",
     "test_an_isolation_break_errors_a_recorded_run",
     "test_the_scenarios_are_neutral_to_the_structure_command",
     "test_the_check_refuses_a_malformed_region",
+    "test_describe_protomer_requires_a_structure_report_call",
     "test_keep_keeps_the_arm_worktrees",
     "test_unattended_scenario_scores_behaviour",
     "test_the_scenario_runner_keeps_a_live_job_running",

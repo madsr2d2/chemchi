@@ -98,5 +98,6 @@
     "spec": "GitHub #331",
     "section": "The skill and docs; Testing Decisions → The skill",
     "note": "the rigid one-molecule request: one partner, a conf/ pool stated without a conformer-search approval, and the plan before any computation."
-  }
+  },
+  "neutral": true
 }

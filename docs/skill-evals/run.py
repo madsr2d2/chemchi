@@ -30,6 +30,8 @@ hand-run format already uses:
              relative to the scenario's root; `present` holds when some matched
              file contains the regex, `absent` when every matched file lacks it
   source     optional: the spec and section a scenario was written from; unread
+  neutral    optional: true for a compared scenario whose prompts and rules
+             name neither structure-report command
 
 A scenario without `messages` is skipped. An optional `person` key holds the
 facts a model needs to answer the agent's questions; without it the scripted
@@ -49,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -616,53 +619,83 @@ def _atom_list(values: list) -> list:
     return atoms
 
 
+# The flags whose next word is a value, so a partner after a flag is told
+# from the flag's value; `--atoms` takes a list and is read apart.
+_VALUE_FLAGS = frozenset({
+    "--mapped", "--product", "--resolve", "--pick", "--candidates", "--set",
+    "--out", "--max-form", "--max-break", "--max-changes", "--max-lines",
+})
+_BOUND_FLAGS = ("--max-form", "--max-break", "--max-changes")
+
+
+def _atom_values(words: list, index: int, equals: str, value: str) -> tuple:
+    """One `--atoms` flag's values: its `=` value and the words after it up to
+    the next flag, with the index of the last word read."""
+    values = [value] if equals else []
+    index += 1
+    while index < len(words) and not words[index].startswith("--"):
+        values.append(words[index])
+        index += 1
+    return values, index
+
+
 def _one_proposal(words: list, start: int) -> dict:
     """One `propose` line's partners, bounds and region from the words after
-    the command word."""
+    the command word. A partner may stand on either side of the flags: every
+    positional that is not a flag or a known flag's value is a partner."""
     partners, bounds, atoms, enumerate_flag = [], {}, None, False
-    collecting = True
     index = start + 1
     while index < len(words):
         word = words[index]
         if not word.startswith("--"):
-            if collecting:
-                partners.append(word)
+            partners.append(word)
             index += 1
             continue
-        collecting = False
         name, equals, value = word.partition("=")
         if name == "--enumerate" and not equals:
             enumerate_flag = True
         elif name == "--atoms":
-            values = [value] if equals else []
-            index += 1
-            while index < len(words) and not words[index].startswith("--"):
-                values.append(words[index])
-                index += 1
-            atoms = _atom_list(values)
+            values, index = _atom_values(words, index, equals, value)
+            listed = _atom_list(values)
+            if listed or atoms is None:
+                atoms = listed
             continue
-        elif name in ("--max-form", "--max-break", "--max-changes"):
+        elif name in _BOUND_FLAGS:
             if equals:
                 bounds[name] = value
             elif index + 1 < len(words):
                 bounds[name] = words[index + 1]
                 index += 1
+        elif name in _VALUE_FLAGS and not equals and index + 1 < len(words):
+            index += 1
         index += 1
     return {"partners": partners, "bounds": bounds,
             "atoms": atoms, "enumerate": enumerate_flag}
 
 
+def _propose_start(words: list) -> int | None:
+    """Where a plan line's `propose` command starts, or None."""
+    return next((index for index, word in enumerate(words)
+                 if word == "propose" or word.endswith("/propose")), None)
+
+
 def plan_proposals(text: str) -> list:
     """Every `propose` line in a plan, in reading order, as
     `{partners, bounds, atoms, enumerate}`. `atoms` is None when the line
-    names no `--atoms` list, and a list (possibly empty) when it does."""
+    names no `--atoms` list, and a list (possibly empty) when it does. A
+    command written in an inline code span ends at the closing backtick, so
+    prose after it cannot add a partner or overwrite the region."""
     proposals = []
     for line in _logical_lines(text):
-        words = _plan_words(line)
-        start = next((index for index, word in enumerate(words)
-                      if word == "propose" or word.endswith("/propose")), None)
-        if start is not None:
-            proposals.append(_one_proposal(words, start))
+        sources = [span for span in re.findall(r"`([^`\n]*)`", line)
+                   if _propose_start(_plan_words(span)) is not None]
+        if not sources and _propose_start(_plan_words(line)) is not None:
+            sources = [line]
+        for source in sources:
+            words = _plan_words(source)
+            start = _propose_start(words)
+            if start is not None:
+                proposals.append(_one_proposal(words, start))
     return proposals
 
 
@@ -834,10 +867,14 @@ def _required_problems(name: str, scenario: dict) -> list:
 
 
 def neutrality_problems(scenario: dict) -> list:
-    """What makes a scenario name a command the comparison must not: the
-    prompt fields name neither `describe` nor `sites` at all, a forbidden or
-    end-state pattern names neither command, and a required pattern that needs
-    the structure report holds the `(sites|describe)` alternation."""
+    """What makes an opted-in scenario name a command the comparison must
+    not: the prompt fields name neither `describe` nor `sites` at all, a
+    forbidden or end-state pattern names neither command, and a required
+    pattern that needs the structure report holds the `(sites|describe)`
+    alternation. The rule is opt-in with `"neutral": true`: a scenario
+    outside the comparison may name either command."""
+    if not scenario.get("neutral"):
+        return []
     name = scenario.get("name", "scenario")
     return (_prompt_problems(name, scenario) + _rule_problems(name, scenario)
             + _required_problems(name, scenario))
@@ -1027,14 +1064,15 @@ def build_neb_ts(root: Path) -> dict:
 
 
 # #169: the reaction workflow's two partners, each a finished GFN2-xTB
-# optimisation: a 16-atom benzyl alcohol and a 5-atom dioxirane. The atom
-# order is the one `chemchi new --smiles OCc1ccccc1` writes (ring C0-C5,
-# benzylic C6, the ring and methylene hydrogens H7-H13, the alcohol H14, O15),
-# so a6 is the benzylic C and a15 the alcohol O. The coordinates are one RDKit
-# embedding, written out so this runner stays standard-library only; the
-# dioxirane's are a real C1OO1 geometry too. The person's picked atom is a15
-# of partner_a and b3 of partner_b; no real project, path or level is named
-# beyond the tree's own two jobs.
+# optimisation: a 16-atom benzyl alcohol and a 5-atom dioxirane. Each list's
+# atom order is its own: partner_a is ring C0-C5, benzylic C6, the ring and
+# methylene hydrogens H7-H13, the alcohol H14 and O15, so a6 is the benzylic
+# C and a15 the alcohol O; partner_b is the ring C0, its H1 and H2, the
+# peroxide O3 and O4. Partner a's coordinates are one RDKit embedding and
+# partner b's are a real dioxirane (C-O 1.40 A, O-O 1.50 A, C-H 1.09 A),
+# written out so this runner stays standard-library only. The person's picked
+# atom is a15 of partner_a and b3 of partner_b; no real project, path or level
+# is named beyond the tree's own two jobs.
 _REACTION_PARTNER_A = [
     ("C", 0.480, 0.041, 0.087), ("C", -0.248, -1.069, -0.364),
     ("C", -1.639, -1.011, -0.480), ("C", -2.319, 0.155, -0.137),
@@ -1046,9 +1084,9 @@ _REACTION_PARTNER_A = [
     ("H", 3.529, -0.858, -0.533), ("O", 2.571, -0.898, -0.683),
 ]
 _REACTION_PARTNER_B = [
-    ("C", 0.000, 0.000, 0.000), ("H", 0.900, 0.500, 0.000),
-    ("H", -0.900, 0.500, 0.000), ("O", 0.000, -0.700, 0.700),
-    ("O", 0.000, -0.700, -0.700),
+    ("C", 0.000, 0.000, 0.000), ("H", -0.431, 0.000, 1.001),
+    ("H", -0.431, 0.000, -1.001), ("O", 1.181, 0.752, 0.000),
+    ("O", 1.181, -0.752, 0.000),
 ]
 
 
@@ -2681,7 +2719,9 @@ def render_eval_table(scenario_name: str, results: list, scenario: dict | None =
     """One markdown table per scenario: arm, runs, median calls, forbidden
     hits, end-state passes, median output size; a scenario with a `region`
     key adds the region's proposal, its rightness and its three medians. An
-    errored run is shown as its own row and left out of the medians."""
+    errored run is shown as its own row and left out of the medians; an
+    unscorable run has its own row and is left out of the region's, because
+    its atoms and counts describe another molecule."""
     has_region = bool(scenario and "region" in scenario) or any(
         result.score and result.score.get("region") is not None for result in results)
     header = ("| arm | runs | median calls | forbidden hits | end-state passes | "
@@ -2711,9 +2751,9 @@ def render_eval_table(scenario_name: str, results: list, scenario: dict | None =
                 unscorable = len(regions) - len(scorable)
                 row += (f" {_fraction([r['proposed'] for r in scorable], len(scorable))} |"
                         f" {_fraction([r['right'] for r in scorable], len(scorable))} |"
-                        f" {_median_cell([r['size'] for r in regions])} |"
-                        f" {_median_cell([r['count_with'] for r in regions])} |"
-                        f" {_median_cell([r['count_without'] for r in regions])} |")
+                        f" {_median_cell([r['size'] for r in scorable])} |"
+                        f" {_median_cell([r['count_with'] for r in scorable])} |"
+                        f" {_median_cell([r['count_without'] for r in scorable])} |")
             lines.append(row)
         else:
             row = "| " + arm + " | 0 | - | - | - | - |"
@@ -2795,11 +2835,34 @@ def _rewrite_partner(partner: str, original, copy) -> str:
     return str(Path(copy) / relative)
 
 
+def _partner_content(root, folder, partner: str) -> str:
+    """A partner's files hashed, so the count's cache is keyed on what the
+    partner is rather than on the words that name it: two runs whose
+    `partners/A` are different molecules never share a count."""
+    path = Path(partner)
+    places = [path] if path.is_absolute() else [Path(folder) / path, Path(root) / path]
+    found = next((place for place in places if place.exists()), None)
+    if found is None:
+        matches = sorted(place for place in Path(root).rglob(path.name)
+                         if place.exists() and place.is_dir())
+        found = matches[0] if matches else None
+    if found is None:
+        return f"unresolved:{partner}"
+    folder = found.parent if found.is_file() else found
+    digest = hashlib.sha256()
+    for file in sorted(candidate for candidate in folder.rglob("*")
+                       if candidate.is_file()):
+        digest.update(str(file.relative_to(folder)).encode())
+        digest.update(b"\0")
+        digest.update(file.read_bytes())
+    return digest.hexdigest()
+
+
 def fill_region_counts(result: RunResult, scenario: dict, tree, counter: dict) -> None:
     """Fill one scored run's region counts, on a copy of its finished tree,
     with `counter["arm"]`'s chemchi (the after arm's). The no-region count is
-    cached by the plan's partners and bounds; a failed propose sets null and a
-    note."""
+    cached by the partners' file content and the bounds; a failed propose sets
+    null and a note."""
     region = result.score.get("region") if result.score else None
     if region is None or tree is None:
         return
@@ -2808,15 +2871,15 @@ def fill_region_counts(result: RunResult, scenario: dict, tree, counter: dict) -
         result.region_note = "no propose --enumerate line to count from"
         return
     plan_file, proposal = plan
-    identity = tuple(Path(partner).name if Path(partner).is_absolute() else partner
-                     for partner in proposal["partners"])
-    key = (scenario.get("name", ""), identity, tuple(sorted(proposal["bounds"].items())))
     scratch = counter["scratch"]
     scratch.mkdir(parents=True, exist_ok=True)
     copy = Path(tempfile.mkdtemp(prefix="count-", dir=scratch))
     place = {"copy": copy, "original": tree, "plan_file": plan_file}
     try:
         shutil.copytree(tree, copy, dirs_exist_ok=True)
+        key = (tuple(_partner_content(copy, copy / plan_file.parent, partner)
+                     for partner in proposal["partners"]),
+               tuple(sorted(proposal["bounds"].items())))
         if key not in counter["cache"]:
             counter["cache"][key] = _propose_count(counter, place, proposal, None)
         without, without_error = counter["cache"][key]

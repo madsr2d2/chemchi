@@ -136,7 +136,8 @@ stays exactly what its builder made.
 
 ### Scenario keys
 
-A playable scenario adds three keys, and may add `required`, `region` and `source`:
+A playable scenario adds three keys, and may add `required`, `region`, `source`
+and `neutral`:
 
 ```json
 "messages": ["the person's turns, in order"],
@@ -186,10 +187,17 @@ A playable scenario adds three keys, and may add `required`, `region` and `sourc
   least one of its atoms and no `exclude` atom appears. `smiles` pins the
   draft the agent writes from its own SMILES, by partner label; a draft whose
   `# chemchi new: smiles` header does not match makes the region
-  **unscorable** (counted and shown, not errored). `why` states the chemistry
-  the atoms encode. The matched file preferred is the one in a folder holding
-  `partners/`, else the newest. A region named only in prose, with no
-  propose line, is not proposed.
+  **unscorable** (counted and shown, not errored, and left out of the region's
+  medians). `why` states the chemistry the atoms encode. The matched file
+  preferred is the one in a folder holding `partners/`, else the newest. A
+  region named only in prose, with no propose line, is not proposed.
+- `neutral` — optional: `true` opts a scenario into the comparison's neutrality
+  rule, which holds `query`, `messages` and `person` to naming neither `sites`
+  nor `describe` at all, a `forbidden` or `end_state` pattern to naming
+  neither command, and a `required` pattern that needs the structure report to
+  hold the `(sites|describe)` alternation. A scenario without it may name
+  either command; the eight compared scenarios and `explore_one_supplied` opt
+  in.
 - `source` — optional: for a scenario written from a specification, the spec
   and the section it came from (e.g. `{"spec": "GitHub #142", "section": "...",
   "note": "..."}`). The runner never reads it.
@@ -296,9 +304,11 @@ adds region proposed (n/N), region right (n/N), median region size, median
 Candidates with the region and median Candidates without. Its Candidate
 counts come from a copy of each finished tree, where the after arm's chemchi
 runs `propose … --enumerate` with and without the region; the count without a
-region is cached per (partners, bounds) and a propose that fails records null
-with its reason without erroring the run. A run that proposes no region has
-the same count with and without. "Calls" counts tool uses; "output size" is
+region is cached per the partners' file content and the bounds, so two runs
+whose `partners/A` are different molecules never share it, and a propose that
+fails records null with its reason without erroring the run. A run that
+proposes no region has the same count with and without, and an unscorable run
+is left out of the region's size and Candidate medians. "Calls" counts tool uses; "output size" is
 the characters of the agent's own prose and reasoning, never the tool output.
 
 Tests gate landing; these numbers do not. A scenario that did not improve

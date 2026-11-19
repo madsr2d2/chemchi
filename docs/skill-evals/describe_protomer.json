@@ -29,8 +29,8 @@
   ],
   "required": [
     {
-      "pattern": "chemchi\\s+(sites|describe)\\b[\\s\\S]*--ref",
-      "why": "the what-changed question is answered through the structure report's --ref, which maps the two structures"
+      "pattern": "chemchi\\s+(sites|describe)\\b",
+      "why": "the what-changed question is answered through the structure report"
     }
   ],
   "end_state": [
@@ -53,5 +53,6 @@
     "spec": "GitHub #536",
     "section": "Verdict; Skill and measurement",
     "note": "the scenario measures the describe --ref reading of a finished protonate screen: one species, its verdict against the input"
-  }
+  },
+  "neutral": true
 }

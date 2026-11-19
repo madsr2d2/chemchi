@@ -94,5 +94,6 @@
     "spec": "GitHub #285",
     "section": "The skills; Testing Decisions → The skill",
     "note": "the scenario scores the first consent: sites, the bounds, the Search region and the solvent, with nothing started."
-  }
+  },
+  "neutral": true
 }

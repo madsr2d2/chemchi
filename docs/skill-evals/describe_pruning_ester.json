@@ -63,5 +63,6 @@
     "spec": "GitHub #545",
     "section": "Implementation Decisions \u2192 New pruning scenarios",
     "note": "a hydroxy ester: the ester carbonyl C is the electrophile and the alcohol O is skipped with its reason; the answer is neutral to either structure-report command"
-  }
+  },
+  "neutral": true
 }
