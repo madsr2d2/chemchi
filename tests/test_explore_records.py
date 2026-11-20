@@ -1,6 +1,6 @@
-"""The exploration's document records: every kind reads a copy the base
-branch wrote and writes it back byte for byte, and the commands that rewrite
-a record produce the same bytes as the base branch did."""
+"""The exploration's document records: every current kind round-trips, a base
+copy of an older plan or request schema is refused, and the commands that
+rewrite a record produce the same bytes as the base branch did."""
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,8 +48,9 @@ def _records():
 
 
 def test_each_document_record_round_trips_its_base_bytes():
-    print("\n#466: every document record reads a base-branch copy and writes "
-          "it back byte for byte")
+    print("\n#466: every document record round-trips, and a base copy of an "
+          "older plan or request schema is refused")
+    import json
     import tempfile
     from pathlib import Path
 
@@ -67,23 +68,44 @@ def test_each_document_record_round_trips_its_base_bytes():
             check(f"{name} reads and writes back byte for byte",
                   target.read_bytes() == (base / name).read_bytes(),
                   f"{target.read_text()[:200]}")
+        # The base plan is schema 6, which this version refuses; a plan of the
+        # current schema, with the base's own values, reads and writes back.
+        old_plan = json.loads((base / "plan.json").read_text())
+        current = {"schema": 7, "solvent": old_plan["solvent"],
+                   "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
+                   "pool": old_plan["pool"], "poses": old_plan["poses"],
+                   "grids": [], "conformers": old_plan["conformers"],
+                   "crest": old_plan["crest"]}
         tree = tmp / "tree"
         tree.mkdir()
-        records.write_plan(tree, records.read_plan(base))
+        check("the base plan of the old schema reads as no plan",
+              records.read_plan(base) is None)
+        records.write_plan(tree, current)
+        check("plan.json writes its fields in the schema's order",
+              (tree / "plan.json").read_text()
+              == json.dumps(current, indent=1) + "\n",
+              f"{(tree / 'plan.json').read_text()[:200]}")
+        records.write_plan(tree, records.read_plan(tree))
         check("plan.json reads and writes back byte for byte",
-              (tree / "plan.json").read_bytes() == (base / "plan.json").read_bytes(),
+              (tree / "plan.json").read_text()
+              == json.dumps(current, indent=1) + "\n",
               f"{(tree / 'plan.json').read_text()[:200]}")
         records.write_reference(tmp, records.read_reference(base))
         check("reference.json reads and writes back byte for byte",
               (tmp / "reference.json").read_bytes()
               == (base / "reference.json").read_bytes(),
               f"{(tmp / 'reference.json').read_text()[:200]}")
-        request = records.read_request(base)
-        records.write_request(tmp, request.conformers, request.poses,
-                              request.charged_concerted, request.partners)
-        check("request.json reads and writes back byte for byte",
-              (tmp / "request.json").read_bytes()
-              == (base / "request.json").read_bytes(),
+        # The base request is schema 2; this version writes schema 3 without
+        # the removed `charged_concerted` key.
+        old_request = json.loads((base / "request.json").read_text())
+        check("the base request of the old schema reads as no request",
+              records.read_request(base) is None)
+        records.write_request(tmp, old_request["conformers"],
+                              old_request["poses"], old_request["partners"])
+        expected_request = {"schema": 3, "conformers": 10, "poses": 15,
+                            "partners": {"A": "crest/A", "B": "crest/B"}}
+        check("request.json writes the current schema and no removed key",
+              json.loads((tmp / "request.json").read_text()) == expected_request,
               f"{(tmp / 'request.json').read_text()[:200]}")
         (tmp / "pool").mkdir()
         from chemchi.core import pool
@@ -104,7 +126,7 @@ def test_each_document_record_round_trips_its_base_bytes():
 
 def test_the_plan_rewrites_the_candidates_document_and_the_plan():
     print("\n#466: `explore --plan --starts N` reads a base-branch candidates "
-          "document and plan and writes every field back, its pool record now "
+          "document and writes every field back, its pool record now "
           "naming each partner")
     import json
     import tempfile
@@ -149,11 +171,14 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
               written_candidates["consent"] == EXPECTED_CONSENT,
               f"{written_candidates.get('consent')}")
         written = json.loads((folder / "plan.json").read_text())
-        before = json.loads((base / "plan.json").read_text())
-        check("plan.json keeps the base-branch schema and its own pool",
-              written["schema"] == before["schema"]
-              and set(written) == set(before),
-              f"{sorted(written)} {sorted(before)}")
+        check("plan.json carries the current schema and a grids list, and no "
+              "removed scan keys",
+              written["schema"] == 7
+              and isinstance(written.get("grids"), list)
+              and written["grids"]
+              and not ({"scans", "nested_bound", "charged_skipped",
+                        "charged_concerted"} & set(written)),
+              f"{sorted(written)}")
         check("its pool record names each partner's own pool",
               written.get("pool") == {"A": {"source": "rigid"},
                                        "B": {"source": "rigid"}},
@@ -197,7 +222,7 @@ def test_propose_resolve_rewrites_a_base_set():
 
 def test_each_derived_record_round_trips_its_base_bytes():
     print("\n#467: every derived record reads a base-branch copy and writes "
-          "it back byte for byte")
+          "it back, an old pass gaining the new start key")
     import json
     import tempfile
     from pathlib import Path
@@ -223,9 +248,12 @@ def test_each_derived_record_round_trips_its_base_bytes():
         (scan / "pass.json").write_bytes((base / "pass.json").read_bytes())
         pass_record = records.read_passes(tree, kept)[0][1]
         records.write_pass(scan, pass_record)
-        check("pass.json reads and writes back byte for byte",
-              (scan / "pass.json").read_bytes()
-              == (base / "pass.json").read_bytes(),
+        written_pass = json.loads((scan / "pass.json").read_text())
+        base_pass = json.loads((base / "pass.json").read_text())
+        check("pass.json keeps its base fields and adds start=guess",
+              {key: written_pass.get(key) for key in base_pass} == base_pass
+              and written_pass.get("start") == "guess"
+              and list(written_pass) == [*base_pass, "start"],
               f"{(scan / 'pass.json').read_text()[:200]}")
         (scan / "saddle.json").write_bytes((base / "saddle.json").read_bytes())
         saddle = records.read_saddles(tree, kept)[0]
@@ -235,18 +263,6 @@ def test_each_derived_record_round_trips_its_base_bytes():
               (scan / "saddle.json").read_bytes()
               == (base / "saddle.json").read_bytes(),
               f"{(scan / 'saddle.json').read_text()[:200]}")
-        nested_raw = json.loads((base / "nested.json").read_text())
-        nested_kept = explore_shared.Kept(
-            {explore_shared.set_signature(item["set"])
-             for item in nested_raw["attempts"]},
-            {item["answer"] for item in nested_raw["attempts"]})
-        (tree / "nested.json").write_bytes((base / "nested.json").read_bytes())
-        attempts = records.read_nested(tree, nested_kept)
-        records.write_nested(tree, attempts)
-        check("nested.json reads and writes back byte for byte",
-              (tree / "nested.json").read_bytes()
-              == (base / "nested.json").read_bytes(),
-              f"{(tree / 'nested.json').read_text()[:200]}")
 
 
 SLOW_TESTS = []

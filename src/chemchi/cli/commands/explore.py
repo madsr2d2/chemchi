@@ -44,7 +44,7 @@ EXAMPLE = "chemchi explore reaction --plan --solvent water"
 # energy, the ceiling and the push peaks, in kJ/mol; 4 names the route's plan,
 # scans, saddles, funnel and reactions, and pins the route row keys; 5 adds
 # `notes`, the scans whose held frame fell back to the pose.
-STATUS_SCHEMA = 7
+STATUS_SCHEMA = 8
 
 
 def add_arguments(p: argparse.ArgumentParser) -> None:
@@ -56,7 +56,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                            "something to report (--all for every row)")
     tier.add_argument("--plan", action="store_true",
                       help="run the conformer search, the reference and, for two "
-                           "partners, the docking, then plan the scans; a "
+                           "partners, the docking, then plan the Coordinate grids; a "
                            "one-molecule plan uses its conformers as the Start "
                            "pool, or the search --pool names; starts no ORCA job")
     tier.add_argument("--push", action="store_true", help=argparse.SUPPRESS)
@@ -74,7 +74,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --plan or --ts: the barrier in kJ/mol above which a "
                         "TS guess starts no OptTS (default: 150)")
     p.add_argument("--starts", type=int, metavar="N",
-                   help="how many of a Candidate's closest poses the plan scans and "
+                   help="how many of a Candidate's closest poses the plan grids and "
                         "the TS search takes (default: 2, or 3 for one molecule), "
                         "stored in candidates.json")
     p.add_argument("--poses", type=int, metavar="N",
@@ -102,8 +102,6 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="with --plan or --ts: re-run this conformer search, "
                         "keeping the old one as crest/<name>.<n> (repeatable); a "
                         "one-molecule folder has only A")
-    p.add_argument("--charged-concerted", action="store_true",
-                   help="with --plan: give a charged Candidate a concerted scan too")
     p.add_argument("--no-irc", action="store_true",
                    help="with --ts: run both OptTS stages and stop at the merge, "
                         "marking its saddles unverified")
@@ -133,7 +131,6 @@ def _read(args) -> ExploreRequest:
                              folder=args.folder,
                              status=args.status, all_rows=args.all,
                              plan=args.plan, push=args.push, ts=args.ts,
-                             charged_concerted=args.charged_concerted,
                              no_irc=args.no_irc,
                              solvent=args.solvent,
                              ceiling=args.ceiling, starts=args.starts,
@@ -201,7 +198,7 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
 
     if counts.get("plan"):
         plan = counts["plan"]
-        lines.append(f"plan: {plan['scans']} scans \u00b7 {plan['poses']} poses "
+        lines.append(f"plan: {plan['grids']} grids \u00b7 {plan['poses']} poses "
                      f"\u00b7 {plan['starts']} starts")
         pool = counts.get("pool") or {}
         if pool.get("source") in ("conf", "supplied"):
@@ -215,22 +212,25 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
                     lines.append(explanning.pool_line(entry, name))
         for name, record in (counts.get("crest") or {}).items():
             lines.append(exstatus.crest_line(name, record))
-        skipped = plan.get("charged_skipped") or []
-        if skipped:
-            lines.append("charged, no concerted/nested scan: "
-                         + ", ".join(f"c{r}" for r in skipped)
-                         + " (--charged-concerted includes them)")
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
+        for grid in counts.get("grids") or []:
+            guess = ("no peak" if grid.get("guess") is None
+                     else f"guess {grid['guess']}")
+            above = " \u00b7 above the ceiling" if grid.get("above_ceiling") else ""
+            lines.append(
+                f"grid {grid['name']}: {grid.get('computed', 0)} computed, "
+                f"{grid.get('not_computed', 0)} not computed \u00b7 {guess}"
+                f"{above}")
         funnel = counts.get("funnel") or {}
         if funnel:
             lines.append(
-                f"Candidates {funnel['candidates']} \u2192 poses "
-                f"{funnel['poses']} \u2192 scans {funnel['scans']} "
-                f"\u2192 TS guesses {funnel['guesses']} \u2192 under the "
-                f"ceiling {funnel['under_ceiling']} \u2192 gate passed "
-                f"{funnel['gate_passed']} \u2192 distinct saddles "
-                f"{funnel['saddles']} \u2192 verified {funnel['verified']}")
+                f"Candidates {funnel['candidates']} \u2192 coordinates "
+                f"{funnel['coordinates']} \u2192 grids {funnel['grids']} "
+                f"\u2192 guesses under the ceiling "
+                f"{funnel['under_ceiling']} \u2192 OptTS {funnel['gate_passed']} "
+                f"\u2192 IRC saddles {funnel['saddles']} "
+                f"\u2192 verified {funnel['verified']}")
         if folder is not None:
             states = exstatus.route_states(folder, document,
                                            counts.get("saddles") or [])
@@ -306,7 +306,8 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         if flags.plan or flags.ts or flags.status:
             # Before anything is stored, written or started: a folder an older
             # version made is read by no tier of this one.
-            problem = exrecords.unsupported_tree(flags.folder)
+            problem = exrecords.unsupported_tree(flags.folder,
+                                                allow_old_plan=flags.plan or flags.ts)
             if problem is not None:
                 raise UsageError(f"explore --{tier}: {problem}: "
                                  f"{exrecords.FRESH_FOLDER}")

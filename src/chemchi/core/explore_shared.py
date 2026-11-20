@@ -9,8 +9,6 @@ import json
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from . import bondset
-from . import graph as cgr
 
 
 # A ceiling and every energy `explore` prints and `candidates.json` stores
@@ -99,7 +97,7 @@ class TimedOut(Exception):
     """A `wait` that timed out with its job still running. Unlike a stop, an
     unfinished docking is an error and writes no plan."""
 
-PLAN_SCHEMA = 6
+PLAN_SCHEMA = 7
 
 
 # --------------------------------------------------------------------------
@@ -188,7 +186,7 @@ class Kept:
 def set_signature(changes: list) -> str:
     """A Bond-change set's canonical signature: its changes as sorted JSON,
     so two records of one set compare equal whatever order the file lists
-    them in. A Nested scan's folder name carries the same string, so one
+    them in. A Nested folder name carries the same string, so one
     signature names both a set and the folder that answers to it."""
     return json.dumps(
         sorted(changes or [], key=lambda change: json.dumps(change,
@@ -204,11 +202,14 @@ def set_signature(changes: list) -> str:
 
 
 def scan_folder_name(scan: dict) -> str:
-    """A scan's folder, named by its pose and atoms, never by a rank: a
-    one-bond scan `p<pose>-<i>-<j>` (0-based, lower first), a concerted one
+    """A grid's folder, or an old folder's scan name. A grid names itself; an
+    old scan is named by its pose and atoms, never by a rank: one changed
+    bond is `p<pose>-<i>-<j>` (0-based, lower first), all of them
     `p<pose>-all-<first 8 hex of the sha1 of the sorted bond list>`, a
-    proton-transfer one `p<pose>-proton-<digest>` and a nested one
+    proton transfer `p<pose>-proton-<digest>` and a Nested attempt
     `p<pose>-nested-<digest>`, the digest over the full spec."""
+    if scan.get("name"):
+        return scan["name"]
     if scan["kind"] == "one-bond":
         first, second = sorted(scan["bonds"][0])
         return f"p{scan['pose']}-{first}-{second}"
@@ -243,9 +244,9 @@ ROUTE_PID = "route.pid"
 
 ROUTE_STOPPED = "route.stopped"
 
-REQUEST_SCHEMA = 2
+REQUEST_SCHEMA = 3
 
-REQUEST_KEYS = ("schema", "conformers", "poses", "charged_concerted", "partners")
+REQUEST_KEYS = ("schema", "conformers", "poses", "partners")
 
 
 
@@ -265,30 +266,8 @@ ROUTE_FREQUENCY = 5.0   # cm-1, the merge's lowest imaginary mode
 SCAN_POINTS = 19
 
 
-# A held heavy bond is tried at the covalent sum plus these extra lengths,
-# and a Nested scan allows at most this many holds per Candidate-pose.
-PROTON_HOLDS = (0.3, 0.5, 0.7)
-
-NESTED_HOLDS = 3
-
-# A One-bond scan's frame is the held geometry only when its held bond is
-# this close to the hold; past it the pose is used.
-HOLD_FRAME_TOLERANCE = 0.2
-
-# A held scan whose nearest frame is no longer the pose's species starts from
-# the pose instead, and marks its folder with this file so `--status` reports
-# the fallback without rerunning the tier.
-HELD_FALLBACK_MARKER = "held-fallback"
-
 # xtb reads a `$constrain` distance in Bohr, while a `$scan` value is in A.
 BOHR_PER_ANGSTROM = 1.8897
-
-def scan_target(elements: list, change: dict) -> float:
-    """The length a scanned bond moves to: a formed bond its covalent sum, a
-    broken bond 1.6 times it."""
-    first, second = change["bond"]
-    length = bondset.covalent_sum(elements[first], elements[second])
-    return length if change["kind"] == cgr.FORMED else length * bondset.TARGET_BROKEN
 
 ROUTE_LIMITS = (
     "A reaction forming three bonds has no set. R76 and R82 are missed, at "
@@ -297,8 +276,8 @@ ROUTE_LIMITS = (
     "+150 is an xtb height for choosing what to look at, not a chemical "
     "barrier.",
     "A clean result means not found in this search, not ruled out.",
-    "Charged pairs have never been run on this route. All measurements are on "
-    "neutral singlets.",
+    "Charged Candidates are planned like neutral ones; the published "
+    "measurements are on neutral singlets.",
     "The conformer search takes hours on a large partner, and the "
     "10-conformer default is chosen for cost, not proven.",
     "A reused ensemble is only what that search found: its conformer count "

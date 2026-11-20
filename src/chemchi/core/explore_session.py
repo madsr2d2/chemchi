@@ -29,7 +29,6 @@ class ExploreRequest:
     plan: bool
     push: bool
     ts: bool
-    charged_concerted: bool
     no_irc: bool
     solvent: str | None
     ceiling: float | None

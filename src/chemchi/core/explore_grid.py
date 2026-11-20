@@ -1,0 +1,270 @@
+"""A Candidate's Coordinate grid: its drivers, the axes a pose is driven
+along, the product region and the bottleneck path that gives its TS guess.
+
+The grid is pure arithmetic over a Candidate's changed bonds and the pose it is
+mapped onto: no xtb runs here, and no geometry is changed.
+"""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import math
+
+from . import bondset
+from . import graph as cgr
+from .geometry import bond_limit
+
+# The measured step of the dioxirane O-insertion test: 0.15 A is the coarsest
+# grid that still reached the saddle in a few OptTS cycles.
+GRID_STEP = 0.15
+
+# How far past the covalent sum the approach axis ends. The bond rule's
+# 1.2 x radii limit is inside this for most heavy pairs, so a driver counts as
+# formed at its axis end whatever its elements are.
+APPROACH_EXTRA = 0.3
+
+# A grid stops once a whole row lies above the ceiling plus this margin. The
+# test's grid estimate was 93 kJ/mol against a 94 kJ/mol saddle.
+E_STOP_MARGIN = 50.0
+
+# A product region point is a driver's axis end when its value is this close.
+END_TOLERANCE = 1e-9
+
+
+def _is_hydrogen(element: str) -> bool:
+    return element == "H"
+
+
+def _distance(atoms, bond) -> float:
+    first, second = bond
+    return math.dist(atoms[first][1:], atoms[second][1:])
+
+
+def _target(bond, kind: str, elements: list, hydrogen: bool) -> float:
+    """The length a driver moves to: a heavy formed bond ends past its
+    covalent sum, a transferred H at its covalent sum, a broken bond at
+    1.6 x its sum."""
+    length = bondset.covalent_sum(elements[bond[0]], elements[bond[1]])
+    if kind == cgr.BROKEN:
+        return length * bondset.TARGET_BROKEN
+    return length if hydrogen else length + APPROACH_EXTRA
+
+
+def _formed_h(changes: list, atoms: list) -> dict[int, int]:
+    """Each hydrogen a set forms a bond from, mapped to its acceptor."""
+    found = {}
+    for change in changes:
+        if change["kind"] != cgr.FORMED:
+            continue
+        first, second = change["bond"]
+        for h, other in ((first, second), (second, first)):
+            if _is_hydrogen(atoms[h][0]):
+                found[h] = other
+    return found
+
+
+def _broken_h(changes: list, atoms: list) -> dict[int, int]:
+    """Each hydrogen a set breaks a bond from, mapped to its donor."""
+    found = {}
+    for change in changes:
+        if change["kind"] != cgr.BROKEN:
+            continue
+        first, second = change["bond"]
+        for h, other in ((first, second), (second, first)):
+            if _is_hydrogen(atoms[h][0]):
+                found[h] = other
+    return found
+
+
+def classify(changes: list, atoms: list) -> dict:
+    """A Candidate's Drivers and Consequences, from its changes and elements.
+
+    A Transferred hydrogen is in both a broken and a formed bond; its formed
+    bond is a Driver. Every formed heavy-heavy bond is a Driver. Every other
+    change is a Consequence. With no formed bond at all, the broken
+    heavy-atom bonds with the largest change are the Drivers. With more than
+    two Drivers, the two with the largest pose-to-target change are kept and
+    the rest become Consequences."""
+    elements = [atom[0] for atom in atoms]
+    formed = _formed_h(changes, atoms)
+    broken = _broken_h(changes, atoms)
+    transferred = sorted(set(formed) & set(broken))
+    drivers: list[dict] = []
+    used: set[tuple] = set()
+    for h in transferred:
+        bond = sorted([h, formed[h]])
+        drivers.append({"bond": bond, "kind": cgr.FORMED, "hydrogen": True})
+        used.add(tuple(bond))
+    for change in changes:
+        if change["kind"] != cgr.FORMED:
+            continue
+        bond = sorted(change["bond"])
+        if tuple(bond) in used or any(_is_hydrogen(elements[atom])
+                                      for atom in bond):
+            continue
+        drivers.append({"bond": bond, "kind": cgr.FORMED,
+                        "hydrogen": False})
+        used.add(tuple(bond))
+    if not drivers:
+        heavy = [change for change in changes
+                 if change["kind"] == cgr.BROKEN
+                 and not any(_is_hydrogen(elements[atom])
+                             for atom in change["bond"])]
+        ranked = sorted(heavy, key=lambda change: (
+            abs(_distance(atoms, change["bond"])
+                - _target(change["bond"], cgr.BROKEN, elements, False)),
+            tuple(change["bond"])), reverse=True)
+        for change in ranked[:2]:
+            bond = sorted(change["bond"])
+            drivers.append({"bond": bond, "kind": cgr.BROKEN,
+                            "hydrogen": False})
+            used.add(tuple(bond))
+    for driver in drivers:
+        driver["begin"] = round(_distance(atoms, driver["bond"]), 9)
+        driver["target"] = round(_target(driver["bond"], driver["kind"],
+                                         elements, driver["hydrogen"]), 9)
+        driver["change"] = round(abs(driver["begin"] - driver["target"]), 9)
+    drivers.sort(key=lambda driver: (-driver["change"],
+                                     tuple(driver["bond"])))
+    kept = drivers[:2]
+    kept.sort(key=lambda driver: (
+        driver["hydrogen"],
+        -driver["change"],
+        tuple(driver["bond"])))
+    driver_bonds: set[tuple] = {tuple(driver["bond"]) for driver in kept}
+    consequences = [change for change in changes
+                    if tuple(sorted(change["bond"])) not in driver_bonds]
+    return {"drivers": kept, "consequences": consequences}
+
+
+def _points(begin: float, end: float) -> int:
+    return max(1, int(round(abs(end - begin) / GRID_STEP)) + 1)
+
+
+def axis_value(axis: dict, index: int) -> float:
+    """One axis point: evenly spaced from the pose to its end, so the last
+    point is exactly the end. A one-point axis is the pose distance."""
+    if axis["points"] == 1:
+        return axis["begin"]
+    return axis["begin"] + (axis["end"] - axis["begin"]) * index / (
+        axis["points"] - 1)
+
+
+def axes_for(drivers: list) -> list:
+    """The axes a grid drives, in the order its rows run: the heavy driver
+    first when a Transferred hydrogen has one, else the larger change."""
+    if not drivers:
+        return []
+    prepared = []
+    for position, driver in enumerate(drivers):
+        prepared.append({
+            "atoms": list(driver["bond"]),
+            "kind": "hydrogen" if driver["hydrogen"]
+            else ("broken" if driver["kind"] == cgr.BROKEN else "approach"),
+            "begin": driver["begin"],
+            "end": driver["target"],
+            "points": _points(driver["begin"], driver["target"]),
+            "driver": position,
+        })
+    return prepared
+
+
+def satisfied(axis: dict, index: int, elements: list) -> bool:
+    """Whether a driver is formed at this axis point: at its axis end or,
+    for a formed bond, within the bond rule's limit. A broken driver is
+    satisfied at its end."""
+    value = axis_value(axis, index)
+    if axis["kind"] == "broken":
+        return value >= axis["end"] - END_TOLERANCE
+    if abs(value - axis["end"]) <= 1e-6:
+        return True
+    first, second = axis["atoms"]
+    return value <= bond_limit(elements[first], elements[second])
+
+
+def product_region(axes: list, elements: list) -> list:
+    """The grid points whose every driver is satisfied."""
+    if not axes:
+        return []
+    if len(axes) == 1:
+        return [(0, index) for index in range(axes[0]["points"])
+                if satisfied(axes[0], index, elements)]
+    return [(row, column)
+            for row in range(axes[0]["points"])
+            for column in range(axes[1]["points"])
+            if satisfied(axes[0], row, elements)
+            and satisfied(axes[1], column, elements)]
+
+
+def _neighbours(point: tuple, rows: int, columns: int):
+    row, column = point
+    for other in ((row - 1, column), (row + 1, column),
+                  (row, column - 1), (row, column + 1)):
+        if 0 <= other[0] < rows and 0 <= other[1] < columns:
+            yield other
+
+
+def bottleneck(energies: list, product: set) -> list | None:
+    """The lowest-maximum path from the pose point to the product region over
+    the grid's 4-neighbour graph, as its list of points, or None when no path
+    reaches the region. None entries in `energies` are not computed points and
+    count as above every energy."""
+    rows = len(energies)
+    columns = len(energies[0]) if rows else 0
+    if not rows or not columns or (0, 0) not in _points_set(rows, columns):
+        return None
+    start = (0, 0)
+
+    def energy(point):
+        value = energies[point[0]][point[1]]
+        return math.inf if value is None else value
+
+    best = [[math.inf] * columns for _ in range(rows)]
+    best[0][0] = energy(start)
+    parent: dict = {start: None}
+    queue = [(best[0][0], start)]
+    while queue:
+        found, point = heapq.heappop(queue)
+        if found > best[point[0]][point[1]]:
+            continue
+        if point in product:
+            path = []
+            while point is not None:
+                path.append(point)
+                point = parent[point]
+            return list(reversed(path))
+        for other in _neighbours(point, rows, columns):
+            candidate = max(found, energy(other))
+            if candidate < best[other[0]][other[1]]:
+                best[other[0]][other[1]] = candidate
+                parent[other] = point
+                heapq.heappush(queue, (candidate, other))
+    return None
+
+
+def _points_set(rows: int, columns: int) -> set:
+    return {(row, column) for row in range(rows) for column in range(columns)}
+
+
+def guess(energies: list, product: set) -> dict | None:
+    """A grid's TS guess: the path's highest point, or None when no path
+    reaches the product region or that highest point is the pose. Returns the
+    point, its path and its energy."""
+    path = bottleneck(energies, product)
+    if path is None:
+        return None
+    top = max(path, key=lambda point: (
+        math.inf if energies[point[0]][point[1]] is None
+        else energies[point[0]][point[1]], path.index(point)))
+    if top == (0, 0):
+        return None
+    return {"point": top, "path": path,
+            "energy": energies[top[0]][top[1]]}
+
+
+def grid_name(pose: int, drivers: list) -> str:
+    """A grid's folder: its pose and the ordered drivers with their targets."""
+    spec = (pose, tuple((tuple(driver["bond"]), driver["kind"],
+                         round(driver["target"], 6)) for driver in drivers))
+    digest = hashlib.sha1(repr(spec).encode("utf-8")).hexdigest()[:8]
+    return f"p{pose}-g-{digest}"

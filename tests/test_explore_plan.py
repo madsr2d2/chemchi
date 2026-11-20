@@ -40,9 +40,7 @@ from support.fixtures import (
     _explore_folder,
     _fake_orca,
     _fake_program,
-    _finished_one_crest,
     _finished_supplied_search,
-    _first_pass_irc_ends,
     _geom_lines,
     _heavy_pair_atoms,
     _hydride_set,
@@ -80,11 +78,9 @@ from support.fixtures import (
     _two_heavy_entry,
     _water_formaldehyde_set,
     _with_prepared_crest,
-    _write_heavy_profile,
     _xtb_pool_atoms,
     _xyz_frames,
     bench_arm_standins,
-    bench_frame,
     bench_pair_at,
     bench_pair_atoms,
     explore_route,
@@ -960,23 +956,9 @@ def _propose_at_charge(root, charge, mult, block=""):
     return code, out + err
 
 
-def _partner_charge_free(root, name, text):
-    """`candidates.charge_free` for a partner with no SMILES, read from its
-    own job input under `root/name`."""
-    from chemchi.core import candidates
-
-    job = root / name
-    job.mkdir()
-    if text is not None:
-        (job / "job.inp").write_text(text)
-    document = {"partners": [{"label": "A", "job": name}]}
-    candidate = {"products": [{"smiles": "[O-]CC[O-]"}]}
-    return candidates.charge_free(document, candidate, root)
-
-
 def test_shared_charge_selection_preserves_multilayer_fallbacks():
-    print("\n#501: one whole-system charge selection for propose and a partner's "
-          "path read")
+    print("\n#501: one whole-system charge selection for propose's "
+          "multilayer fallbacks")
     import tempfile
     from pathlib import Path
 
@@ -1002,28 +984,6 @@ def test_shared_charge_selection_preserves_multilayer_fallbacks():
             check(f"propose: {name}",
                   code == 0 and lines == expected,
                   f"exit {code} {text.splitlines()}")
-
-    # The candidates path: a partner with no SMILES reads its own input. The
-    # product [O-]CC[O-] has Charge separation 2 (two formal charges with no
-    # bond between them), so it is charge-free exactly at a partner charge of
-    # 2 -- the literal value each synthetic input states.
-    def plain(charge, block=""):
-        return f"! XTB Opt\n* xyz {charge} 1\nC 0 0 0\n*\n" + block
-
-    candidates_rows = [
-        ("a plain input at charge 2", plain(2), True),
-        ("a QM/MM input whose total layer is 2",
-         plain(0, "%qmmm\n  Charge_Total 2\n  Mult_Total 1\nend\n"), True),
-        ("a multilayer input with no total keeps the document's 2",
-         plain(2, "%qmmm\n  Charge_Medium 0\n  Mult_Medium 1\nend\n"), True),
-        ("a malformed document has no charge",
-         "! XTB Opt\n%coords\n  CTyp xyz\nend\n", False),
-        ("an absent document has no charge", None, False),
-    ]
-    with tempfile.TemporaryDirectory() as tmp:
-        for index, (name, text, expected) in enumerate(candidates_rows):
-            got = _partner_charge_free(Path(tmp), f"partner{index}", text)
-            check(f"candidates: {name}", got is expected, f"{got} != {expected}")
 
 
 def test_propose_enumerate_refuses_a_charge_separated_product():
@@ -1420,7 +1380,7 @@ def test_plan_starts_no_orca():
                 os.environ["CHEMCHI_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 6, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 7, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -1429,7 +1389,7 @@ def test_plan_starts_no_orca():
 
 
 def test_plan_keeps_the_two_closest_poses():
-    print("\n#358: --plan scans each Candidate's two closest poses by default, "
+    print("\n#358: --plan plans each Candidate's two closest poses by default, "
           "and --starts sets it")
     import json
     import tempfile
@@ -1451,20 +1411,19 @@ def test_plan_keeps_the_two_closest_poses():
                             "--cores", "1", *extra)
         code, out, err = plan()
         first = json.loads((folder / "plan.json").read_text())
-        one_bond = [scan for scan in first["scans"] if scan["kind"] == "one-bond"]
         check("the default plans two poses", code == 0
-              and {scan["pose"] for scan in one_bond} == {1, 2},
-              f"{code} {[(s['kind'], s['pose']) for s in first['scans']]} "
+              and {grid["pose"] for grid in first["grids"]} == {1, 2},
+              f"{code} {[grid['pose'] for grid in first['grids']]} "
               f"{(out + err)[:300]}")
         code, out, err = plan("--starts", "3")
         third = json.loads((folder / "plan.json").read_text())
-        one_bond = [scan for scan in third["scans"] if scan["kind"] == "one-bond"]
         check("--starts 3 plans the third pose too",
-              code == 0 and {scan["pose"] for scan in one_bond} == {1, 2, 3},
-              f"{code} {[(s['kind'], s['pose']) for s in third['scans']]} "
+              code == 0 and {grid["pose"] for grid in third["grids"]}
+              == {1, 2, 3},
+              f"{code} {[grid['pose'] for grid in third['grids']]} "
               f"{(out + err)[:300]}")
-        check("a rerun says how many scans are new",
-              "new scans: 3" in out, out)
+        check("a rerun says how many grids are new",
+              "new grids: 1" in out, out)
 
 
 def test_a_charged_pair_carries_its_charge_through_the_plan():
@@ -1618,7 +1577,7 @@ def test_plan_reuses_a_matching_crest_search():
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
         check("plan.json carries crest under the unchanged schema",
-              plan.get("schema") == 6
+              plan.get("schema") == 7
               and set(plan.get("crest") or {}) == {"A", "B"}
               and all(list(record) == ["state", "atoms", "levels", "solvent",
                                        "conformers", "lowest_eh",
@@ -1857,7 +1816,7 @@ def test_ts_passes_refresh_crest_and_replans():
             poses=[bench_pair_at(2.0)])
 
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
         before["sentinel"] = 1
@@ -1923,7 +1882,7 @@ def test_ts_passes_crest_floor_and_replans():
             poses=[bench_pair_at(2.0)])
 
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         before = json.loads((folder / "plan.json").read_text())
         before["sentinel"] = 1
@@ -1953,7 +1912,7 @@ def test_a_refused_plan_writes_no_consent():
         (folder / "dock" / "a1-b1").mkdir(parents=True)
         (folder / "dock" / "a1-b1" / "job.xtb").write_text("xtb job.xyz\n")
         (folder / "dock" / "request.json").write_text(
-            '{"schema": 2, "partners": {"A": "crest/A", "B": "crest/B"}}')
+            '{"schema": 3, "partners": {"A": "crest/A", "B": "crest/B"}}')
         before = set(folder.rglob("*"))
         for extra in (("--crest-ok", "A"), ("--crest-ok", "A", "--poses", "5")):
             code, out, err = _crest_plan(root, folder, *extra)
@@ -2018,59 +1977,10 @@ def test_a_second_tier_is_refused_while_a_plan_waits_in_crest():
             _kill_under(folder)
 
 
-def test_nested_scans_stay_within_the_plans_bound():
-    print("\n#420: a run starts no more Nested scans than nested_bound, and "
-          "the plan's scans hold no nested entry")
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        _write_heavy_profile(folder, plan, [0, 5], "last")
-        _write_heavy_profile(folder, plan, [1, 6], "last")
-        modes = {exshared.scan_folder_name(scan):
-                 ("interior" if scan["kind"] == "concerted" else "last")
-                 for scan in plan["scans"]}
-        prepared = _route_prepare(root, folder, plan, modes)
-        first_rc, first_pc = _first_pass_irc_ends()
-        concerted = next(scan for scan in plan["scans"]
-                         if scan["kind"] == "concerted")
-        name = exshared.scan_folder_name(concerted)
-        irc = prepared / "scans" / name / "irc"
-        (irc / "job_IRC_F_trj.xyz").write_text(
-            bench_frame(first_pc, "IRC forward")
-            + bench_frame(first_rc, "IRC forward"))
-        (irc / "job_IRC_B_trj.xyz").write_text(
-            bench_frame(first_rc, "IRC backward")
-            + bench_frame(first_pc, "IRC backward"))
-        for side, atoms in (("F", first_rc), ("B", first_pc)):
-            (irc / f"min{side}.xtbopt.xyz").write_text(
-                bench_frame(atoms, "energy: -20.0000000000 gnorm: 0.001"))
-        with _route_env(root, folder, prepared, modes):
-            code, out, err = explore_route(root, folder, "--ts",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
-        nested = list((folder / "scans").glob("p1-nested-*"))
-        check("the run's Nested scans never exceed nested_bound",
-              code == 0 and plan["nested_bound"] == 3 and len(nested) <= 3,
-              f"{code} {plan['nested_bound']} {len(nested)}")
-        check("the plan's scans hold no nested entry",
-              all(scan["kind"] != "nested" for scan in plan["scans"]),
-              f"{[scan['kind'] for scan in plan['scans']]}")
-
-
-
-def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
-    print("\n#419: the plan line counts Proton-transfer scans and the "
-          "Nested bound prints, or `nested: none` at zero")
+def test_the_plan_prints_its_grids_and_worst_case_points():
+    print("\n#552: the plan line counts the grids and their worst-case points, "
+          "with no old scan kinds")
+    import math
     import tempfile
     from pathlib import Path
 
@@ -2085,34 +1995,27 @@ def test_the_plan_prints_the_proton_scans_and_the_nested_bound():
                                   "--xtb", str(xtb),
                                   "--crest", str(standins["crest"]),
                                   "--cores", "1")
-        check("a proton Candidate's plan line counts three Proton-transfer "
-              "scans", code == 0 and "2 one-bond, 0 concerted, 3 proton-transfer"
-              in out, f"{code} {(out + err)[:500]}")
-        check("the nested bound reads none at zero",
-              "nested: none" in out, out)
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _two_heavy_entry(),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[_heavy_pair_atoms(2.0)],
-            partner_atoms=(_heavy_pair_atoms(2.0)[:5],
-                           _heavy_pair_atoms(2.0)[5:]))
-        code, out, err = explore_route(root, folder, "--plan",
-                                  "--orca", str(standins["orca"]),
-                                  "--xtb", str(xtb),
-                                  "--crest", str(standins["crest"]),
-                                  "--cores", "1")
-        check("a two-heavy Candidate's bound is three per shortlisted pose",
-              code == 0 and "nested: up to 3 extra scans (3 per Candidate "
-              "shortlisted pose) if the first pass has no hit" in out,
+        written = json.loads((folder / "plan.json").read_text())
+        points = sum(math.prod(axis["points"] for axis in grid["axes"])
+                     for grid in written["grids"])
+        check("the plan prints its grid count and worst-case points",
+              code == 0 and f"grids: {len(written['grids'])} · "
+              f"worst-case points {points}" in out,
               f"{code} {(out + err)[:500]}")
+        check("the plan line counts grids, not scan kinds",
+              f"plan: {len(written['grids'])} grids" in out
+              and "one-bond" not in out and "proton-transfer" not in out
+              and "nested:" not in out, out)
+        check("a proton Candidate's grid drives the heavy bond then the H",
+              len(written["grids"]) == 1
+              and [axis["kind"] for axis in written["grids"][0]["axes"]]
+              == ["approach", "hydrogen"],
+              f"{written['grids']}")
 
 
-def test_plan_json_is_schema_five_with_the_nested_bound():
-    print("\n#419: plan.json is schema 6 and nested_bound is three times the "
-          "shortlisted poses with two changed heavy-atom bonds")
+def test_plan_json_is_schema_seven_with_grids():
+    print("\n#552: plan.json is schema 7 and holds grids with their Drivers "
+          "and axes, and no scans or nested_bound")
     import json
     import tempfile
     from pathlib import Path
@@ -2126,21 +2029,31 @@ def test_plan_json_is_schema_five_with_the_nested_bound():
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
         written = json.loads((folder / "plan.json").read_text())
-        check("the plan is schema 6 and carries nested_bound",
-              written["schema"] == 6 and written["nested_bound"] == 3,
-              f"{written.get('schema')} {written.get('nested_bound')}")
-        check("the nested bound is three per shortlisted two-heavy pose",
-              written["nested_bound"] == 3 * 1,
-              f"{written['nested_bound']}")
-        check("the scans keep the one-bond and concerted kinds",
-              {scan["kind"] for scan in written["scans"]}
-              == {"one-bond", "concerted"},
-              f"{[scan['kind'] for scan in written['scans']]}")
+        check("the plan is schema 7 and holds grids, not scans",
+              written["schema"] == 7 and written.get("grids")
+              and "scans" not in written and "nested_bound" not in written
+              and "charged_skipped" not in written,
+              f"{written.get('schema')} {sorted(written)}")
+        grid = written["grids"][0]
+        check("a grid row carries its Drivers, axes and set",
+              list(grid) == ["name", "pose", "answer", "drivers", "axes",
+                             "atoms", "changes", "consequences", "set"]
+              and grid["drivers"] and grid["changes"] and grid["set"],
+              f"{grid}")
+        check("each axis carries atoms, kind, begin, end, points and driver",
+              all(list(axis) == ["atoms", "kind", "begin", "end", "points",
+                                 "driver"] for axis in grid["axes"])
+              and all(axis["points"] > 1 for axis in grid["axes"]),
+              f"{grid['axes']}")
+        check("the two heavy Drivers are approach axes, heavy bond first",
+              [axis["kind"] for axis in grid["axes"]] == ["approach", "approach"]
+              and [axis["atoms"] for axis in grid["axes"]] == grid["drivers"],
+              f"{grid['axes']} {grid['drivers']}")
 
 
-def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
-    print("\n#419: --ts on a schema-4 plan stops naming the schema and the "
-          "fresh folder, and starts no job")
+def test_an_old_plan_makes_ts_ask_for_a_new_plan():
+    print("\n#552: --ts on an old plan exits 2 naming --plan and starts "
+          "nothing, while --plan replaces that plan")
     import json
     import tempfile
     from pathlib import Path
@@ -2153,29 +2066,29 @@ def test_a_schema_four_plan_makes_ts_ask_for_a_new_plan():
             poses=[bench_pair_at(2.0)])
         path = folder / "plan.json"
         old = json.loads(path.read_text())
-        old["schema"] = 4
-        old.pop("nested_bound", None)
+        old["schema"] = 6
+        old["scans"] = old.pop("grids", [])
         path.write_text(json.dumps(old, indent=1) + "\n")
-        calls = root / "route-xtb-calls.log"
-        orca_calls = root / "orca-calls.log"
-        before = calls.stat().st_size if calls.is_file() else 0
-        with _route_env(root, folder, root / "prepared", {}) as _calls:
-            code, out, err = explore_route(root, folder, "--ts",
-                                      "--orca", str(standins["orca"]),
-                                      "--xtb", str(xtb),
-                                      "--crest", str(standins["crest"]),
-                                      "--cores", "1")
+        before = _tree_digest(folder)
+        with _route_env(root, folder, root / "prepared", {}):
+            code, out, err = _route_ts(root, folder, standins, xtb)
         text = (out + err).strip()
         started = list((folder / "scans").glob("*/scan/job.out"))
-        after = calls.stat().st_size if calls.is_file() else 0
-        check("the route refuses the schema-4 plan, names its schema and the "
-              "fresh folder",
-              code != 0 and "plan.json is schema 4, not 6" in text
-              and text.endswith("rerun the plan in a fresh folder"),
+        check("the route refuses the old plan and names --plan",
+              code == 2 and "holds no plan this chemchi reads" in text
+              and "--plan --solvent" in text,
               f"{code} {text[-500:]}")
-        check("it starts no xtb or ORCA job",
-              not started and after == before and not orca_calls.exists(),
-              f"{started} xtb {before}->{after} orca {orca_calls.exists()}")
+        check("it starts no job and leaves the old plan as it was",
+              not started and _tree_digest(folder) == before,
+              f"{started} {sorted(set(_tree_digest(folder)) ^ set(before))}")
+        with _route_env(root, folder, root / "prepared", {}):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        written = json.loads(path.read_text())
+        check("--plan replaces the old plan with schema 7 grids",
+              code == 0 and written["schema"] == 7 and written["grids"]
+              and "scans" not in written,
+              f"{code} {written.get('schema')} {sorted(written)} "
+              f"{(out + err)[-300:]}")
 
 
 def test_a_rigid_one_molecule_route_reaches_hit_with_no_dock_and_no_crest():
@@ -2265,8 +2178,8 @@ def test_a_rigid_molecules_plan_and_status_name_the_conf_pool():
         code3, text, err3 = explore_route(root, folder, "--status")
         check("the status text carries the pool line",
               code3 == 0 and line in text, f"{code3} {text!r} {(err3 or '')[:200]}")
-        check("--status --json's pool is additive, under STATUS_SCHEMA 7",
-              code2 == 0 and status is not None and status["schema"] == 7
+        check("--status --json's pool is additive, under STATUS_SCHEMA 8",
+              code2 == 0 and status is not None and status["schema"] == 8
               and status["pool"] == {"source": "conf", "members": len(members),
                                      "lowest_eh": lowest},
               f"{code2} {status and status.get('pool')} "
@@ -2648,63 +2561,6 @@ def test_a_one_molecule_plan_keeps_the_starts_it_stored():
               f"{second} {plan2.get('starts')} {(err2 or '')[-400:]}")
 
 
-def test_a_one_molecule_plan_keeps_charged_concerted():
-    print("\n#396: a one-molecule --plan keeps --charged-concerted across a "
-          "replan")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = one_molecule_rigid_folder(root)
-        first, out1, err1 = one_molecule_plan(root, folder,
-                                               "--charged-concerted")
-        plan1 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
-        second, out2, err2 = one_molecule_plan(root, folder, "--ceiling", "300")
-        plan2 = (json.loads((folder / "plan.json").read_text())
-                 if (folder / "plan.json").is_file() else {})
-        check("the first plan records the consent",
-              first == 0 and plan1.get("charged_concerted") is True,
-              f"{first} {plan1.get('charged_concerted')} {(err1 or '')[-300:]}")
-        check("the replan keeps it and takes the new ceiling",
-              second == 0 and plan2.get("charged_concerted") is True
-              and plan2.get("ceiling") == 300.0,
-              f"{second} {plan2.get('charged_concerted')} "
-              f"{plan2.get('ceiling')} {(err2 or '')[-400:]}")
-
-
-def test_a_stopped_one_molecule_plan_keeps_charged_concerted():
-    print("\n#396: a one-molecule --plan stopped before plan.json keeps "
-          "--charged-concerted for the next plan")
-    import json
-    import tempfile
-    from pathlib import Path
-    from unittest import mock
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _one_molecule_flexible_folder(root)
-        standins = bench_arm_standins(root)
-        with mock.patch.object(exroute, "drive",
-                               side_effect=exshared.Stopped("crest/A: stopped")):
-            first, _, err1 = one_molecule_plan(
-                root, folder, "--charged-concerted",
-                "--crest", str(standins["crest"]), "--crest-ok", "A")
-        stopped_early = not (folder / "plan.json").exists()
-        _finished_one_crest(folder)
-        second, _, err2 = one_molecule_plan(
-            root, folder, "--crest", str(standins["crest"]), "--crest-ok", "A")
-        plan = (json.loads((folder / "plan.json").read_text())
-                if (folder / "plan.json").is_file() else {})
-        check("the stopped plan wrote no plan.json",
-              first == 0 and stopped_early, f"{first} {(err1 or '')[-300:]}")
-        check("the next plan keeps the consent the stopped one was given",
-              second == 0 and plan.get("charged_concerted") is True,
-              f"{second} {plan.get('charged_concerted')} {(err2 or '')[-400:]}")
-
-
 def test_a_one_molecule_plan_catches_a_stopped_crest_step():
     print("\n#396: a Stopped step in the one-molecule plan exits 0 with a note "
           "and writes no plan")
@@ -2732,7 +2588,7 @@ def test_a_one_molecule_plan_catches_a_stopped_crest_step():
 
 def test_a_late_pair_does_not_renumber_planned_poses():
     print("\n#358: a pair that finishes after a plan takes later pose numbers, "
-          "so a planned scan still runs on its own pose")
+          "so a planned grid still runs on its own pose")
     import math
     import tempfile
     from pathlib import Path
@@ -2752,29 +2608,30 @@ def test_a_late_pair_does_not_renumber_planned_poses():
                   for pose in expools.dock_pool(folder / "dock")}
         document = json.loads((folder / "candidates.json").read_text())
         sets = {1: explore_records.read_set(folder / "c1" / "set.json")}
-        scans, _skip = explanning.plan_scans(document, sets,
-                                       expools.dock_pool(folder / "dock"), 2)
+        grids, _no_grid = explanning.plan_grids(
+            document, sets, expools.dock_pool(folder / "dock"), 2)
         exrecords.write_plan(folder, {"schema": exshared.PLAN_SCHEMA, "solvent": None,
                                  "ceiling": 250.0, "starts": 2, "poses": [],
-                                 "scans": scans, "charged_skipped": []})
+                                 "grids": grids, "conformers": None,
+                                 "crest": {}})
         (g2 / "job.out").write_text(done)
         after = {pose.index: pose.atoms
                  for pose in expools.dock_pool(folder / "dock")}
         moved = [number for number, atoms in before.items()
                  if after.get(number) != atoms]
-        check("a pose a planned scan refers to keeps its number", not moved,
+        check("a pose a planned grid refers to keeps its number", not moved,
               f"pose numbers whose geometry changed: {moved}")
         xtb = route_xtb(root)
         standins = bench_arm_standins(root)
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
-        name = exshared.scan_folder_name(scans[0])
-        ran = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
+        name = exshared.scan_folder_name(grids[0])
+        ran = (folder / "scans" / name / "pose.xyz").read_text()
         lines = ran.splitlines()[2:]
         first = [float(x) for x in lines[0].split()[1:]]
         sixth = [float(x) for x in lines[5].split()[1:]]
-        check("the scan planned on the 2.0 A pose runs on it",
+        check("the grid planned on the 2.0 A pose runs on it",
               code == 0 and t_code == 0
               and abs(math.dist(first, sixth) - 2.0) < 0.01,
               f"{code} {t_code} ran on {math.dist(first, sixth):.2f} A "
@@ -2812,8 +2669,8 @@ def test_a_dead_docking_is_not_a_clean_empty_plan():
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         plan = json.loads((folder / "plan.json").read_text())
         check("the next --plan with a working build docks and plans",
-              code == 0 and plan["poses"] and plan["scans"],
-              f"{code} {len(plan['poses'])} {len(plan['scans'])}")
+              code == 0 and plan["poses"] and plan["grids"],
+              f"{code} {len(plan['poses'])} {len(plan['grids'])}")
 
 
 
@@ -2837,7 +2694,7 @@ def test_stored_starts_reach_the_plan():
         with _route_env(root, folder, root):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         plan = json.loads((folder / "plan.json").read_text())
-        used = sorted({scan["pose"] for scan in plan["scans"]})
+        used = sorted({scan["pose"] for scan in plan["grids"]})
         check("a stored starts of 3 gives 3 poses",
               code == 0 and len(used) == 3,
               f"{code} poses {used} plan starts {plan['starts']}")
@@ -2855,15 +2712,15 @@ def test_ts_starts_on_a_planned_folder():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        before = len(plan["scans"])
+        before = len(plan["grids"])
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--starts", "4")
         after = json.loads((folder / "plan.json").read_text())
         stored = json.loads((folder / "candidates.json").read_text())["starts"]
         check("--ts --starts 4 widens the plan",
-              code == 0 and len(after["scans"]) > before and stored == 4,
-              f"{code}, scans {before} -> {len(after['scans'])}, "
+              code == 0 and len(after["grids"]) > before and stored == 4,
+              f"{code}, grids {before} -> {len(after['grids'])}, "
               f"stored starts {stored} {(out + err)[-300:]}")
 
 
@@ -2904,17 +2761,6 @@ def test_ts_flags_replan():
                           "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         before = json.loads((folder / "plan.json").read_text())
-        with _route_env(root, folder, root / "prepared"):
-            code, out, err = _route_ts(root, folder, standins, xtb,
-                                       "--charged-concerted")
-        charged = json.loads((folder / "plan.json").read_text())
-        check("--ts --charged-concerted replans and gives the charged Candidate "
-              "a concerted scan",
-              code == 0 and charged["charged_skipped"] == []
-              and any(scan["kind"] == "concerted" and scan["answer"] == 2
-                      for scan in charged["scans"]),
-              f"{code} {charged['charged_skipped']} "
-              f"{[(s['kind'], s['answer']) for s in charged['scans']]}")
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_ts(root, folder, standins, xtb,
                                        "--ceiling", "100")
@@ -2974,7 +2820,7 @@ def test_a_planned_scan_answers_after_renumbering():
             poses=[bench_pair_at(2.0)])
         document = json.loads((folder / "candidates.json").read_text())
         first, second = document["candidates"]
-        scan = next(item for item in plan["scans"] if item["answer"] == 1)
+        scan = next(item for item in plan["grids"] if item["answer"] == 1)
         other = {**second, "rank": 3}
         moved = {**first, "rank": 2}
         fresh = {**first, "rank": 1,
@@ -2983,7 +2829,7 @@ def test_a_planned_scan_answers_after_renumbering():
         fresh_doc = {**document, "candidates": [fresh, moved, other]}
         (folder / "candidates.json").write_text(json.dumps(fresh_doc))
         modes = {exshared.scan_folder_name(item): "last"
-                 for item in plan["scans"]}
+                 for item in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
@@ -3072,8 +2918,8 @@ def test_status_without_a_plan_prints_only_the_count():
         code, status, err = run_json(["--root", str(root), "--liveness", "mtime",
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
-        check("--json without --all keeps every row under STATUS_SCHEMA 7",
-              code == 0 and status.get("schema") == 7
+        check("--json without --all keeps every row under STATUS_SCHEMA 8",
+              code == 0 and status.get("schema") == 8
               and [row["rank"] for row in status["candidates"]] == [1, 2, 3],
               f"{code} {status and status.get('schema')} "
               f"{status and [row['rank'] for row in status['candidates']]}")
@@ -3117,7 +2963,7 @@ def test_explore_status_names_the_plan_and_saddles():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3128,19 +2974,23 @@ def test_explore_status_names_the_plan_and_saddles():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}])[0]
-        check("the status is schema 7",
-              code == 0 and status.get("schema") == 7,
+        check("the status is schema 8",
+              code == 0 and status.get("schema") == 8,
               f"{code} {status and status.get('schema')} {err[-200:]}")
-        check("it names the plan, scans and saddles",
-              status.get("plan", {}).get("scans") == 2
-              and status.get("scans") == 2
+        check("it names the plan's grids, their facts and the saddle",
+              status.get("plan", {}).get("grids") == 1
+              and len(status.get("grids") or []) == 1
+              and list(status["grids"][0]) == ["name", "computed",
+                                               "not_computed", "guess",
+                                               "above_ceiling"]
+              and status["grids"][0]["name"] == name
               and isinstance(status.get("saddles"), list)
               and len(status["saddles"]) == 1,
               f"{status}")
         check("each Candidate row has the route's own keys",
               list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                             "ts", "imaginary_modes"]
-              and row["scans"] == 2 and row["guesses"] == 1
+              and row["scans"] == 1 and row["guesses"] == 1
               and row["saddles"] == 1 and row["stage"] == "hit",
               f"{row}")
 
@@ -3509,17 +3359,17 @@ def test_the_docking_tree_names_its_pairs():
                       for index, (a, b) in enumerate(sorted(pairs))],
                   f"{pool_rows}")
             plan = json.loads((folder / "plan.json").read_text())
-            check(f"{case}: plan.json is schema 6 and its docking rows are "
+            check(f"{case}: plan.json is schema 7 and its docking rows are "
                   "point, label, a, b, structure, energy_eh",
-                  plan["schema"] == 6 and [list(row) for row in plan["poses"]]
+                  plan["schema"] == 7 and [list(row) for row in plan["poses"]]
                   == [["point", "label", "a", "b", "structure", "energy_eh"]] * len(pairs)
                   and [row["label"] for row in plan["poses"]] == [
                       f"A{a} \u00b7 B{b}, structure 1" for a, b in sorted(pairs)],
                   f"{plan['poses'][:2]}")
             request = json.loads((folder / "dock" / "request.json").read_text())
-            check(f"{case}: request.json is schema 2 and names the two upstream "
+            check(f"{case}: request.json is schema 3 and names the two upstream "
                   "jobs",
-                  request["schema"] == 2 and request["partners"] == partners,
+                  request["schema"] == 3 and request["partners"] == partners,
                   f"{request}")
 
 
@@ -3661,9 +3511,9 @@ def test_labelled_docking_reuse_checks_partner_provenance():
         folder = one_molecule_rigid_folder(root)
         code, out, err = one_molecule_plan(root, folder)
         record = json.loads((folder / "request.json").read_text())
-        check("a one-molecule folder's request is schema 2 with no partners and "
+        check("a one-molecule folder's request is schema 3 with no partners and "
               "its plan runs normally",
-              code == 0 and record["schema"] == 2 and "partners" not in record
+              code == 0 and record["schema"] == 3 and "partners" not in record
               and (folder / "plan.json").is_file(), f"{code} {record} {(out + err)[-200:]}")
         shutil.rmtree(folder / "conf", ignore_errors=True)
 
@@ -3750,15 +3600,74 @@ def _check_old_entries(root, fresh, engines):
           not failed, f"{failed}")
 
 
+def _old_plan_refusals(root, folder, engines, named, replace=True):
+    """An old, wrong or unreadable `plan.json`: `--ts` exits 2 naming `--plan`
+    and leaves the tree as it was, `--status` refuses naming the record, and
+    `--plan --solvent none` replaces it with schema 7 grids. Returns the
+    failures."""
+    import json
+
+    standins, xtb = engines
+    failed = []
+    digest = _tree_digest(folder)
+    with _route_env(root, folder, root / "prepared") as calls:
+        for route in (("--ts",), ("--ts", "--ceiling", "100")):
+            started = calls.stat().st_size if calls.exists() else 0
+            code, out, err = explore_route(
+                root, folder, *route, "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+            text = (out + err).strip()
+            if not (code == 2 and "holds no plan this chemchi reads" in text
+                    and "--plan --solvent" in text
+                    and _tree_digest(folder) == digest
+                    and (calls.stat().st_size if calls.exists() else 0) == started
+                    and not (root / "orca-calls.log").exists()):
+                failed.append((route, code, text[-200:]))
+        # --starts stores its own flag before the tier reads the plan, so the
+        # tree is not the evidence here; no job may start either way.
+        code, out, err = explore_route(
+            root, folder, "--ts", "--starts", "3",
+            "--orca", str(standins["orca"]), "--xtb", str(xtb),
+            "--crest", str(standins["crest"]), "--cores", "1")
+        text = (out + err).strip()
+        if not (code == 2 and "holds no plan this chemchi reads" in text
+                and "--plan --solvent" in text
+                and not (folder / "scans").exists()):
+            failed.append((("--ts", "--starts", "3"), code, text[-200:]))
+        digest = _tree_digest(folder)
+        started = calls.stat().st_size if calls.exists() else 0
+        code, out, err = explore_route(
+            root, folder, "--status", "--orca", str(standins["orca"]),
+            "--xtb", str(xtb), "--crest", str(standins["crest"]),
+            "--cores", "1")
+        text = (out + err).strip()
+        if not (code == 2 and named in text
+                and text.endswith("rerun the plan in a fresh folder")
+                and _tree_digest(folder) == digest
+                and (calls.stat().st_size if calls.exists() else 0) == started):
+            failed.append((("--status",), code, text[-200:]))
+    if replace:
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb)
+        written = (json.loads((folder / "plan.json").read_text())
+                   if (folder / "plan.json").is_file() else {})
+        if not (code == 0 and written.get("schema") == 7
+                and written.get("grids") and "scans" not in written):
+            failed.append((("--plan",), code, f"{written.get('schema')} "
+                                              f"{(out + err)[-200:]}"))
+    return failed
+
+
 def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
-        for name, text in records.items():
+        for name in ("dock/request.json", "dock/pool.json"):
             copy = fresh()
-            (copy / name).write_text(text)
+            (copy / name).write_text(records[name])
             failed = _refused_by_name(root, copy, engines, (name,))
             check(f"{name} of a {kind} schema: refused on every route naming "
                   "the record", not failed, f"{failed}")
-    for name in _OLD_RECORDS["legacy"]:
+    for name in ("dock/request.json", "dock/pool.json"):
         copy = fresh()
         path = copy / name
         if not path.exists():
@@ -3770,6 +3679,28 @@ def _check_old_records(fresh, root, engines):
             path.chmod(0o644)
         check(f"an unreadable {name} (mode 000): refused naming it",
               not failed, f"{failed}")
+    for kind, records in _OLD_RECORDS.items():
+        copy = fresh()
+        (copy / "plan.json").write_text(records["plan.json"])
+        named = {"legacy": "plan.json is schema 5, not 7",
+                 "wrong": "plan.json names no schema",
+                 "future": "plan.json is schema 99, not 7",
+                 "malformed": "plan.json is malformed"}[kind]
+        failed = _old_plan_refusals(root, copy, engines, named)
+        check(f"plan.json of a {kind} schema: --ts asks for --plan, --status "
+              "names the record and --plan replaces it", not failed,
+              f"{failed}")
+    copy = fresh()
+    path = copy / "plan.json"
+    path.chmod(0o000)
+    try:
+        failed = _old_plan_refusals(root, copy, engines,
+                                    "plan.json cannot be read",
+                                    replace=False)
+    finally:
+        path.chmod(0o644)
+    check("an unreadable plan.json (mode 000): refused naming it",
+          not failed, f"{failed}")
 
 
 def test_an_old_docking_tree_is_refused_by_name():
@@ -3801,11 +3732,11 @@ def test_an_old_docking_tree_is_refused_by_name():
         (current / "dock" / "pool.json").write_text(
             '{"schema": 2, "poses": [{"point": 1, "a": 1, "b": 1, "structure": 1}]}')
         (current / "dock" / "request.json").write_text(
-            '{"schema": 2, "conformers": 10, "poses": 15, "charged_concerted": false, '
+            '{"schema": 3, "conformers": 10, "poses": 15, '
             '"partners": {"A": "partners/A", "B": "partners/B"}}')
         with _route_env(root, current, root / "prepared"):
             code, out, err = explore_route(root, current, "--status")
-        check("a tree whose three records are literal schema 6, 2 and 2 is read",
+        check("a tree whose three records are literal schema 7, 3 and 2 is read",
               code == 0, f"{code} {(out + err)[-300:]}")
         _check_old_entries(root, fresh, engines)
         _check_old_records(fresh, root, engines)
@@ -3818,14 +3749,14 @@ def test_an_old_docking_tree_is_refused_by_name():
         plan = json.loads((folder / "plan.json").read_text())
         plan["schema"] = 5
         (folder / "plan.json").write_text(json.dumps(plan))
-        failed = _refused_by_name(root, folder, engines,
-                                  ("plan.json is schema 5, not 6",))
-        check("a one-molecule folder with a schema-5 plan is refused the same "
-              "way", first[0] == 0 and not failed, f"{first[0]} {failed}")
-        (folder / "plan.json").write_text(json.dumps({**plan, "schema": 6}))
+        failed = _old_plan_refusals(root, folder, engines,
+                                    "plan.json is schema 5, not 7")
+        check("a one-molecule folder with a schema-5 plan reads the same way",
+              first[0] == 0 and not failed, f"{first[0]} {failed}")
+        (folder / "plan.json").write_text(json.dumps({**plan, "schema": 7}))
         (folder / "request.json").write_text('{"schema": 1}')
         failed = _refused_by_name(root, folder, engines,
-                                  ("request.json is schema 1, not 2",))
+                                  ("request.json is schema 1, not 3",))
         check("and so is a one-molecule request of schema 1", not failed,
               f"{failed}")
 
@@ -4145,14 +4076,14 @@ def test_lowering_the_ceiling_narrows_the_plan():
             document = json.loads((folder / "candidates.json").read_text())
             kept = exkept.chosen(document, -500.0, False,
                                   exrecords.read_reference(folder))
-        check("--starts 1 before any scan plans fewer scans than --starts 3",
-              len(small["scans"]) < len(big["scans"]),
-              f"{len(big['scans'])} -> {len(small['scans'])}")
+        check("--starts 1 before any scan plans fewer grids than --starts 3",
+              len(small["grids"]) < len(big["grids"]),
+              f"{len(big['grids'])} -> {len(small['grids'])}")
         check("a lower ceiling keeps every Candidate and is recorded",
               len(kept) == len(document["candidates"]) and low["ceiling"] == -500
-              and len(low["scans"]) == len(small["scans"]),
+              and len(low["grids"]) == len(small["grids"]),
               f"kept {len(kept)}, ceiling {low['ceiling']}, "
-              f"scans {len(low['scans'])} vs {len(small['scans'])}")
+              f"grids {len(low['grids'])} vs {len(small['grids'])}")
 
 
 def test_a_scan_out_of_the_plan_takes_no_further_step():
@@ -4173,9 +4104,9 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
             _route_plan_run(root, folder, standins, xtb, "--starts", "3")
         widened = json.loads((folder / "plan.json").read_text())
         third = next(exshared.scan_folder_name(scan)
-                     for scan in widened["scans"] if scan["pose"] == 3)
+                     for scan in widened["grids"] if scan["pose"] == 3)
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in widened["scans"]}
+                 for scan in widened["grids"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
         with _route_env(root, folder, prepared, modes):
@@ -4184,7 +4115,7 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
               code == 0 and (folder / "scans" / third / "saddle.json").is_file(),
               f"{code} {(out + err)[-300:]}")
         dropped = [exshared.scan_folder_name(scan)
-                   for scan in widened["scans"] if scan["pose"] != 1]
+                   for scan in widened["grids"] if scan["pose"] != 1]
         before = {path: path.stat().st_mtime_ns
                   for path in (folder / "scans").rglob("job.out")
                   if path.parent.parent.name in dropped}
@@ -4201,71 +4132,9 @@ def test_a_scan_out_of_the_plan_takes_no_further_step():
               f"scans/{third}/full" in table, table[:500])
 
 
-def test_charged_concerted_is_remembered_by_a_later_plan():
-    print("\n#379: --charged-concerted holds for a later --plan")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
-        folder, _plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(True),
-                    "product": charged}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.2),
-                   bench_pair_at(2.4)])
-        with _route_env(root, folder, root / "prepared"):
-            _route_plan_run(root, folder, standins, xtb, "--charged-concerted")
-            _route_plan_run(root, folder, standins, xtb, "--starts", "3")
-            later = json.loads((folder / "plan.json").read_text())
-        concerted = [scan for scan in later["scans"]
-                     if scan["kind"] == "concerted"]
-        check("the later plan keeps its concerted scans",
-              later["charged_concerted"] is True and concerted
-              and not later["charged_skipped"],
-              f"{later['charged_concerted']} {len(concerted)} "
-              f"{later['charged_skipped']}")
-        poses = {scan["pose"] for scan in later["scans"]}
-        cposes = {scan["pose"] for scan in concerted}
-        check("the wider plan gives the new pose its concerted scan too",
-              poses == cposes, f"poses {sorted(poses)}, concerted "
-              f"{sorted(cposes)}")
-
-
-def test_a_charged_candidate_with_only_shared_scans_is_planned():
-    print("\n#379: a charged Candidate whose only scan is a lower rank's "
-    "reads no peak, not not planned")
-    import json
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        charged = {"smiles": "C[N+](C)(C)C", "charge": 1, "unpaired": 0}
-        folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(True),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": _explore_entry(False),
-                    "product": charged}],
-            poses=[bench_pair_at(2.0)])
-        modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
-        prepared = _route_prepare(root, folder, plan, modes)
-        with _route_env(root, folder, prepared, modes):
-            code, out, err = _route_ts(root, folder, standins, xtb)
-        document = json.loads((folder / "candidates.json").read_text())
-        rows = {row["rank"]: row
-                for row in exstatus.read_status(folder, document)["candidates"]}
-        check("c2 reads no peak on its shared finished bond",
-              code == 0 and rows[2]["stage"] == "no peak"
-              and rows[2]["scans"] > 0,
-              f"{code} c2 {rows[2]['stage']} scans {rows[2]['scans']}")
-
-
 def test_plan_json_carries_the_notes():
-    print("\n#379: --plan --json carries the plan's notes and skipped "
-          "Candidates")
+    print("\n#552: --plan --json carries the plan's notes and its grids")
+    import json
     import tempfile
     from pathlib import Path
 
@@ -4284,9 +4153,16 @@ def test_plan_json_carries_the_notes():
                 "explore", str(folder), "--plan", "--json",
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1"])
-        check("--plan --json carries notes and skipped",
-              code == 0 and set(("notes", "charged_skipped")) <= set(doc or {})
-              and doc["charged_skipped"] == [1]
+        written = json.loads((folder / "plan.json").read_text())
+        check("--plan --json carries notes and the grid plan",
+              code == 0
+              and {"notes", "grids", "new_grids",
+                   "worst_case_points"} <= set(doc or {})
+              and doc["grids"] == written["grids"]
+              and doc["new_grids"] == len(doc["grids"])
+              and doc["worst_case_points"] >= len(doc["grids"])
+              and "charged_skipped" not in (doc or {})
+              and "nested_bound" not in (doc or {})
               and "crossed_ceiling" not in (doc or {}),
               f"{code} {sorted((doc or {}).keys())} {(err or '')[-200:]}")
         (folder / "plan.json").unlink()
@@ -4486,37 +4362,6 @@ def test_a_failed_plan_keeps_its_conformer_cap():
               f"{first[0]} {second[0]} {jobs}")
 
 
-def test_a_failed_plan_keeps_charged_concerted():
-    from pathlib import Path
-    print("\n#380: the --plan after a dead one keeps --charged-concerted")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        folder = _plan_two_flexible(root)
-        standins = bench_arm_standins(root)
-        marker = root / "die"
-        marker.write_text("x")
-        dying = _dying_xtb(root, marker)
-        with _route_env(root, folder, root / "prepared"):
-            first = _route_plan_run(root, folder, standins, dying,
-                                    "--charged-concerted")
-            marker.unlink()
-            second = _route_plan_run(root, folder, standins, dying)
-        plan = json.loads((folder / "plan.json").read_text())
-        check("the later plan keeps charged_concerted",
-              first[0] != 0 and second[0] == 0
-              and plan.get("charged_concerted") is True,
-              f"{first[0]} {second[0]} {plan.get('charged_concerted')}")
-
-
-
-
-
-
-
-
-
-
-
 def test_the_candidates_checkpoint_survives_a_mid_write_failure():
     print("\n#499: a checkpoint that fails mid-write leaves the previous one "
           "whole")
@@ -4700,7 +4545,7 @@ def test_a_plan_stopped_in_crest_keeps_its_cap():
 
 
 def test_plan_counts_equal_the_scans_ts_runs():
-    print("\n#367: --plan's scan count is the number of scans --ts starts, on "
+    print("\n#367: --plan's grid count is the number of grids --ts runs, on "
           "a pool where Candidates share a pose and bond")
     import tempfile
     from pathlib import Path
@@ -4714,15 +4559,15 @@ def test_plan_counts_equal_the_scans_ts_runs():
                    {"rank": 2, "entry": entry,
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = _route_ts(root, folder, standins, xtb)
         scan_folders = sorted(path for path in (folder / "scans").iterdir()
-                              if (path / "scan" / "job.out").is_file())
-        check("the plan's count is the scans --ts ran",
-              code == 0 and len(plan["scans"]) == len(scan_folders),
-              f"{code} {len(plan['scans'])} {len(scan_folders)} "
+                              if (path / "job.out").is_file())
+        check("the plan's count is the grids --ts ran",
+              code == 0 and len(plan["grids"]) == len(scan_folders),
+              f"{code} {len(plan['grids'])} {len(scan_folders)} "
               f"{(out + err)[-300:]}")
 
 
@@ -5519,7 +5364,7 @@ def test_a_guess_above_the_ceiling_starts_no_optts_and_is_listed():
             [{"rank": 1, "entry": _explore_entry(False),
               "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         prepared = _route_prepare(root / name, folder, plan,
                                   {scan: "interior" for scan in names})
         reference = exrecords.read_reference(folder).energy_eh
@@ -5621,18 +5466,16 @@ BLACK_BOX_TESTS = [
     'test_poses_on_a_later_plan',
     'test_ts_flags_replan',
     'test_status_before_a_plan_prints',
-    'test_the_plan_prints_the_proton_scans_and_the_nested_bound',
-    'test_plan_json_is_schema_five_with_the_nested_bound',
-    'test_a_schema_four_plan_makes_ts_ask_for_a_new_plan',
     'test_status_without_a_plan_prints_only_the_count',
     'test_the_plan_docks_both_ensembles_at_the_conformer_cap',
-    'test_charged_concerted_is_remembered_by_a_later_plan',
+    'test_the_plan_prints_its_grids_and_worst_case_points',
+    'test_plan_json_is_schema_seven_with_grids',
+    'test_an_old_plan_makes_ts_ask_for_a_new_plan',
     'test_plan_json_carries_the_notes',
     'test_the_table_after_plan_says_no_scan_has_run',
     'test_guest_jobs_dock_on_the_hosts_lowest',
     'test_a_plan_docks_every_pair_against_the_other_partners_lowest',
     'test_a_lower_conformer_cap_docks_nothing_new',
-    'test_a_failed_plan_keeps_charged_concerted',
     'test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on',
     'test_propose_enumerate_prints_progress',
     'test_propose_product_bounds_its_search',
@@ -5710,13 +5553,10 @@ TESTS = [
     "test_ts_asks_for_crest_only_while_a_search_can_run",
     "test_a_pair_accepts_a_supplied_search_without_a_readable_identity",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
-    "test_a_one_molecule_plan_keeps_charged_concerted",
-    "test_a_stopped_one_molecule_plan_keeps_charged_concerted",
+    "test_the_plan_prints_its_grids_and_worst_case_points",
+    "test_plan_json_is_schema_seven_with_grids",
+    "test_an_old_plan_makes_ts_ask_for_a_new_plan",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
-    "test_the_plan_prints_the_proton_scans_and_the_nested_bound",
-    "test_plan_json_is_schema_five_with_the_nested_bound",
-    "test_a_schema_four_plan_makes_ts_ask_for_a_new_plan",
-    "test_nested_scans_stay_within_the_plans_bound",
     "test_an_unplanned_reaction_is_in_the_table",
     "test_explore_status_names_the_plan_and_saddles",
     "test_status_without_a_plan_prints_only_the_count",
@@ -5744,15 +5584,12 @@ TESTS = [
     "test_a_docking_that_times_out_is_not_a_clean_plan",
     "test_lowering_the_ceiling_narrows_the_plan",
     "test_a_scan_out_of_the_plan_takes_no_further_step",
-    "test_charged_concerted_is_remembered_by_a_later_plan",
-    "test_a_charged_candidate_with_only_shared_scans_is_planned",
     "test_plan_json_carries_the_notes",
     "test_the_table_after_plan_says_no_scan_has_run",
     "test_guest_jobs_dock_on_the_hosts_lowest",
     "test_a_plan_docks_every_pair_against_the_other_partners_lowest",
     "test_a_lower_conformer_cap_docks_nothing_new",
     "test_a_failed_plan_keeps_its_conformer_cap",
-    "test_a_failed_plan_keeps_charged_concerted",
     "test_the_candidates_checkpoint_survives_a_mid_write_failure",
     "test_a_lower_cap_keeps_the_finished_docking_a_plan_rests_on",
     "test_a_plan_stopped_in_crest_keeps_its_cap",

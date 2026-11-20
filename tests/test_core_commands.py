@@ -229,9 +229,9 @@ print("normal termination of xtb", flush=True)
 
 
 def _status_findings_folder(root):
-    """A planned one-molecule folder where c2's scan waits and c1 and c3 have
-    nothing to report: the #399 image document plus a plan whose one scan
-    answers c2, with no scan folder behind it."""
+    """A planned one-molecule folder where c2's grid waits and c1 and c3 have
+    nothing to report: the #399 image document plus a plan whose one grid
+    answers c2, with no grid folder behind it."""
     import json
 
     folder = root / "reaction"
@@ -241,9 +241,12 @@ def _status_findings_folder(root):
     exrecords.write_plan(folder, {
         "schema": exshared.PLAN_SCHEMA, "solvent": None, "ceiling": 250.0,
         "starts": 2, "poses": [{"point": 1}],
-        "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
-                   "answer": 2, "atoms": [0, 5], "changes": [], "set": []}],
-        "charged_skipped": [], "charged_concerted": False})
+        "grids": [{
+            "name": "p1-g-test", "pose": 1, "answer": 2,
+            "drivers": [[0, 5]],
+            "axes": [{"atoms": [0, 5], "kind": "approach", "begin": 2.0,
+                      "end": 1.82, "points": 2, "driver": 0}],
+            "atoms": [0, 5], "changes": [], "consequences": [], "set": []}]})
     return folder, document
 
 
@@ -2481,25 +2484,32 @@ def test_plan_json_keys_are_stable():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         check("the plan's top-level keys are exactly these",
-              plan["schema"] == 6
+              plan["schema"] == exshared.PLAN_SCHEMA
               and list(plan) == ["schema", "solvent", "ceiling", "starts",
-                                 "pool", "poses", "scans", "charged_skipped",
-                                 "charged_concerted", "conformers", "crest",
-                                 "nested_bound"],
+                                 "pool", "poses", "grids", "conformers",
+                                 "crest"]
+              and "scans" not in plan and "nested_bound" not in plan,
               f"{list(plan)}")
-        plain = [scan for scan in plan["scans"]
-                 if scan["kind"] != "proton-transfer"]
-        proton = [scan for scan in plan["scans"]
-                  if scan["kind"] == "proton-transfer"]
-        check("a one-bond or Concerted scan's keys are exactly these",
-              all(list(scan) == ["kind", "pose", "bonds", "answer", "atoms",
-                                 "changes", "set"] for scan in plain),
-              f"{[list(scan) for scan in plain]}")
-        check("a Proton-transfer scan adds the held bond, the proton and "
-              "its separation",
-              bool(proton) and all(set(scan) == set(exshared.PROTON_SCAN_KEYS)
-                                   for scan in proton),
-              f"{[list(scan) for scan in proton]}")
+        grid_keys = [list(grid) for grid in plan["grids"]]
+        axis_keys = [list(axis) for grid in plan["grids"]
+                     for axis in grid["axes"]]
+        axis_kinds = [[axis["kind"] for axis in grid["axes"]]
+                      for grid in plan["grids"]]
+        check("a grid's keys are exactly these",
+              bool(plan["grids"])
+              and all(keys == ["name", "pose", "answer", "drivers",
+                               "axes", "atoms", "changes", "consequences",
+                               "set"] for keys in grid_keys),
+              f"{grid_keys}")
+        check("an axis' keys are exactly these",
+              all(keys == ["atoms", "kind", "begin", "end", "points",
+                           "driver"]
+                  for keys in axis_keys),
+              f"{axis_keys}")
+        check("a Transferred hydrogen's grid has its H axis last",
+              any(kinds == ["approach", "hydrogen"]
+                  for kinds in axis_kinds),
+              f"{axis_kinds}")
 
 
 def test_refresh_crest_all_covers_every_flexible_partner():
@@ -2914,7 +2924,7 @@ def test_timings_name_every_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3017,9 +3027,9 @@ def test_a_reacted_pose_with_a_candidates_product_is_in_the_table():
               f"{code} {table[:300]} {(out + err)[-200:]}")
 
 
-def test_charge_skips_reach_the_table_and_a_fresh_ts():
-    print("\n#358: a charged Candidate's skipped concerted scan reaches the "
-          "table and a fresh --ts")
+def test_a_charged_candidate_is_planned_like_any_other():
+    print("\n#552: a charged Candidate gets a grid like any other, and "
+          "--charged-concerted is gone")
     import tempfile
     from pathlib import Path
 
@@ -3040,10 +3050,13 @@ def test_charge_skips_reach_the_table_and_a_fresh_ts():
             code, out, err = _route_ts(root, folder, standins, xtb)
         table = (folder / "explore.md").read_text()
         plan = json.loads((folder / "plan.json").read_text())
-        check("explore.md lists the Candidates the charge rule skipped",
-              code == 0 and "--charged-concerted" in table
-              and plan["charged_skipped"],
-              f"{code} plan skipped {plan['charged_skipped']}")
+        check("the charged Candidate shares the first rank's grid",
+              code == 0 and [grid["answer"] for grid in plan["grids"]] == [1]
+              and "charged_skipped" not in plan
+              and "charged_concerted" not in plan,
+              f"{code} {[(grid['name'], grid['answer']) for grid in plan['grids']]}")
+        check("the table names no removed --charged-concerted option",
+              "--charged-concerted" not in table, table[:800])
 
 
 def test_a_crash_in_one_guess_ends_only_it():
@@ -3055,9 +3068,11 @@ def test_a_crash_in_one_guess_ends_only_it():
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         bad = names[0]
@@ -3065,7 +3080,9 @@ def test_a_crash_in_one_guess_ends_only_it():
         crashing.write_text(
             f"#!{sys.executable}\n"
             "import os, sys\n"
-            "here = os.path.basename(os.path.dirname(os.getcwd()))\n"
+            "here = os.path.basename(os.getcwd())\n"
+            "if not here.startswith('p'):\n"
+            "    here = os.path.basename(os.path.dirname(os.getcwd()))\n"
             f"if here == {bad!r} and '--input' in sys.argv[1:]:\n"
             "    print('normal termination of xtb', flush=True)\n"
             "    sys.exit(0)\n"
@@ -3092,9 +3109,9 @@ def test_timings_hold_only_jobs_started():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3120,9 +3137,9 @@ def test_chemchi_overhead_on_an_orca_job():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3216,9 +3233,9 @@ def test_status_text_prints_only_findings_unless_all():
         code, out, err = explore_route(root, folder, "--status")
         lines = out.splitlines()
         rows = [line for line in lines if line.startswith(("c1 ", "c2 ", "c3 "))]
-        check("a Candidate with a waiting scan is printed, with its stage",
+        check("a Candidate with a waiting grid is printed, with its stage",
               code == 0 and len(rows) == 1 and rows[0].startswith("c2 ")
-              and "scans waiting" in rows[0],
+              and "grids waiting" in rows[0],
               f"{code} {out!r} {(err or '')[-200:]}")
         check("the two quiet Candidates' rows are not printed",
               not any(line.startswith(("c1 ", "c3 ")) for line in lines),
@@ -3263,14 +3280,14 @@ def test_a_merged_candidates_set_can_be_the_hit():
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": _explore_entry(True),
+                   {"rank": 2, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
-        one = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
+                 for scan in plan["grids"]}
+        one = next(exshared.scan_folder_name(scan) for scan in plan["grids"]
                    if scan["answer"] == 1)
-        two = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
+        two = next(exshared.scan_folder_name(scan) for scan in plan["grids"]
                    if scan["answer"] == 2)
         modes[one] = modes[two] = "interior"
         full = {one: (-75.0, -460.5), two: (-75.0001, -460.0)}
@@ -3320,8 +3337,8 @@ def test_a_failed_irc_retries_on_the_next_ts():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
-        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        name = exshared.scan_folder_name(plan["grids"][0])
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         irc = prepared / "scans" / name / "irc"
@@ -3390,14 +3407,14 @@ def test_a_mapped_reaction_runs_two_starts():
             document, standins, xtb = _given_reaction_route(root, propose)
             plan = json.loads((root / "plan.json").read_text())
             modes = {exshared.scan_folder_name(scan): "last"
-                     for scan in plan["scans"]}
+                     for scan in plan["grids"]}
             with _route_env(root, root, root / "prepared", modes):
                 code, out, err = explore_route(root, root, "--ts",
                                           "--orca", str(standins["orca"]),
                                           "--xtb", str(xtb),
                                           "--crest", str(standins["crest"]),
                                           "--cores", "1")
-            poses = {scan["pose"] for scan in plan["scans"]}
+            poses = {scan["pose"] for scan in plan["grids"]}
             folders = sorted(path.name for path in (root / "scans").iterdir())
             check(f"a {name} reaction stores two starts",
                   document["starts"] == 2, f"{document.get('starts')}")
@@ -4102,7 +4119,7 @@ BLACK_BOX_TESTS = [
     'test_a_partner_of_unknown_charge_is_a_one_line_refusal',
     'test_a_refused_or_missing_partner_is_a_usage_error',
     'test_a_reacted_pose_with_a_candidates_product_is_in_the_table',
-    'test_charge_skips_reach_the_table_and_a_fresh_ts',
+    'test_a_charged_candidate_is_planned_like_any_other',
     'test_a_supplied_pool_on_a_pair_names_its_partner_and_its_own_search',
     'test_a_supplied_pool_of_another_molecule_is_refused_for_a_pair',
     'test_push_is_gone',
@@ -4185,7 +4202,7 @@ TESTS = [
     "test_hit_is_the_answering_candidates_set",
     "test_the_seed_set_is_in_the_table",
     "test_a_reacted_pose_with_a_candidates_product_is_in_the_table",
-    "test_charge_skips_reach_the_table_and_a_fresh_ts",
+    "test_a_charged_candidate_is_planned_like_any_other",
     "test_a_crash_in_one_guess_ends_only_it",
     "test_timings_hold_only_jobs_started",
     "test_chemchi_overhead_on_an_orca_job",

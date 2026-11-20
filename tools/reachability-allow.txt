@@ -2,3 +2,4 @@
 # argparse action, or a name looked up by string. One per line, as
 #   <path under the package's parent>:<name>  # the reason it is unseen
 # An entry the check no longer needs fails it, so this list only shrinks.
+chemchi/core/explore_kept.py:kept_for  # tests build the kept set the record readers take

@@ -7,15 +7,14 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from . import bondset, candidates, chain, pool
-from .bondset import BondSet, as_set
+from . import bondset, chain, pool
+from .bondset import as_set
 from .candidates import Candidates, as_candidates
 from .explore_pools import dock_pool
 from .explore_records import read_set
-from . import graph as cgr
 
 from . import explore_shared as shared
-from .explore_shared import ExploreError, NESTED_HOLDS, PROTON_HOLDS, scan_target
+from .explore_shared import ExploreError
 from .geometry import bonds
 
 
@@ -209,135 +208,35 @@ def pool_poses(plan: chain.Plan) -> list:
     _POOL_CACHE[key] = poses
     return poses
 
-def _scan_key(scan: dict) -> tuple:
-    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan["bonds"]))
-    held = round(float(scan.get("held_separation") or 0.0), 6)
-    return (scan["kind"], scan["pose"], bonds, held)
+def _grid_key(grid: dict) -> tuple:
+    return (grid["pose"],
+            tuple((tuple(axis["atoms"]), round(float(axis["end"]), 6))
+                  for axis in grid["axes"]),
+            tuple(tuple(pair) for pair in grid["drivers"]))
 
-def _is_hydrogen(element: str) -> bool:
-    return element == "H"
 
-def heavy_changes(changes: list, atoms: list) -> list:
-    """The changed bonds with a heavy atom at each end."""
-    return [change for change in changes
-            if not any(_is_hydrogen(atoms[atom][0])
-                       for atom in change["bond"])]
+def plan_grids(document: Candidates | dict, sets: dict, poses: list,
+               starts: int, tree: Path | str | None = None) -> tuple[list, list]:
+    """The Coordinate grids a run plans, and the (rank, pose) pairs whose
+    coordinate is degenerate in both axes.
 
-def _proton_transfers(changes: list, atoms) -> list:
-    """Each transferring hydrogen in a resolved set: `(h, donor, acceptor)`
-    for a broken bond to H and a formed bond from the same H. A Candidate
-    with no such pair moves no proton."""
-    donors: dict = {}
-    acceptors: dict = {}
-    for change in changes:
-        first, second = change["bond"]
-        for h, other in ((first, second), (second, first)):
-            if not _is_hydrogen(atoms[h][0]):
-                continue
-            table = donors if change["kind"] == cgr.BROKEN else acceptors
-            table.setdefault(h, []).append(other)
-    found = []
-    for h in sorted(donors):
-        if h not in acceptors:
-            continue
-        found.append((h, sorted(donors[h])[0], sorted(acceptors[h])[0]))
-    return found
+    Every kept Candidate's shortlisted pose is mapped onto its set. The
+    changed bonds are classified into Drivers and Consequences; a grid is one
+    (pose, ordered Driver list) and answers to the first Candidate in rank
+    order that planned it. The `atoms` and `changes` are that Candidate's
+    whole resolved set, so the TS-active OptTS and the gate read one
+    Candidate's set."""
+    from . import explore_grid
 
-def _held_heavy_bond(changes: list, atoms, h: int, donor: int,
-                     acceptor: int):
-    """The heavy bond a proton scan holds: the forming heavy bond sharing a
-    heavy atom with the H's donor or acceptor, the largest pose-to-target
-    change on a tie; a set with no such forming bond holds the changed heavy
-    bond with the largest change."""
-    heavy = heavy_changes(changes, atoms)
-    if not heavy:
-        return None
-
-    def change_size(change: dict) -> float:
-        first, second = change["bond"]
-        begin = math.dist(atoms[first][1:], atoms[second][1:])
-        target = scan_target([atom[0] for atom in atoms], change)
-        return abs(begin - target)
-
-    forming = [change for change in heavy if change["kind"] == cgr.FORMED]
-    sharing = [change for change in forming
-               if donor in change["bond"] or acceptor in change["bond"]]
-    chosen = sharing or heavy
-    best = max(chosen, key=lambda change: (change_size(change),
-                                           tuple(sorted(change["bond"]))))
-    return sorted(best["bond"])
-
-def _proton_scans(changes: list, atoms, pose, rank: int, candidate: dict):
-    """The Proton-transfer scans one pose plans: one per transferring H and
-    held separation, each holding a heavy bond near its TS separation while
-    the proton moves from donor to acceptor."""
-    scans = []
-    for h, donor, acceptor in _proton_transfers(changes, atoms):
-        held = _held_heavy_bond(changes, atoms, h, donor, acceptor)
-        if held is None:
-            continue
-        covalent = bondset.covalent_sum(atoms[held[0]][0], atoms[held[1]][0])
-        for extra in PROTON_HOLDS:
-            scan = {"kind": "proton-transfer", "pose": pose.index,
-                    "bonds": sorted([held, sorted([h, acceptor])]),
-                    "held": held, "proton": sorted([h, acceptor]),
-                    "held_separation": round(covalent + extra, 6),
-                    "answer": rank, "atoms": sorted({atom for change in changes
-                                                     for atom in change["bond"]}),
-                    "changes": changes, "set": candidate["changes"]}
-            scans.append(scan)
-    return scans
-
-def set_heavy_changes(setdoc: BondSet | dict) -> list:
-    """A set's changed bonds with a heavy atom at each end."""
-    setdoc = as_set(setdoc)
-    return [change for change in setdoc.changes
-            if all(not _is_hydrogen(bondset.element(setdoc, atom))
-                   for atom in change["atoms"])]
-
-def nested_bound(document: Candidates | dict, sets: dict, poses: list,
-                 starts: int) -> int:
-    """The Nested fallback's worst case: three holds for every shortlisted
-    pose of a Candidate with at least two changed heavy-atom bonds."""
-    document = as_candidates(document)
-    count = 0
-    for candidate in document.candidates:
-        setdoc = sets.get(candidate["rank"])
-        if setdoc is None:
-            continue
-        if len(set_heavy_changes(setdoc)) < 2:
-            continue
-        count += len(pool.shortlist(setdoc, poses, starts))
-    return NESTED_HOLDS * count
-
-def plan_scans(document: Candidates | dict, sets: dict, poses: list,  # noqa: C901, PLR0912, PLR0913
-               starts: int, charged_concerted: bool = False,
-               tree: Path | str | None = None) -> tuple[list, list]:
-    """The scans a run plans, and the Candidates skipped by the charge rule.
-
-    Every kept Candidate's shortlisted pose is mapped onto its set. A
-    one-bond scan is planned for each changed bond, except a breaking bond to
-    hydrogen. A proton-transfer Candidate -- one whose step breaks a bond to
-    H and forms one from the same H while a heavy bond changes -- gets
-    Proton-transfer scans in place of its Concerted scan; every other
-    charge-free Candidate gets the Concerted scan over all its changed bonds.
-    A pose and bond (or pose and bond list) is one scan, whichever Candidates
-    share it, and it answers to the first in rank order that planned it. Its
-    `bonds` are the scanned bonds; its `atoms` and `changes` are that
-    Candidate's whole resolved set, so the TS-active OptTS and the gate read
-    one Candidate's set."""
     document = as_candidates(document)
     sets = {rank: as_set(setdoc) for rank, setdoc in sets.items()}
-    scans, seen, skipped = [], set(), []
+    grids, seen, no_grid = [], set(), []
     for candidate in document.candidates:
         rank = candidate["rank"]
         setdoc = sets.get(rank)
         if setdoc is None:
             continue
         shortlist = pool.shortlist(setdoc, poses, starts)
-        if not shortlist:
-            continue
-        free = candidates.charge_free(document, candidate, tree)
         for pose in shortlist:
             found = pool.resolve(setdoc, pose.atoms)
             if found is None:
@@ -345,59 +244,51 @@ def plan_scans(document: Candidates | dict, sets: dict, poses: list,  # noqa: C9
             pairs = [tuple(sorted(pair)) for pair in found.changes]
             changes = [{"bond": list(pair), "kind": change["kind"]}
                        for pair, change in zip(pairs, setdoc.changes)]
-            atoms = sorted({atom for pair in pairs for atom in pair})
-            for change in changes:
-                first, second = change["bond"]
-                if change["kind"] == cgr.BROKEN and "H" in (
-                        pose.atoms[first][0], pose.atoms[second][0]):
-                    continue
-                scan = {"kind": "one-bond", "pose": pose.index,
-                        "bonds": [change["bond"]], "answer": rank,
-                        "atoms": atoms, "changes": changes,
-                        "set": candidate["changes"]}
-                key = _scan_key(scan)
-                if key in seen:
-                    continue
-                seen.add(key)
-                scans.append(scan)
-            protons = _proton_scans(changes, pose.atoms, pose, rank, candidate)
-            if protons:
-                # A proton-moving Candidate's linear Concerted path is the
-                # asynchronous one the Proton-transfer scans exist to
-                # replace. A proton transfer is allowed for a charged
-                # Candidate, so the charge-free rule does not gate it.
-                for scan in protons:
-                    key = _scan_key(scan)
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    scans.append(scan)
+            classes = explore_grid.classify(changes, pose.atoms)
+            drivers = classes["drivers"]
+            if not drivers:
                 continue
-            if not free and not charged_concerted:
-                if rank not in skipped:
-                    skipped.append(rank)
+            axes = explore_grid.axes_for(drivers)
+            if all(axis["points"] == 1 for axis in axes):
+                no_grid.append((rank, pose.index))
                 continue
-            scan = {"kind": "concerted", "pose": pose.index,
-                    "bonds": [list(pair) for pair in sorted(pairs)],
-                    "answer": rank, "atoms": atoms, "changes": changes,
-                    "set": candidate["changes"]}
-            key = _scan_key(scan)
+            grid = {
+                "name": explore_grid.grid_name(pose.index, drivers),
+                "pose": pose.index,
+                "answer": rank,
+                "drivers": [list(driver["bond"]) for driver in drivers],
+                "axes": axes,
+                "atoms": sorted({atom for pair in pairs for atom in pair}),
+                "changes": changes,
+                "consequences": [
+                    {"bond": list(change["bond"]), "kind": change["kind"]}
+                    for change in classes["consequences"]],
+                "set": candidate["changes"],
+            }
+            key = _grid_key(grid)
             if key in seen:
                 continue
             seen.add(key)
-            scans.append(scan)
-    return scans, skipped
+            grids.append(grid)
+    return grids, no_grid
 
-def merged_scans(old: list, new: list) -> tuple[list, int]:
-    """The re-planned scans: `old`'s that the new plan still wants, kept as
+
+def worst_case_points(grids: list) -> int:
+    """Every grid computed in full: the product of each grid's axis points."""
+    return sum(
+        math.prod(axis["points"] for axis in grid["axes"])
+        for grid in grids)
+
+
+def merged_grids(old: list, new: list) -> tuple[list, int]:
+    """The re-planned grids: `old`'s that the new plan still wants, kept as
     they are, then the `new` ones it does not hold; and how many of `new` are
-    new. A planned scan the new plan does not want leaves it, finished or
-    not, so a smaller region or fewer --starts plans less.
-    What a dropped scan already found stays in its own `saddle.json`."""
-    wanted = {_scan_key(scan) for scan in new}
-    held = {_scan_key(scan) for scan in old}
-    kept = [scan for scan in old if _scan_key(scan) in wanted]
-    fresh = [scan for scan in new if _scan_key(scan) not in held]
+    new. A planned grid the new plan does not want leaves it, finished or
+    not. What a dropped grid already found stays in its own `saddle.json`."""
+    wanted = {_grid_key(grid) for grid in new}
+    held = {_grid_key(grid) for grid in old}
+    kept = [grid for grid in old if _grid_key(grid) in wanted]
+    fresh = [grid for grid in new if _grid_key(grid) not in held]
     return [*kept, *fresh], len(fresh)
 
 

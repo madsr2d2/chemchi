@@ -167,7 +167,9 @@ def _sleepy_xtb(root, log):
     path.write_text(f"#!{sys.executable}\n"
                     "import sys, time, os\n"
                     "if '--input' in sys.argv[1:]:\n"
-                    f"    open({str(log)!r}, 'a').write(os.getcwd() + chr(10))\n"
+                    f"    handle = open({str(log)!r}, 'a')\n"
+                    "    handle.write(os.getcwd() + chr(10))\n"
+                    "    handle.flush()\n"
                     "    time.sleep(2)\n"
                     + _ROUTE_SCAN_XTB)
     path.chmod(0o755)
@@ -187,9 +189,9 @@ def _stop_a_route_job(signum):
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         try:
@@ -228,6 +230,29 @@ def _stop_a_route_job(signum):
             _kill_under(folder)
 
 
+def _hanging_xtb(root):
+    """The stand-in xtb, with the hang keyed by the grid folder's own name.
+    The shared stand-in reads the folder above the working directory, which
+    is `scans/` for a grid's outer 1-D scan."""
+    from pathlib import Path
+
+    path = Path(root) / "hanging-xtb"
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, time\n"
+        "here = os.path.basename(os.getcwd())\n"
+        "if not here.startswith('p'):\n"
+        "    here = os.path.basename(os.path.dirname(os.getcwd()))\n"
+        "if os.environ.get('ROUTE_SCAN_HANG') == here "
+        "and '--input' in sys.argv[1:]:\n"
+        "    open(os.environ['ROUTE_SCAN_HANG_MARKER'], 'w').write(here)\n"
+        "    time.sleep(3600)\n"
+        "    sys.exit(0)\n"
+        + _ROUTE_SCAN_XTB)
+    path.chmod(0o755)
+    return path
+
+
 def _route_stopped_folder(root):
     """A planned folder with one finished saddle, then a widened plan whose
     last new scan hangs in the stand-in. Returns what the stop tests need."""
@@ -237,8 +262,8 @@ def _route_stopped_folder(root):
         root, [{"rank": 1, "entry": _explore_entry(False),
                 "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
         poses=poses)
-    first = exshared.scan_folder_name(plan["scans"][0])
-    modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+    first = exshared.scan_folder_name(plan["grids"][0])
+    modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
     modes[first] = "interior"
     prepared = _route_prepare(root, folder, plan, modes)
     with _route_env(root, folder, prepared, modes):
@@ -253,12 +278,13 @@ def _route_stopped_folder(root):
         raise AssertionError(f"the stop fixture's widened --plan exited {code}: "
                              f"{out}{err}")
     widened = json.loads((folder / "plan.json").read_text())
-    names = [exshared.scan_folder_name(scan) for scan in widened["scans"]]
+    names = [exshared.scan_folder_name(scan) for scan in widened["grids"]]
     fresh = [name for name in names if name not in modes]
     hang = fresh[-1]
     modes = {name: "last" for name in names}
     modes[first] = "interior"
-    return folder, widened, standins, xtb, prepared, modes, hang, first
+    return (folder, widened, standins, _hanging_xtb(root), prepared, modes,
+            hang, first)
 
 
 def test_barrier_refuses_a_freq_job_without_thermochemistry():
@@ -2424,11 +2450,11 @@ def test_a_candidate_whose_jobs_died_reads_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
-        for item in plan["scans"]:
-            scan = folder / "scans" / exshared.scan_folder_name(item) / "scan"
+        name = exshared.scan_folder_name(plan["grids"][0])
+        for item in plan["grids"]:
+            scan = folder / "scans" / exshared.scan_folder_name(item)
             scan.mkdir(parents=True, exist_ok=True)
-            (scan / "job.out").write_text("normal termination of xtb\n")
+            (scan / "grid.json").write_text("{}\n")
         active = folder / "scans" / name / "ts-active"
         active.mkdir(parents=True, exist_ok=True)
         (active / "job.out").write_text(
@@ -2454,9 +2480,9 @@ def test_sigterm_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2509,9 +2535,9 @@ def test_a_stop_signals_only_the_runs_children():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         bystander = _orca_bystander(root)
@@ -2563,7 +2589,7 @@ def test_ctrl_c_during_an_orca_job_stops_the_run():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2628,7 +2654,7 @@ def test_ctrl_c_stops_the_queue():
         total = len(log.read_text().splitlines())
         table = folder / "explore.md"
         check("Ctrl-C starts no further scan", total == at_signal,
-              f"{at_signal} at the signal, {total} in all of {len(plan['scans'])}")
+              f"{at_signal} at the signal, {total} in all of {len(plan['grids'])}")
         check("Ctrl-C writes the table as SIGTERM does", table.is_file(),
               out[-300:])
         _stop_cleanup(process, folder)
@@ -2711,9 +2737,9 @@ def test_a_stopped_job_does_not_read_running():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         try:

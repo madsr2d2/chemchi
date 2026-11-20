@@ -2488,8 +2488,8 @@ def test_the_skill_describes_the_product_table():
     check("it names the separated partners as the scale",
           "separated partners" in words, words[:300])
     check("it names the route's funnel and marks",
-          "Candidates → stable → under the ceiling → poses → scans → TS guesses "
-          "→ gate passed → distinct saddles → verified" in words
+          "Candidates → coordinates → grids → guesses under the ceiling → "
+          "OptTS → IRC saddles → verified" in words
           and "first step" in words and "same graph" in words
           and "verified" in words, words[:300])
     check("it gives the height wording",
@@ -3314,12 +3314,12 @@ def test_the_skill_states_the_unattended_path():
                  "A failed IRC retries on the next `--ts`"):
         check(f"a cut kept the fact: {fact[:50]}", fact in words, fact)
     check("the region sentences promise no partial rerun: a wider region is "
-          "a new enumeration, and the plan lists the scans it does not hold "
+          "a new enumeration, and the plan lists the grids it does not hold "
           "as new",
           "only the new scans run" not in words
           and "a wider region is a new `propose --enumerate`, which replaces "
               "`candidates.json`, so `--plan` runs again" in words
-          and "plans the scans the folder does not hold as `new scans`" in words,
+          and "plans the grids the folder does not hold as `new grids`" in words,
           words[:200])
     stale = []
     for base in ("src", "docs/skill-evals", *(page.relative_to(root).as_posix()

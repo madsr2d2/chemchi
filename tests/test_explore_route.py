@@ -56,7 +56,6 @@ from support.fixtures import (
     _explore_folder,
     _fake_orca,
     _fake_program,
-    _finish_a_scan,
     _finish_scan,
     _finished_one_crest,
     _finished_supplied_search,
@@ -358,15 +357,13 @@ def _proton_irc_ends():
 
 
 def _proton_route_prepare(root, folder, plan, modes):
-    """The ORCA and xtb outputs the proton scans need, with IRC ends that
-    match the c9 set."""
+    """The ORCA and xtb outputs the c9 grid needs, with IRC ends that match
+    the c9 set."""
 
     prepared = _route_prepare(root, folder, plan, modes)
     reactant, product = _proton_irc_ends()
-    for scan in plan["scans"]:
-        if scan["kind"] != "proton-transfer":
-            continue
-        name = exshared.scan_folder_name(scan)
+    for grid in plan["grids"]:
+        name = exshared.scan_folder_name(grid)
         irc = prepared / "scans" / name / "irc"
         irc.mkdir(parents=True, exist_ok=True)
         (irc / "job.out").write_text(BENCH_IRC_OUT)
@@ -496,6 +493,21 @@ def _gate_items():
 def _summary(folder):
     path = folder / "explore.md"
     return path.read_text() if path.is_file() else ""
+
+
+def _grid_with_guess(folder, scan, guess=(0, 0), above=False):
+    """A finished grid whose bottleneck path gave a guess: the state a
+    status or funnel test only reads."""
+    import json
+
+    _finish_scan(folder, scan)
+    path = folder / "scans" / exshared.scan_folder_name(scan) / "grid.json"
+    document = json.loads(path.read_text())
+    document["guess"] = list(guess)
+    document["guess_energy"] = -20.0
+    document["above_ceiling"] = above
+    path.write_text(json.dumps(document) + "\n")
+    return path
 
 
 def _push_atoms(path):
@@ -3243,13 +3255,19 @@ def test_the_known_limits_name_linear_interpolation():
     import tempfile
     from pathlib import Path
 
-    limitation = ("A Concerted scan interpolates every changed bond linearly, "
+    limitation = ("A linear scan interpolates every changed bond linearly, "
                   "so an asynchronous proton transfer can be missed")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, document = _route_table_folder(root)
         plan = _route_plan(scans=1, poses=1)
-        _finish_scan(folder, plan["scans"][0])
+        _finish_scan(folder, plan["grids"][0])
+        # The route report reads a plan-start marker from the grid's own
+        # `scan/job.out`; write it so this reads the started route.
+        started = (folder / "scans"
+                   / exshared.scan_folder_name(plan["grids"][0]) / "scan")
+        started.mkdir(parents=True)
+        (started / "job.out").write_text("normal termination of xtb\n")
         missing = exstatus.render_route_table(document, plan, [], tree=folder)
         check("a started route with no own saddle names the limitation",
               limitation in missing, missing[-900:])
@@ -3258,7 +3276,11 @@ def test_the_known_limits_name_linear_interpolation():
         root = Path(tmp)
         folder, document = _route_table_folder(root)
         plan = _route_plan(scans=1, poses=1)
-        _finish_scan(folder, plan["scans"][0])
+        _finish_scan(folder, plan["grids"][0])
+        started = (folder / "scans"
+                   / exshared.scan_folder_name(plan["grids"][0]) / "scan")
+        started.mkdir(parents=True)
+        (started / "job.out").write_text("normal termination of xtb\n")
         _route_saddle(folder, "p1-0-5", bench_pair_at(2.0),
                       bench_pair_at(1.52))
         found = exstatus.render_route_table(
@@ -3268,8 +3290,8 @@ def test_the_known_limits_name_linear_interpolation():
 
 
 def test_the_route_finds_the_c9_hydration_saddle():
-    print("\n#419: the c9 hydration Candidate's Proton-transfer scan finds "
-          "its own saddle, and the table names the scan")
+    print("\n#419: the c9 hydration Candidate's Coordinate grid finds its "
+          "own saddle, and the table names the grid")
     import json
     import tempfile
     from pathlib import Path
@@ -3280,9 +3302,8 @@ def test_the_route_finds_the_c9_hydration_saddle():
             root, [{"rank": 1, "entry": _proton_entry(),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {exshared.scan_folder_name(scan):
-                 ("interior" if scan["kind"] == "proton-transfer" else "last")
-                 for scan in plan["scans"]}
+        modes = {exshared.scan_folder_name(grid): "interior"
+                 for grid in plan["grids"]}
         prepared = _proton_route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -3295,8 +3316,8 @@ def test_the_route_finds_the_c9_hydration_saddle():
         table = (folder / "explore.md").read_text()
         document = json.loads((folder / "candidates.json").read_text())
         row = exstatus.read_status(folder, document)["candidates"][0]
-        check("the route exits 0 and records a verified proton-transfer saddle",
-              code == 0 and any(record.kind == "proton-transfer"
+        check("the route exits 0 and records a verified grid saddle",
+              code == 0 and any(record.kind == "grid"
                                 for record in own),
               f"{code} {[(r.kind, r.verified) for r in saddles]} "
               f"{(out + err)[-500:]}")
@@ -3308,9 +3329,9 @@ def test_the_route_finds_the_c9_hydration_saddle():
                              record.reaction["broken"]) == [("C", "H")]
                   for record in own),
               f"{[record.reaction for record in own]}")
-        check("explore.md has the scan column and a proton-transfer row",
+        check("explore.md has the scan column and a grid row",
               "| saddle | scan | candidate |" in table
-              and "| proton-transfer |" in table, table[:800])
+              and "| grid |" in table, table[:800])
         check("the Candidate's stage is hit", row["stage"] == "hit",
               f"{row}")
 
@@ -3459,10 +3480,10 @@ def test_the_route_runs_a_saddle_end_to_end():
             root, [{"rank": 1, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan):
                  ("interior" if exshared.scan_folder_name(scan) == name else "last")
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -3512,12 +3533,12 @@ def test_ts_active_uses_the_answering_candidate_atoms():
                    {"rank": 2, "entry": _explore_entry(True),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        shared = next(scan for scan in plan["scans"]
-                      if scan["kind"] == "one-bond" and scan["bonds"] == [[0, 5]])
-        check("the shared one-bond scan answers to the lower rank",
+        shared = next(grid for grid in plan["grids"]
+                      if grid["drivers"] == [[0, 5]])
+        check("the shared grid answers to the lower rank",
               shared["answer"] == 1 and shared["atoms"] == [0, 5],
               f"{shared}")
-        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["grids"]}
         modes[exshared.scan_folder_name(shared)] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3548,7 +3569,7 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         broken = prepared / "scans" / name / "ts-active"
@@ -3561,12 +3582,17 @@ def test_ts_active_failure_does_not_stop_the_full_stage():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        guess = (folder / "scans" / name / "full" / "guess.xyz").read_text()
-        top = (folder / "scans" / name / "scan" / "pose.xyz").read_text()
-        check("the full stage ran from the scan's top frame",
+        guess = _push_atoms(folder / "scans" / name / "full" / "guess.xyz")
+        grid = json.loads((folder / "scans" / name / "grid.json").read_text())
+        profile = exroute.read_scan_profile(
+            folder / "scans" / name / "xtbscan.log")
+        top = profile[grid["guess"][1]][1]
+        check("the full stage ran from the grid's top frame",
               code == 0 and "TS_Active_Atoms" not in
               (folder / "scans" / name / "full" / "job.inp").read_text()
-              and guess.splitlines()[2:] == top.splitlines()[2:],
+              and all(abs(one[axis] - float(two[axis])) < 1e-6
+                      for one, two in zip(guess, top)
+                      for axis in (1, 2, 3)),
               f"{code} {(out + err)[:400]}")
 
 
@@ -3578,12 +3604,17 @@ def test_two_guesses_reaching_one_saddle_get_one_irc():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        # Two poses give four one-bond and two concerted scans at two poses.
+        poses = [bench_pair_at(2.0), bench_pair_at(2.05), bench_pair_at(2.10)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--starts", "3")
+        plan = json.loads((folder / "plan.json").read_text())
+        # Three poses give three grids, one guess each.
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         first, second, third = names[0], names[1], names[2]
         prepared = _route_prepare(root, folder, plan, modes, full={
@@ -3621,7 +3652,7 @@ def test_a_refused_job_ends_only_its_guess():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         # The first guess's full input is already there and unreadable: `run`
@@ -3687,7 +3718,7 @@ sys.exit(0)
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
         prepared = _route_prepare(root, folder, plan, modes)
         orca = root / "overlap-orca"
@@ -3732,7 +3763,7 @@ sys.exit(0)
                             "product": {"smiles": "CC", "charge": 0,
                                         "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name2 = exshared.scan_folder_name(plan2["scans"][0])
+        name2 = exshared.scan_folder_name(plan2["grids"][0])
         modes2 = {name2: "interior"}
         prepared2 = _route_prepare(root / "one", folder2, plan2, modes2)
         with _route_env(root / "one", folder2, prepared2, modes2):
@@ -3768,7 +3799,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
             path = folder / "partners" / name / "job.inp"
             path.write_text(path.read_text().replace("* xyz 0 1",
                                                      f"* xyz {charge} {mult}"))
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         calls = root / "route-xtb-calls.log"
@@ -3778,7 +3809,7 @@ def test_a_charged_pair_carries_its_charge_through_the_route():
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "1")
-        scan = (folder / "scans" / name / "scan" / "job.xtb").read_text()
+        scan = (folder / "scans" / name / "job.xtb").read_text()
         stage = (folder / "scans" / name / "full" / "job.inp").read_text()
         irc = (folder / "scans" / name / "irc" / "job.inp").read_text()
         end = next((line for line in calls.read_text().splitlines()
@@ -3872,10 +3903,10 @@ def test_the_orca_inputs_are_the_measured_ones():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        scan = plan["scans"][0]
+        scan = plan["grids"][0]
         name = exshared.scan_folder_name(scan)
         modes = {exshared.scan_folder_name(item): "last"
-                 for item in plan["scans"]}
+                 for item in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3935,9 +3966,9 @@ def test_no_irc_then_ts_runs_the_irc():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -3966,9 +3997,9 @@ def test_ts_then_no_irc_keeps_the_verified_saddle():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -4063,17 +4094,17 @@ def test_a_lower_pass_in_a_later_run_is_one_saddle():
         with _route_env(root, folder, root / "prepared"):
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                              "--starts", "1")
-        planned = [item for item in plan["scans"] if item["pose"] == 1]
-        exrecords.write_plan(folder, {**plan, "scans": planned})
+        planned = [item for item in plan["grids"] if item["pose"] == 1]
+        exrecords.write_plan(folder, {**plan, "grids": planned})
         first = exshared.scan_folder_name(planned[0])
         modes = {exshared.scan_folder_name(item): "last"
-                 for item in plan["scans"]}
+                 for item in plan["grids"]}
         modes[first] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             t_code, t_out, t_err = _route_ts(root, folder, standins, xtb)
         other = exshared.scan_folder_name(
-            next(item for item in plan["scans"] if item["pose"] == 2))
+            next(item for item in plan["grids"] if item["pose"] == 2))
         modes[other] = "interior"
         prepared = _route_prepare(root, folder, plan, modes,
                                   full={other: (-75.0 - 0.1 / 2625.5, -461.0)})
@@ -4102,7 +4133,7 @@ def test_a_merged_ts_stays_readable_in_explore_md():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         check("the plan holds two scans, one per pose", len(names) >= 2,
               f"{names}")
         if len(names) < 2:
@@ -4144,17 +4175,23 @@ def test_a_folded_ts_is_named_under_the_saddle_it_merged_into():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        poses = [bench_pair_at(2.0 + 0.05 * index) for index in range(4)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0), bench_pair_at(2.5)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
+            poses=poses)
+        with _route_env(root, folder, root / "prepared"):
+            code, out, err = _route_plan_run(root, folder, standins, xtb,
+                                             "--starts", "4")
+        plan = json.loads((folder / "plan.json").read_text())
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
         modes = {name: "interior" for name in names}
-        # 0.25 kJ/mol apart: the merge keeps the first and third passes and
-        # folds the second into the first, though it is also within 0.25 of
-        # the third.
+        # 0.25 kJ/mol apart: the merge keeps the first and fourth passes and
+        # folds the second and third into the first, though each is also
+        # within 0.25 of the other.
         step = 0.25 / EH_TO_KJ_PER_MOL
-        full = {name: (-75.0 + index * step, (-460.0, -20.0))
+        offsets = [0.0, 1.0, 1.0, 2.0]
+        full = {name: (-75.0 + offsets[index] * step, (-460.0, -20.0))
                 for index, name in enumerate(names)}
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
@@ -4244,13 +4281,14 @@ def test_the_funnel_reads_the_route():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
-        names = [exshared.scan_folder_name(scan) for scan in plan["scans"]]
-        # Hand-made records: four guesses, three gate passes, two saddles,
-        # one verified.
-        for name in names[:4]:
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
+        # Hand-made records: two grids, two guesses, one gate pass, two
+        # saddles, one verified.
+        for scan in plan["grids"]:
+            _grid_with_guess(folder, scan)
+        for name in names:
             (folder / "scans" / name / "ts-active").mkdir(parents=True, exist_ok=True)
-        for name in names[:3]:
-            (folder / "scans" / name / "pass.json").write_text("{}\n")
+        (folder / "scans" / names[0] / "pass.json").write_text("{}\n")
         document = json.loads((folder / "candidates.json").read_text())
         _route_saddle(folder, names[0], bench_pair_atoms(2.10),
                       bench_pair_atoms(1.40))
@@ -4260,16 +4298,18 @@ def test_the_funnel_reads_the_route():
         text = exstatus.render_route_table(document, plan,
                                           exrecords.read_saddles(folder, exkept.kept_for(folder)),
                                           tree=folder)
-        check("the counts are Candidates 1, poses 2, scans 4, guesses 4, "
-              "under the ceiling 4, gate passed 3, saddles 2, verified 1",
-              funnel == {"candidates": 1, "under_ceiling": 4,
-                         "poses": 2, "scans": 4, "guesses": 4,
-                         "gate_passed": 3, "saddles": 2, "verified": 1},
+        check("the counts are Candidates 1, coordinates 2, grids 2, "
+              "guesses 2, under the ceiling 2, gate passed 1, saddles 2, "
+              "verified 1",
+              funnel == {"candidates": 1, "coordinates": 2, "grids": 2,
+                         "under_ceiling": 2, "poses": 2, "scans": 2,
+                         "guesses": 2, "gate_passed": 1, "saddles": 2,
+                         "verified": 1},
               f"{funnel}")
         check("the funnel's text is the route's",
-              "Candidates 1 \u2192 poses 2 \u2192 scans 4 \u2192 TS guesses 4 "
-              "\u2192 under the ceiling 4 \u2192 gate passed 3 "
-              "\u2192 distinct saddles 2 \u2192 verified 1" in text, text[:500])
+              "Candidates 1 \u2192 coordinates 2 \u2192 grids 2 "
+              "\u2192 guesses under the ceiling 2 \u2192 OptTS 1 "
+              "\u2192 IRC saddles 2 \u2192 verified 1" in text, text[:500])
 
 
 def test_the_route_table_marks_a_symmetry_image():
@@ -4283,32 +4323,33 @@ def test_the_route_table_marks_a_symmetry_image():
         folder = Path(tmp) / "reaction"
         folder.mkdir()
         document = _one_molecule_image_document()
-        plan = {"schema": 4, "solvent": None, "ceiling": 250.0, "starts": 2,
+        plan = {"schema": 7, "solvent": None, "ceiling": 250.0, "starts": 2,
                 "poses": [{"point": 1}, {"point": 2}],
-                "scans": [
-                    {"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
-                     "answer": 2, "atoms": [0, 5], "changes": [], "set": []},
-                    {"kind": "one-bond", "pose": 2, "bonds": [[0, 5]],
-                     "answer": 1, "atoms": [0, 5], "changes": [], "set": []}],
-                "charged_skipped": [], "charged_concerted": False}
+                "grids": [
+                    {"name": "p1-0-5", "pose": 1, "answer": 2,
+                     "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
+                     "changes": [], "consequences": [], "set": []},
+                    {"name": "p2-0-5", "pose": 2, "answer": 1,
+                     "drivers": [[0, 5]], "axes": [], "atoms": [0, 5],
+                     "changes": [], "consequences": [], "set": []}]}
         saddles = []
-        for scan in plan["scans"]:
+        for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
             saddles.append({
-                "scan": name, "kind": "one-bond", "answer": scan["answer"],
+                "scan": name, "kind": "grid", "answer": scan["answer"],
                 "job": f"scans/{name}/full", "energy_eh": -75.0,
                 "imaginary": -460.0, "imaginary_modes": [-460.0],
                 "height_kj": 40.0, "verified": False, "no_irc": True,
                 "reaction": None, "ends": None, "rc_energy_eh": None,
                 "pc_energy_eh": None, "barrier_kj": None})
         text = exstatus.render_route_table(document, plan, saddles, tree=folder)
-        later = f"scans/{exshared.scan_folder_name(plan['scans'][0])}/full"
-        earlier = f"scans/{exshared.scan_folder_name(plan['scans'][1])}/full"
+        later = f"scans/{exshared.scan_folder_name(plan['grids'][0])}/full"
+        earlier = f"scans/{exshared.scan_folder_name(plan['grids'][1])}/full"
         check("the later image's candidate cell reads cN (symmetry image of cM)",
-              f"| {later} | one-bond | c2 (symmetry image of c1) |" in text,
+              f"| {later} | grid | c2 (symmetry image of c1) |" in text,
               text[:900])
         check("the earlier Candidate's cell is unmarked",
-              f"| {earlier} | one-bond | c1 |" in text
+              f"| {earlier} | grid | c1 |" in text
               and "c1 (symmetry image" not in text, text[:900])
 
 
@@ -4320,23 +4361,23 @@ def test_the_route_adds_little_between_jobs():
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(20)]
+        poses = [bench_pair_at(2.0 + 0.01 * index) for index in range(40)]
         folder, plan, standins, xtb = _route_folder(
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=poses)
-        # Every one of the 20 poses is a start: 40 scans, one worker at
-        # --cores 2.
+        # Every one of the 40 poses is a start: 40 one-dimensional grids,
+        # one xtb scan each, at --cores 2.
         with _route_env(root, folder, root / "prepared"):
-            code, out, err = explore_route(root, folder, "--plan", "--starts", "20",
+            code, out, err = explore_route(root, folder, "--plan", "--starts", "40",
                                       "--orca", str(standins["orca"]),
                                       "--xtb", str(xtb),
                                       "--crest", str(standins["crest"]),
                                       "--cores", "2")
         plan = json.loads((folder / "plan.json").read_text())
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
-        firsts = [exshared.scan_folder_name(scan) for scan in plan["scans"]][:3]
+                 for scan in plan["grids"]}
+        firsts = [exshared.scan_folder_name(scan) for scan in plan["grids"]][:3]
         for number, name in enumerate(firsts):
             modes[name] = "interior"
         prepared = _route_prepare(
@@ -4406,7 +4447,7 @@ def test_status_is_quick_on_a_large_route():
             path = folder / "scans" / scan / "saddle.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({
-                "scan": scan, "kind": "one-bond", "answer": 1,
+                "scan": scan, "kind": "grid", "answer": 1,
                 "job": f"scans/{scan}/full", "energy_eh": -75.0 + index * 1e-4,
                 "imaginary": -400.0 - index, "imaginary_modes": [-400.0],
                 "height_kj": 40.0, "verified": True, "no_irc": False,
@@ -4487,18 +4528,12 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, standins, xtb = _route_folder(
-            root, [{"rank": 1, "entry": _explore_entry(True),
-                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
-                   {"rank": 2, "entry": _explore_entry(False),
+            root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
-            poses=[bench_pair_at(2.0)])
-        modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
-        two = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
-                   if scan["answer"] == 2)
-        one = next(exshared.scan_folder_name(scan) for scan in plan["scans"]
-                   if scan["answer"] == 1)
-        modes[one] = modes[two] = "interior"
+            poses=[bench_pair_at(2.0), bench_pair_at(2.05)])
+        names = [exshared.scan_folder_name(scan) for scan in plan["grids"]]
+        one, two = names[0], names[1]
+        modes = {one: "interior", two: "interior"}
         full = {one: (-75.0, -460.0), two: (-75.0001, -460.5)}
         prepared = _route_prepare(root, folder, plan, modes, full=full)
         with _route_env(root, folder, prepared, modes):
@@ -4506,13 +4541,11 @@ def test_a_guess_merged_into_another_candidates_saddle_is_not_gate_failed():
         document = json.loads((folder / "candidates.json").read_text())
         rows = {row["rank"]: row
                 for row in exstatus.read_status(folder, document)["candidates"]}
-        check("both Candidates read the merged saddle",
-              code == 0 and rows[1]["saddles"] == 1
-              and rows[2]["saddles"] == 1,
+        check("the Candidate reads the merged saddle",
+              code == 0 and rows[1]["saddles"] == 1,
               f"{code} {[(r['rank'], r['stage'], r['saddles']) for r in rows.values()]}")
-        check("neither reads gate failed",
-              rows[1]["stage"] != "gate failed"
-              and rows[2]["stage"] != "gate failed",
+        check("it does not read gate failed",
+              rows[1]["stage"] != "gate failed",
               f"{[(r['rank'], r['stage']) for r in rows.values()]}")
 
 
@@ -4529,9 +4562,9 @@ def test_ts_active_death_with_a_gate_failure_reads_gate_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
-        for item in plan["scans"]:
-            _finish_a_scan(folder, exshared.scan_folder_name(item))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        for item in plan["grids"]:
+            _finish_scan(folder, item)
         active = folder / "scans" / name / "ts-active"
         full = folder / "scans" / name / "full"
         active.mkdir(parents=True)
@@ -4558,9 +4591,9 @@ def test_a_running_optts_is_not_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
-        for item in plan["scans"]:
-            _finish_a_scan(folder, exshared.scan_folder_name(item))
+        name = exshared.scan_folder_name(plan["grids"][0])
+        for item in plan["grids"]:
+            _finish_scan(folder, item)
         active = folder / "scans" / name / "ts-active"
         active.mkdir(parents=True)
         (active / "job.out").write_text("GEOMETRY OPTIMIZATION CYCLE 3\n")
@@ -4586,7 +4619,7 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}]
         folder, plan, standins, xtb = _route_folder(
             root, entries, poses=[bench_pair_at(2.0)])
-        scan = plan["scans"][0]
+        scan = plan["grids"][0]
         name = exshared.scan_folder_name(scan)
         document = json.loads((folder / "candidates.json").read_text())
         recorded_set = document["candidates"][0]["changes"]
@@ -4602,13 +4635,15 @@ def test_a_gone_candidate_is_not_answered_by_its_old_rank():
                                                   exrecords.read_answers(folder, exkept.kept_for(folder)))
         check("a saddle whose set has gone answers to no Candidate",
               rank is None, f"{rank}")
-        _route_saddle(folder, name, bench_pair_atoms(2.10),
-                      bench_pair_atoms(1.40))
+        record = _route_saddle(folder, name, bench_pair_atoms(2.10),
+                               bench_pair_atoms(1.40))
+        record["kind"] = "grid"
+        (tree / "saddle.json").write_text(json.dumps(record, indent=1) + "\n")
         (folder / "candidates.json").write_text(json.dumps(document))
         table = exstatus.render_route_table(
             document, plan, exrecords.read_saddles(folder, exkept.kept_for(folder)), tree=folder)
         check("its reaction stays in the table under no Candidate",
-              f"| scans/{name}/full | one-bond | \u2014 |" in table,
+              f"| scans/{name}/full | grid | \u2014 |" in table,
               table[:800])
 
 
@@ -4641,12 +4676,9 @@ def test_a_killed_optts_reads_job_failed():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        for scan in plan["scans"]:
+        for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
-            (folder / "scans" / name / "scan").mkdir(parents=True,
-                                                     exist_ok=True)
-            (folder / "scans" / name / "scan" / "job.out").write_text(
-                "normal termination of xtb\n")
+            _finish_scan(folder, scan)
             (folder / "scans" / name / "ts-active").mkdir(exist_ok=True)
             (folder / "scans" / name / "ts-active" / "job.out").write_text(
                 "                                 * O   R   C   A *\n"
@@ -4734,12 +4766,9 @@ def test_a_guess_waiting_for_its_full_optts_is_not_gate_failed():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder, plan, _standins, _xtb = _one_candidate(root)
-        for scan in plan["scans"]:
+        for scan in plan["grids"]:
             name = exshared.scan_folder_name(scan)
-            (folder / "scans" / name / "scan").mkdir(parents=True,
-                                                     exist_ok=True)
-            (folder / "scans" / name / "scan" / "job.out").write_text(
-                "normal termination of xtb\n")
+            _finish_scan(folder, scan)
             (folder / "scans" / name / "ts-active").mkdir(exist_ok=True)
             (folder / "scans" / name / "ts-active" / "job.out").write_text(
                 "                             ****ORCA TERMINATED NORMALLY****\n")
@@ -4774,10 +4803,10 @@ def test_lowering_starts_keeps_a_found_ts():
             code, out, err = _route_plan_run(root, folder, standins, xtb,
                                          "--starts", "3")
         widened = json.loads((folder / "plan.json").read_text())
-        third = next(exshared.scan_folder_name(scan) for scan in widened["scans"]
+        third = next(exshared.scan_folder_name(scan) for scan in widened["grids"]
                      if scan["pose"] == 3)
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in widened["scans"]}
+                 for scan in widened["grids"]}
         modes[third] = "interior"
         prepared = _route_prepare(root, folder, widened, modes)
         with _route_env(root, folder, prepared, modes):

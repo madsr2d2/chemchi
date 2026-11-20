@@ -82,7 +82,7 @@ def route_tier(options: ExploreRequest, document: Candidates | dict, path: Path,
     scans = result["scans"]
     verified = sum(1 for saddle in saddles if saddle.get("verified"))
     lines = [f"ts: {len(saddles)} saddles \u00b7 {guesses} TS guesses "
-             f"\u00b7 {scans} scans",
+             f"\u00b7 {scans} grids",
              f"verified: {verified} \u00b7 wrote {folder / 'explore.md'}"]
     lines += [f"note: {note}" for note in notes]
     return lines, {"scans": scans, "guesses": guesses,
@@ -101,7 +101,7 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
                            "reads: run "
                            f"`explore {folder} --plan --solvent NAME` first")
     replan = (options.starts is not None
-              or options.charged_concerted or options.ceiling is not None
+              or options.ceiling is not None
               or options.poses is not None or options.conformers is not None
               or options.refresh_crest is not None
               or options.crest_floor is not None
@@ -116,11 +116,9 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
         if plan is None:
             raise ExploreError("explore --ts: the plan could not be written")
     lines, extra = route_tier(options, document, path, plan)
-    # A --ts from no plan carries the plan's notes, crossed Candidates and
-    # charged skips in its JSON.
+    # A --ts that replans carries the plan's notes and grids in its JSON.
     extra["notes"] = [*plan_extra.get("notes", []), *extra.get("notes", [])]
-    for key in ("crossed_ceiling", "charged_skipped", "charged_concerted",
-                "consent"):
+    for key in ("consent", "grids", "worst_case_points"):
         if key in plan_extra:
             extra[key] = plan_extra[key]
     return [*plan_lines, *lines], extra

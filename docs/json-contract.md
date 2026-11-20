@@ -56,7 +56,7 @@ An IRC direction that stopped at MaxIter before reaching a minimum raises
 Every command's `--json` prints one document, `{"schema": 1, ...}`, and
 nothing else on stdout. That outer `schema` is the same for every
 command, except `explore --status`: its document carries its own `schema`,
-currently 6. Schema 2 added `candidates`, one row per Candidate; schema 3
+currently 8. Schema 2 added `candidates`, one row per Candidate; schema 3
 reads every energy `explore` reports in kJ/mol, where schema 2 reported them
 in kcal/mol; schema 4 names the route's `plan`, `scans`, `saddles`, `funnel`
 and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
@@ -64,25 +64,35 @@ and `reactions`, with each row's `rank`, `stage`, `scans`, `guesses`,
 held frame was no longer the pose's species and started from the pose; schema 6
 adds `ranked`, the First-step saddles numbered `ts` from 1 by their stored
 height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`),
-`[]` for a folder with no ranked saddle. `explore --plan` and `--ts` also write
+`[]` for a folder with no ranked saddle. Schema 7 dropped the screen's counts
+and the top-level `stable`, `unstable`, `open_shell` and `screened`. Schema 8
+reports the route as `Candidates → coordinates → grids → guesses under the
+ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `computed`,
+`not_computed`, `guess` and `above_ceiling` under `grids`; the `scans` row key
+still names the grid folders under `scans/`. `explore --plan` and `--ts` also write
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
 table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
 is the view's own: one holding anything else is refused by name.
-`plan.json` is schema 6, with
-`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `scans`,
-`charged_skipped`, `charged_concerted`, `conformers`, `crest` and
-`nested_bound`; schema 6 names a two-partner docking pose by the upstream
-conformers of its pair, so a `poses` row is `point`, `label`, `a`, `b`,
-`structure` and `energy_eh` (a one-molecule row keeps `side` and `guest`).
+`plan.json` is schema 7, with
+`schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `grids`,
+`conformers` and `crest`; schema 6 named a two-partner docking pose by the
+upstream conformers of its pair, so a `poses` row is `point`, `label`, `a`,
+`b`, `structure` and `energy_eh` (a one-molecule row keeps `side` and
+`guest`). Schema 7 replaces `scans` and `nested_bound` with `grids`: a grid
+row is `name`, `pose`, `answer`, `drivers`, `axes`, `atoms`, `changes`,
+`consequences` and `set`, and each axis is `atoms`, `kind`, `begin`, `end`,
+`points` and `driver`.
 The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
-`structure`, and its `request.json` is schema 2, naming `partners`, the two
-upstream jobs the folder's `a<N>-b<M>` jobs were made from. A scan has `kind`, `pose`, `bonds`, `answer`, `atoms`,
-`changes` and `set`, and a Proton-transfer scan adds `held`, `proton` and
-`held_separation`. `nested.json` is schema 1: `schema` and `attempts`, an
-attempt holding the scan's keys plus `held`, `scanned` and
-`held_separation`, and its `folder` once planned. `set.json` carries its own
+`structure`, and its `request.json` is schema 3, naming `conformers`, `poses`
+and `partners`, the two upstream jobs the folder's `a<N>-b<M>` jobs were made
+from. A grid folder holds `grid.json` (its schema, `name`, `pose`, `drivers`,
+`axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`
+and `above_ceiling`), the outer scan, and one `row-<N>` folder per row. An old
+folder's `nested.json` is schema 1: `schema` and `attempts`, an attempt
+holding the old scan's keys plus `held`, `scanned` and `held_separation`, and
+its `folder` once planned. `set.json` carries its own
 `schema`, currently 2: schema 2 removed the set's `reacting_pair` and stores
 energies and the ceiling in kJ/mol, with a schema-1 file refused by every
 reader. `candidates.json` carries its own `schema`, currently 4: schema 2 added
@@ -97,7 +107,9 @@ read a schema-2 file. `explore --plan`, `--ts` and `--status` refuse a folder an
 planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
 entry, or a `pool.json`, `plan.json` or `request.json` of another schema or
 one that is malformed or unreadable, is named and the message ends `rerun the
-plan in a fresh folder`. A Candidate row whose TS job runs also carries `imaginary_modes`,
+plan in a fresh folder`. A `plan.json` of an older schema is the one
+exception for `--plan`, which replaces it with grids, and for `--ts`, which
+exits 2 and names `explore FOLDER --plan`; `--ts` never replans by itself. A Candidate row whose TS job runs also carries `imaginary_modes`,
 every imaginary mode that job holds. Units are in
 the key names (`_eh`, `_kj_mol`, `_s`); an
 absent value is `null`. `show --json` carries the full report under

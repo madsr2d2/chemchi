@@ -209,10 +209,9 @@ def test_the_plan_and_ts_documents_carry_the_consent_block():
         with _with_prepared_crest(root, root / "prepared"):
             code, document, err = _json_plan(
                 root, folder, "--plan", "--crest-ok", "A", *PLAN_FLAGS, *tools)
-        keys = ["candidates", "ceiling", "charged_concerted",
-                "charged_skipped", "consent", "crest", "folder",
-                "nested_bound", "new_scans", "notes", "pool",
-                "pose_labels", "poses", "scans", "schema", "starts", "tier"]
+        keys = ["candidates", "ceiling", "consent", "crest", "folder",
+                "grids", "new_grids", "notes", "pool", "pose_labels",
+                "poses", "schema", "starts", "tier", "worst_case_points"]
         check("the --plan document's keys are exactly these, consent among them",
               code == 0 and document is not None
               and sorted(document) == keys,

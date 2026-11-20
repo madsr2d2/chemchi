@@ -5,6 +5,7 @@ stand-in programs and the helpers that run `chemchi` and read its output.
 Nothing here is a test, and no test file is a library: a fixture two test
 files need lives here.
 """
+import json
 import os
 import sys
 
@@ -904,7 +905,7 @@ def pair_request(dock):
     Path(dock).mkdir(parents=True, exist_ok=True)
     if not request.exists():
         request.write_text(json.dumps(
-            {"schema": 2, "partners": {"A": "partners/A", "B": "partners/B"}}))
+            {"schema": 3, "partners": {"A": "partners/A", "B": "partners/B"}}))
 
 
 def pair_dock_job(root, a, b, frames):
@@ -1018,7 +1019,9 @@ if log:
 if "--version" in args:
     print("   * xtb version 6.7.0 (fake, route)")
     sys.exit(0)
-here = os.path.basename(os.path.dirname(os.getcwd()))
+here = os.path.basename(os.getcwd())
+if here.startswith("row-") or not here.startswith("p"):
+    here = os.path.basename(os.path.dirname(os.getcwd()))
 if os.environ.get("ROUTE_SCAN_HANG") == here:
     marker = os.environ.get("ROUTE_SCAN_HANG_MARKER")
     if marker:
@@ -1036,7 +1039,11 @@ if "dock" in args:
     print("normal termination of xtb", flush=True)
     sys.exit(0)
 if "--input" in args:
-    here = os.path.basename(os.path.dirname(os.getcwd()))
+    here = os.path.basename(os.getcwd())
+    if here.startswith("row-"):
+        here = os.path.basename(os.path.dirname(os.getcwd())) + "/" + here
+    elif not here.startswith("p"):
+        here = os.path.basename(os.path.dirname(os.getcwd()))
     modes = {}
     if os.environ.get("ROUTE_SCAN_PEAKS"):
         modes = json.load(open(os.environ["ROUTE_SCAN_PEAKS"]))
@@ -1044,13 +1051,22 @@ if "--input" in args:
     lines = open("pose.xyz").read().splitlines()
     count = int(lines[0])
     atoms = lines[2:2 + count]
-    points = 10 if mode == "short" else 19
+    stated = [line for line in open("scan.inp").read().splitlines()
+              if line.strip().startswith("1:")]
+    points = int(stated[0].split(",")[-1]) if stated else 19
+    if mode == "short":
+        points = min(points, 10)
     energies = []
     for index in range(points):
         if mode == "interior":
-            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
+            top = min(max(1, points // 2), points - 1)
+            energies.append(-20.0 - 0.001 * abs(index - top))
         elif mode == "first":
             energies.append(-20.0 - 0.001 * index)
+        elif mode == "high":
+            energies.append(-19.9)
+        elif mode == "retry" and points == 2:
+            energies.append(-20.001 + 0.011 * index)
         else:
             energies.append(-20.0 - 0.001 * (points - 1 - index))
     top = os.environ.get("ROUTE_SCAN_TOP")
@@ -1610,7 +1626,8 @@ if "--input" in args:
     energies = []
     for index in range(points):
         if mode == "interior":
-            energies.append(-20.0 - 0.001 * abs(index - (points // 2)))
+            top = min(max(1, points // 2), points - 1)
+            energies.append(-20.0 - 0.001 * abs(index - top))
         elif mode == "first":
             energies.append(-20.0 - 0.001 * index)
         else:
@@ -1710,11 +1727,10 @@ def bench_arm_prepare(root, entry_id="S2", entry=None):
     pair_dock_job(tree / "dock", 1, 1, [(-41.0, bench_pair_atoms(2.00))])
     setdoc = explore_records.read_set(tree / "c1" / "set.json")
     poses = expools.dock_pool(tree / "dock")
-    scans, _skipped = explanning.plan_scans(document, {1: setdoc}, poses, 3, False)
-    modes = {exshared.scan_folder_name(scan): "last" for scan in scans}
-    chosen = next((scan for scan in scans
-                   if scan["kind"] == "one-bond"
-                   and sorted(scan["bonds"][0]) == [0, 5]), scans[0])
+    grids, _no_grid = explanning.plan_grids(document, {1: setdoc}, poses, 3)
+    modes = {exshared.scan_folder_name(grid): "last" for grid in grids}
+    chosen = next((grid for grid in grids
+                   if sorted(grid["drivers"][0]) == [0, 5]), grids[0])
     name = exshared.scan_folder_name(chosen)
     modes[name] = "interior"
     prepared = Path(root) / "prepared"
@@ -1830,7 +1846,6 @@ def _fed(text, mtime_age=0.0, now=1_000_000.0):
 
 # Helpers shared by more than one split test file.
 import contextlib
-import json
 import signal
 import subprocess
 import tempfile
@@ -3196,7 +3211,7 @@ def _route_prepare(root, folder, plan, modes, full=None):
     prepared = root / "prepared"
     prepared.mkdir(exist_ok=True)
 
-    for scan in plan["scans"]:
+    for scan in plan.get("grids") or []:
         name = exshared.scan_folder_name(scan)
         if modes.get(name, "last") != "interior":
             continue
@@ -3261,34 +3276,6 @@ def _two_heavy_entry():
                         forming=[[1, 6]])
 
 
-def _first_pass_irc_ends():
-    """A first-pass saddle of another reaction: C0-C5 forms and O1-O7 does
-    not, so the Candidate's own two-heavy set is not what it found."""
-    return _heavy_pair_atoms(3.00), _heavy_pair_atoms(1.52)
-
-
-def _write_heavy_profile(folder, plan, bond, mode):
-    """A One-bond scan's profile in the route stand-in's mode: a 19-point
-    interior peak or a falling end."""
-
-    scan = next(scan for scan in plan["scans"]
-                if scan["kind"] == "one-bond"
-                and sorted(scan["bonds"][0]) == sorted(bond))
-    job = folder / "scans" / exshared.scan_folder_name(scan) / "scan"
-    job.mkdir(parents=True, exist_ok=True)
-    (job / "job.out").write_text("normal termination of xtb\n")
-    atoms = _heavy_pair_atoms(2.0)
-    energies = []
-    for index in range(19):
-        if mode == "interior":
-            energies.append(-20.0 - 0.001 * abs(index - 9))
-        else:
-            energies.append(-20.0 - 0.001 * index)
-    (job / "xtbscan.log").write_text("".join(
-        bench_frame(atoms, f"energy: {energy:.10f}")
-        for energy in energies))
-
-
 def _same_heavy_bonds_entry(entry_id, remove, added):
     """`_two_heavy_entry`'s two changed heavy bonds with `remove` replaced by
     `added`: a different set with the same changed heavy-atom bonds."""
@@ -3304,11 +3291,16 @@ def _same_heavy_bonds_entry(entry_id, remove, added):
 
 
 def _finish_scan(tree, scan):
-    """A scan's finished output without a profile: the scan ran and ended."""
+    """A grid's finished output: the grid ran and gave no guess."""
 
-    job = tree / "scans" / exshared.scan_folder_name(scan) / "scan"
-    job.mkdir(parents=True, exist_ok=True)
-    (job / "job.out").write_text("normal termination of xtb\n")
+    folder = tree / "scans" / exshared.scan_folder_name(scan)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "grid.json").write_text(json.dumps({
+        "schema": 1, "name": exshared.scan_folder_name(scan),
+        "pose": scan.get("pose", 1), "drivers": scan.get("drivers") or [],
+        "axes": scan.get("axes") or [], "e_stop": None, "rows": [],
+        "computed": 0, "not_computed": 0, "guess": None,
+        "guess_energy": None, "above_ceiling": False}) + "\n")
 
 
 def _one_molecule_irc_ends(atoms):
@@ -3346,7 +3338,7 @@ def _one_molecule_route_prepared(root, folder, plan):
     stages, the gate's mode, an IRC and both minimised ends."""
     from chemchi.core.geometry import read_xyz
 
-    scan = plan["scans"][0]
+    scan = plan["grids"][0]
     name = exshared.scan_folder_name(scan)
     reactant = read_xyz(folder / "partners" / "A" / "job.xyz")
     rc, pc, middle = _one_molecule_irc_ends(reactant)
@@ -3513,7 +3505,7 @@ def _route_saddle(tree, scan, rc, pc, energy=-75.0, imaginary=-460.0,  # noqa: P
     reaction = exspecies.reaction_between(
         [atom[0] for atom in rc], bonds(rc), bonds(pc))
     record = {
-        "scan": scan, "kind": "one-bond", "answer": 1,
+        "scan": scan, "kind": "grid", "answer": 1,
         "job": f"scans/{scan}/full", "energy_eh": energy,
         "imaginary": imaginary, "imaginary_modes": [imaginary],
         "height_kj": height, "verified": verified, "no_irc": False,
@@ -3550,14 +3542,17 @@ def _hh_pair_atoms(second_pair=False):
 
 
 def _route_plan(scans=3, poses=2):
-    return {"schema": 6, "solvent": None, "ceiling": 250.0, "starts": 2,
-            "nested_bound": 0,
+    """A written plan with `scans` grid rows and `poses` pose rows, for the
+    status and table readers."""
+    grids = [{"name": f"p1-{number}-{number + 5}", "pose": 1,
+              "answer": 1, "drivers": [[number, number + 5]],
+              "axes": [{"atoms": [number, number + 5], "kind": "approach",
+                        "begin": 2.0, "end": 1.82, "points": 3, "driver": 0}],
+              "atoms": [0, 5], "changes": [], "consequences": [], "set": []}
+             for number in range(scans)]
+    return {"schema": 7, "solvent": None, "ceiling": 250.0, "starts": 2,
             "poses": [{"point": index + 1} for index in range(poses)],
-            "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
-                       "answer": 1, "atoms": [0, 5], "changes": [],
-                       "set": []}
-                      for _ in range(scans)],
-            "charged_skipped": [], "charged_concerted": False}
+            "grids": grids, "conformers": 10, "crest": {}}
 
 
 def _one_molecule_image_document():
@@ -3802,10 +3797,11 @@ def _status_cost_folder(root, candidates=27, scans=300):
                       [(-41.0 - 0.01 * number,
                         bench_pair_at(2.0 + 0.01 * number))])
     (folder / "candidates.json").write_text(json.dumps(document))
-    scans = [{**plan["scans"][0], "pose": 1 + number % 45,
-              "bonds": [[number, number + 1]], "answer": 1}
+    grids = [{**plan["grids"][0], "name": f"p{1 + number % 45}-g-{number:08x}",
+              "pose": 1 + number % 45, "answer": 1,
+              "drivers": [[number, number + 1]]}
              for number in range(scans)]
-    exrecords.write_plan(folder, {**plan, "scans": scans})
+    exrecords.write_plan(folder, {**plan, "grids": grids})
     return folder, document
 
 
@@ -3958,18 +3954,17 @@ def install_recorded_saddle(folder, *, shared):
         plan = json.loads((folder / "plan.json").read_text())
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
-    scans = plan.get("scans") if isinstance(plan, dict) else None
+    scans = plan.get("grids") if isinstance(plan, dict) else None
     if not isinstance(scans, list):
-        raise RuntimeError("plan.json has no scans list")
+        raise RuntimeError("plan.json has no grids list")
     document = json.loads((folder / "candidates.json").read_text())
     if shared:
         scan = next((item for item in scans
-                     if item.get("answer") == 1 and item.get("kind") == "one-bond"
-                     and item.get("bonds") == [[0, 5]]), None)
+                     if item.get("answer") == 1 and item.get("pose") == 1), None)
     else:
         scan = next((item for item in scans if item.get("answer") == 2), None)
     if scan is None:
-        raise RuntimeError("plan.json holds no scan this fixture records")
+        raise RuntimeError("plan.json holds no grid this fixture records")
     name = exshared.scan_folder_name(scan)
     atoms = _heavy_pair_atoms(2.0)
     record = _route_saddle(folder, name, atoms, atoms)
@@ -4018,7 +4013,7 @@ def install_mapped_nested_variant(folder, variant):
         plan = json.loads((folder / "plan.json").read_text())
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"plan.json is missing or unreadable: {exc}") from None
-    if not isinstance(plan, dict) or not isinstance(plan.get("scans"), list):
+    if not isinstance(plan, dict) or not isinstance(plan.get("grids"), list):
         raise RuntimeError("plan.json has no scans list")
     exrecords.write_nested(folder, [{
         "kind": "nested", "pose": 1, "bonds": [[0, 5], [0, 1]],

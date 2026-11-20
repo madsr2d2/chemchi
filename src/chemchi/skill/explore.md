@@ -220,9 +220,9 @@ The person's three approvals are:
    the search it came from and which partner it supplies, and ask for no approval. A
    one-molecule folder has one search, A: `--crest-ok B` and `--refresh-crest B` are
    usage errors naming A. Ask once per search, never again on a resume.
-3. **The plan's counts**, after `--plan`: how many poses, one-bond, concerted and
-   proton-transfer scans the run will make, the Nested bound, and how many are new,
-   which the person approves before any ORCA job starts. `--starts N` (default 2, or 3
+3. **The plan's counts**, after `--plan`: how many poses and Coordinate grids the
+   run will make, the worst-case point count, and how many grids are new, which the
+   person approves before any ORCA job starts. `--starts N` (default 2, or 3
    for one molecule) sets how many of a Candidate's closest distinct poses it scans;
    `--poses N` sets the docking's `--nfinal`, whose default and point rules are in
    `docking.md`, and `--conformers N` the conformers docked per flexible partner
@@ -287,34 +287,15 @@ the pool's lowest conformer, and CREST is resolved only for a flexible molecule.
 `{"source": "crest/A"}` or `{"source": "supplied"}`; `--poses`, `--conformers` and the
 docking's request belong to two partners.
 
-The plan shows the poses and each Candidate's planned scans:
-
-- **one-bond scan**: xtb `$scan` of one changed bond from the pose's distance to its
-  target, formed bonds to the covalent sum and broken bonds to 1.6 times it. A breaking
-  bond to hydrogen is not scanned. A pose and bond is scanned once; every Candidate whose
-  changed bonds include that bond shares the scan, and it answers to the first in rank
-  order that planned it.
-- **concerted scan**: xtb `$scan mode=concerted` over all of a charge-free Candidate's
-  changed bonds at once, once per pose and distinct bond list, shared by every Candidate
-  with that list. It is charge-free when its product's charge separation does not exceed
-  the partners' own: an anion keeping its −1 or a bonded opposite pair (CO, an N-oxide)
-  qualifies, an ion pair or remote zwitterion does not. A charged Candidate gets none
-  unless `--charged-concerted` is given, and is listed when skipped, with `charged, no
-  concerted/nested scan`.
-- **proton-transfer scan**: xtb `$scan` for a Candidate whose step breaks a bond to H
-  and forms one from the same H while a heavy bond changes. The changed heavy bond is
-  held at its One-bond frame nearest the TS separation (covalent sum + 0.3, 0.5 or 0.7
-  A) while the H moves donor to acceptor. That frame is used only while it is still the
-  pose's species: its only bond change from the pose is the held bond, and the
-  transferring H is still on its donor; otherwise the scan starts from the pose at the
-  held separation, and the run's notes and `--status` name the fallback. It replaces
-  that Candidate's Concerted scan, is shared by pose, H and hold, and its highest
-  interior frame is the TS guess. A charged Candidate may get one.
-- **nested scan**: after the first pass's IRCs, a Candidate with two or more changed
-  heavy-atom bonds and no verified saddle of its own holds its most asynchronous bond,
-  scans the next and relaxes the rest, with a proton-transfer scan's pose-species check
-  on the held frame and the same reported fallback. It runs once, within the plan's
-  `nested_bound`, and never under `--no-irc`.
+The plan shows the poses and each Candidate's Coordinate grids: its Drivers are
+every formed heavy-atom bond and a transferred hydrogen's formed bond, and every other
+change is a Consequence that relaxes freely. Each grid drives one or two Drivers from
+the pose: an approach axis to the covalent sum + 0.3 A, and a transferred H's axis to
+its covalent sum, in 0.15 A steps. A pose and ordered Driver list is one grid, shared
+by every Candidate with those Drivers and answered by the first in rank order. A grid
+stops early once a whole row lies above the ceiling plus 50 kJ/mol; rows it did not run
+are recorded as not computed, and a grid with no path to its Drivers' product region
+reads `no peak`.
 
 A conformer search is reused only when `crest/<name>` is the search this plan would
 derive now: the partner's own geometry, charge and multiplicity, the runtype, both
@@ -393,26 +374,24 @@ saddle whose reaction is the set of any Candidate whose guess is that saddle -- 
 scan's answer or a merge fold -- up to symmetry. A saddle losing a lone H is listed
 under `H atom lost`; a same-graph reaction is counted and marked.
 
-A Candidate whose scans all finished without a guess reads `no peak`; one waiting on a
-scan reads `scans waiting` (`proton-transfer scan waiting` with only Proton-transfer
-scans unfinished, `nested scan waiting` with a Nested scan pending after a first pass
-with no hit). Guesses that all died read `job failed`; `running` and `stopped` keep
-their precedence and the next `--ts` reruns a stopped job. The table's `scan` column and
-the seed set name each saddle's kind.
+A Candidate whose grids all finished without a guess reads `no peak`; one waiting on a
+grid reads `grids waiting`. Guesses that all died read `job failed`; `running` and
+`stopped` keep their precedence and the next `--ts` reruns a stopped job. The table's
+`scan` column names the grid folder each saddle answers to.
 
 Each tier skips finished work, so a cut exploration resumes where it stopped. A refused
 or failed job ends only its own guess. A failed IRC retries on the next `--ts`, and a
 stopped run's table shows what finished. Lowering `--starts`, lowering the ceiling or
-narrowing the region drops the planned scans that have not finished and are no longer
+narrowing the region drops the planned grids that have not finished and are no longer
 wanted, and keeps what already found. More `--starts`, or a wider region after its new
-enumeration and screen, plans the scans the folder does not hold as `new scans`, and
-`--ts` does not run a finished scan or guess again.
+enumeration, plans the grids the folder does not hold as `new grids`, and `--ts` does
+not run a finished grid or guess again.
 
 ## Reading the table
 
 `explore.md` is the one summary of the Reaction folder, rewritten by every tier, every
-energy in kJ/mol. It opens with the funnel `Candidates → stable → under the ceiling →
-poses → scans → TS guesses → gate passed → distinct saddles → verified`, the barriers
+energy in kJ/mol. It opens with the funnel `Candidates → coordinates → grids →
+guesses under the ceiling → OptTS → IRC saddles → verified`, the barriers
 (`E(TS) − E(RC)` from the xtb-minimised ends, and each height `E(TS) − E(separated
 partners)`) and the reactions; ΔG‡ appears only if an ORCA `Opt Freq` ran, which the
 route never does.

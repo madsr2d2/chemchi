@@ -3690,9 +3690,12 @@ def _benchmark_arm_tree(args, document, by_id, wanted, drafts, arm, scorer, core
     elif source == "crest/A":
         for name, record in (plan.crest or {}).items():
             print(explore_status.crest_line(name, record))
-    for scan in plan.scans:
-        print(f"scan {explore_shared.scan_folder_name(scan)}: {scan['kind']} "
-              f"pose {scan['pose']} bonds {scan['bonds']}")
+    for grid in plan.grids:
+        axes = ", ".join(
+            f"{axis['atoms'][0]}-{axis['atoms'][1]} {axis['begin']:.3f}"
+            f"->{axis['end']:.3f}" for axis in grid["axes"])
+        print(f"grid {explore_shared.scan_folder_name(grid)}: pose "
+              f"{grid['pose']} axes {axes}")
     return 0
 
 

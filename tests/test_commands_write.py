@@ -2366,14 +2366,14 @@ def test_a_one_molecule_conf_pool_rebuilds_for_a_new_molecule():
                  if (folder / "plan.json").is_file() else {})
         check("the first plan is a cyclopropane plan",
               first == 0 and plan1.get("pool") == {"source": "conf"}
-              and len(plan1.get("scans") or []) > 0,
+              and len(plan1.get("grids") or []) > 0,
               f"{first} {plan1.get('pool')} {(err1 or '')[-300:]}")
         check("the propene plan exits 0",
               second == 0, f"{second} {(out2 + err2)[-400:]}")
         check("conf/ is rebuilt with the new molecule's member geometry",
               before != after, "conf/1/job.xyz is byte-for-byte unchanged")
         check("the rebuilt pool plans the propene Candidate's scans",
-              len(plan2.get("scans") or []) > 0,
+              len(plan2.get("grids") or []) > 0,
               f"{plan2.get('scans')}")
 
 

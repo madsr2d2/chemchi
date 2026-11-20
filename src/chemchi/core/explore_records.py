@@ -24,7 +24,7 @@ from .units import EH_TO_KJ_PER_MOL
 from . import bondset, candidates, consent
 from .pool import POOL_FILE, POOL_SCHEMA
 from .explore_document import MISSING, Document, Missing, to_json
-from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, NESTED_SCHEMA, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
+from .explore_shared import Kept, SetIdentity, scan_folder_name, set_signature, PLAN_SCHEMA, REFERENCE_LEVEL, REFERENCE_SCHEMA, REQUEST_SCHEMA, ROUTE_ENERGY, ROUTE_FREQUENCY, StatusRecordError
 
 
 @overload
@@ -190,12 +190,9 @@ class Plan(Document):
     starts: int | None
     pool: dict
     poses: list
-    scans: list
-    charged_skipped: list
-    charged_concerted: bool
+    grids: list
     conformers: int | None
     crest: dict
-    nested_bound: int
 
 
 def plan_path(tree: Path | str):
@@ -206,12 +203,9 @@ def _plan_from(document: dict) -> Plan:
     return Plan(schema=document["schema"], solvent=document.get("solvent"),
                 ceiling=document.get("ceiling"), starts=document.get("starts"),
                 pool=document.get("pool") or {}, poses=document.get("poses") or [],
-                scans=document.get("scans") or [],
-                charged_skipped=document.get("charged_skipped") or [],
-                charged_concerted=bool(document.get("charged_concerted")),
+                grids=document.get("grids") or [],
                 conformers=document.get("conformers"),
-                crest=document.get("crest") or {},
-                nested_bound=document.get("nested_bound") or 0)
+                crest=document.get("crest") or {})
 
 
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
@@ -251,13 +245,16 @@ def _record_problem(path: Path, name: str, schema: int) -> str | None:
     return None
 
 
-def unsupported_tree(tree: Path | str) -> str | None:
+def unsupported_tree(tree: Path | str, *, allow_old_plan: bool = False) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
     direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
     followed), or a pool, plan or request record of another schema, or one
     that exists and is malformed or unreadable. An absent record is normal.
     The text names the entry, record or schema; an explore entry adds
-    `FRESH_FOLDER` to it."""
+    `FRESH_FOLDER` to it.
+
+    A plan of an older schema is not a refusal for `--plan` (which replaces
+    it) or `--ts` (which names `--plan`), so `allow_old_plan` skips it."""
     tree = Path(tree)
     dock = tree / "dock"
     try:
@@ -269,10 +266,12 @@ def unsupported_tree(tree: Path | str) -> str | None:
     if old:
         return (f"dock/{old[0]} is an entry of the old docking tree, which "
                 "names jobs by guest and host and not by their pair")
-    for path, schema in ((plan_path(tree), PLAN_SCHEMA),
-                         (request_path(dock), REQUEST_SCHEMA),
-                         (request_path(tree), REQUEST_SCHEMA),
-                         (dock / POOL_FILE, POOL_SCHEMA)):
+    records: list[tuple] = [(request_path(dock), REQUEST_SCHEMA),
+                            (request_path(tree), REQUEST_SCHEMA),
+                            (dock / POOL_FILE, POOL_SCHEMA)]
+    if not allow_old_plan:
+        records = [(plan_path(tree), PLAN_SCHEMA), *records]
+    for path, schema in records:
         problem = _record_problem(path, str(path.relative_to(tree)), schema)
         if problem is not None:
             return problem
@@ -293,7 +292,6 @@ class Request(Document):
     schema: int
     conformers: int | Missing = MISSING
     poses: int | Missing = MISSING
-    charged_concerted: bool = False
     # The two upstream jobs a pair docking was made from, `{"A": job, "B":
     # job}`; a one-molecule folder's request carries none.
     partners: dict | Missing = MISSING
@@ -304,9 +302,9 @@ def request_path(dock: str | Path) -> Path:
 
 
 def read_request(dock: str | Path) -> Request | None:
-    """A docking folder's `request.json` (the conformer cap, poses and
-    `--charged-concerted` it was asked for), or a one-molecule Reaction
-    folder's (its `--charged-concerted` only), written before the first job.
+    """A docking folder's `request.json` (the conformer cap and poses it was
+    asked for), or a one-molecule Reaction folder's (its existence), written
+    before the first job.
     None when the folder holds none or it does not
     read as this schema."""
     try:
@@ -318,12 +316,11 @@ def read_request(dock: str | Path) -> Request | None:
     return Request(schema=REQUEST_SCHEMA,
                    conformers=document.get("conformers", MISSING),
                    poses=document.get("poses", MISSING),
-                   charged_concerted=bool(document.get("charged_concerted")),
                    partners=document.get("partners", MISSING))
 
 
 def write_request(dock: str | Path, conformers: int, poses: int,
-                  charged_concerted: bool, partners: dict) -> None:
+                  partners: dict) -> None:
     """Record what a plan asked the docking for before starting any job, so a
     plan that dies or is stopped resumes as it was asked, and the two
     upstream jobs its `a<N>-b<M>` jobs were made from."""
@@ -331,20 +328,18 @@ def write_request(dock: str | Path, conformers: int, poses: int,
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(to_json(Request(
         schema=REQUEST_SCHEMA, conformers=int(conformers), poses=int(poses),
-        charged_concerted=bool(charged_concerted),
         partners=dict(partners))), indent=1) + "\n")
 
 
-def write_one_request(folder: Path, charged_concerted: bool) -> None:
-    """Record a one-molecule plan's `--charged-concerted` in the Reaction
-    folder's `request.json` before its first job, as a pair's docking request
-    does, so a plan stopped before `plan.json` resumes as it was asked.
-    `read_request(folder)` reads it back."""
+def write_one_request(folder: Path) -> None:
+    """Record a one-molecule folder's `request.json` before its first job, as
+    a pair's docking request does, so a plan stopped before `plan.json`
+    resumes with the tree it was asked for. `read_request(folder)` reads it
+    back."""
     path = request_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(Request(
-        schema=REQUEST_SCHEMA, charged_concerted=bool(charged_concerted))),
-        indent=1) + "\n")
+    path.write_text(json.dumps(to_json(Request(schema=REQUEST_SCHEMA)),
+                               indent=1) + "\n")
 
 
 # --------------------------------------------------------------------------
@@ -540,6 +535,7 @@ class Pass(Document):
     imaginary: float | None
     imaginary_modes: list
     pairs: list
+    start: str = "guess"
     merged_into: object = MISSING
     scan_set: object = field(default=MISSING, metadata={"derived": True})
 
@@ -564,31 +560,6 @@ class Saddle(Document):
     scan_set: object = field(default=MISSING, metadata={"derived": True})
 
 
-@dataclass
-class NestedAttempt(Document):
-    kind: str | None
-    pose: int | None
-    bonds: list
-    held: list
-    scanned: list
-    held_separation: float
-    answer: int | None
-    atoms: list
-    changes: list
-    set: list
-    folder: object = MISSING
-
-    @property
-    def identity(self):
-        return SetIdentity(set_signature(self.set or []))
-
-
-@dataclass
-class Nested(Document):
-    schema: int
-    attempts: list
-
-
 def _answer_from(document: dict) -> Answer:
     return Answer(answer=document["answer"], atoms=document.get("atoms") or [],
                   changes=document.get("changes") or [],
@@ -602,6 +573,7 @@ def _pass_from(document: dict, scan_set=MISSING) -> Pass:
                 imaginary=document.get("imaginary"),
                 imaginary_modes=document.get("imaginary_modes") or [],
                 pairs=document.get("pairs") or [],
+                start=document.get("start") or "guess",
                 merged_into=document.get("merged_into", MISSING),
                 scan_set=scan_set)
 
@@ -621,19 +593,6 @@ def _saddle_from(document: dict, scan_set=MISSING) -> Saddle:
                   pc_energy_eh=document.get("pc_energy_eh"),
                   barrier_kj=document.get("barrier_kj"),
                   scan_set=scan_set)
-
-
-def _nested_from(document: dict) -> NestedAttempt:
-    return NestedAttempt(kind=document.get("kind"), pose=document.get("pose"),
-                         bonds=document.get("bonds") or [],
-                         held=document.get("held") or [],
-                         scanned=document.get("scanned") or [],
-                         held_separation=document.get("held_separation") or 0.0,
-                         answer=document.get("answer"),
-                         atoms=document.get("atoms") or [],
-                         changes=document.get("changes") or [],
-                         set=document.get("set") or [],
-                         folder=document.get("folder", MISSING))
 
 
 def read_answers(tree: Path | str, kept: Kept, *, strict: bool = False) -> dict:
@@ -748,35 +707,6 @@ def write_saddle(tree: Path | str, scan: dict, record: Saddle | dict) -> None:
     path.write_text(json.dumps(to_json(record), indent=1) + "\n")
 
 
-def write_nested(tree: Path | str, attempts: list) -> None:
-    """Write `nested.json`: the Nested attempts, in the order they were
-    planned."""
-    record = Nested(schema=NESTED_SCHEMA,
-                    attempts=[attempt if isinstance(attempt, NestedAttempt)
-                              else _nested_from(attempt)
-                              for attempt in attempts])
-    (Path(tree) / "nested.json").write_text(
-        json.dumps(to_json(record), indent=1) + "\n")
-
-
-def read_nested(tree: Path | str, kept: Kept, *,
-                strict: bool = False) -> list | None:
-    """The Nested attempts this folder's route recorded whose Candidate is in
-    the kept set, or None when it recorded none. `--status` reads it strictly
-    and once per status."""
-    document = _read_record(tree, Path(tree) / "nested.json", strict)
-    if not isinstance(document, dict) \
-            or document.get("schema") != NESTED_SCHEMA:
-        return None
-    attempts = [_nested_from(item) for item in document.get("attempts") or []
-                if isinstance(item, dict)]
-    # A Nested attempt belongs to one Candidate: its set signature decides,
-    # and its rank decides when the set no longer answers to any Candidate.
-    return [attempt for attempt in attempts
-            if kept.holds(attempt.identity)
-            and (attempt.answer is None or kept.holds_rank(attempt.answer))]
-
-
 def _rank_of_set(document, wanted) -> int | None:
     document = candidates.as_candidates(document)
     if wanted is None:
@@ -875,11 +805,9 @@ def _saddle_facts(record):
     return record.get("energy_eh"), record.get("imaginary")
 
 
-def route_scan_entries(tree: Path | str) -> list:
-    """`plan.json`'s scans with the folder each one runs in."""
+def route_grid_entries(tree: Path | str) -> list:
+    """`plan.json`'s grids with the folder each one runs in."""
     plan = read_plan(tree) or Plan(schema=PLAN_SCHEMA, solvent=None,
                                    ceiling=None, starts=0, pool={}, poses=[],
-                                   scans=[], charged_skipped=[],
-                                   charged_concerted=False, conformers=0,
-                                   crest={}, nested_bound=0)
-    return [{**scan, "folder": scan_folder_name(scan)} for scan in plan.scans]
+                                   grids=[], conformers=0, crest={})
+    return [{**grid, "folder": grid["name"]} for grid in plan.grids]

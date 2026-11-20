@@ -19,23 +19,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import bondset, candidates, chain, liveness, pool, runner
+from . import bondset, candidates, chain, liveness, runner
 from .geometry import bonds, read_xyz, read_xyz_frames
 from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
-from .explore_shared import BOHR_PER_ANGSTROM, ExploreError, Failure, HELD_FALLBACK_MARKER, HOLD_FRAME_TOLERANCE, INTERRUPTED, PROTON_HOLDS, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, SCAN_POINTS, Stopped, TIMEOUT, TimedOut, USAGE, scan_target, scan_folder_name
-from .explore_kept import scan_shared_with, chosen, every_kept
-from .explore_planning import heavy_changes, set_heavy_changes, partner_jobs
+from .explore_shared import BOHR_PER_ANGSTROM, ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
+from .explore_kept import every_kept
+from .explore_planning import partner_jobs
+from . import explore_grid
 from .explore_pools import source_poses
 from .candidates import Candidates, as_candidates
 from .explore_records import (Answer, Pass, Plan, Reference, same_saddle, as_plan,
-                              as_saddle,
-                              read_answers,
-                              read_passes, read_reference, read_saddles, read_set,
-                              route_scan_entries, saddle_members, saddle_path,
-                              write_answer, write_nested, write_pass, write_saddle)
-from .explore_species import record_reaction, candidate_graph, graph_mapping, reaction_between
+                              read_reference, read_saddles, read_set,
+                              route_grid_entries, saddle_path,
+                              write_answer, write_pass, write_saddle)
+from .explore_species import reaction_between
 
 def route_pid_path(tree: Path | str) -> Path:
     return Path(tree) / ROUTE_PID
@@ -128,67 +127,37 @@ def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C
         return "stopped"
     return None
 
-def route_scan_paths(tree: Path | str, scan: dict) -> Path:
-    return Path(tree) / "scans" / scan_folder_name(scan)
+def route_scan_paths(tree: Path | str, grid: dict) -> Path:
+    return Path(tree) / "scans" / (grid.get("folder") or grid["name"])
 
 def scan_xyz(atoms: list, comment: str) -> str:
     return (f"{len(atoms)}\n{comment}\n"
             + "".join(f"{element} {x:.8f} {y:.8f} {z:.8f}\n"
                       for element, x, y, z in atoms))
 
-def scan_input(scan: dict, atoms: list, held_value: float | None = None,
-               held_auto: bool = False) -> str:
-    """The measured xtb `$scan` input: `$constrain` holds each scanned
-    coordinate, and `$scan` moves each bond from its start to its target in
-    19 points. A Concerted scan moves every bond together. A held bond is a
-    `mode=concerted` line with start = end; its `$constrain` value is `auto`
-    on a One-bond frame and the held separation in Bohr on the pose."""
-    elements = [atom[0] for atom in atoms]
-    changes = {tuple(sorted(change["bond"])): change
-               for change in scan["changes"]}
+def axis_scan_input(axis: dict, atoms: list, points: int,
+                     held: dict | None = None) -> str:
+    """One axis' xtb `$scan`: the scanned coordinate runs from the axis' own
+    begin to its end in `points` steps; a held coordinate is fixed at its
+    value in Bohr, or `auto` when the row starts from the pose."""
     lines = ["$constrain", "  force constant=1.0"]
-    if scan["kind"] in ("proton-transfer", "nested"):
-        held = sorted(scan["held"])
-        if held_auto:
-            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, auto")
+    if held is not None:
+        first, second = held["atoms"]
+        if held.get("value") is None:
+            lines.append(f"  distance: {first + 1}, {second + 1}, auto")
         else:
-            stored = (scan["held_separation"] if held_value is None
-                      else held_value)
-            lines.append(f"  distance: {held[0] + 1}, {held[1] + 1}, "
-                         f"{stored * BOHR_PER_ANGSTROM:.6f}")
-        scanned = (scan["proton"] if scan["kind"] == "proton-transfer"
-                   else scan["scanned"])
-        first, second = sorted(scanned)
-        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
-        held_start = scan["held_separation"] if held_value is None else held_value
-        lines.append("$scan")
-        lines.append("  mode=concerted")
-        lines.append(f"  1: {held_start:.6f}, {held_start:.6f}, "
-                     f"{SCAN_POINTS}")
-        begin = math.dist(atoms[first][1:], atoms[second][1:])
-        if scan["kind"] == "proton-transfer":
-            target = bondset.covalent_sum(atoms[first][0], atoms[second][0])
-        else:
-            target = scan_target(elements, changes[tuple(sorted((first, second)))])
-        lines.append(f"  2: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
-        lines.append("$end")
-        return "\n".join(lines) + "\n"
-    for bond in scan["bonds"]:
-        first, second = sorted(bond)
-        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+            lines.append(f"  distance: {first + 1}, {second + 1}, "
+                         f"{held['value'] * BOHR_PER_ANGSTROM:.6f}")
+    first, second = axis["atoms"]
+    begin = explore_grid.axis_value(axis, 0)
+    end = explore_grid.axis_value(axis, points - 1)
     lines.append("$scan")
-    if scan["kind"] == "concerted":
-        lines.append("  mode=concerted")
-    for number, bond in enumerate(scan["bonds"], 1):
-        first, second = sorted(bond)
-        begin = math.dist(atoms[first][1:], atoms[second][1:])
-        target = scan_target(elements, changes[tuple(sorted(bond))])
-        lines.append(f"  {number}: {begin:.6f}, {target:.6f}, {SCAN_POINTS}")
+    lines.append(f"  1: {begin:.6f}, {end:.6f}, {points}")
     lines.append("$end")
     return "\n".join(lines) + "\n"
 
 def scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
-    """The command a scan runs: xtb on the pose with the scan's own input."""
+    """The command a grid's axis runs: xtb on the pose with its own input."""
     command = [str(xtb), "pose.xyz", "--opt", "--input", "scan.inp", "--gfn2"]
     if solvent:
         command += ["--alpb", solvent]
@@ -205,29 +174,13 @@ def read_scan_profile(path: Path | str) -> list:
             found.append((float(match.group(1)), atoms))
     return found
 
-def scan_peak(profile: list):
-    """A scan's TS guess and its frame energy: the highest frame when the log
-    holds exactly 19 frames and that frame is neither the first nor the last,
-    as `(atoms, energy)`; else None."""
-    if len(profile) != SCAN_POINTS:
-        return None
-    top = max(range(len(profile)), key=lambda index: profile[index][0])
-    if top in (0, len(profile) - 1):
-        return None
-    return profile[top][1], profile[top][0]
-
-def scan_guess(profile: list):
-    """A scan's TS guess atoms, or None when the scan has no peak."""
-    peak = scan_peak(profile)
-    return None if peak is None else peak[0]
-
-def scan_barrier_kj(profile: list, reference: Reference | None) -> float | None:
-    """A scan guess's barrier against `reference.json`, in kJ/mol, or None
+def scan_barrier_kj(profile_energy: float | None,
+                    reference: Reference | None) -> float | None:
+    """A guess frame's barrier against `reference.json`, in kJ/mol, or None
     when the scan has no peak or no reference measures it."""
-    peak = scan_peak(profile)
-    if peak is None or reference is None or reference.energy_eh is None:
+    if profile_energy is None or reference is None or reference.energy_eh is None:
         return None
-    return (peak[1] - reference.energy_eh) * EH_TO_KJ_PER_MOL
+    return (profile_energy - reference.energy_eh) * EH_TO_KJ_PER_MOL
 
 def _route_keywords(run_type: str, solvent: str | None) -> str:
     return "! XTB" + (f" ALPB({solvent})" if solvent else "") + f" {run_type}"
@@ -331,219 +284,6 @@ def _job_converged(view, job: str) -> bool:
         return False
     return bool((shown.get("job") or {}).get("opt_converged"))
 
-def _one_bond_entry(entries: list, pose: int, bond) -> dict | None:
-    """The planned one-bond scan of `pose` and `bond`, whichever Candidate
-    planned it."""
-    wanted = tuple(sorted(bond))
-    for entry in entries:
-        if entry.get("kind") != "one-bond" or entry.get("pose") != pose:
-            continue
-        if tuple(sorted(entry["bonds"][0])) == wanted:
-            return entry
-    return None
-
-def _one_bond_profile(tree, entries: list, pose: int, bond) -> list:
-    """The frames of a pose and bond's One-bond scan, or an empty list when
-    that scan has no profile yet."""
-    entry = _one_bond_entry(entries, pose, bond)
-    if entry is None:
-        return []
-    return read_scan_profile(route_scan_paths(tree, entry) / "scan"
-                             / "xtbscan.log")
-
-def _nearest_frame(profile: list, first: int, second: int, separation: float):
-    """The frame nearest a held separation, as `(atoms, separation)`, or None
-    when no frame is within `HOLD_FRAME_TOLERANCE`."""
-    best = None
-    for _energy, atoms in profile:
-        if len(atoms) <= max(first, second):
-            continue
-        found = math.dist(atoms[first][1:], atoms[second][1:])
-        gap = abs(found - separation)
-        if best is None or gap < best[0]:
-            best = (gap, atoms, found)
-    if best is None or best[0] > HOLD_FRAME_TOLERANCE:
-        return None
-    return best[1], best[2]
-
-def _bonds_without(atoms, held) -> set:
-    """A geometry's bonds with the held bond left out, so a held bond at any
-    separation neither passes nor fails the species comparison."""
-    pair = tuple(sorted(held))
-    return {tuple(bond) for bond in bonds(atoms)
-            if tuple(sorted(bond)) != pair}
-
-def _proton_donor(scan: dict, pose) -> tuple | None:
-    """The transferring H and its donor: the scan's proton whose element is H
-    and the broken bond of its set that still holds it."""
-    pair = sorted(scan.get("proton") or [])
-    if len(pair) != 2:
-        return None
-    hydrogen = next((atom for atom in pair
-                     if pose.atoms[atom][0] == "H"), None)
-    if hydrogen is None:
-        return None
-    for change in scan.get("changes") or []:
-        first, second = change["bond"]
-        if change.get("kind") != "broken":
-            continue
-        if first == hydrogen or second == hydrogen:
-            donor = second if first == hydrogen else first
-            return hydrogen, donor
-    return None
-
-def _frame_is_pose_species(atoms, pose, scan: dict, held) -> bool:
-    """Whether a held frame still shows the pose's species: its bond graph
-    differs from the pose's only by the held bond, and a Proton-transfer
-    frame still holds the transferring H on its donor."""
-    if _bonds_without(atoms, held) != _bonds_without(pose.atoms, held):
-        return False
-    if scan["kind"] != "proton-transfer":
-        return True
-    donor = _proton_donor(scan, pose)
-    if donor is None:
-        return True
-    hydrogen, other = donor
-    return tuple(sorted((hydrogen, other))) in {
-        tuple(sorted(bond)) for bond in bonds(atoms)}
-
-def _pose_file_is(pose, job: Path) -> bool:
-    """Whether a scan's written start geometry is the pool pose: the marker
-    a fallback leaves speaks only for that geometry."""
-    try:
-        atoms = read_xyz(job / "pose.xyz")
-    except (OSError, ValueError):
-        return False
-    if atoms is None:
-        return False
-    if len(atoms) != len(pose.atoms):
-        return False
-    return all(first[0] == second[0]
-               and math.dist(first[1:], second[1:]) < 1e-6
-               for first, second in zip(atoms, pose.atoms))
-
-def _held_geometry(tree, entries: list, scan: dict, pose):
-    """A held scan's starting geometry: the nearest frame of the held bond's
-    One-bond scan when that frame is still the pose's species, else the pose.
-    Returns `(atoms, held separation, auto, refused)`, where `refused` says a
-    near frame existed and was not the pose's species: the run reports that
-    fallback, while no near frame at all is a silent pose start."""
-    held = sorted(scan["held"])
-    profile = _one_bond_profile(tree, entries, scan["pose"], held)
-    near = _nearest_frame(profile, held[0], held[1],
-                          float(scan["held_separation"]))
-    if near is not None and _frame_is_pose_species(near[0], pose, scan, held):
-        return near[0], near[1], True, False
-    return pose.atoms, float(scan["held_separation"]), False, near is not None
-
-def _reaction_hits(document: candidates.Candidates | dict, candidate: dict, reaction) -> bool:
-    """Whether a reaction is the Candidate's own set or its reverse."""
-    document = as_candidates(document)
-    if reaction is None:
-        return False
-    graph = candidate_graph(document, candidate)
-    if graph_mapping(graph, reaction["graph"]) is not None:
-        return True
-    reverse = reaction.get("reverse")
-    return (reverse is not None
-            and graph_mapping(graph, reverse) is not None)
-
-def _candidate_has_hit(tree, document: candidates.Candidates | dict, candidate: dict, saddles: list,  # noqa: PLR0913
-                       members: dict, entries: list, sets: dict,
-                       poses: dict) -> bool:
-    """The existing hit for one Candidate: a verified saddle of its own set
-    whose guess is that saddle through the merge, including a scan shared
-    with another Candidate."""
-    document = as_candidates(document)
-    rank = candidate["rank"]
-    for record in saddles:
-        record = as_saddle(record)
-        if record is None or not record.verified:
-            continue
-        name = record.scan
-        reaction = record_reaction(tree, record)[0]
-        if reaction is None:
-            continue
-        if rank not in (members.get(name) or set()):
-            entry = next((item for item in entries
-                          if scan_folder_name(item) == name), None)
-            if entry is None or not scan_shared_with(
-                    tree, entry, candidate, sets=sets, poses=poses):
-                continue
-        if _reaction_hits(document, candidate, reaction):
-            return True
-    return False
-
-def _nested_rank(tree, entries: list, pose, change: dict) -> tuple:
-    """The Nested fallback's order for one changed heavy bond: no interior
-    peak first, then the highest end above its own start, then the largest
-    pose-to-target change."""
-    profile = _one_bond_profile(tree, entries, pose.index, change["bond"])
-    rise = (profile[-1][0] - profile[0][0]) if profile else 0.0
-    first, second = change["bond"]
-    begin = math.dist(pose.atoms[first][1:], pose.atoms[second][1:])
-    target = scan_target([atom[0] for atom in pose.atoms], change)
-    return (1.0 if scan_guess(profile) is None else 0.0, rise,
-            abs(begin - target))
-
-def nested_attempts(tree: Path | str, document: candidates.Candidates | dict,  # noqa: PLR0913
-                    plan: Plan | dict, entries: list,
-                    saddles: list, members: dict, sets: dict,
-                    poses: dict) -> list:
-    """The Nested scans this run may start: one held bond, one scanned bond
-    and the rest relaxed, for each Candidate with at least two changed
-    heavy-atom bonds and no hit after the first pass. At most the plan's
-    `nested_bound` attempts are returned."""
-    document = as_candidates(document)
-    plan = as_plan(plan)
-    attempts = []
-    for candidate in document.candidates:
-        setdoc = sets.get(candidate["rank"])
-        if setdoc is None or len(set_heavy_changes(setdoc)) < 2:
-            continue
-        if _candidate_has_hit(tree, document, candidate, saddles, members,
-                              entries, sets, poses):
-            continue
-        if not candidates.charge_free(document, candidate, tree) \
-                and not plan.charged_concerted:
-            continue
-        for pose in pool.shortlist(setdoc, list(poses.values()),
-                                   plan.starts or 1):
-            found = pool.resolve(setdoc, pose.atoms)
-            if found is None:
-                continue
-            pairs = [tuple(sorted(pair)) for pair in found.changes]
-            changes = [{"bond": list(pair), "kind": change["kind"]}
-                       for pair, change in zip(pairs, setdoc.changes)]
-            heavy = heavy_changes(changes, pose.atoms)
-            if len(heavy) < 2:
-                continue
-            ranked = sorted(heavy, key=lambda change: _nested_rank(
-                tree, entries, pose, change), reverse=True)
-            held, scanned = ranked[0], ranked[1]
-            held_bond = sorted(held["bond"])
-            profile = _one_bond_profile(tree, entries, pose.index, held_bond)
-            peak = scan_guess(profile)
-            if peak is not None:
-                separations = [round(math.dist(peak[held_bond[0]][1:],
-                                               peak[held_bond[1]][1:]), 6)]
-            else:
-                covalent = bondset.covalent_sum(pose.atoms[held_bond[0]][0],
-                                                pose.atoms[held_bond[1]][0])
-                separations = [round(covalent + extra, 6)
-                               for extra in PROTON_HOLDS]
-            atoms = sorted({atom for change in changes
-                            for atom in change["bond"]})
-            for separation in separations:
-                attempts.append({
-                    "kind": "nested", "pose": pose.index,
-                    "bonds": sorted([held_bond, sorted(scanned["bond"])]),
-                    "held": held_bond, "scanned": sorted(scanned["bond"]),
-                    "held_separation": separation, "answer": candidate["rank"],
-                    "atoms": atoms, "changes": changes,
-                    "set": candidate["changes"]})
-    return attempts[:max(0, int(plan.nested_bound or 0))]
-
 @dataclass(frozen=True)
 class RouteInputs:
     """Everything one route run needs, as one value: the arm and the tree,
@@ -628,7 +368,8 @@ class RouteRun:
         self.entries: list = []
         self.charge = 0
         self.mult = 1
-        self.scans: dict = {}
+        self.grid_guesses: dict = {}
+        self.grid_data: dict = {}
         self.barriers: dict = {}
         self.guesses: dict = {}
         self.passes: list = []
@@ -649,14 +390,13 @@ class RouteRun:
             write_route_pid(self.tree)
             try:
                 self._prepare()
-                self._run_scans()
+                self._run_grids()
                 self._run_stage_phase()
                 self._fold_passes()
                 if self.no_irc:
                     self._record_unverified()
                     return self.result()
                 self._run_irc_phase()
-                self._nested_phase()
                 return self.result()
             finally:
                 self._finish()
@@ -664,22 +404,15 @@ class RouteRun:
     def _prepare(self) -> None:
         source = ((self.plan.pool or {}).get("source")) or "dock"
         self.poses = {pose.index: pose for pose in source_poses(self.tree, source)}
-        self.entries = route_scan_entries(self.tree)
+        self.entries = route_grid_entries(self.tree)
         self.reference = read_reference(self.tree)
         self.charge, self.mult = pair_charge_mult(self.arm, self.tree,
                                                   self.document)
 
-    def _run_scans(self) -> None:
-        # One-bond and Concerted scans run first: a Proton-transfer or Nested
-        # scan reads the held bond's One-bond frames.
-        first = [entry for entry in self.entries
-                 if entry.get("kind") not in ("proton-transfer", "nested")]
-        later = [entry for entry in self.entries
-                 if entry.get("kind") in ("proton-transfer", "nested")]
-        for group in (first, later):
-            with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-                list(workers.map(self.run_scan, group))
-        self.guesses = {name: guess for name, guess in self.scans.items()
+    def _run_grids(self) -> None:
+        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+            list(workers.map(self.run_grid, self.entries))
+        self.guesses = {name: guess for name, guess in self.grid_guesses.items()
                         if guess is not None}
 
     def _run_stage_phase(self) -> None:
@@ -690,156 +423,160 @@ class RouteRun:
         with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
             list(workers.map(self.run_irc, self.kept))
 
-    def _nested_phase(self) -> None:
-        # The Nested fallback: one second phase, after the first pass's IRCs,
-        # for a concerted Candidate with no hit of its own. One held bond,
-        # one scanned bond and the rest relaxed, never a grid, and never
-        # under --no-irc (which returned above).
-        if self.stop.is_set() or (self.plan.nested_bound or 0) <= 0:
-            return
-        # Only a Candidate the plan kept may spend the bound: a folder
-        # replanned to a lower ceiling leaves the dropped Candidate's
-        # `set.json` behind, and its work is work the plan never showed.
-        kept_ranks = {candidate["rank"] for candidate in chosen(
-            self.document, None, True, read_reference(self.tree))}
-        sets = self._nested_sets(kept_ranks)
-        kept = self.kept_set()
-        saddles = read_saddles(self.tree, kept)
-        members = saddle_members(self.document, saddles,
-                                 read_answers(self.tree, kept),
-                                 read_passes(self.tree, kept))
-        attempts = nested_attempts(self.tree, self.document, self.plan,
-                                   self.entries, saddles, members, sets,
-                                   self.poses)
-        for attempt in attempts:
-            attempt["folder"] = scan_folder_name(attempt)
-        if not attempts:
-            return
-        write_nested(self.tree, attempts)
-        self.entries.extend(attempts)
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_scan, attempts))
-        self.guesses.update({name: guess for name, guess in self.scans.items()
-                             if guess is not None and name not in self.guesses})
-        fresh = {name: self.guesses[name] for name in
-                 (attempt["folder"] for attempt in attempts)
-                 if self.guesses.get(name) is not None}
-        before = len(self.passes)
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_stages, sorted(fresh)))
-        accepted = self._accept_nested(self.passes[before:])
-        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
-            list(workers.map(self.run_irc, accepted))
-
-    def _nested_sets(self, kept_ranks: set) -> dict:
-        sets = {}
-        for candidate in self.document.candidates:
-            if candidate["rank"] not in kept_ranks:
-                continue
+    # -- one grid and one guess -------------------------------------------
+    def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
+                  held: dict | None, label: str) -> list:
+        """Run one axis' 1D `$scan` from `atoms`, or read the frames a
+        finished one left. Returns `(energy, atoms)` frames."""
+        folder.mkdir(parents=True, exist_ok=True)
+        if not (folder / "pose.xyz").is_file():
+            (folder / "pose.xyz").write_text(scan_xyz(atoms, label))
+        if not (folder / "scan.inp").is_file():
+            (folder / "scan.inp").write_text(
+                axis_scan_input(axis, atoms, points, held))
+        command = scan_command(self.binaries["xtb"],
+                               self.plan.solvent or None,
+                               self.charge, self.mult)
+        (folder / "job.xtb").write_text(" ".join(command) + "\n")
+        finished = ((folder / "job.out").is_file()
+                    and normal_termination(folder / "job.out"))
+        if not finished:
+            start = time.time()
             try:
-                setdoc = read_set(
-                    self.tree / f"c{candidate['rank']}" / "set.json")
-            except (OSError, bondset.SetFileError):
-                continue
-            if setdoc.changes == candidate.get("changes"):
-                sets[candidate["rank"]] = setdoc
-        return sets
+                text = self.run_child(command, folder)
+                (folder / "job.out").write_text(text)
+            except OSError as exc:
+                (folder / "job.out").write_text(str(exc) + "\n")
+            self.timing("scan", str(folder.relative_to(self.tree)), start,
+                        time.time())
+        return read_scan_profile(folder / "xtbscan.log")
 
-    def _accept_nested(self, nested_passes: list) -> list:
-        existing = read_saddles(self.tree, self.kept_set())
-        accepted: list = []
-        for pass_record in sorted(
-                nested_passes,
-                key=lambda item: (item.energy_eh, item.scan)):
-            same = [record for record in [*existing, *accepted]
-                    if same_saddle(pass_record, record)]
-            if same:
-                if any(record.scan == pass_record.scan
-                       for record in same):
-                    accepted.append(pass_record)
-                continue
-            accepted.append(pass_record)
-        return accepted
+    def _energies(self, profile: list, points: int) -> list:
+        values = [energy for energy, _atoms in profile[:points]]
+        return values + [None] * (points - len(values))
 
-    # -- one scan and one guess -------------------------------------------
-    def _held_start(self, scan: dict, pose, job: Path):
-        """A scan's starting geometry, its held value and whether the held
-        constraint is `auto`, with a refused held frame recorded in the run's
-        notes and the scan's folder.
-
-        The marker speaks only for a start geometry the folder now holds as
-        the pose: a finished scan a route left on the reacted frame is not
-        claimed as a fallback it never made, while an unfinished one has its
-        start and input cleared so it runs from the pose."""
-        marker = job.parent / HELD_FALLBACK_MARKER
-        if scan["kind"] not in ("proton-transfer", "nested"):
-            marker.unlink(missing_ok=True)
-            return pose.atoms, None, False
-        geometry, held_value, held_auto, refused = _held_geometry(
-            self.tree, self.entries, scan, pose)
-        finished = ((job / "job.out").is_file()
-                    and normal_termination(job / "job.out"))
-        if (refused and not finished and (job / "pose.xyz").is_file()
-                and not _pose_file_is(pose, job)):
-            for name in ("pose.xyz", "scan.inp", "job.out", "xtbscan.log"):
-                (job / name).unlink(missing_ok=True)
-        landing = not (job / "pose.xyz").is_file()
-        claimed = refused and (landing or _pose_file_is(pose, job))
-        if claimed:
-            note = (f"{scan['folder']}: the held frame is not the pose's "
-                    "species; starts from the pose")
-            marker.write_text(note + "\n")
-            if note not in self.notes:
-                self.notes.append(note)
-        else:
-            marker.unlink(missing_ok=True)
-        return geometry, held_value, held_auto
-
-    def run_scan(self, entry: dict) -> None:
-        scan = entry
-        folder = route_scan_paths(self.tree, scan)
-        job = folder / "scan"
-        job.mkdir(parents=True, exist_ok=True)
+    def run_grid(self, entry: dict) -> None:  # noqa: C901, PLR0915
+        grid = entry
+        name = entry["folder"]
+        folder = route_scan_paths(self.tree, grid)
+        folder.mkdir(parents=True, exist_ok=True)
         answer = folder / "answer.json"
         if not answer.is_file():
             recorded = next((candidate for candidate in self.document.candidates
-                             if candidate["rank"] == scan["answer"]), None)
+                             if candidate["rank"] == grid["answer"]), None)
             write_answer(folder, Answer(
-                answer=scan["answer"], atoms=scan["atoms"],
-                changes=scan["changes"],
-                set=(scan.get("set") if scan.get("set") is not None
+                answer=grid["answer"], atoms=grid["atoms"],
+                changes=grid["changes"],
+                set=(grid.get("set") if grid.get("set") is not None
                      else (None if recorded is None
                            else recorded.get("changes")))))
         if self.stop.is_set():
             return
-        pose = self.poses.get(scan["pose"])
+        pose = self.poses.get(grid["pose"])
         if pose is None:
-            self.notes.append(f"{entry['folder']}: no pose {scan['pose']} in the pool")
+            self.notes.append(f"{name}: no pose {grid['pose']} in the pool")
             return
-        geometry, held_value, held_auto = self._held_start(scan, pose, job)
-        if not (job / "pose.xyz").is_file():
-            (job / "pose.xyz").write_text(scan_xyz(geometry, pose.label))
-        if not (job / "scan.inp").is_file():
-            (job / "scan.inp").write_text(scan_input(
-                scan, geometry, held_value, held_auto))
-        command = scan_command(self.binaries["xtb"],
-                               self.plan.solvent or None,
-                               self.charge, self.mult)
-        (job / "job.xtb").write_text(" ".join(command) + "\n")
-        finished = ((job / "job.out").is_file()
-                    and normal_termination(job / "job.out"))
-        if not finished:
-            start = time.time()
-            try:
-                text = self.run_child(command, job)
-                (job / "job.out").write_text(text)
-            except OSError as exc:
-                (job / "job.out").write_text(str(exc) + "\n")
-            self.timing("scan", entry["folder"], start, time.time())
-        profile = read_scan_profile(job / "xtbscan.log")
-        self.scans[entry["folder"]] = scan_guess(profile)
-        self.barriers[entry["folder"]] = scan_barrier_kj(
-            profile, self.reference)
+        axes = grid["axes"]
+        if not axes:
+            return
+        elements = [atom[0] for atom in pose.atoms]
+        ceiling = self.plan.ceiling
+        e_stop = (None if ceiling is None or self.reference is None
+                  else ceiling + explore_grid.E_STOP_MARGIN)
+
+        def above(energy):
+            barrier = scan_barrier_kj(energy, self.reference)
+            return (e_stop is not None and barrier is not None
+                    and barrier > e_stop)
+
+        outer, inner = axes[0], (axes[1] if len(axes) > 1 else None)
+        held_inner = (None if inner is None
+                      else {"atoms": inner["atoms"], "value": None})
+        outer_profile = self._run_axis(
+            folder, outer, pose.atoms, outer["points"], held_inner,
+            pose.label)
+        outer_energies = self._energies(outer_profile, outer["points"])
+        profiles: list = []
+        rows: list = []
+        stopped_at = None
+        if inner is None:
+            matrix = [outer_energies]
+            computed = sum(1 for energy in outer_energies if energy is not None)
+            not_computed = len(outer_energies) - computed
+            rows = [{"index": 0, "outer": None,
+                     "energies": outer_energies}]
+            profiles = [outer_profile]
+        else:
+            matrix = []
+            computed = not_computed = 0
+            for index in range(outer["points"]):
+                if stopped_at is not None:
+                    energies = [None] * inner["points"]
+                    matrix.append(energies)
+                    rows.append({"index": index, "outer": outer_energies[index],
+                                 "energies": energies})
+                    not_computed += inner["points"]
+                    continue
+                if above(outer_energies[index]):
+                    stopped_at = index
+                    energies = [None] * inner["points"]
+                    matrix.append(energies)
+                    rows.append({"index": index, "outer": outer_energies[index],
+                                 "energies": energies})
+                    not_computed += inner["points"]
+                    continue
+                frame = (outer_profile[index][1]
+                         if index < len(outer_profile) else pose.atoms)
+                held = {"atoms": outer["atoms"],
+                        "value": math.dist(frame[outer["atoms"][0]][1:],
+                                           frame[outer["atoms"][1]][1:])}
+                profile = self._run_axis(
+                    folder / f"row-{index}", inner, frame, inner["points"],
+                    held, f"row {index}")
+                energies = self._energies(profile, inner["points"])
+                matrix.append(energies)
+                profiles.append(profile)
+                computed += sum(1 for energy in energies if energy is not None)
+                not_computed += sum(1 for energy in energies if energy is None)
+                rows.append({"index": index, "outer": outer_energies[index],
+                             "energies": energies})
+                if (e_stop is not None and energies
+                        and all(energy is not None and above(energy)
+                                for energy in energies)):
+                    stopped_at = index
+        product = set(explore_grid.product_region(axes, elements))
+        found = explore_grid.guess(matrix, product)
+        guess_atoms = None
+        guess_energy = None
+        if found is not None:
+            row, column = found["point"]
+            profile = profiles[row] if row < len(profiles) else []
+            if column < len(profile) and profile[column][1]:
+                guess_atoms = profile[column][1]
+                guess_energy = profile[column][0]
+        barrier = scan_barrier_kj(guess_energy, self.reference)
+        self.grid_guesses[name] = guess_atoms
+        self.barriers[name] = barrier
+        self.grid_data[name] = {
+            "computed": computed, "not_computed": not_computed,
+            "e_stop": e_stop, "guess": None if found is None else found["point"],
+            "path": [] if found is None else found["path"],
+            "above_ceiling": bool(ceiling is not None and barrier is not None
+                                  and barrier > ceiling),
+        }
+        (folder / "grid.json").write_text(json.dumps({
+            "schema": 1, "name": name, "pose": grid["pose"],
+            "drivers": grid["drivers"],
+            "axes": [{"atoms": axis["atoms"], "kind": axis["kind"],
+                      "begin": axis["begin"], "end": axis["end"],
+                      "points": axis["points"]} for axis in axes],
+            "e_stop": e_stop, "rows": rows,
+            "computed": computed, "not_computed": not_computed,
+            "guess": None if found is None else list(found["point"]),
+            "guess_energy": guess_energy,
+            "above_ceiling": bool(ceiling is not None and barrier is not None
+                                  and barrier > ceiling),
+        }, indent=1) + "\n")
 
     def run_stages(self, name: str) -> None:
         if self.stop.is_set():
@@ -857,30 +594,75 @@ class RouteRun:
                               f"kJ/mol is above the ceiling {ceiling:g}; "
                               "no OptTS")
             return
-        scan = self._entry(name)
-        folder = route_scan_paths(self.tree, scan)
-        prior = self._active_stage(name, scan, folder)
+        grid = self._entry(name)
+        folder = route_scan_paths(self.tree, grid)
+        prior = self._active_stage(name, grid, folder)
         if prior is None:
             return
-        passed = self._full_stage(name, scan, folder, prior)
+        start = "guess"
+        if not prior[1]:
+            retry = self._retry_active(name, grid, folder)
+            if retry is not None:
+                prior = retry
+                start = "retry"
+        passed = self._full_stage(name, grid, folder, prior)
         if passed is None:
             return
-        record = self._pass_record(name, scan, passed)
+        record = self._pass_record(name, grid, passed, start)
         write_pass(folder, record)
         self.passes.append(record)
+
+    def _retry_active(self, name: str, grid: dict, folder: Path):
+        """Run the TS-active stage once more from the next point along the
+        bottleneck path on the product side, as `ts-active-retry/`."""
+        found = self.grid_data.get(name, {}).get("guess")
+        if found is None:
+            return None
+        path_points = self.grid_data[name].get("path")
+        if not path_points:
+            return None
+        point = found
+        if point not in path_points:
+            return None
+        position = path_points.index(point)
+        if position + 1 >= len(path_points):
+            return None
+        next_point = path_points[position + 1]
+        # The frame is the one the grid's guess reader kept: read it again
+        # from the row (or the 1-D outer) profile.
+        atoms = self._frame_at(name, next_point)
+        if atoms is None:
+            return None
+        return self._active_job(name, grid, folder / "ts-active-retry", atoms,
+                                "the next point on the bottleneck path")
+
+    def _frame_at(self, name: str, point: tuple):
+        grid = self._entry(name)
+        folder = route_scan_paths(self.tree, grid)
+        axes = grid["axes"]
+        if len(axes) == 1:
+            profile = read_scan_profile(folder / "xtbscan.log")
+            column = point[1]
+        else:
+            profile = read_scan_profile(folder / f"row-{point[0]}" / "xtbscan.log")
+            column = point[1]
+        return profile[column][1] if column < len(profile) else None
 
     def _entry(self, name: str) -> dict:
         return next(entry for entry in self.entries if entry["folder"] == name)
 
-    def _active_stage(self, name: str, scan: dict, folder: Path):
+    def _active_stage(self, name: str, grid: dict, folder: Path):
+        return self._active_job(name, grid, folder / "ts-active",
+                                self.guesses[name], "the grid's guess")
+
+    def _active_job(self, name: str, grid: dict, active: Path, guess: list,
+                    comment: str):
         solvent = self.plan.solvent or None
-        guess = self.guesses[name]
-        active = folder / "ts-active"
         active.mkdir(parents=True, exist_ok=True)
-        (active / "guess.xyz").write_text(scan_xyz(guess, "the scan's top frame"))
+        (active / "guess.xyz").write_text(scan_xyz(guess, comment))
         if not (active / "job.inp").is_file():
             (active / "job.inp").write_text(ts_input(
-                scan["atoms"], scan["atoms"], solvent, self.charge, self.mult,
+                grid["atoms"], grid["atoms"], solvent, self.charge, self.mult,
                 "guess.xyz", self.threads))
         start = time.time()
         failure, started = _run_orca_job(
@@ -900,7 +682,7 @@ class RouteRun:
         if failure is None and not converged:
             self.notes.append(
                 f"{name}: the TS-active stage did not converge, so the "
-                "full stage starts from the scan's top frame")
+                "full stage starts from the grid's guess")
         try:
             final = (view.reader.geom(str(active.relative_to(self.tree)))
                      or {} if converged else {})
@@ -908,7 +690,7 @@ class RouteRun:
             final = {}
         return view, converged, final, guess
 
-    def _full_stage(self, name: str, scan: dict, folder: Path, prior):
+    def _full_stage(self, name: str, grid: dict, folder: Path, prior):
         view, converged, final, guess = prior
         solvent = self.plan.solvent or None
         full = folder / "full"
@@ -916,10 +698,10 @@ class RouteRun:
         atoms = final.get("atoms") or []
         (full / "guess.xyz").write_text(
             scan_xyz(atoms, "the TS-active final geometry") if atoms
-            else scan_xyz(guess, "the scan's top frame"))
+            else scan_xyz(guess, "the grid's guess"))
         if not (full / "job.inp").is_file():
             (full / "job.inp").write_text(ts_input(
-                scan["atoms"], None, solvent, self.charge, self.mult,
+                grid["atoms"], None, solvent, self.charge, self.mult,
                 "guess.xyz", self.threads))
         start = time.time()
         failure, started = _run_orca_job(
@@ -935,7 +717,7 @@ class RouteRun:
             return None
         if self.stop.is_set():
             return None
-        pairs = [tuple(change["bond"]) for change in scan["changes"]]
+        pairs = [tuple(change["bond"]) for change in grid["changes"]]
         if not chain.gate(view, str(full.relative_to(self.tree)), pairs):
             return None
         geometry = view.reader.geom(str(full.relative_to(self.tree))) or {}
@@ -951,12 +733,13 @@ class RouteRun:
             return None
         return energy, stiff, imaginary, pairs
 
-    def _pass_record(self, name: str, scan: dict, passed) -> Pass:
+    def _pass_record(self, name: str, grid: dict, passed,
+                     start: str = "guess") -> Pass:
         energy, stiff, imaginary, pairs = passed
-        return Pass(scan=name, kind=scan["kind"], answer=scan["answer"],
+        return Pass(scan=name, kind="grid", answer=grid["answer"],
                     energy_eh=energy, imaginary=stiff[0]["cm1"],
                     imaginary_modes=[mode["cm1"] for mode in imaginary],
-                    pairs=pairs)
+                    pairs=pairs, start=start)
 
     # -- the merge and the ends -------------------------------------------
     def _fold_passes(self) -> None:
@@ -1016,7 +799,7 @@ class RouteRun:
                     # `--no-irc` after a verified run keeps the saddle.
                     continue
             record = {
-                "scan": pass_record.scan, "kind": scan["kind"],
+                "scan": pass_record.scan, "kind": "grid",
                 "answer": scan["answer"],
                 "job": f"scans/{pass_record.scan}/full",
                 "energy_eh": pass_record.energy_eh,
@@ -1126,7 +909,7 @@ class RouteRun:
             height = ((pass_record.energy_eh - reference.energy_eh)
                       * EH_TO_KJ_PER_MOL)
         return {
-            "scan": name, "kind": scan["kind"], "answer": scan["answer"],
+            "scan": name, "kind": "grid", "answer": scan["answer"],
             "job": f"scans/{name}/full", "energy_eh": pass_record.energy_eh,
             "imaginary": pass_record.imaginary,
             "imaginary_modes": pass_record.imaginary_modes,

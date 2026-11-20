@@ -1074,9 +1074,9 @@ usage: chemchi explore [-h] [--root DIR] [--liveness {auto,process,slurm,mtime}]
                        [--quiet-after S] [--no-cache] [--status | --plan | --ts] [--all]
                        [--solvent NAME] [--ceiling KJ] [--starts N] [--poses N]
                        [--conformers N] [--pool DIR|PARTNER=DIR] [--crest-ok A|B|all]
-                       [--crest-floor N] [--refresh-crest A|B|all] [--charged-concerted]
-                       [--no-irc] [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N]
-                       [--json] [--max-lines N]
+                       [--crest-floor N] [--refresh-crest A|B|all] [--no-irc]
+                       [--orca PATH] [--xtb PATH] [--crest PATH] [--cores N] [--json]
+                       [--max-lines N]
                        REACTION_FOLDER
 
 run one tier of a Reaction folder's exploration, or report where it stands
@@ -1098,9 +1098,9 @@ options:
   --status              print where the folder stands: the Candidates with something to
                         report (--all for every row)
   --plan                run the conformer search, the reference and, for two partners,
-                        the docking, then plan the scans; a one-molecule plan uses its
-                        conformers as the Start pool, or the search --pool names; starts
-                        no ORCA job
+                        the docking, then plan the Coordinate grids; a one-molecule plan
+                        uses its conformers as the Start pool, or the search --pool
+                        names; starts no ORCA job
   --ts                  run the planned work, both OptTS stages, the gate, the merge and
                         one IRC per saddle
   --all                 with --status: print every Candidate's row, not only the
@@ -1109,7 +1109,7 @@ options:
                         plan must name it, and later plans read it from plan.json
   --ceiling KJ          with --plan or --ts: the barrier in kJ/mol above which a TS
                         guess starts no OptTS (default: 150)
-  --starts N            how many of a Candidate's closest poses the plan scans and the
+  --starts N            how many of a Candidate's closest poses the plan grids and the
                         TS search takes (default: 2, or 3 for one molecule), stored in
                         candidates.json
   --poses N             with --plan for two partners: the docking's --nfinal, the poses
@@ -1132,7 +1132,6 @@ options:
                         with --plan or --ts: re-run this conformer search, keeping the
                         old one as crest/<name>.<n> (repeatable); a one-molecule folder
                         has only A
-  --charged-concerted   with --plan: give a charged Candidate a concerted scan too
   --no-irc              with --ts: run both OptTS stages and stop at the merge, marking
                         its saddles unverified
   --orca PATH           the ORCA binary (default: $CHEMCHI_ORCA, or the env file, else

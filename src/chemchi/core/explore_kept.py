@@ -35,27 +35,18 @@ def one_consent(document: Candidates | dict) -> bool:
     return candidates.is_mapped(as_candidates(document))
 
 
-def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C901, PLR0912, PLR0913
-                     sets: dict | None = None, poses: dict | None = None,
-                     cache: dict | None = None) -> set:
-    """A Candidate's own changed bonds on a scan's pose, as pose atom pairs.
-    A Candidate's set names partner atoms, so it is mapped onto the pose the
-    plan mapped it; a test's set that already names pose atoms is read
-    directly. A `set.json` whose changes are not this Candidate's is stale
-    and gives it no bonds, as `write_set` compares them.
-    `sets`, `poses` and `cache` let one render read each file once and
-    resolve a shared set once per pose: two Candidates whose sets are equal
-    share one answer."""
+
+def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR0912, PLR0913
+                      sets: dict | None = None, poses: dict | None = None,
+                      cache: dict | None = None) -> bool:
+    """Whether a Candidate shares a grid: its own classified Drivers at the
+    grid's pose are the grid's."""
+    from . import explore_grid
+
+    drivers = {tuple(sorted(axis["atoms"])) for axis in scan.get("axes") or []}
+    if not drivers:
+        return False
     rank = candidate["rank"]
-    changes = candidate.get("changes") or []
-    if changes and "bond" in changes[0]:
-        direct_key: tuple = (id(changes), pose_index)
-        if cache is not None and direct_key in cache:
-            return cache[direct_key]
-        found = {tuple(sorted(change["bond"])) for change in changes}
-        if cache is not None:
-            cache[direct_key] = found
-        return found
     if sets is not None:
         setdoc = sets.get(rank)
     else:
@@ -63,56 +54,40 @@ def _candidate_bonds(tree, candidate: dict, pose_index: int | None,  # noqa: C90
             setdoc = read_set(Path(tree) / f"c{rank}" / "set.json")
         except (OSError, bondset.SetFileError):
             setdoc = None
-    valid = setdoc is not None and setdoc.changes == changes
-    cache_key: tuple
-    if valid:
-        cache_key = ((id(setdoc) if sets is not None else rank), pose_index)
+    if setdoc is None or setdoc.changes != candidate.get("changes"):
+        return False
+    key = ("drivers", id(setdoc) if sets is not None else rank,
+           scan.get("pose"))
+    if cache is not None and key in cache:
+        return cache[key]
+    if poses is not None:
+        pose = poses.get(scan.get("pose"))
     else:
-        cache_key = (("stale", rank), pose_index)
-    if cache is not None and cache_key in cache:
-        return cache[cache_key]
-    if not valid:
-        found = set()
+        pose = next((item for item in dock_pool(Path(tree) / "dock", pin=False)
+                     if item.index == scan.get("pose")), None)
+    if pose is None:
+        found: set[tuple] = set()
     else:
-        if poses is not None:
-            pose = poses.get(pose_index)
+        resolved = pool.resolve(setdoc, pose.atoms)
+        if resolved is None:
+            found = set()
         else:
-            pose = next((item for item in dock_pool(Path(tree) / "dock",
-                                                    pin=False)
-                         if item.index == pose_index), None)
-        found = set()
-        if pose is not None and setdoc is not None:
-            resolved = pool.resolve(setdoc, pose.atoms)
-            if resolved is not None:
-                found = {tuple(sorted(pair)) for pair in resolved.changes}
+            pairs = [tuple(sorted(pair)) for pair in resolved.changes]
+            changes = [{"bond": list(pair), "kind": change["kind"]}
+                       for pair, change in zip(pairs, setdoc.changes)]
+            classes = explore_grid.classify(changes, pose.atoms)
+            found = {tuple(sorted(driver["bond"]))
+                     for driver in classes["drivers"]}
+    shared = found == drivers
     if cache is not None:
-        cache[cache_key] = found
-    return found
+        cache[key] = shared
+    return shared
 
 
-def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR0913
-                      sets: dict | None = None, poses: dict | None = None,
-                      cache: dict | None = None) -> bool:
-    """Whether a Candidate shares a scan: a one-bond scan
-    when its bond is one of the Candidate's own, a Concerted scan when its
-    bond list is the Candidate's own."""
-    bonds = {tuple(sorted(bond)) for bond in scan.get("bonds") or []}
-    if not bonds:
-        return False
-    own = _candidate_bonds(tree, candidate, scan.get("pose"), sets=sets,
-                           poses=poses, cache=cache)
-    if not own:
-        return False
-    if scan.get("kind") == "concerted":
-        return bonds == own
-    return bonds <= own
-
-
-def _scan_spec(scan) -> tuple:
-    bonds = tuple(sorted(tuple(sorted(bond)) for bond in scan.get("bonds") or []))
-    held = round(float(scan.get("held_separation") or 0.0), 6)
-    return (scan.get("kind"), scan.get("pose"), bonds, held,
-            tuple(sorted(scan.get("scanned") or ())))
+def _scan_spec(grid) -> tuple:
+    axes = tuple((tuple(sorted(axis["atoms"])), round(float(axis["end"]), 6))
+                 for axis in grid.get("axes") or [])
+    return ("grid", grid.get("pose"), axes, (), ())
 
 
 def _scan_resolver(tree, document, plan, kept_candidates, *,  # noqa: C901, PLR0913

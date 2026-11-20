@@ -122,11 +122,10 @@ def _status_record_cases(folder):
     """Each record #314 makes --status read strictly, with a scan name."""
 
     plan = json.loads((folder / "plan.json").read_text())
-    name = exshared.scan_folder_name(plan["scans"][0])
+    name = exshared.scan_folder_name(plan["grids"][0])
     scan = folder / "scans" / name
     return (("plan.json", folder / "plan.json"),
             ("reference.json", folder / "reference.json"),
-            ("nested.json", folder / "nested.json"),
             ("scans/" + name + "/saddle.json", scan / "saddle.json"),
             ("scans/" + name + "/answer.json", scan / "answer.json"),
             ("scans/" + name + "/pass.json", scan / "pass.json"))
@@ -2120,58 +2119,6 @@ def test_a_one_molecule_image_count_is_reported():
               f"{failed} exit {code} {lines[:2]}")
 
 
-def test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge():
-    print("\n#358: a product's absolute charge counts an adjacent [S+]-[O-] as "
-          "none, and a separated ion pair is charged")
-    from chemchi.core import candidates as documents
-
-    partners = [{"label": "A", "smiles": "CS(C)=O", "elements": ["C"], "bonds": []}]
-    sulfoxide = {"products": [{"smiles": "C[S+]([O-])C", "charge": 0,
-                               "unpaired": 0}]}
-    separated = {"products": [{"smiles": "C[N+](C)(C)C.[O-]C", "charge": 0,
-                               "unpaired": 0}]}
-    check("the adjacent [S+]-[O-] counts as no charge, so the product is "
-          "charge-free", documents.charge_free({"partners": partners}, sulfoxide),
-          f"{documents.charge_separation('C[S+]([O-])C')}")
-    check("the separated [N+] and [O-] are over the partners' charge, so the "
-          "product is not",
-          not documents.charge_free({"partners": partners}, separated),
-          f"{documents.charge_separation('C[N+](C)(C)C.[O-]C')}")
-
-
-def test_charge_free_reads_every_bonded_opposite_pair_as_neutral():
-    print("\n#404: charge_free measures Charge separation: a bonded pair of "
-          "opposite charges is neutral, a remote one counts")
-    from chemchi.core import candidates as documents
-
-    partners = [{"label": "A", "smiles": "C", "elements": ["C"], "bonds": []}]
-    bonded = [("[C-]#[O+]", "CO"),
-              ("C[N+](C)(C)[O-]", "an N-oxide"),
-              ("C[S+]([O-])C", "a sulfoxide"),
-              ("[CH2-][N+](C)(C)C", "a ylide")]
-    remote = [("C[N+](C)(C)C.[O-]C", "a separated ion pair"),
-              ("[O-]CCCC[N+](C)(C)C", "a remote zwitterion")]
-    for smiles, name in bonded:
-        candidate = {"products": [{"smiles": smiles, "charge": 0, "unpaired": 0}]}
-        check(f"{name} is charge-free",
-              documents.charge_free({"partners": partners}, candidate),
-              f"{documents.charge_separation(smiles)}")
-    for smiles, name in remote:
-        candidate = {"products": [{"smiles": smiles, "charge": 0, "unpaired": 0}]}
-        check(f"{name} is not charge-free",
-              not documents.charge_free({"partners": partners}, candidate),
-              f"{documents.charge_separation(smiles)}")
-    # The #404 fixture's local addition: a carbanion bonded to both an
-    # alkoxide and an oxonium. The C-/O+ bond is a bonded opposite pair, so
-    # it neutralises; only the alkoxide charge is left.
-    carbanion = ("[H]C([H])([H])[C-]([O-])[O+]1OC([H])([H])C([H])([H])O1")
-    candidate = {"products": [{"smiles": carbanion, "charge": 0, "unpaired": 0}]}
-    check("a local carbanion-oxonium bond leaves only the alkoxide charge",
-          documents.charge_separation(carbanion) == 1
-          and not documents.charge_free({"partners": partners}, candidate),
-          f"{documents.charge_separation(carbanion)}")
-
-
 def test_refresh_crest_checks_consent_before_it_moves_anything():
     print("\n#385: --refresh-crest without --crest-ok leaves the search where "
           "it was, and with it goes ahead")
@@ -2245,9 +2192,9 @@ def test_irc_input_quotes_the_hessian():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2270,9 +2217,9 @@ def test_table_reads_the_minimised_ends():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {exshared.scan_folder_name(scan): "last"
-                 for scan in plan["scans"]}
+                 for scan in plan["grids"]}
         modes[name] = "interior"
         prepared = _route_prepare(root, folder, plan, modes)
         irc = prepared / "scans" / name / "irc"
@@ -2342,33 +2289,33 @@ def test_status_cost_on_a_large_document():
              "screen": {"stable": True, "product_energy_kj": -40.0,
                         "above_ceiling": False, "open_shell": False}}
             for number in range(800)]
-        scans = [{"kind": "one-bond", "pose": 1,
-                  "bonds": [[number, number + 1]],
-                  "answer": number + 1, "atoms": [number, number + 1],
-                  "changes": [],
-                  "set": document["candidates"][number]["changes"]}
-                 for number in range(800)]
+        grids = [{
+            "name": f"p1-g-{number:08x}", "pose": 1, "answer": number + 1,
+            "drivers": [[number, number + 1]],
+            "axes": [{"atoms": [number, number + 1], "kind": "approach",
+                      "begin": 2.0, "end": 1.82, "points": 2, "driver": 0}],
+            "atoms": [number, number + 1], "changes": [], "consequences": [],
+            "set": document["candidates"][number]["changes"]}
+            for number in range(800)]
         plan = {"schema": exshared.PLAN_SCHEMA, "solvent": None,
                 "ceiling": 250.0, "starts": 2,
-                "poses": [{"point": 1}], "scans": scans,
-                "charged_skipped": []}
+                "poses": [{"point": 1}], "grids": grids}
         exrecords.write_plan(folder, plan)
-        for scan in scans[:80]:
-            name = exshared.scan_folder_name(scan)
+        for grid in grids[:80]:
+            name = exshared.scan_folder_name(grid)
             folder_ = folder / "scans" / name
-            (folder_ / "scan").mkdir(parents=True, exist_ok=True)
-            (folder_ / "scan" / "job.out").write_text(
-                "normal termination of xtb\n")
+            folder_.mkdir(parents=True, exist_ok=True)
+            (folder_ / "grid.json").write_text("{}\n")
             (folder_ / "ts-active").mkdir()
             _route_saddle(folder, name, bench_pair_atoms(2.10),
                           bench_pair_atoms(1.40))
-        for scan in scans:
-            name = exshared.scan_folder_name(scan)
+        for grid in grids:
+            name = exshared.scan_folder_name(grid)
             path = folder / "scans" / name
             path.mkdir(parents=True, exist_ok=True)
             (path / "answer.json").write_text(json.dumps(
-                {"answer": scan["answer"], "atoms": [], "changes": [],
-                 "set": scan["set"]}))
+                {"answer": grid["answer"], "atoms": [], "changes": [],
+                 "set": grid["set"]}))
         (folder / "candidates.json").write_text(json.dumps(document))
         reads = {}
         real = Path.read_text
@@ -2421,7 +2368,7 @@ def test_no_irc_reads_unverified():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        name = exshared.scan_folder_name(plan["scans"][0])
+        name = exshared.scan_folder_name(plan["grids"][0])
         modes = {name: "interior"}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
@@ -2445,8 +2392,8 @@ def test_no_irc_reads_unverified():
               record["verified"] is False and record["no_irc"] is True
               and "## Unverified saddles (--no-irc)" in text,
               f"{record} {text[:500]}")
-        check("--status --json marks it unverified and uses schema 7",
-              code_status == 0 and status.get("schema") == 7
+        check("--status --json marks it unverified and uses schema 8",
+              code_status == 0 and status.get("schema") == 8
               and status["candidates"][0]["stage"] == "unverified",
               f"{code_status} {status} {err_status[-200:]}")
 
@@ -2463,7 +2410,9 @@ def test_no_peak_is_never_barrierless():
             root, [{"rank": 1, "entry": _explore_entry(False),
                     "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
             poses=[bench_pair_at(2.0)])
-        modes = {exshared.scan_folder_name(scan): "last" for scan in plan["scans"]}
+        # The grid's highest point is its pose, so the grid gives no guess.
+        modes = {exshared.scan_folder_name(scan): "first"
+                 for scan in plan["grids"]}
         prepared = _route_prepare(root, folder, plan, modes)
         with _route_env(root, folder, prepared, modes):
             code, out, err = explore_route(root, folder, "--ts",
@@ -2507,7 +2456,8 @@ def test_the_report_states_the_known_limits():
         folder, document = _route_table_folder(root)
         text = exstatus.render_route_table(document, _route_plan(), [], tree=folder)
         for phrase in ("three bonds", "+150 is an xtb height",
-                       "not found in this search", "Charged pairs have never",
+                       "not found in this search",
+                       "Charged Candidates are planned like neutral ones",
                        "conformer search takes hours",
                        "reused ensemble is only what that search found",
                        "10-conformer default is chosen for cost"):
@@ -2542,8 +2492,8 @@ def test_status_marks_a_symmetry_image():
                                    "--no-cache", "explore", str(folder),
                                    "--status"])
         row = (status or {}).get("candidates", [{}, {}, {}])[1]
-        check("the status row key set is unchanged, and STATUS_SCHEMA is 7",
-              code == 0 and status.get("schema") == 7
+        check("the status row key set is unchanged, and STATUS_SCHEMA is 8",
+              code == 0 and status.get("schema") == 8
               and list(row) == ["rank", "stage", "scans", "guesses", "saddles",
                                 "ts", "imaginary_modes"],
               f"{code} {status and status.get('schema')} {row}")
@@ -2559,8 +2509,7 @@ def test_status_filters_the_rows_read_status_built():
 
 
     quiet = ("no plan", "not planned", "no peak")
-    findings = ("job failed", "stopped", "running", "scans waiting",
-                "proton-transfer scan waiting", "nested scan waiting",
+    findings = ("job failed", "stopped", "running", "grids waiting",
                 "gate failed", "barrierless, product reached", "hit",
                 "another reaction", "unverified", "H atom lost", "no change")
     rows = [{"rank": number + 1, "stage": stage, "scans": 0, "guesses": 0,
@@ -2568,7 +2517,7 @@ def test_status_filters_the_rows_read_status_built():
             for number, stage in enumerate(quiet + findings)]
     rows.append({"rank": 99, "stage": "no peak", "scans": 1, "guesses": 0,
                  "saddles": 1, "ts": "scans/x/full", "imaginary_modes": None})
-    counts = {"candidates": rows, "plan": {"scans": 1, "poses": 1, "starts": 2},
+    counts = {"candidates": rows, "plan": {"grids": 1, "poses": 1, "starts": 2},
               "saddles": [], "reactions": 0}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -2581,7 +2530,8 @@ def test_status_filters_the_rows_read_status_built():
         printed = {int(line.split()[0][1:]) for line in out.splitlines()
                    if line.startswith("c") and line.split()[0][1:].isdigit()}
         check("every stage but the three quiet ones is a finding",
-              code == 0 and printed == set(range(len(quiet) + 1, 17)) | {99},
+              code == 0 and printed == set(range(
+                  len(quiet) + 1, len(quiet) + len(findings) + 1)) | {99},
               f"{code} {sorted(printed)} {(err or '')[-200:]}")
         check("a quiet stage with a saddle is printed anyway", 99 in printed,
               f"{sorted(printed)}")
@@ -2681,10 +2631,7 @@ def test_status_reads_a_record_that_is_not_utf8():
                     lambda: exrecords.read_plan(tree)),
                    ("reference.json", tree / "reference.json",
                     lambda: exrecords.read_reference(tree, strict=True),
-                    lambda: exrecords.read_reference(tree)),
-                   ("nested.json", tree / "nested.json",
-                    lambda: exrecords.read_nested(tree, exkept.kept_for(tree), strict=True),
-                    lambda: exrecords.read_nested(tree, exkept.kept_for(tree)))]
+                    lambda: exrecords.read_reference(tree))]
         scan = tree / "scans" / "p1-0-5"
         scan.mkdir(parents=True)
         records += [
@@ -4322,8 +4269,6 @@ TESTS = [
     "test_check_and_show_report_the_external_xtb",
     "test_conv_and_files_speak_for_crest_and_xtb",
     "test_a_one_molecule_image_count_is_reported",
-    "test_charge_free_reads_an_adjacent_sulfoxide_as_no_charge",
-    "test_charge_free_reads_every_bonded_opposite_pair_as_neutral",
     "test_every_reader_refuses_a_schema_1_file",
     "test_a_one_molecule_shortlist_is_three_lowest_energies_when_no_bond_forms",
     "test_a_one_molecule_duplicate_compares_every_internal_distance",

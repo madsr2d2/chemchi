@@ -83,7 +83,6 @@ from support.fixtures import (
     bench_ts,
     docker_job,
     first_geometry_orders_job,
-    install_mapped_nested_variant,
     install_recorded_saddle,
     irc_tree,
     multilayer_job,
@@ -511,12 +510,11 @@ def _replanned_scenario(folder: str, high_rank: int, shared: bool) -> Scenario:
     return Scenario("explore", f"replan:{folder}", tuple(steps))
 
 
-MAPPED_VARIANTS = ("unstable", "open-shell", "stable")
+MAPPED_VARIANTS = ("planned",)
 
 
 def _mapped_scenario(variant: str) -> Scenario:
-    """Scenario 4: a mapped folder's one plan, then the status of one screen
-    result and the Nested attempt it recorded."""
+    """Scenario 4: a mapped folder's one plan, then its grid status."""
     folder = f"mapped_{variant.replace('-', '_')}"
     return Scenario("explore", f"mapped:{variant}", (
         ScenarioStep(
@@ -528,9 +526,7 @@ def _mapped_scenario(variant: str) -> Scenario:
         ScenarioStep(
             Case(f"explore[{folder}]:status", "explore",
                  ("explore", folder, "--status", "--cores", "1"),
-                 scenario=True),
-            before=lambda fixture, folder=folder, variant=variant: (
-                install_mapped_nested_variant(Path(fixture) / folder, variant))),
+                 scenario=True)),
         ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
                           ("explore", folder, "--status", "--json", "--cores", "1"),
                           scenario=True)),

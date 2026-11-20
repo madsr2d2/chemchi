@@ -513,14 +513,6 @@ def _ceiling_line(ceiling: float | None) -> str:
             "(a TS guess's barrier)")
 
 
-def _nested_line(bound: int) -> str:
-    """The plan's Nested-fallback bound, as the consent line prints it."""
-    if not bound:
-        return "nested: none"
-    return (f"nested: up to {bound} extra scans (3 per Candidate "
-            "shortlisted pose) if the first pass has no hit")
-
-
 def _dock_jobs(folder: Path, dock: str) -> list[Path]:
     """Every written `a<N>-b<M>` docking job under `folder/dock`."""
     base = folder / dock
@@ -779,15 +771,8 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         raise ExploreError("explore --plan: a supplied pool runs no conformer "
                          "search, so --crest-ok, --crest-floor and "
                          "--refresh-crest name nothing")
-    # A replan keeps the charged-Candidate consent an earlier plan or a
-    # stopped one stored, as the two-partner plan does.
-    request = exrecords.read_request(folder)
-    charged_concerted = bool(options.charged_concerted
-                             or (request.charged_concerted if request else False)
-                             or (old_plan.charged_concerted if old_plan else False))
     notes: list = []
     kept: list = []
-    skipped: list = []
     crest_reports: list = []
     crest_records: dict = {}
     pool_source = "conf"
@@ -796,7 +781,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
     merged: list = []
     fresh = 0
     poses: list = []
-    bound = 0
+    no_grid: list = []
 
     def prepare(state):
         reader_arm = exroute.Arm(None, exroute.step_environment())
@@ -811,7 +796,7 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
         return _plan_binaries(options, crest=not draft.rigid and not supplied)
 
     # The request is the plan's first step, before any job.
-    exrecords.write_one_request(folder, charged_concerted)
+    exrecords.write_one_request(folder)
     with _plan_session(options, folder, core_count, document, prepare) as state:
         notes = state.notes
         draft = state.draft
@@ -890,12 +875,11 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
                     folder / f"c{candidate['rank']}" / "set.json")
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
-        scans, skipped = explanning.plan_scans(
-            document, sets, poses, starts, charged_concerted, tree=folder)
-        bound = explanning.nested_bound(document, sets, poses, starts)
+        grids, no_grid = explanning.plan_grids(
+            document, sets, poses, starts, tree=folder)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.merged_scans(
-            old.scans if old else [], scans)
+        merged, fresh = explanning.merged_grids(
+            old.grids if old else [], grids)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
             "solvent": document.solvent,
@@ -903,53 +887,43 @@ def _plan_one(options: ExploreRequest, document: Candidates | dict, path: Path) 
             "starts": starts,
             "pool": {"source": pool_source},
             "poses": exrecords.pose_entries(poses),
-            "scans": merged,
-            "charged_skipped": skipped,
-            "charged_concerted": charged_concerted,
+            "grids": merged,
             "conformers": len(poses),
             "crest": crest_records,
-            "nested_bound": bound,
         })
         render_summary(arm, folder, document, core_count, chosen=kept,
                         reference=reference)
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
-        merged = (kept_plan.scans if kept_plan else []) or merged
+        merged = (kept_plan.grids if kept_plan else []) or merged
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
     record = exkept.pool_record(folder, pool_source)
-    bound = (kept_plan.nested_bound if kept_plan else bound)
-    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
-    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
-    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
+    worst = explanning.worst_case_points(merged)
     pool_lines = (list(crest_reports) if pool_source == "crest/A"
                   else [explanning.pool_line(record)])
     ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines,
              consent.line(consent.report(document)),
              *([ceiling_line] if ceiling_line else []),
-             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
-             f"concerted, {proton} proton-transfer) · "
+             f"grids: {len(merged)} · worst-case points {worst}",
+             f"plan: {len(merged)} grids · "
              f"{_plan_pose_count(kept_plan, poses)} poses "
              f"· {len(kept)} Candidates",
-             f"new scans: {fresh}",
-             _nested_line(bound)]
-    if skipped:
-        lines.append("charged, no concerted/nested scan: "
-                     + ", ".join(f"c{rank}" for rank in skipped)
-                     + " (--charged-concerted includes them)")
+             f"new grids: {fresh}"]
+    for rank, pose_number in no_grid:
+        lines.append(f"c{rank} pose {pose_number}: no grid")
     lines += [f"note: {note}" for note in notes]
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
              "pose_labels": [entry.get("label") for entry in
                              ((kept_plan.poses if kept_plan else []))],
-             "scans": merged, "new_scans": fresh,
-             "charged_skipped": skipped,
-             "charged_concerted": charged_concerted,
+             "grids": merged, "new_grids": fresh,
+             "worst_case_points": worst,
              "notes": notes,
              "pool": record, "crest": crest_records,
-             "nested_bound": bound, "consent": consent.report(document)}
+             "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra
@@ -1209,9 +1183,6 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
                          or (old_plan.conformers if old_plan else None))
     conformers = (options.conformers if options.conformers is not None
                   else stored_conformers or chain.DEFAULT_CONFORMERS)
-    charged_concerted = bool(options.charged_concerted
-                             or (request.charged_concerted if request else False)
-                             or (old_plan.charged_concerted if old_plan else False))
     dock_jobs = _dock_jobs(folder, dock)
     any_dock_finished = any(_xtb_dock_finished(job) for job in dock_jobs)
     docked = _docked_nfinal(folder, dock)
@@ -1238,9 +1209,8 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
     merged: list = []
     fresh = 0
     poses: list = []
-    bound = 0
     kept: list = []
-    skipped: list = []
+    no_grid: list = []
     ceiling, reference = None, None
     crest_reports: list = []
     crest_records: dict = {}
@@ -1325,8 +1295,7 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             crestsearch.write_consent(folder, name,
                                       identity_digest)
         exrecords.write_request(folder / plan.dock, conformers,
-                              dock_poses, charged_concerted,
-                              _dock_partners(plan))
+                              dock_poses, _dock_partners(plan))
         if crest_steps:
             failure = exroute.drive(arm, folder, job_env, view,
                                     crest_steps, preexisting,
@@ -1421,12 +1390,11 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             except (OSError, bondset.SetFileError) as exc:
                 notes.append(f"c{candidate['rank']}: {exc}")
         poses = expools.dock_pool(folder / plan.dock)
-        scans, skipped = explanning.plan_scans(
-            document, sets, poses, starts, charged_concerted)
-        bound = explanning.nested_bound(document, sets, poses, starts)
+        grids, no_grid = explanning.plan_grids(
+            document, sets, poses, starts)
         old = exrecords.read_plan(folder)
-        merged, fresh = explanning.merged_scans(
-            old.scans if old else [], scans)
+        merged, fresh = explanning.merged_grids(
+            old.grids if old else [], grids)
         exrecords.write_plan(folder, {
             "schema": exshared.PLAN_SCHEMA,
             "solvent": document.solvent,
@@ -1434,55 +1402,45 @@ def _plan_steps(options: ExploreRequest, document: Candidates | dict, path: Path
             "starts": starts,
             "pool": partner_pools,
             "poses": exrecords.pose_entries(poses),
-            "scans": merged,
-            "charged_skipped": skipped,
-            "charged_concerted": charged_concerted,
+            "grids": merged,
             "conformers": conformers,
             "crest": crest_records,
-            "nested_bound": bound,
         })
         render_summary(arm, folder, document, core_count,
                         chosen=kept, reference=reference)
     stopped = state.stopped
     kept_plan = exrecords.read_plan(folder)
     if stopped is not None:
-        merged = (kept_plan.scans if kept_plan else []) or merged
+        merged = (kept_plan.grids if kept_plan else []) or merged
         fresh = 0
         poses = (kept_plan.poses if kept_plan else []) or poses
-    bound = (kept_plan.nested_bound if kept_plan else bound)
     records = {name: exkept.pool_record(folder, entry["source"], name=name)
                for name, entry in partner_pools.items()}
-    one_bond = sum(1 for scan in merged if scan["kind"] == "one-bond")
-    concerted = sum(1 for scan in merged if scan["kind"] == "concerted")
-    proton = sum(1 for scan in merged if scan["kind"] == "proton-transfer")
+    worst = explanning.worst_case_points(merged)
     pool_lines = [explanning.pool_line(records[name], name)
                   for name in ("A", "B") if name in supplied]
     ceiling_line = _ceiling_line(ceiling)
     lines = [*pool_lines, *crest_reports,
              consent.line(consent.report(document)),
              *([ceiling_line] if ceiling_line else []),
-             f"plan: {len(merged)} scans ({one_bond} one-bond, {concerted} "
-             f"concerted, {proton} proton-transfer) \u00b7 "
+             f"grids: {len(merged)} \u00b7 worst-case points {worst}",
+             f"plan: {len(merged)} grids \u00b7 "
              f"{_plan_pose_count(kept_plan, poses)} poses "
              f"\u00b7 {len(kept)} Candidates",
-             f"new scans: {fresh}",
-             _nested_line(bound)]
-    if skipped:
-        lines.append("charged, no concerted/nested scan: "
-                     + ", ".join(f"c{rank}" for rank in skipped)
-                     + " (--charged-concerted includes them)")
+             f"new grids: {fresh}"]
+    for rank, pose_number in no_grid:
+        lines.append(f"c{rank} pose {pose_number}: no grid")
     lines += [f"note: {note}" for note in notes]
     extra = {"ceiling": ceiling, "starts": starts,
              "poses": _plan_pose_count(kept_plan, poses),
              "pose_labels": [entry.get("label") for entry in
                              ((kept_plan.poses if kept_plan else []))],
-             "scans": merged, "new_scans": fresh,
-             "charged_skipped": skipped,
-             "charged_concerted": charged_concerted,
+             "grids": merged, "new_grids": fresh,
+             "worst_case_points": worst,
              "notes": notes,
              "pool": records,
              "crest": crest_records,
-             "nested_bound": bound, "consent": consent.report(document)}
+             "consent": consent.report(document)}
     if stopped is not None:
         extra["stopped"] = stopped
     return lines, extra

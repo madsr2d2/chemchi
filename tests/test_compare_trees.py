@@ -659,7 +659,7 @@ def test_compare_trees_stateful_execution_preserves_each_step():
 
         unsupported = _checkout_with(scratch, "unsupported", [(
             "tests/support/fixtures.py",
-            '    scans = plan.get("scans") if isinstance(plan, dict) else None',
+            '    scans = plan.get("grids") if isinstance(plan, dict) else None',
             "    scans = None")])
         code, out, err = _tool(unsupported, str(CHECKOUT), "--only", "explore")
         check("a setup failure is an explicit failing scenario, never a skip",

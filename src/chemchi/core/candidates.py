@@ -35,7 +35,6 @@ from typing import overload
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from .explore_document import MISSING, Document, Missing
 
@@ -153,18 +152,6 @@ def charge_separation(smiles: str) -> int:
     return sum(remaining)
 
 
-def _partner_charge(tree, partner: dict) -> int | None:
-    """The whole system's charge in a partner job's ORCA input, or None when
-    the job states none. A multilayer input states the whole system in its
-    total layer."""
-    if tree is None:
-        return None
-    from .orca_input import read_input, whole_system_charge
-
-    return whole_system_charge(
-        read_input(Path(tree) / partner.get("job", "") / "job.inp"))[0]
-
-
 @dataclass
 class Candidates(Document):
     schema: int
@@ -216,25 +203,6 @@ def as_candidates(document: Candidates | dict) -> Candidates:
     if isinstance(document, Candidates) or not isinstance(document, dict):
         return document
     return read_candidates_value(document)
-
-
-def charge_free(document: Candidates | dict, candidate: dict,
-                tree: Path | str | None = None) -> bool:
-    """Whether a Candidate's product's Charge separation does not exceed the
-    partners' own: a bonded pair of opposite charges counts as none, a
-    separated ion pair or a remote zwitterion counts in full. The charge is
-    read from the document's own SMILES, so the core needs no chemistry
-    toolkit; a one-molecule partner with no SMILES reads it from
-    its job input."""
-    document = as_candidates(document)
-    products = sum(charge_separation(product.get("smiles") or "")
-                   for product in candidate.get("products") or [])
-    partners = 0
-    for partner in document.partners or []:
-        smiles = partner.get("smiles") or ""
-        charge = charge_separation(smiles) if smiles else _partner_charge(tree, partner)
-        partners += abs(charge or 0)
-    return products <= partners
 
 
 def candidate(document: Candidates | dict, rank: int) -> dict:
