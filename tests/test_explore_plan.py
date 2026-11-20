@@ -2075,9 +2075,8 @@ def test_an_old_plan_makes_ts_ask_for_a_new_plan():
         text = (out + err).strip()
         started = list((folder / "scans").glob("*/scan/job.out"))
         check("the route refuses the old plan and names --plan",
-              code == 2 and "holds no plan this chemchi reads" in text
-              and "--plan --solvent" in text,
-              f"{code} {text[-500:]}")
+              code == 2 and "plan.json is schema 6, not 7" in text
+              and "--plan" in text, f"{code} {text[-500:]}")
         check("it starts no job and leaves the old plan as it was",
               not started and _tree_digest(folder) == before,
               f"{started} {sorted(set(_tree_digest(folder)) ^ set(before))}")
@@ -3682,9 +3681,9 @@ def _check_old_records(fresh, root, engines):
     for kind, records in _OLD_RECORDS.items():
         copy = fresh()
         (copy / "plan.json").write_text(records["plan.json"])
-        named = {"legacy": "plan.json is schema 5, not 7",
+        named = {"legacy": "plan.json is schema 5, not 6",
                  "wrong": "plan.json names no schema",
-                 "future": "plan.json is schema 99, not 7",
+                 "future": "plan.json is schema 99, not 6",
                  "malformed": "plan.json is malformed"}[kind]
         failed = _old_plan_refusals(root, copy, engines, named)
         check(f"plan.json of a {kind} schema: --ts asks for --plan, --status "
@@ -3750,13 +3749,13 @@ def test_an_old_docking_tree_is_refused_by_name():
         plan["schema"] = 5
         (folder / "plan.json").write_text(json.dumps(plan))
         failed = _old_plan_refusals(root, folder, engines,
-                                    "plan.json is schema 5, not 7")
+                                    "plan.json is schema 5, not 6")
         check("a one-molecule folder with a schema-5 plan reads the same way",
               first[0] == 0 and not failed, f"{first[0]} {failed}")
         (folder / "plan.json").write_text(json.dumps({**plan, "schema": 7}))
         (folder / "request.json").write_text('{"schema": 1}')
         failed = _refused_by_name(root, folder, engines,
-                                  ("request.json is schema 1, not 3",))
+                                  ("request.json is schema 1, not 2",))
         check("and so is a one-molecule request of schema 1", not failed,
               f"{failed}")
 

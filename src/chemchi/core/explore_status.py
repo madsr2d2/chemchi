@@ -290,9 +290,13 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
     plan = stored
     grids = plan.grids or []
     facts = grid_facts(tree, grids)
-    guesses = sum(1 for fact in facts if fact["guess"] is not None)
-    under = sum(1 for fact in facts if fact["guess"] is not None
-                and not fact["above_ceiling"])
+    if grids:
+        guesses = sum(1 for fact in facts if fact["guess"] is not None)
+        under = sum(1 for fact in facts if fact["guess"] is not None
+                    and not fact["above_ceiling"])
+    else:
+        guesses = len(list(Path(tree).glob("scans/*/ts-active")))
+        under = guesses
     gates = len(list(Path(tree).glob("scans/*/pass.json")))
     if saddles is None:
         saddles = read_saddles(tree, _kept(tree, document, plan))
@@ -303,7 +307,7 @@ def route_funnel(tree: Path | str, document: Candidates | dict, plan: Plan | dic
         "grids": len(grids),
         "under_ceiling": under,
         "poses": len(plan.poses or []),
-        "scans": len(grids),
+        "scans": len(grids or plan.scans or []),
         "guesses": guesses,
         "gate_passed": gates,
         "saddles": len(saddles),
@@ -344,8 +348,9 @@ def route_index(tree: Path | str, document: Candidates | dict,
     marks = {record.get("scan"): route_marks(tree, document, record, answers,
                                              set()) for record in plain}
     stored = as_plan(plan)
-    return ranked_index(tree, document, plain, marks,
-                        ((stored.grids if stored else []) or [], answers))
+    planned = ((stored.grids if stored else [])
+               or (stored.scans if stored else []) or [])
+    return ranked_index(tree, document, plain, marks, (planned, answers))
 
 
 def ranked_index(tree: Path | str, document: Candidates | dict, saddles: list,
@@ -468,7 +473,8 @@ def render_route_table(document: Candidates | dict,  # noqa: C901, PLR0912, PLR0
     if len(document.partners or []) == 1:
         from ..build import enumeration
         images = enumeration.symmetry_images(document)
-    scans = (stored.grids if stored else []) or []
+    scans = ((stored.grids if stored else [])
+             or (stored.scans if stored else []) or [])
     names = {scan_folder_name(scan) for scan in scans}
     recorded = (_plain(record).get("scan") for record in saddles)
     names |= {name for name in recorded if isinstance(name, str)}
@@ -747,8 +753,9 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
         plan = read_plan(tree)
     if plan is None:
         return
+    planned = plan.grids or plan.scans or []
     counts["plan"] = {
-        "grids": len(plan.grids or []),
+        "grids": len(planned),
         "poses": len(plan.poses or []),
         "starts": plan.starts,
         "ceiling": plan.ceiling,
@@ -764,7 +771,7 @@ def _route_counts(tree, document: Candidates | dict, counts: dict,  # noqa: PLR0
                                            precomputed=marks)["reactions"])
     counts["ts"] = len(saddles)
     counts["searched"] = len({
-        grid["answer"] for grid in plan.grids or []
+        grid["answer"] for grid in planned
         if (Path(tree) / "scans" / scan_folder_name(grid) / "ts-active").is_dir()})
 
 def route_reacted_candidate(tree: Path | str, document: Candidates | dict,
@@ -798,7 +805,9 @@ def route_reacted_candidate(tree: Path | str, document: Candidates | dict,
         return None
 
 def _scan_ended(tree, name: str) -> bool:
-    return (Path(tree) / "scans" / name / "grid.json").is_file()
+    folder = Path(tree) / "scans" / name
+    return (folder / "grid.json").is_file() or (
+        folder / "scan" / "job.out").is_file()
 
 def _scan_finished(tree, name: str) -> bool:
     return _scan_ended(tree, name)
@@ -901,7 +910,7 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         raise StatusRecordError("plan.json could not be read")
     plan = stored
     rank = candidate["rank"]
-    all_scans = plan.grids or []
+    all_scans = plan.grids or plan.scans or []
     if ranks is None:
         ranks = answer_ranks(document, all_scans, answers)
     scans = []
@@ -1074,7 +1083,7 @@ def read_status(tree: Path | str, document: Candidates | dict, arm: object=None,
              "guesses": 0, "saddles": 0, "ts": None, "imaginary_modes": None}
             for candidate in document.candidates]
         return counts
-    all_scans = plan.grids or []
+    all_scans = plan.grids or plan.scans or []
     above = above_ceiling(tree, all_scans, plan.ceiling, reference)
     ranks = answer_ranks(document, all_scans, answers)
     bonds: dict = {}

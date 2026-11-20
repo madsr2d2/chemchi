@@ -306,8 +306,10 @@ def explore_tier(flags: ExploreRequest) -> ExploreAnswer:  # noqa: C901, PLR0912
         if flags.plan or flags.ts or flags.status:
             # Before anything is stored, written or started: a folder an older
             # version made is read by no tier of this one.
-            problem = exrecords.unsupported_tree(flags.folder,
-                                                allow_old_plan=flags.plan or flags.ts)
+            status_plan = (exshared.PLAN_SCHEMA, 6) if flags.status else ()
+            problem = exrecords.unsupported_tree(
+                flags.folder, plan_schemas=status_plan,
+                request_schemas=(exshared.REQUEST_SCHEMA, 2))
             if problem is not None:
                 raise UsageError(f"explore --{tier}: {problem}: "
                                  f"{exrecords.FRESH_FOLDER}")

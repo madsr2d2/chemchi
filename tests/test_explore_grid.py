@@ -433,8 +433,8 @@ def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
                 "--cores", "1")
         text = (out + err).strip()
         check("--ts refuses the schema-6 plan and names --plan",
-              code == 2 and "schema 6" not in text and "--plan" in text,
-              f"{code} {text[-400:]}")
+              code == 2 and "plan.json is schema 6, not 7" in text
+              and "--plan" in text, f"{code} {text[-400:]}")
         check("--ts leaves the old plan in place",
               path.read_text() == before, f"{path.read_text()[:100]}")
         with _route_env(root, folder, root / "prepared"):

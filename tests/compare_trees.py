@@ -88,6 +88,7 @@ from support.fixtures import (
     multilayer_job,
     neb_tree,
     passive_mapped_folder,
+    old_reaction_folder,
     passive_replan_folder,
     resume_cut_patterns,
 )
@@ -533,6 +534,22 @@ def _mapped_scenario(variant: str) -> Scenario:
     ))
 
 
+def _old_folder_scenario() -> Scenario:
+    """Scenario 5: a folder an older version planned, read by status."""
+    folder = "old_folder"
+    return Scenario("explore", "old", (
+        ScenarioStep(
+            Case(f"explore[{folder}]:status", "explore",
+                 ("explore", folder, "--status", "--cores", "1"),
+                 scenario=True),
+            before=lambda fixture, folder=folder: old_reaction_folder(
+                fixture, folder)),
+        ScenarioStep(Case(f"explore[{folder}]:status:json", "explore",
+                          ("explore", folder, "--status", "--json", "--cores", "1"),
+                          scenario=True)),
+    ))
+
+
 def _explore_scenarios(selected: set[str] | None) -> list[Scenario]:
     if selected is not None and "explore" not in selected:
         return []
@@ -540,6 +557,7 @@ def _explore_scenarios(selected: set[str] | None) -> list[Scenario]:
         _replanned_scenario("replan_shared", 1, True),
         _replanned_scenario("replan_dropped", 2, False),
         *[_mapped_scenario(variant) for variant in MAPPED_VARIANTS],
+        *[_old_folder_scenario()],
     ]
 
 

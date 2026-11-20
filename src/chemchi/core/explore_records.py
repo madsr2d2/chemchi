@@ -193,6 +193,9 @@ class Plan(Document):
     grids: list
     conformers: int | None
     crest: dict
+    # A plan written before the grids, read only so an old folder's readers
+    # can list its finished scans; never written by this version.
+    scans: list = field(default_factory=list, metadata={"derived": True})
 
 
 def plan_path(tree: Path | str):
@@ -205,14 +208,18 @@ def _plan_from(document: dict) -> Plan:
                 pool=document.get("pool") or {}, poses=document.get("poses") or [],
                 grids=document.get("grids") or [],
                 conformers=document.get("conformers"),
-                crest=document.get("crest") or {})
+                crest=document.get("crest") or {},
+                scans=document.get("scans") or [])
 
 
 def read_plan(tree: Path | str, *, strict: bool = False) -> Plan | None:
     """The folder's `plan.json`, or None when it holds none or it does not
     read as this schema. `--status` reads it strictly."""
     document = _read_record(tree, plan_path(tree), strict)
-    if not isinstance(document, dict) or document.get("schema") != PLAN_SCHEMA:
+    if not isinstance(document, dict):
+        return None
+    schema = document.get("schema")
+    if schema not in (PLAN_SCHEMA, 6):
         return None
     return _plan_from(document)
 
@@ -225,9 +232,9 @@ _OLD_DOCK_ENTRY = re.compile(r"[gh][0-9]+")
 FRESH_FOLDER = "rerun the plan in a fresh folder"
 
 
-def _record_problem(path: Path, name: str, schema: int) -> str | None:
+def _record_problem(path: Path, name: str, schemas: tuple) -> str | None:
     """Why the record at `path` is not one this version reads, or None when it
-    is absent (a normal state) or reads at `schema`."""
+    is absent (a normal state) or reads at one of `schemas`."""
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -240,12 +247,14 @@ def _record_problem(path: Path, name: str, schema: int) -> str | None:
         return f"{name} is malformed ({exc})"
     if not isinstance(document, dict) or not isinstance(document.get("schema"), int):
         return f"{name} names no schema"
-    if document["schema"] != schema:
-        return f"{name} is schema {document['schema']}, not {schema}"
+    if document["schema"] not in schemas:
+        return (f"{name} is schema {document['schema']}, "
+                f"not {schemas[-1]}")
     return None
 
 
-def unsupported_tree(tree: Path | str, *, allow_old_plan: bool = False) -> str | None:
+def unsupported_tree(tree: Path | str, *, plan_schemas: tuple = (PLAN_SCHEMA,),
+                     request_schemas: tuple = (REQUEST_SCHEMA,)) -> str | None:
     """What makes a Reaction folder unreadable by this version, or None: a
     direct `dock/g<N>` or `dock/h<N>` entry of whatever kind (a link is not
     followed), or a pool, plan or request record of another schema, or one
@@ -253,8 +262,9 @@ def unsupported_tree(tree: Path | str, *, allow_old_plan: bool = False) -> str |
     The text names the entry, record or schema; an explore entry adds
     `FRESH_FOLDER` to it.
 
-    A plan of an older schema is not a refusal for `--plan` (which replaces
-    it) or `--ts` (which names `--plan`), so `allow_old_plan` skips it."""
+    `plan_schemas` is empty for `--plan` and `--ts`, which replace a plan of
+    an older schema or name `--plan`; `--status` admits the schema-6 plan an
+    old folder holds. Both plan and request admit schema 2/3 records."""
     tree = Path(tree)
     dock = tree / "dock"
     try:
@@ -266,13 +276,14 @@ def unsupported_tree(tree: Path | str, *, allow_old_plan: bool = False) -> str |
     if old:
         return (f"dock/{old[0]} is an entry of the old docking tree, which "
                 "names jobs by guest and host and not by their pair")
-    records: list[tuple] = [(request_path(dock), REQUEST_SCHEMA),
-                            (request_path(tree), REQUEST_SCHEMA),
-                            (dock / POOL_FILE, POOL_SCHEMA)]
-    if not allow_old_plan:
-        records = [(plan_path(tree), PLAN_SCHEMA), *records]
-    for path, schema in records:
-        problem = _record_problem(path, str(path.relative_to(tree)), schema)
+    records: list[tuple] = []
+    if plan_schemas:
+        records.append((plan_path(tree), plan_schemas))
+    records.extend([(request_path(dock), request_schemas),
+                    (request_path(tree), request_schemas),
+                    (dock / POOL_FILE, (POOL_SCHEMA,))])
+    for path, schemas in records:
+        problem = _record_problem(path, str(path.relative_to(tree)), schemas)
         if problem is not None:
             return problem
     return None
@@ -312,6 +323,8 @@ def read_request(dock: str | Path) -> Request | None:
     except (OSError, ValueError):
         return None
     if not isinstance(document, dict) or document.get("schema") != REQUEST_SCHEMA:
+        return None
+    if document.get("schema") not in (REQUEST_SCHEMA, 2):
         return None
     return Request(schema=REQUEST_SCHEMA,
                    conformers=document.get("conformers", MISSING),

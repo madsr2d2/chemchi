@@ -12,7 +12,7 @@ from .explore_plan import route_arm, route_binaries, run_plan
 from .explore_records import Plan
 from .explore_session import ExploreRequest, cores
 from .candidates import Candidates, as_candidates
-from .explore_shared import ExploreError
+from .explore_shared import ExploreError, PLAN_SCHEMA
 from .explore_summary import write_on_stop, write_route_table
 from . import explore_route as exroute
 
@@ -100,6 +100,10 @@ def run_ts(options: ExploreRequest, document: Candidates | dict, path: Path) -> 
         raise ExploreError(f"explore --ts: {folder} holds no plan this chemchi "
                            "reads: run "
                            f"`explore {folder} --plan --solvent NAME` first")
+    if plan.schema != PLAN_SCHEMA:
+        raise ExploreError(f"explore --ts: plan.json is schema {plan.schema}, "
+                           f"not {PLAN_SCHEMA}: run "
+                           f"`explore {folder} --plan` again")
     replan = (options.starts is not None
               or options.ceiling is not None
               or options.poses is not None or options.conformers is not None

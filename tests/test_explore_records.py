@@ -68,8 +68,9 @@ def test_each_document_record_round_trips_its_base_bytes():
             check(f"{name} reads and writes back byte for byte",
                   target.read_bytes() == (base / name).read_bytes(),
                   f"{target.read_text()[:200]}")
-        # The base plan is schema 6, which this version refuses; a plan of the
-        # current schema, with the base's own values, reads and writes back.
+        # The base plan is schema 6, read only so an old folder's readers can
+        # list its scans; a plan of the current schema, with the base's own
+        # values, writes and reads back.
         old_plan = json.loads((base / "plan.json").read_text())
         current = {"schema": 7, "solvent": old_plan["solvent"],
                    "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
@@ -78,8 +79,10 @@ def test_each_document_record_round_trips_its_base_bytes():
                    "crest": old_plan["crest"]}
         tree = tmp / "tree"
         tree.mkdir()
-        check("the base plan of the old schema reads as no plan",
-              records.read_plan(base) is None)
+        base_plan = records.read_plan(base)
+        check("the base plan of the old schema reads its scans",
+              base_plan is not None and base_plan.schema == 6
+              and base_plan.scans)
         records.write_plan(tree, current)
         check("plan.json writes its fields in the schema's order",
               (tree / "plan.json").read_text()

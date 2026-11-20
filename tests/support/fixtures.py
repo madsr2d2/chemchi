@@ -4826,3 +4826,39 @@ def summary_plain(report) -> str:
     from chemchi.core.report import render_summary_markup
     return "\n".join(Text.from_markup(line).plain
                      for line in render_summary_markup(report).split("\n"))
+
+
+def old_reaction_folder(root, name="old_folder"):
+    """A Reaction folder an older version planned: a schema-6 `plan.json`
+    with scans and nested_bound, and one finished old scan folder with its
+    answer, pass, saddle and minimised IRC ends."""
+    import json
+
+    folder, _entries = _explore_folder(
+        root, [{"rank": 1, "entry": _explore_entry(False),
+                "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+        None)
+    folder = folder.rename(folder.parent / name) if folder.name != name else folder
+    document = json.loads((folder / "candidates.json").read_text())
+    changes = document["candidates"][0]["changes"]
+    (folder / "reference.json").write_text(json.dumps(
+        {"schema": 1, "energy_eh": -20.0, "partners": []}))
+    plan = {"schema": 6, "solvent": "none", "ceiling": 150.0, "starts": 2,
+            "pool": {"source": "dock"},
+            "poses": [{"point": 1}],
+            "scans": [{"kind": "one-bond", "pose": 1, "bonds": [[0, 5]],
+                       "answer": 1, "atoms": [0, 5], "changes": changes,
+                       "set": changes}],
+            "charged_skipped": [], "charged_concerted": False,
+            "conformers": 10, "crest": {}, "nested_bound": 0}
+    (folder / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+    scan = "p0-3-7"
+    _route_saddle(folder, scan, bench_pair_at(2.0), bench_pair_at(1.52))
+    (folder / "scans" / scan / "answer.json").write_text(json.dumps(
+        {"answer": 1, "atoms": [0, 5], "changes": changes,
+         "set": changes}) + "\n")
+    (folder / "scans" / scan / "pass.json").write_text(json.dumps(
+        {"scan": scan, "kind": "one-bond", "answer": 1,
+         "energy_eh": -75.0, "imaginary": -460.0,
+         "imaginary_modes": [-460.0], "pairs": [[0, 5]]}) + "\n")
+    return folder
