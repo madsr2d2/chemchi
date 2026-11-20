@@ -90,7 +90,9 @@ def classify(changes: list, atoms: list) -> dict:
     """A Candidate's Drivers and Consequences, from its changes and elements.
 
     A Transferred hydrogen is in both a broken and a formed bond; its formed
-    bond is a Driver. Every formed heavy-heavy bond is a Driver. Every other
+    bond is a Driver, and its donor bond is the Driver's `donor`: the axis
+    lengthens it while the formed bond shortens, so it is not a Consequence.
+    Every formed heavy-heavy bond is a Driver. Every other
     change is a Consequence. With no formed bond at all, the broken
     heavy-atom bonds with the largest change are the Drivers. With more than
     two Drivers, the two with the largest pose-to-target change are kept and
@@ -106,7 +108,8 @@ def classify(changes: list, atoms: list) -> dict:
         if tuple(bond) in used:
             # Two transferred hydrogens forming H-H name one bond.
             continue
-        drivers.append({"bond": bond, "kind": cgr.FORMED, "hydrogen": True})
+        drivers.append({"bond": bond, "kind": cgr.FORMED, "hydrogen": True,
+                        "donor": sorted([h, broken[h]])})
         used.add(tuple(bond))
     for change in changes:
         if change["kind"] != cgr.FORMED:
@@ -137,6 +140,11 @@ def classify(changes: list, atoms: list) -> dict:
         driver["target"] = round(_target(driver["bond"], driver["kind"],
                                          elements, driver["hydrogen"]), 9)
         driver["change"] = round(abs(driver["begin"] - driver["target"]), 9)
+        if driver["hydrogen"]:
+            pair = driver["donor"]
+            driver["donor"] = {
+                "atoms": pair, "begin": round(_distance(atoms, pair), 9),
+                "end": driver["begin"]}
     drivers.sort(key=lambda driver: (-driver["change"],
                                      tuple(driver["bond"])))
     kept = drivers[:2]
@@ -145,6 +153,8 @@ def classify(changes: list, atoms: list) -> dict:
         -driver["change"],
         tuple(driver["bond"])))
     driver_bonds: set[tuple] = {tuple(driver["bond"]) for driver in kept}
+    driver_bonds.update(tuple(driver["donor"]["atoms"]) for driver in kept
+                        if driver["hydrogen"])
     consequences = [change for change in changes
                     if tuple(sorted(change["bond"])) not in driver_bonds]
     return {"drivers": kept, "consequences": consequences}
@@ -154,13 +164,43 @@ def _points(begin: float, end: float) -> int:
     return max(1, int(round(abs(end - begin) / GRID_STEP)) + 1)
 
 
+def _spaced(begin: float, end: float, points: int, index: int) -> float:
+    if points == 1:
+        return begin
+    return begin + (end - begin) * index / (points - 1)
+
+
 def axis_value(axis: dict, index: int) -> float:
-    """One axis point: evenly spaced from the pose to its end, so the last
-    point is exactly the end. A one-point axis is the pose distance."""
-    if axis["points"] == 1:
-        return axis["begin"]
-    return axis["begin"] + (axis["end"] - axis["begin"]) * index / (
-        axis["points"] - 1)
+    """One axis point: evenly spaced from the start to its end, so the last
+    point is exactly the end. A one-point axis is the start distance."""
+    return _spaced(axis["begin"], axis["end"], axis["points"], index)
+
+
+def donor_value(axis: dict, index: int) -> float:
+    """A hydrogen axis' donor-H distance at one point: it runs over the same
+    points as the formed bond, from its start to the start's H-acceptor
+    distance."""
+    donor = axis["donor"]
+    return _spaced(donor["begin"], donor["end"], axis["points"], index)
+
+
+def axis_pairs(axis: dict) -> list:
+    """The atom pairs an axis drives, the formed bond first: a hydrogen
+    axis drives its donor bond with it."""
+    pairs = [list(axis["atoms"])]
+    if axis.get("donor"):
+        pairs.append(list(axis["donor"]["atoms"]))
+    return pairs
+
+
+def axis_record(axis: dict) -> dict:
+    """The axis as `plan.json` and `grid.json` record it."""
+    record = {key: axis[key] for key in
+              ("atoms", "kind", "begin", "end", "points")}
+    if axis.get("donor"):
+        record["donor"] = {key: axis["donor"][key]
+                           for key in ("atoms", "begin", "end")}
+    return record
 
 
 def axes_for(drivers: list) -> list:
@@ -170,7 +210,7 @@ def axes_for(drivers: list) -> list:
         return []
     prepared = []
     for position, driver in enumerate(drivers):
-        prepared.append({
+        axis = {
             "atoms": list(driver["bond"]),
             "kind": "hydrogen" if driver["hydrogen"]
             else ("broken" if driver["kind"] == cgr.BROKEN else "approach"),
@@ -178,7 +218,11 @@ def axes_for(drivers: list) -> list:
             "end": driver["target"],
             "points": _points(driver["begin"], driver["target"]),
             "driver": position,
-        })
+        }
+        if driver["hydrogen"]:
+            axis["donor"] = {key: driver["donor"][key]
+                             for key in ("atoms", "begin", "end")}
+        prepared.append(axis)
     return prepared
 
 

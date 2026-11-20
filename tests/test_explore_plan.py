@@ -1380,7 +1380,7 @@ def test_plan_starts_no_orca():
                 os.environ["CHEMCHI_TEST_CALLS"] = saved
         plan = json.loads((folder / "plan.json").read_text())
         check("the plan exits 0 and writes plan.json", code == 0
-              and plan["schema"] == 7, f"{code} {(out + err)[:300]}")
+              and plan["schema"] == 8, f"{code} {(out + err)[:300]}")
         check("the ORCA stand-in was never called",
               not calls.exists() or not calls.read_text().strip(),
               calls.read_text() if calls.exists() else "")
@@ -1577,7 +1577,7 @@ def test_plan_reuses_a_matching_crest_search():
                   == before[name][1] for name in ("A", "B")),
               f"{before}")
         check("plan.json carries crest under the unchanged schema",
-              plan.get("schema") == 7
+              plan.get("schema") == 8
               and set(plan.get("crest") or {}) == {"A", "B"}
               and all(list(record) == ["state", "atoms", "levels", "solvent",
                                        "conformers", "lowest_eh",
@@ -2017,8 +2017,8 @@ def test_the_plan_prints_its_grids_and_worst_case_points():
               f"{written['grids']}")
 
 
-def test_plan_json_is_schema_seven_with_grids():
-    print("\n#552: plan.json is schema 7 and holds grids with their Drivers "
+def test_plan_json_is_schema_eight_with_grids():
+    print("\n#552: plan.json is schema 8 and holds grids with their Drivers "
           "and axes, and no scans or nested_bound")
     import json
     import tempfile
@@ -2033,8 +2033,8 @@ def test_plan_json_is_schema_seven_with_grids():
             partner_atoms=(_heavy_pair_atoms(2.0)[:5],
                            _heavy_pair_atoms(2.0)[5:]))
         written = json.loads((folder / "plan.json").read_text())
-        check("the plan is schema 7 and holds grids, not scans",
-              written["schema"] == 7 and written.get("grids")
+        check("the plan is schema 8 and holds grids, not scans",
+              written["schema"] == 8 and written.get("grids")
               and "scans" not in written and "nested_bound" not in written
               and "charged_skipped" not in written,
               f"{written.get('schema')} {sorted(written)}")
@@ -2079,7 +2079,7 @@ def test_an_old_plan_makes_ts_ask_for_a_new_plan():
         text = (out + err).strip()
         started = list((folder / "scans").glob("*/scan/job.out"))
         check("the route refuses the old plan and names --plan",
-              code == 2 and "plan.json is schema 6, not 7" in text
+              code == 2 and "plan.json is schema 6, not 8" in text
               and "--plan" in text, f"{code} {text[-500:]}")
         check("it starts no job and leaves the old plan as it was",
               not started and _tree_digest(folder) == before,
@@ -2087,8 +2087,8 @@ def test_an_old_plan_makes_ts_ask_for_a_new_plan():
         with _route_env(root, folder, root / "prepared", {}):
             code, out, err = _route_plan_run(root, folder, standins, xtb)
         written = json.loads(path.read_text())
-        check("--plan replaces the old plan with schema 7 grids",
-              code == 0 and written["schema"] == 7 and written["grids"]
+        check("--plan replaces the old plan with schema 8 grids",
+              code == 0 and written["schema"] == 8 and written["grids"]
               and "scans" not in written,
               f"{code} {written.get('schema')} {sorted(written)} "
               f"{(out + err)[-300:]}")
@@ -3362,9 +3362,9 @@ def test_the_docking_tree_names_its_pairs():
                       for index, (a, b) in enumerate(sorted(pairs))],
                   f"{pool_rows}")
             plan = json.loads((folder / "plan.json").read_text())
-            check(f"{case}: plan.json is schema 7 and its docking rows are "
+            check(f"{case}: plan.json is schema 8 and its docking rows are "
                   "point, label, a, b, structure, energy_eh",
-                  plan["schema"] == 7 and [list(row) for row in plan["poses"]]
+                  plan["schema"] == 8 and [list(row) for row in plan["poses"]]
                   == [["point", "label", "a", "b", "structure", "energy_eh"]] * len(pairs)
                   and [row["label"] for row in plan["poses"]] == [
                       f"A{a} \u00b7 B{b}, structure 1" for a, b in sorted(pairs)],
@@ -3606,7 +3606,7 @@ def _check_old_entries(root, fresh, engines):
 def _old_plan_refusals(root, folder, engines, named):
     """An older `plan.json`: `--ts` exits 2 naming `--plan` and leaves the
     tree as it was, `--status` refuses naming the record, and `--plan
-    --solvent none` replaces it with schema 7 grids. Returns the failures."""
+    --solvent none` replaces it with schema 8 grids. Returns the failures."""
     import json
 
     standins, xtb = engines
@@ -3651,7 +3651,7 @@ def _old_plan_refusals(root, folder, engines, named):
         code, out, err = _route_plan_run(root, folder, standins, xtb)
     written = (json.loads((folder / "plan.json").read_text())
                if (folder / "plan.json").is_file() else {})
-    if not (code == 0 and written.get("schema") == 7
+    if not (code == 0 and written.get("schema") == 8
             and written.get("grids") and "scans" not in written):
         failed.append((("--plan",), code, f"{written.get('schema')} "
                                           f"{(out + err)[-200:]}"))
@@ -3707,13 +3707,13 @@ def _check_old_records(fresh, root, engines):
         (copy / "plan.json").write_text(records["plan.json"])
         if kind == "legacy":
             failed = _old_plan_refusals(root, copy, engines,
-                                        "plan.json is schema 5, not 7")
+                                        "plan.json is schema 5, not 8")
             check("plan.json of a legacy schema: --ts asks for --plan, "
                   "--status names the record and --plan replaces it",
                   not failed, f"{failed}")
         else:
             named = {"wrong": "plan.json names no schema",
-                     "future": "plan.json is schema 99, not 7",
+                     "future": "plan.json is schema 99, not 8",
                      "malformed": "plan.json is malformed"}[kind]
             failed = _invalid_plan_refusals(root, copy, engines, named)
             check(f"plan.json of a {kind} schema: every tier refuses it and "
@@ -3747,7 +3747,7 @@ def test_a_future_or_malformed_plan_is_refused_on_every_tier():
         path = folder / "plan.json"
         for payload, named in (
                 (json.dumps({**plan, "schema": 99}),
-                 "plan.json is schema 99, not 7"),
+                 "plan.json is schema 99, not 8"),
                 ("{not json", "plan.json is malformed")):
             path.write_text(payload)
             failed = _invalid_plan_refusals(root, folder, engines, named)
@@ -3788,7 +3788,7 @@ def test_an_old_docking_tree_is_refused_by_name():
             '"partners": {"A": "partners/A", "B": "partners/B"}}')
         with _route_env(root, current, root / "prepared"):
             code, out, err = explore_route(root, current, "--status")
-        check("a tree whose three records are literal schema 7, 3 and 2 is read",
+        check("a tree whose three records are literal schema 8, 3 and 2 is read",
               code == 0, f"{code} {(out + err)[-300:]}")
         _check_old_entries(root, fresh, engines)
         _check_old_records(fresh, root, engines)
@@ -3802,10 +3802,10 @@ def test_an_old_docking_tree_is_refused_by_name():
         plan["schema"] = 5
         (folder / "plan.json").write_text(json.dumps(plan))
         failed = _old_plan_refusals(root, folder, engines,
-                                    "plan.json is schema 5, not 7")
+                                    "plan.json is schema 5, not 8")
         check("a one-molecule folder with a schema-5 plan reads the same way",
               first[0] == 0 and not failed, f"{first[0]} {failed}")
-        (folder / "plan.json").write_text(json.dumps({**plan, "schema": 7}))
+        (folder / "plan.json").write_text(json.dumps({**plan, "schema": 8}))
         (folder / "request.json").write_text('{"schema": 1}')
         failed = _refused_by_name(root, folder, engines,
                                   ("request.json is schema 1, not 3",))
@@ -5520,7 +5520,7 @@ BLACK_BOX_TESTS = [
     'test_status_without_a_plan_prints_only_the_count',
     'test_the_plan_docks_both_ensembles_at_the_conformer_cap',
     'test_the_plan_prints_its_grids_and_worst_case_points',
-    'test_plan_json_is_schema_seven_with_grids',
+    'test_plan_json_is_schema_eight_with_grids',
     'test_an_old_plan_makes_ts_ask_for_a_new_plan',
     'test_plan_json_carries_the_notes',
     'test_the_table_after_plan_says_no_scan_has_run',
@@ -5605,7 +5605,7 @@ TESTS = [
     "test_a_pair_accepts_a_supplied_search_without_a_readable_identity",
     "test_a_one_molecule_plan_keeps_the_starts_it_stored",
     "test_the_plan_prints_its_grids_and_worst_case_points",
-    "test_plan_json_is_schema_seven_with_grids",
+    "test_plan_json_is_schema_eight_with_grids",
     "test_an_old_plan_makes_ts_ask_for_a_new_plan",
     "test_a_one_molecule_plan_catches_a_stopped_crest_step",
     "test_an_unplanned_reaction_is_in_the_table",

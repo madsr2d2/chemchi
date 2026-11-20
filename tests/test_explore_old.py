@@ -90,8 +90,8 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
         written = json.loads((folder / "plan.json").read_text())
         index = json.loads((folder / "ts" / "index.json").read_text())
         table = (folder / "explore.md").read_text()
-        check("--plan writes schema 7 grids and keeps the old scan folder",
-              code == 0 and written["schema"] == 7 and "grids" in written
+        check("--plan writes schema 8 grids and keeps the old scan folder",
+              code == 0 and written["schema"] == 8 and "grids" in written
               and (folder / "scans" / "p0-3-7" / "saddle.json").is_file(),
               f"{code} {written.get('schema')} {(out + err)[-300:]}")
         check("the ts index and explore.md still list the old saddle",

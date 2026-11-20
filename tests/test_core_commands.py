@@ -2504,7 +2504,10 @@ def test_plan_json_keys_are_stable():
         check("an axis' keys are exactly these",
               all(keys == ["atoms", "kind", "begin", "end", "points",
                            "driver"]
-                  for keys in axis_keys),
+                  or keys == ["atoms", "kind", "begin", "end", "points",
+                              "driver", "donor"]
+                  for keys in axis_keys)
+              and any(keys[-1] == "donor" for keys in axis_keys),
               f"{axis_keys}")
         check("a Transferred hydrogen's grid has its H axis last",
               any(kinds == ["approach", "hydrogen"]

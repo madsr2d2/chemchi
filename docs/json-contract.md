@@ -76,7 +76,7 @@ same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
 table's `ts` column and each reaction heading's `ts/N` read it. The folder `ts/`
 is the view's own: one holding anything else is refused by name.
-`plan.json` is schema 7, with
+`plan.json` is schema 8, with
 `schema`, `solvent`, `ceiling`, `starts`, `pool`, `poses`, `grids`,
 `conformers` and `crest`; schema 6 named a two-partner docking pose by the
 upstream conformers of its pair, so a `poses` row is `point`, `label`, `a`,
@@ -84,7 +84,10 @@ upstream conformers of its pair, so a `poses` row is `point`, `label`, `a`,
 `guest`). Schema 7 replaces `scans` and `nested_bound` with `grids`: a grid
 row is `name`, `pose`, `answer`, `drivers`, `axes`, `atoms`, `changes`,
 `consequences` and `set`, and each axis is `atoms`, `kind`, `begin`, `end`,
-`points` and `driver`.
+`points` and `driver`. Schema 8 adds `donor` to a Transferred hydrogen's axis
+(`kind` `hydrogen`), as `atoms`, `begin` and `end`: the donor-H pair the axis
+lengthens while it shortens the H-acceptor `atoms`, from the start's donor-H
+distance to the start's H-acceptor distance. `grid.json`'s axes carry it too.
 The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
 `structure`, and its `request.json` is schema 3, naming `conformers`, `poses`
 and `partners`, the two upstream jobs the folder's `a<N>-b<M>` jobs were made

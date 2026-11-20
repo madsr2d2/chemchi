@@ -22,10 +22,17 @@ from support.fixtures import (
     _route_env,
     _route_folder,
     _route_prepare,
+    _one_proton_entry,
+    _proton_entry,
     _two_heavy_entry,
+    _two_proton_entry,
+    bench_arm_standins,
     bench_pair_at,
     bench_ts,
     explore_route,
+    one_molecule_plan,
+    one_molecule_rigid_folder,
+    route_xtb,
     run_json,
 )
 
@@ -58,10 +65,38 @@ def test_classification_h_transfer_has_the_heavy_and_h_formed_bonds():
           drivers == [(0, 2), (1, 2)]
           and [driver["hydrogen"] for driver in found["drivers"]] == [False, True],
           f"{found['drivers']}")
-    check("the broken C-H is a Consequence, not a Driver",
-          [(change["bond"], change["kind"]) for change in found["consequences"]]
-          == [([0, 1], "broken")],
-          f"{found['consequences']}")
+    check("the broken C-H is the H Driver's donor, so it is no Consequence",
+          found["consequences"] == [], f"{found['consequences']}")
+    hydrogen = found["drivers"][1]
+    check("the donor pair runs from the start's C-H to its H...O distance",
+          hydrogen["donor"]["atoms"] == [0, 1]
+          and math.isclose(hydrogen["donor"]["begin"], 1.09)
+          and math.isclose(hydrogen["donor"]["end"],
+                           math.dist(atoms[1][1:], atoms[2][1:])),
+          f"{hydrogen['donor']}")
+    check("the heavy Driver has no donor",
+          "donor" not in found["drivers"][0], f"{found['drivers'][0]}")
+
+
+def test_a_dropped_hydrogen_driver_leaves_its_donor_bond_a_consequence():
+    print("\nclassification: only a kept Driver's donor bond leaves the "
+          "Consequences")
+    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+             ("H", 0.0, 1.09, 0.0), ("H", 0.0, 0.0, 1.09),
+             ("C", 3.0, 0.0, 0.0)]
+    changes = [{"bond": [0, 1], "kind": "broken"},
+               {"bond": [0, 2], "kind": "broken"},
+               {"bond": [0, 3], "kind": "broken"},
+               {"bond": [1, 4], "kind": "formed"},
+               {"bond": [2, 4], "kind": "formed"},
+               {"bond": [3, 4], "kind": "formed"}]
+    found = explore_grid.classify(changes, atoms)
+    kept = {tuple(driver["donor"]["atoms"]) for driver in found["drivers"]}
+    left = {tuple(change["bond"]) for change in found["consequences"]}
+    check("two hydrogens are Drivers and the third's two changes are Consequences",
+          len(found["drivers"]) == 2 and len(kept) == 2
+          and not kept & left and len(left) == 2,
+          f"{found}")
 
 
 def test_classification_an_h_h_bond_formed_by_two_transferred_hydrogens_is_one_driver():
@@ -791,7 +826,7 @@ def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
                 "--cores", "1")
         text = (out + err).strip()
         check("--ts refuses the schema-6 plan and names --plan",
-              code == 2 and "plan.json is schema 6, not 7" in text
+              code == 2 and "plan.json is schema 6, not 8" in text
               and "--plan" in text, f"{code} {text[-400:]}")
         check("--ts leaves the old plan in place",
               path.read_text() == before, f"{path.read_text()[:100]}")
@@ -801,8 +836,8 @@ def test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it():
                 "--orca", str(standins["orca"]), "--xtb", str(xtb),
                 "--crest", str(standins["crest"]), "--cores", "1")
         written = json.loads(path.read_text())
-        check("--plan replaces the old plan with schema 7 grids",
-              code == 0 and written["schema"] == 7 and "grids" in written
+        check("--plan replaces the old plan with schema 8 grids",
+              code == 0 and written["schema"] == 8 and "grids" in written
               and "scans" not in written and "nested_bound" not in written,
               f"{code} {written.get('schema')} {sorted(written)}")
 
@@ -878,9 +913,9 @@ $scan
 $end
 """
     written_outer = axis_scan_input(
-        outer, atoms, outer["points"], {"atoms": [1, 2], "value": None})
+        outer, atoms, outer["points"], [{"atoms": [1, 2], "value": None}])
     written_row = axis_scan_input(
-        inner, atoms, inner["points"], {"atoms": [0, 2], "value": 1.72})
+        inner, atoms, inner["points"], [{"atoms": [0, 2], "value": 1.72}])
     written_one = axis_scan_input(outer, atoms, outer["points"])
     check("the outer 2D scan drives its own axis and holds the inner at auto",
           written_outer == outer_scan, written_outer)
@@ -928,6 +963,39 @@ def test_the_stand_in_places_each_frame_at_its_constraint():
               f"{(out + err)[-200:]}")
         check("the geometry moved, not just the comment",
               first != last, f"{first[:2]} {last[:2]}")
+
+    # Two concerted constraints: a Transferred hydrogen's axis drives its
+    # H...acceptor and its donor-H distance, both frame by frame.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pose = bench_pair_at(2.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _one_proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[pose])
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        with _route_env(root, folder, root / "prepared", {name: "last"}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                "--cores", "1")
+        profile = read_scan_profile(folder / "scans" / name / "xtbscan.log")
+        axis = grid["axes"][0]
+        count = axis["points"]
+        worst = 0.0
+        for index, (_energy, atoms) in enumerate(profile):
+            for pair, begin, end in (
+                    (axis["atoms"], axis["begin"], axis["end"]),
+                    (axis["donor"]["atoms"], axis["donor"]["begin"],
+                     axis["donor"]["end"])):
+                want = begin + (end - begin) * index / (count - 1)
+                got = math.dist(atoms[pair[0]][1:], atoms[pair[1]][1:])
+                worst = max(worst, abs(got - want))
+        check("every frame sits at both concerted distances of its point",
+              code == 0 and len(profile) == count and worst < 1e-4,
+              f"{code} {len(profile)} frames, worst deviation {worst} "
+              f"{(out + err)[-200:]}")
 
 
 def test_the_product_region_is_read_from_the_returned_geometry():
@@ -1558,6 +1626,337 @@ def test_two_one_d_grids_share_the_workers():
               bool(overlaps), f"{rows}")
 
 
+# --------------------------------------------------------------------------
+# A Transferred hydrogen's axis moves both of its bonds.
+# --------------------------------------------------------------------------
+def _read_scan_input(path):
+    """An xtb `$scan` input read back: its constrained pairs as 0-based
+    (first, second, value or None for auto), its scan mode and its numbered
+    scan lines as (begin, end, points)."""
+    constraints, scans, mode = [], {}, None
+    for line in path.read_text().splitlines():
+        text = line.strip()
+        if text.startswith("distance:"):
+            fields = [field.strip() for field in text[9:].split(",")]
+            constraints.append((int(fields[0]) - 1, int(fields[1]) - 1,
+                                None if fields[2] == "auto"
+                                else float(fields[2])))
+        elif text.startswith("mode="):
+            mode = text[5:]
+        elif ":" in text and text.split(":")[0].strip().isdigit():
+            begin, end, points = [field.strip() for field in
+                                  text.split(":", 1)[1].split(",")]
+            scans[int(text.split(":")[0])] = (float(begin), float(end),
+                                              int(points))
+    return {"constraints": constraints, "mode": mode, "scans": scans}
+
+
+def _run_ts_last(root, folder, plan, standins, xtb):
+    name = exshared.scan_folder_name(plan["grids"][0])
+    with _route_env(root, folder, root / "prepared", {name: "last"}):
+        code, out, err = explore_route(
+            root, folder, "--ts", "--orca", str(standins["orca"]),
+            "--xtb", str(xtb), "--crest", str(standins["crest"]),
+            "--cores", "1")
+    return name, code, out, err
+
+
+def test_an_inner_hydrogen_axis_scans_both_bonds_concerted():
+    print("\nH axis: a row's inner Transferred hydrogen scans H...acceptor and "
+          "donor-H as one concerted scan, holding the outer pair")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pose = bench_pair_at(2.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[pose])
+        grid = plan["grids"][0]
+        name, code, out, err = _run_ts_last(root, folder, plan, standins, xtb)
+        # H1 leaves C0 for C5; the expected ends are the pose's measured
+        # distances and the covalent radii.
+        h_acceptor = math.dist(pose[1][1:], pose[5][1:])
+        donor_start = math.dist(pose[0][1:], pose[1][1:])
+        h_end = _covalent("H", "C")
+        row = _read_scan_input(folder / "scans" / name / "row-0" / "scan.inp")
+        points = grid["axes"][1]["points"]
+        check("the grid is a heavy approach axis then a hydrogen axis",
+              [axis["kind"] for axis in grid["axes"]] == ["approach", "hydrogen"],
+              f"{grid['axes']}")
+        check("the row scan is concerted with two scanned distances",
+              code == 0 and row["mode"] == "concerted"
+              and sorted(row["scans"]) == [1, 2],
+              f"{code} {row} {(out + err)[-300:]}")
+        begin, end, count = row["scans"][1]
+        check("H...acceptor runs from the start's value to the H-C covalent sum",
+              math.isclose(begin, h_acceptor, abs_tol=1e-5)
+              and math.isclose(end, h_end, abs_tol=1e-5) and count == points,
+              f"{row['scans'][1]} against {h_acceptor} -> {h_end}")
+        begin, end, count = row["scans"][2]
+        check("donor-H runs from the start's value to the start's H...acceptor",
+              math.isclose(begin, donor_start, abs_tol=1e-5)
+              and math.isclose(end, h_acceptor, abs_tol=1e-5)
+              and count == points,
+              f"{row['scans'][2]} against {donor_start} -> {h_acceptor}")
+        donor = {"atoms": [0, 1], "begin": donor_start, "end": h_acceptor}
+        recorded = json.loads(
+            (folder / "scans" / name / "grid.json").read_text())["axes"]
+        planned = grid["axes"][1]["donor"]
+        written_donor = recorded[1]["donor"]
+        check("plan.json and grid.json both record the donor pair as "
+              "atoms, begin and end, and an approach axis records none",
+              all(record["atoms"] == donor["atoms"]
+                  and math.isclose(record["begin"], donor["begin"],
+                                   abs_tol=1e-6)
+                  and math.isclose(record["end"], donor["end"], abs_tol=1e-6)
+                  and sorted(record) == ["atoms", "begin", "end"]
+                  for record in (planned, written_donor))
+              and "donor" not in grid["axes"][0]
+              and "donor" not in recorded[0],
+              f"{planned} {written_donor}")
+        check("the scanned pairs are constraints 1 and 2 and the outer pair "
+              "is held after them",
+              [(a, b) for a, b, _v in row["constraints"]]
+              == [(1, 5), (0, 1), (0, 5)]
+              and row["constraints"][2][2] is not None
+              and math.isclose(row["constraints"][2][2],
+                               math.dist(pose[0][1:], pose[5][1:]),
+                               abs_tol=1e-4),
+              f"{row['constraints']}")
+
+
+def test_an_outer_hydrogen_axis_is_concerted_and_rows_hold_both_distances():
+    print("\nH axis: an outer Transferred hydrogen scans concerted, and each "
+          "row holds both of its distances at the outer frame's values")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pose = bench_pair_at(2.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_proton_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[pose])
+        grid = plan["grids"][0]
+        name, code, out, err = _run_ts_last(root, folder, plan, standins, xtb)
+        scans = folder / "scans" / name
+        outer = _read_scan_input(scans / "scan.inp")
+        h_acceptor = math.dist(pose[1][1:], pose[5][1:])
+        check("both Drivers are hydrogens, each axis with a donor",
+              [axis["kind"] for axis in grid["axes"]] == ["hydrogen"] * 2
+              and all(axis.get("donor") for axis in grid["axes"]),
+              f"{grid['axes']}")
+        check("the outer scan is concerted over both distances, ending at the "
+              "H-C covalent sum and at the start's H...acceptor distance",
+              code == 0 and outer["mode"] == "concerted"
+              and math.isclose(outer["scans"][1][1], _covalent("H", "C"),
+                               abs_tol=1e-5)
+              and math.isclose(outer["scans"][2][1], h_acceptor, abs_tol=1e-5),
+              f"{code} {outer} {(out + err)[-300:]}")
+        frames = exroute.read_scan_profile(scans / "xtbscan.log")
+        axis = grid["axes"][0]
+        rows_ok, shown = True, []
+        for index in range(axis["points"]):
+            row = _read_scan_input(scans / f"row-{index}" / "scan.inp")
+            frame = frames[index][1]
+            held = row["constraints"][2:]
+            want = [(a, b, math.dist(frame[a][1:], frame[b][1:]))
+                    for a, b in (tuple(axis["atoms"]),
+                                 tuple(axis["donor"]["atoms"]))]
+            same = (len(held) == 2 and all(
+                (a, b) == (c, d) and math.isclose(v, w, abs_tol=1e-4)
+                for (a, b, v), (c, d, w) in zip(held, want)))
+            rows_ok = rows_ok and same and row["mode"] == "concerted"
+            shown.append((index, held, want))
+        check("each row holds both outer distances at that row's outer frame",
+              rows_ok, f"{shown[:3]}")
+
+
+def test_a_one_molecule_grid_writes_the_same_concerted_axis():
+    print("\nH axis: a one-molecule Transferred hydrogen scans concerted too")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = _one_molecule_h_shift_folder(root)
+        code, out, err = one_molecule_plan(root, folder)
+        plan = json.loads((folder / "plan.json").read_text())
+        grid = plan["grids"][0] if plan.get("grids") else {}
+        check("the plan holds a grid with one hydrogen axis",
+              code == 0 and len(grid.get("axes", [])) == 1
+              and grid["axes"][0]["kind"] == "hydrogen"
+              and grid["axes"][0].get("donor"),
+              f"{code} {grid.get('axes')} {(out + err)[-400:]}")
+        standins = bench_arm_standins(root)
+        name = exshared.scan_folder_name(grid)
+        with _route_env(root, folder, root / "prepared", {name: "last"}):
+            code, out, err = explore_route(
+                root, folder, "--ts", "--orca", str(standins["orca"]),
+                "--xtb", str(route_xtb(root)), "--cores", "1")
+        written = _read_scan_input(folder / "scans" / name / "scan.inp")
+        axis = grid["axes"][0]
+        check("the outer scan is concerted: H...acceptor to the covalent sum, "
+              "donor-H to the start's H...acceptor distance",
+              written["mode"] == "concerted"
+              and math.isclose(written["scans"][1][1],
+                               _covalent("H", "O"), abs_tol=1e-5)
+              and math.isclose(written["scans"][2][0], axis["donor"]["begin"],
+                               abs_tol=1e-5)
+              and math.isclose(written["scans"][2][1], axis["begin"],
+                               abs_tol=1e-5),
+              f"{written} {axis}")
+
+
+def _one_molecule_h_shift_folder(root):
+    """A screened one-molecule folder whose one Candidate moves a hydrogen:
+    acetaldehyde's methyl H to the oxygen, an enolisation."""
+    from chemchi.build import enumeration
+
+    folder = one_molecule_rigid_folder(root, smiles="CC=O")
+    document = json.loads((folder / "candidates.json").read_text())
+    labels, _side_of, before, _number = enumeration._side(document["partners"])
+    after = sorted((before - {(0, 3)}) | {(2, 3)})
+    chosen = enumeration.enumerate_sets(
+        document["partners"], region=(("A", 0), ("A", 2), ("A", 3)),
+        max_form=1, max_break=1, max_changes=2, product=(labels, after))
+    if not chosen:
+        raise AssertionError("the fixture found no hydrogen shift for CC=O")
+    document["candidates"] = chosen
+    (folder / "candidates.json").write_text(json.dumps(document, indent=1) + "\n")
+    return folder
+
+
+def test_formed_reads_the_h_acceptor_pair_and_never_the_donor():
+    print("\nformed: a hydrogen Driver is formed by its H...acceptor distance, "
+          "whatever the donor-H pair reads")
+    elements = ["C", "H", "O"]
+    end = _covalent("H", "O")
+    axes = [{"atoms": [1, 2], "kind": "hydrogen", "begin": 1.91, "end": end,
+             "points": 3, "driver": 0,
+             "donor": {"atoms": [0, 1], "begin": 1.09, "end": 1.91}}]
+
+    def frame(h_acceptor, donor):
+        # The hydrogen sits on the line between the carbon and the oxygen.
+        return [("C", 0.0, 0.0, 0.0), ("H", donor, 0.0, 0.0),
+                ("O", donor + h_acceptor, 0.0, 0.0)]
+
+    def region(h_acceptor, donor):
+        # Only the last point is the one asked about.
+        return explore_grid.product_region(
+            axes, [[frame(1.91, 1.09), frame(1.5, 1.5),
+                    frame(h_acceptor, donor)]], elements)
+
+    check("H...acceptor at its start with donor-H at its end is no product",
+          region(1.91, 1.91) == [], f"{region(1.91, 1.91)}")
+    check("H...acceptor at its end with donor-H at its start is the product",
+          region(end, 1.09) == [(0, 2)], f"{region(end, 1.09)}")
+
+
+def test_the_donor_pair_is_never_a_driver():
+    print("\nformed: the donor-H pair is not a Driver in any grid")
+    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+             ("O", 3.0, 0.0, 0.0)]
+    changes = [{"bond": [0, 1], "kind": "broken"},
+               {"bond": [1, 2], "kind": "formed"}]
+    found = explore_grid.classify(changes, atoms)
+    axes = explore_grid.axes_for(found["drivers"])
+    check("the grid has one axis and its donor pair is not among the Drivers",
+          len(axes) == 1 and [tuple(d["bond"]) for d in found["drivers"]]
+          == [(1, 2)] and axes[0]["donor"]["atoms"] == [0, 1],
+          f"{axes} {found['drivers']}")
+
+
+def test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair():
+    print("\ninput: a hydrogen axis writes a concerted scan of two distances")
+    from chemchi.core.explore_route import axis_scan_input
+
+    atoms = [("C", 0.0, 0.0, 0.0), ("H", 1.09, 0.0, 0.0),
+             ("O", 3.0, 0.0, 0.0)]
+    axis = {"atoms": [1, 2], "kind": "hydrogen", "begin": 1.91,
+            "end": 0.97, "points": 2, "driver": 1,
+            "donor": {"atoms": [0, 1], "begin": 1.09, "end": 1.91}}
+    expected = """$constrain
+  force constant=1.0
+  distance: 2, 3, auto
+  distance: 1, 2, auto
+  distance: 1, 3, 1.720000
+$scan
+  mode=concerted
+  1: 1.910000, 0.970000, 2
+  2: 1.090000, 1.910000, 2
+$end
+"""
+    written = axis_scan_input(axis, atoms, 2, [{"atoms": [0, 2], "value": 1.72}])
+    check("both scanned pairs come first, then the held pair, in one "
+          "concerted $scan", written == expected, written)
+
+
+def test_a_ts_active_that_never_converges_is_noted_once_per_grid():
+    print("\nnote: a grid whose TS-active stage never converges carries the "
+          "note once across its attempts and retries")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        grid = plan["grids"][0]
+        name = exshared.scan_folder_name(grid)
+        outer, inner = grid["axes"][0], grid["axes"][1]
+        energies = {name: [-20.001] * outer["points"]}
+        for row in range(outer["points"]):
+            values = [-20.001] * inner["points"]
+            if row == 5:
+                values = [-19.90] * inner["points"]
+                for column, energy in ((1, -19.99), (4, -19.98), (7, -19.97)):
+                    values[column] = energy
+            energies[f"{name}/row-{row}"] = values
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        for stage in ("ts-active", "ts-active-retry"):
+            job = bench_ts(prepared, f"scans/{name}/{stage}",
+                           bench_pair_at(1.60), imaginary=(-150.0,))
+            (job / "job.hess").write_text("$hessian\n$end\n")
+            text = (job / "job.out").read_text()
+            (job / "job.out").write_text(text.replace(
+                "THE OPTIMIZATION HAS CONVERGED", "STILL OPTIMISING"))
+        saved = os.environ.get("CHEMCHI_TEST_FAIL")
+        os.environ["CHEMCHI_TEST_FAIL"] = f"scans/{name}/full"
+        try:
+            with _scan_energies(root, energies):
+                with _route_env(root, folder, prepared, modes):
+                    code, out, err = explore_route(
+                        root, folder, "--ts", "--orca", str(standins["orca"]),
+                        "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                        "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL"] = saved
+        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        attempts = len(exroute.attempt_indices(folder / "scans" / name)) + 1
+        phrase = "TS-active stage did not converge"
+        document = (folder / "explore.md").read_text()
+        check("the grid made three guesses and ran three attempts",
+              len(record["guesses"]) == 3 and attempts == 3,
+              f"{len(record['guesses'])} guesses, {attempts} attempts "
+              f"{(out + err)[-300:]}")
+        check("the command's output carries the note once",
+              out.count(phrase) == 1, f"{out.count(phrase)} in {out[-600:]}")
+        check("explore.md carries the note once",
+              document.count(phrase) == 1, f"{document.count(phrase)}")
+
+
 BLACK_BOX_TESTS = [
     "test_plan_writes_grids_and_shares_one_by_its_drivers",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
@@ -1626,6 +2025,14 @@ TESTS = [
     "test_a_failed_grid_reads_job_failed_while_the_route_lives",
     "test_a_candidate_sharing_the_second_grid_of_a_pose_reads_planned",
     "test_two_one_d_grids_share_the_workers",
+    "test_a_dropped_hydrogen_driver_leaves_its_donor_bond_a_consequence",
+    "test_an_inner_hydrogen_axis_scans_both_bonds_concerted",
+    "test_an_outer_hydrogen_axis_is_concerted_and_rows_hold_both_distances",
+    "test_a_one_molecule_grid_writes_the_same_concerted_axis",
+    "test_formed_reads_the_h_acceptor_pair_and_never_the_donor",
+    "test_the_donor_pair_is_never_a_driver",
+    "test_a_hydrogen_axis_input_names_both_distances_and_the_held_pair",
+    "test_a_ts_active_that_never_converges_is_noted_once_per_grid",
 ]
 
 

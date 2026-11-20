@@ -97,7 +97,7 @@ class TimedOut(Exception):
     """A `wait` that timed out with its job still running. Unlike a stop, an
     unfinished docking is an error and writes no plan."""
 
-PLAN_SCHEMA = 7
+PLAN_SCHEMA = 8
 
 
 # --------------------------------------------------------------------------

@@ -72,7 +72,7 @@ def test_each_document_record_round_trips_its_base_bytes():
         # list its scans; a plan of the current schema, with the base's own
         # values, writes and reads back.
         old_plan = json.loads((base / "plan.json").read_text())
-        current = {"schema": 7, "solvent": old_plan["solvent"],
+        current = {"schema": 8, "solvent": old_plan["solvent"],
                    "ceiling": old_plan["ceiling"], "starts": old_plan["starts"],
                    "pool": old_plan["pool"], "poses": old_plan["poses"],
                    "grids": [], "conformers": old_plan["conformers"],
@@ -176,7 +176,7 @@ def test_the_plan_rewrites_the_candidates_document_and_the_plan():
         written = json.loads((folder / "plan.json").read_text())
         check("plan.json carries the current schema and a grids list, and no "
               "removed scan keys",
-              written["schema"] == 7
+              written["schema"] == 8
               and isinstance(written.get("grids"), list)
               and written["grids"]
               and not ({"scans", "nested_bound", "charged_skipped",

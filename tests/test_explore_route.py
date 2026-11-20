@@ -4323,7 +4323,7 @@ def test_the_route_table_marks_a_symmetry_image():
         folder = Path(tmp) / "reaction"
         folder.mkdir()
         document = _one_molecule_image_document()
-        plan = {"schema": 7, "solvent": None, "ceiling": 250.0, "starts": 2,
+        plan = {"schema": 8, "solvent": None, "ceiling": 250.0, "starts": 2,
                 "poses": [{"point": 1}, {"point": 2}],
                 "grids": [
                     {"name": "p1-0-5", "pose": 1, "answer": 2,

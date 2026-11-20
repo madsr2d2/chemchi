@@ -165,27 +165,42 @@ def scan_xyz(atoms: list, comment: str) -> str:
                       for element, x, y, z in atoms))
 
 def axis_scan_input(axis: dict, atoms: list, points: int,
-                     held: dict | None = None) -> str:
-    """One axis' xtb `$scan`: the scanned coordinate is the first
-    `$constrain` line, so `$scan 1:` drives it, and it runs from the axis'
-    own begin to its end in `points`; a held coordinate is the second line,
+                     held: list | None = None) -> str:
+    """One axis' xtb `$scan`: the scanned coordinates are the first
+    `$constrain` lines, numbered from 1, and each runs from the axis' own
+    begin to its end in `points`. A hydrogen axis scans two, the formed bond
+    and its donor bond, as one `mode=concerted` scan. Each held pair follows,
     fixed at its value in A, or `auto` when the row starts from the pose."""
     lines = ["$constrain", "  force constant=1.0"]
-    first, second = axis["atoms"]
-    lines.append(f"  distance: {first + 1}, {second + 1}, auto")
-    if held is not None:
-        first, second = held["atoms"]
-        if held.get("value") is None:
+    for first, second in explore_grid.axis_pairs(axis):
+        lines.append(f"  distance: {first + 1}, {second + 1}, auto")
+    for pair in held or []:
+        first, second = pair["atoms"]
+        if pair.get("value") is None:
             lines.append(f"  distance: {first + 1}, {second + 1}, auto")
         else:
             lines.append(f"  distance: {first + 1}, {second + 1}, "
-                         f"{held['value']:.6f}")
-    begin = explore_grid.axis_value(axis, 0)
-    end = explore_grid.axis_value(axis, points - 1)
+                         f"{pair['value']:.6f}")
     lines.append("$scan")
-    lines.append(f"  1: {begin:.6f}, {end:.6f}, {points}")
+    if axis.get("donor"):
+        lines.append("  mode=concerted")
+    ends = [(explore_grid.axis_value(axis, 0),
+             explore_grid.axis_value(axis, points - 1))]
+    if axis.get("donor"):
+        ends.append((explore_grid.donor_value(axis, 0),
+                     explore_grid.donor_value(axis, points - 1)))
+    for number, (begin, end) in enumerate(ends, 1):
+        lines.append(f"  {number}: {begin:.6f}, {end:.6f}, {points}")
     lines.append("$end")
     return "\n".join(lines) + "\n"
+
+def held_pairs(axis: dict, frame: list | None) -> list:
+    """The pairs of `axis` a scan along the other axis holds: at their
+    distance in `frame`, or `auto` (the scan's own start) with no frame."""
+    return [{"atoms": pair,
+             "value": None if frame is None
+             else math.dist(frame[pair[0]][1:], frame[pair[1]][1:])}
+            for pair in explore_grid.axis_pairs(axis)]
 
 def scan_command(xtb: Path, solvent: str | None, charge: int, mult: int) -> list:
     """The command a grid's axis runs: xtb on the pose with its own input."""
@@ -408,6 +423,7 @@ class RouteRun:
         self.kept: list = []
         self.reference: Reference | None = None
         self.notes: list = []
+        self.unconverged: set = set()
 
     def kept_set(self):
         """Every Candidate the document names and every scan the plan lists:
@@ -460,7 +476,7 @@ class RouteRun:
 
     # -- one grid and one guess -------------------------------------------
     def _run_axis(self, folder: Path, axis: dict, atoms: list, points: int,  # noqa: PLR0913
-                  held: dict | None, label: str) -> tuple[list, str | None]:
+                  held: list | None, label: str) -> tuple[list, str | None]:
         """Run one axis' 1D `$scan` from `atoms`, or read the frames a
         finished one left. Returns `(energy, atoms)` frames and why the scan
         is unusable, or None: xtb ended in error, or wrote no frame."""
@@ -542,8 +558,7 @@ class RouteRun:
                     and barrier > e_stop)
 
         outer, inner = axes[0], (axes[1] if len(axes) > 1 else None)
-        held_inner = (None if inner is None
-                      else {"atoms": inner["atoms"], "value": None})
+        held_inner = (None if inner is None else held_pairs(inner, None))
         outer_profile, failure = self._run_axis(
             folder, outer, pose.atoms, outer["points"], held_inner,
             pose.label)
@@ -607,9 +622,7 @@ class RouteRun:
         (folder / "grid.json").write_text(json.dumps({
             "schema": 1, "name": name, "pose": grid["pose"],
             "drivers": grid["drivers"],
-            "axes": [{"atoms": axis["atoms"], "kind": axis["kind"],
-                      "begin": axis["begin"], "end": axis["end"],
-                      "points": axis["points"]} for axis in axes],
+            "axes": [explore_grid.axis_record(axis) for axis in axes],
             "e_stop": e_stop, "rows": rows,
             "computed": computed, "not_computed": not_computed,
             "guess": None if first is None else list(first["point"]),
@@ -658,10 +671,7 @@ class RouteRun:
                         return
                     frame = (outer_profile[index][1]
                              if index < len(outer_profile) else pose.atoms)
-                    held = {"atoms": outer["atoms"],
-                            "value": math.dist(
-                                frame[outer["atoms"][0]][1:],
-                                frame[outer["atoms"][1]][1:])}
+                    held = held_pairs(outer, frame)
                     future = pool.submit(
                         self._run_axis, folder / f"row-{index}", inner,
                         frame, points, held, f"row {index}")
@@ -850,7 +860,11 @@ class RouteRun:
         view = chain.View(chain.Reader(self.arm, self.tree))
         converged = failure is None and _job_converged(
             view, str(active.relative_to(self.tree)))
-        if failure is None and not converged:
+        if (failure is None and not converged
+                and name not in self.unconverged):
+            # Once per grid: each attempt and each retry of a grid that
+            # never converges would otherwise repeat it.
+            self.unconverged.add(name)
             self.notes.append(
                 f"{name}: the TS-active stage did not converge, so the "
                 "full stage starts from the grid's guess")

@@ -1068,6 +1068,8 @@ if "--input" in args:
     atoms = [line.split() for line in lines[2:2 + count]]
     constraints = {}
     scan = None
+    scans = {}
+    concerted = False
     for line in open("scan.inp").read().splitlines():
         text = line.strip()
         if text.startswith("distance:"):
@@ -1076,16 +1078,22 @@ if "--input" in args:
             constraints[len(constraints) + 1] = (
                 int(fields[0]) - 1, int(fields[1]) - 1,
                 None if fields[2] == "auto" else float(fields[2]))
-        elif scan is None and ":" in text:
+        elif text.replace(" ", "") == "mode=concerted":
+            concerted = True
+        elif ":" in text:
             number, rest = text.split(":", 1)
             if number.strip().isdigit():
                 begin, end, points = [field.strip()
                                       for field in rest.split(",")]
-                scan = (int(number), float(begin), float(end), int(points))
+                scans[int(number)] = (int(number), float(begin), float(end),
+                                      int(points))
+                if scan is None:
+                    scan = scans[int(number)]
     points = scan[3] if scan else 19
     if mode == "short":
         points = min(points, 10)
     scanned = scan[0] if scan else 1
+    driven = set(scans) if concerted else ({scanned} if scan else set())
     targets = {}
     for number, (first, second, value) in constraints.items():
         targets[number] = value
@@ -1136,10 +1144,10 @@ if "--input" in args:
         for _round in range(40):
             for number in sorted(constraints):
                 first, second, _value = constraints[number]
-                if number == scanned and scan is not None:
-                    target = (scan[1] if points == 1 else
-                              scan[1] + (scan[2] - scan[1]) * index
-                              / (points - 1))
+                if number in driven:
+                    begin, end = scans[number][1], scans[number][2]
+                    target = (begin if points == 1 else
+                              begin + (end - begin) * index / (points - 1))
                 else:
                     target = targets[number]
                 place(frame, first, second, target)
@@ -1718,6 +1726,8 @@ if "--input" in args:
     atoms = [line.split() for line in lines[2:2 + count]]
     constraints = {}
     scan = None
+    scans = {}
+    concerted = False
     for line in open("scan.inp").read().splitlines():
         text = line.strip()
         if text.startswith("distance:"):
@@ -1726,14 +1736,20 @@ if "--input" in args:
             constraints[len(constraints) + 1] = (
                 int(fields[0]) - 1, int(fields[1]) - 1,
                 None if fields[2] == "auto" else float(fields[2]))
-        elif scan is None and ":" in text:
+        elif text.replace(" ", "") == "mode=concerted":
+            concerted = True
+        elif ":" in text:
             number, rest = text.split(":", 1)
             if number.strip().isdigit():
                 begin, end, points = [field.strip()
                                       for field in rest.split(",")]
-                scan = (int(number), float(begin), float(end), int(points))
+                scans[int(number)] = (int(number), float(begin), float(end),
+                                      int(points))
+                if scan is None:
+                    scan = scans[int(number)]
     points = scan[3] if scan else 19
     scanned = scan[0] if scan else 1
+    driven = set(scans) if concerted else ({scanned} if scan else set())
     targets = {}
     for number, (first, second, value) in constraints.items():
         targets[number] = value
@@ -1768,10 +1784,10 @@ if "--input" in args:
         for _round in range(40):
             for number in sorted(constraints):
                 first, second, _value = constraints[number]
-                if number == scanned and scan is not None:
-                    target = (scan[1] if points == 1 else
-                              scan[1] + (scan[2] - scan[1]) * index
-                              / (points - 1))
+                if number in driven:
+                    begin, end = scans[number][1], scans[number][2]
+                    target = (begin if points == 1 else
+                              begin + (end - begin) * index / (points - 1))
                 else:
                     target = targets[number]
                 place(frame, first, second, target)
@@ -3396,6 +3412,33 @@ def _proton_entry():
                         forming=[[1, 6]])
 
 
+def _one_proton_entry():
+    """Two methanes in which H1 leaves C0 for C5 and nothing else changes:
+    the one Driver is a Transferred hydrogen, a one-axis grid."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
+             (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
+             (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 2, "broken"), (1, 3, "kept"), (1, 4, "kept"),
+             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+             (6, 9, "kept"), (6, 10, "kept"), (2, 6, "formed")]
+    return bench_entry("c9", atoms, bonds, smiles=("C", "C"),
+                        forming=[[2, 6]])
+
+
+def _two_proton_entry():
+    """Two methanes in which H1 and H2 both leave C0 for C5: two Transferred
+    hydrogens, no formed heavy bond, so both Drivers are hydrogens."""
+    atoms = [(1, "C", 0), (2, "H", 0), (3, "H", 0), (4, "H", 0),
+             (5, "H", 0), (6, "C", 1), (7, "H", 1), (8, "H", 1),
+             (9, "H", 1), (10, "H", 1)]
+    bonds = [(1, 2, "broken"), (1, 3, "broken"), (1, 4, "kept"),
+             (1, 5, "kept"), (6, 7, "kept"), (6, 8, "kept"),
+             (6, 9, "kept"), (6, 10, "kept"),
+             (2, 6, "formed"), (3, 6, "formed")]
+    return bench_entry("c9", atoms, bonds, smiles=("C", "C"),
+                        forming=[[2, 6]])
+
+
 def _heavy_pair_atoms(distance=2.0):
     """A ten-atom pair with two heavy atoms per partner: C0-C5 and O1-O6 are
     the changed heavy bonds."""
@@ -3694,7 +3737,7 @@ def _route_plan(scans=3, poses=2):
                         "begin": 2.0, "end": 1.82, "points": 3, "driver": 0}],
               "atoms": [0, 5], "changes": [], "consequences": [], "set": []}
              for number in range(scans)]
-    return {"schema": 7, "solvent": None, "ceiling": 250.0, "starts": 2,
+    return {"schema": 8, "solvent": None, "ceiling": 250.0, "starts": 2,
             "poses": [{"point": index + 1} for index in range(poses)],
             "grids": grids, "conformers": 10, "crest": {}}
 
