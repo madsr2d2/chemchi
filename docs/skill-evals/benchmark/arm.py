@@ -218,20 +218,19 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
     if given == "set":
         propose = (f"chemchi propose {partners} --enumerate --mapped "
                    f"{shlex.quote(run['mapped'])} --out candidates.json")
-        plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 1000 {flags}")
+        plan = f"chemchi explore {tree} --plan --solvent {solvent} {flags}"
         ts = f"chemchi explore {tree} --ts {flags}"
     elif given == "product":
         propose = (f"chemchi propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 1000 {flags}")
+                f"--ceiling 150 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     else:
         propose = (f"chemchi propose {partners} --enumerate "
                    "--out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 1000 {flags}")
+                f"--ceiling 150 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     return [
         propose,
@@ -388,7 +387,9 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
                         "--crest", str(binaries["CREST"])]
         if not refused:
             plan = ["explore", str(tree), "--plan", "--solvent",
-                    run.get("solvent") or "none", "--ceiling", "1000"]
+                    run.get("solvent") or "none"]
+            if given != "set":
+                plan += ["--ceiling", "150"]
             plan += ["--cores", str(cores), *binary_flags]
             ts = ["explore", str(tree), "--ts", "--cores", str(cores),
                   *binary_flags]

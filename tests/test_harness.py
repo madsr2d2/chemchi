@@ -3213,7 +3213,7 @@ def test_the_benchmark_explores_a_one_molecule_entry_as_one_partner():
           f"{[line for line in done.stdout.splitlines() if '--mapped' in line or '--product' in line][:2]}")
     check("the two explore tiers are planned beside it",
           "--plan --solvent" in done.stdout
-          and "--ceiling 1000" in done.stdout
+          and "--ceiling 150" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
 
 
@@ -3789,7 +3789,7 @@ def test_the_benchmark_given_product_dry_line():
           line and not re.search(r":\d+(?=[\]])", line), line)
     check("the two explore tiers are planned beside it",
           "--plan --solvent" in done.stdout
-          and "--ceiling 1000" in done.stdout
+          and "--ceiling 150" in done.stdout
           and "--ts --cores" in done.stdout, done.stdout[-600:])
     check("the mapped line is not planned", "--mapped" not in done.stdout,
           f"{[item for item in done.stdout.splitlines() if '--mapped' in item][:2]}")
