@@ -215,8 +215,12 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
         lines.append(f"saddles: {len(counts.get('saddles') or [])} \u00b7 "
                      f"reactions: {counts.get('reactions', 0)}")
         for grid in counts.get("grids") or []:
-            guess = ("no peak" if grid.get("guess") is None
-                     else f"guess {grid['guess']}")
+            if grid.get("guess") is not None:
+                guess = f"guess {grid['guess']}"
+            elif grid.get("above_ceiling"):
+                guess = "stopped early"
+            else:
+                guess = "no peak"
             above = " \u00b7 above the ceiling" if grid.get("above_ceiling") else ""
             attempts = (f" \u00b7 {grid['attempts']} attempts"
                         if (grid.get("attempts") or 0) > 1 else "")

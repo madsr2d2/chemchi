@@ -152,11 +152,10 @@ def kept_sets(document: Candidates | dict | None, *,
     scans = (_scan_resolver(tree, document, plan, kept, sets=sets,
                             poses=poses)
              if plan is not None and tree is not None else None)
-    return Kept({set_signature(candidate.get("changes")) for candidate in kept},
-                {candidate["rank"] for candidate in kept},
-                {set_signature(candidate.get("changes")) for candidate in kept},
-                {candidate["rank"] for candidate in kept},
-                scans=scans)
+    signatures = {set_signature(candidate.get("changes")) for candidate in kept}
+    ranks = {candidate["rank"] for candidate in kept}
+    # Every named Candidate is kept, so the known sets are the kept ones.
+    return Kept(signatures, ranks, signatures, ranks, scans=scans)
 
 
 def all_kept_for(tree: Path | str):

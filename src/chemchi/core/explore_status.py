@@ -277,7 +277,10 @@ def grid_facts(tree: Path | str, grids: list) -> list:
             "computed": record.get("computed", 0),
             "not_computed": record.get("not_computed", 0),
             "guess": record.get("guess"),
-            "above_ceiling": bool(record.get("above_ceiling")),
+            # A grid the early stop cut before any guess is above the ceiling
+            # too, as its Candidate's row reads it.
+            "above_ceiling": bool(record.get("above_ceiling"))
+            or _stopped_early(tree, name),
             "attempts": attempt_count(Path(tree) / "scans" / name),
         })
     return facts
@@ -831,6 +834,7 @@ def _stopped_early(tree, name: str) -> bool:
     uncomputed: its lowest path lies above the ceiling plus the margin."""
     record = grid_record(tree, name)
     return bool(record and not record.get("failed")
+                and record.get("e_stop") is not None
                 and record.get("guess") is None
                 and record.get("not_computed"))
 

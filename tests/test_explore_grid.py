@@ -1344,6 +1344,25 @@ def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
               "never no peak and never barrierless",
               code_s == 0 and stage == "above the ceiling",
               f"{code_s} {stage} {(err_s or '')[-200:]}")
+        facts = ((status or {}).get("grids") or [{}])[0]
+        check("the grid's own facts agree that it is above the ceiling",
+              facts.get("above_ceiling") is True, f"{facts}")
+        code_t, text, _err_t = explore_route(root, folder, "--status", "--all")
+        line = next((item for item in text.splitlines()
+                     if item.startswith(f"grid {name}")), "")
+        check("the grid's text line does not read no peak",
+              code_t == 0 and line and "no peak" not in line
+              and "above the ceiling" in line, line)
+        # With no ceiling there is no early stop, so uncomputed points are not
+        # a barrier: the same record under `e_stop: null` reads no peak.
+        record["e_stop"] = None
+        (folder / "scans" / name / "grid.json").write_text(json.dumps(record))
+        _code_n, status_n, _err_n = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        stage_n = (status_n or {}).get("candidates", [{}])[0].get("stage")
+        check("a grid with no E_stop is never read as stopped early",
+              stage_n == "no peak", f"{stage_n}")
 
 
 def test_the_stopping_row_is_the_third_row():
