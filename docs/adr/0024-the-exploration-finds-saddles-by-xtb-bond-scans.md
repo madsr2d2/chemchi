@@ -1,6 +1,6 @@
 # Exploration finds saddles by xtb bond scans, not push + NEB-TS
 
-_Amended by ADR 0031._
+_Amended by ADR 0031. Superseded in part by ADR 0064: the named scan kinds are replaced by Coordinate grids._
 
 ## Status
 

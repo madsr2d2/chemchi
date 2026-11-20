@@ -198,7 +198,7 @@ Composite ones name that owner instead of its numbers: explore, barrier, ts-mult
 | changing a geometry, measuring, selecting a group of atoms, connectivity | [editing.md](editing.md) |
 | replacing atoms with a fragment | [building.md](building.md) |
 | CREST: conformer searches, MD, entropy, protonation, optimizations, a level that calls ORCA | [crest.md](crest.md) |
-| one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the screen, the plan and the TS search | [explore.md](explore.md) — read its short path first |
+| one molecule (a Unimolecular reaction: rearrangement, elimination, ring opening, sigmatropic shift, dissociation) or two partners, with or without a product or a mapped reaction, to a table of observed reactions and their Seed sets at the xtb level: the enumeration, the plan and the Coordinate grids | [explore.md](explore.md) — read its short path first |
 | a reaction barrier from a TS job: its two endpoints, the single-point level, the free energy and rates | [barrier.md](barrier.md) |
 | a transition state on a multilayer host: one QM-first round, a second only when the saddle was lost, the full `OptTS Freq` and the single point | [ts-multilevel.md](ts-multilevel.md) |
 | relaxing a multilayer host around a minimum or a TS: the bounded CREST search, the discard, the ranking and the keeper | [host-relax.md](host-relax.md) |

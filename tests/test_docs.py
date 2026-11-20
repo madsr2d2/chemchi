@@ -2496,7 +2496,7 @@ def test_the_skill_describes_the_product_table():
           "E(TS) − E(separated partners)" in words, words[:300])
     check("it says the default --max-break 3 already covers a concerted "
           "insertion, and no longer tells the agent to raise it to 3",
-          "The default 3 already covers a concerted insertion" in words
+          "The default 3 already covers a one-step insertion" in words
           and "dioxirane breaks 3 bonds" in words
           and "--max-break` (default 3)" in words
           and not re.search(r"raise .?--max-break.? to 3", words, re.I),
@@ -3359,7 +3359,7 @@ def test_the_skill_states_the_niche():
                    "+150 is an xtb height for choosing what to look at, not a "
                    "chemical barrier",
                    "A clean result means not found in this search, not ruled out",
-                   "Charged pairs have never been run on this route",
+                   "Charged Candidates are planned like neutral ones",
                    "conformer search takes hours",
                    "A reused ensemble is only what that search found",
                    "10-conformer default is chosen for cost"):
@@ -3821,6 +3821,55 @@ def test_describe_is_registered_after_connectivity_and_named_in_the_skill():
           "### `chemchi describe`" in manual and "--fukui" in manual
           and "--pairs" in manual and "--point N | --step S" in manual,
           "the manual's describe block is missing")
+
+
+def test_the_docs_describe_the_coordinate_grid():
+    print("\n#547: the skill, glossary and ADRs describe Coordinate grids")
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    skill = root / "src" / "chemchi" / "skill"
+    explore = (skill / "explore.md").read_text()
+    check("explore.md is within its 500-line cap", len(explore.splitlines()) <= 500,
+          f"{len(explore.splitlines())}")
+    words = " ".join(explore.split())
+    check("explore.md names the grid, its Drivers, its barrier and region_atoms",
+          all(term in words for term in ("Coordinate grid", "Driver", "barrier",
+                                          "region_atoms")), words[:400])
+    forbidden = ("--screen", "one-bond", "proton-transfer", "nested",
+                 "concerted", "--charged-concerted")
+    found = sorted({term for path in skill.rglob("*") if path.is_file()
+                    for term in forbidden if term.lower() in
+                    path.read_text(errors="replace").lower()})
+    check("no skill file names a removed screen or scan kind", not found, f"{found}")
+
+    glossary = (root / "GLOSSARY.md").read_text()
+    for entry in ("**Driver**", "**Consequence**", "**Transferred hydrogen**",
+                  "**Coordinate grid**"):
+        check(f"GLOSSARY.md has {entry}", entry in glossary)
+    for entry in ("**One-bond scan**", "**Concerted scan**",
+                  "**Proton-transfer scan**", "**Nested scan**"):
+        start = glossary.index(entry)
+        following = glossary[start:glossary.index("\n**", start + len(entry))]
+        check(f"{entry} reads Retired and points at Coordinate grid",
+              "Retired; see **Coordinate grid**" in following, following[:300])
+    ceiling = glossary[glossary.index("**Energy ceiling**"):
+                       glossary.index("**Reaction folder**")]
+    check("Energy ceiling no longer judges a reaction energy",
+          "reaction energy" not in ceiling and "barrier" in ceiling,
+          ceiling[:300])
+
+    adr = root / "docs" / "adr" / "0064-explore-drives-a-coordinate-grid.md"
+    check("the Coordinate grid ADR exists", adr.is_file())
+    for number in ("0020", "0024", "0031", "0052"):
+        path = next((root / "docs" / "adr").glob(f"{number}-*.md"))
+        check(f"ADR {number} is superseded in part by ADR 0064",
+              "Superseded in part by ADR 0064" in path.read_text(), path.name)
+    index = (root / "docs" / "adr" / "INDEX.md").read_text()
+    row = next(line for line in index.splitlines()
+               if "`src/chemchi/skill/explore.md`" in line)
+    check("the explore.md index row names ADR 0064",
+          "0064-explore-drives-a-coordinate-grid.md" in row, row)
 
 
 def test_the_docs_name_the_reacting_pair():
@@ -4543,6 +4592,7 @@ TESTS = [
     "test_the_built_distribution_carries_the_licence_and_no_job_output",
     "test_the_docs_name_the_pair_view",
     "test_describe_is_registered_after_connectivity_and_named_in_the_skill",
+    "test_the_docs_describe_the_coordinate_grid",
     "test_the_docs_name_the_reacting_pair",
     "test_the_docs_name_the_start_pool",
 ]

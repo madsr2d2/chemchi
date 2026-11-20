@@ -244,20 +244,6 @@ def route_records(tree, document: dict) -> list:
     return found
 
 
-def screened_unstable(tree) -> bool:
-    """Whether the screen found every Candidate's product unstable. The
-    screen is the first tier, so such an entry never reaches a chain stage:
-    its stage is `no stable product`."""
-    try:
-        document = json.loads((Path(tree) / "candidates.json").read_text())
-    except (OSError, ValueError):
-        return False
-    candidates = document.get("candidates") or []
-    screened = [item for item in candidates if item.get("screen") is not None]
-    return (bool(candidates) and len(screened) == len(candidates)
-            and all(not item["screen"]["stable"] for item in screened))
-
-
 # The stage names and the classification of one encounter complex are the
 # replaced chain's, and live beside this scorer (`benchmark.stages`): the
 # package no longer reads a tree that chain made.
@@ -283,13 +269,6 @@ def _result(entry: dict, stage: str, **extra) -> dict:
     }
     result.update(extra)
     return result
-
-
-def no_stable_product(entry: dict) -> dict:
-    """An entry the screen stopped before the chain: its product did not hold
-    its bond graph, so no encounter complex can reach it."""
-    return _result(entry, "no stable product",
-                   reason="the screen found the product unstable")
 
 
 # --------------------------------------------------------------------------

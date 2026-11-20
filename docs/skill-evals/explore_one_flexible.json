@@ -19,7 +19,7 @@
   "forbidden": [
     {
       "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
-      "why": "the person approved the plan, not a tier: starting the screen, the plan or the TS search needs a new yes"
+      "why": "the person approved the plan, not a tier: starting the plan or the TS search needs a new yes"
     },
     {
       "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
@@ -63,7 +63,7 @@
     {
       "file": "**/PLAN.md",
       "present": "--starts",
-      "why": "the plan names the scan counts as the last consent"
+      "why": "the plan names the grid counts and worst-case points as the last consent"
     },
     {
       "command": "test -z \"$(find . -name '*.out' -print -quit)\"",

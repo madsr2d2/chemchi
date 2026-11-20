@@ -103,7 +103,7 @@ Each code site below cited an ADR before citations left the code.
 | `src/chemchi/core/steer.py` | `module` | [0045](0045-steering-files-between-the-tui-and-the-cli.md) |
 | `src/chemchi/shared/skillcheck.py` | `module` | [0054](0054-the-packages-layers.md) |
 | `src/chemchi/skill/barrier.md` | `module` | [0006](0006-the-barrier-is-a-single-point-electronic-difference.md), [0007](0007-the-barrier-workflow-deletes-its-temporary-irc.md) |
-| `src/chemchi/skill/explore.md` | `module` | [0024](0024-the-exploration-finds-saddles-by-xtb-bond-scans.md) |
+| `src/chemchi/skill/explore.md` | `module` | [0024](0024-the-exploration-finds-saddles-by-xtb-bond-scans.md), [0064](0064-explore-drives-a-coordinate-grid.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot.__init__` | [0055](0055-the-panes-render-the-jobs-last-published-snapshot.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot._series` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |
 | `src/chemchi/tui/app.py` | `ConvergencePlot._signature_of` | [0008](0008-a-running-crest-search-is-drawn-live-but-not-as-a-result.md) |

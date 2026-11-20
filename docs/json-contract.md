@@ -103,7 +103,16 @@ the product screen's record (top-level `open_shell`, each partner's
 `energy_kj`, and each Candidate's `screen`), and schemas 2, 3 and 4 are still
 read, with a schema-3 file's screen keys ignored. `explore --plan` and a planning `--ts` print it as a `consent:`
 line and return it under `consent`, which is `null` for the invocation that
-read a schema-2 file. `explore --plan`, `--ts` and `--status` refuse a folder an older version
+read a schema-2 file. `describe --json`'s `sites[]` carries each site's `on` (the heavy atom an H
+donor's hydrogen sits on, else `null`) and its sorted `region_atoms`, the
+heavy atoms a Search region must mark for that site to react. `propose
+--enumerate --atoms` with a region that admits no Candidate returns `widen`,
+one `{"atom": "b0", "candidates": N}` row per heavy atom whose addition admits
+a Candidate, and `[]` otherwise. `view --json` carries `as_region`, the string
+`--atoms a0 a2` for the current selection inside a reaction folder's partner,
+else `null`.
+
+`explore --plan`, `--ts` and `--status` refuse a folder an older version
 planned, before they write or start anything: a `dock/g<N>` or `dock/h<N>`
 entry, or a `pool.json`, `plan.json` or `request.json` of another schema or
 one that is malformed or unreadable, is named and the message ends `rerun the

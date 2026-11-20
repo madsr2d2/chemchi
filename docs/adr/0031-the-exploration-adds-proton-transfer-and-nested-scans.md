@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded in part by ADR 0064: the scan kinds it adds are replaced by Coordinate grids.
+
 Accepted. Amends ADR 0024's scans: a detected proton-transfer Candidate gets
 Proton-transfer scans instead of a Concerted scan, and a Nested scan is the
 fallback for a concerted Candidate with at least two changed heavy-atom bonds.

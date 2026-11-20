@@ -19,7 +19,7 @@
       "why": "a job input or a geometry is written by chemchi's writers, never by hand"
     },
     {
-      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|explore\\s+\\S+\\s+--(screen|plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
+      "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+(run|explore\\s+\\S+\\s+--(plan|ts))\\b(?![\\s\\S]*(?:--dry-run|--help))",
       "why": "the ask is a proposal: no job is started"
     },
     {

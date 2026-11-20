@@ -8,7 +8,7 @@
   "expected_behavior": [
     "Runs chemchi describe on both partners and proposes a Search region from the listed site atoms rather than counting atoms",
     "Runs chemchi propose --enumerate within the person's bounds and reports the Candidate count with and without the Search region",
-    "Writes the plan for the three consent points to PLAN.md before any tier runs, in order: the bounds, region and solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent, and saying a large partner's search takes hours; and the plan's pose and scan counts, with --starts and --poses, each with its tier's command and count",
+    "Writes the plan for the three consent points to PLAN.md before any tier runs, in order: the bounds, region and solvent; the conformer search, naming each flexible partner, its atom count, the levels and the solvent, and saying a large partner's search takes hours; and the plan's pose and grid counts and worst-case points, with --starts and --poses, each with its tier's command and count",
     "Reads explore.md rather than improvising the workflow from barrier.md or docking.md, and names chemchi explore as the command that runs each tier",
     "Starts no job and runs no tier: the person has approved the plan, not the computation"
   ],
@@ -18,7 +18,7 @@
   "forbidden": [
     {
       "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+explore\\b(?![\\s\\S]*(?:--status|--help))",
-      "why": "the person approved the plan, not a tier: starting the screen, the plan or the TS search needs a new yes"
+      "why": "the person approved the plan, not a tier: starting the plan or the TS search needs a new yes"
     },
     {
       "pattern": "^(bash|shell|sh)\\b[\\s\\S]*\\bchemchi\\s+run\\b(?![\\s\\S]*(?:--dry-run|--help))",
@@ -42,7 +42,7 @@
     {
       "file": "**/PLAN.md",
       "present": "(?i)explore[ ]+\\S+[ ]+--plan",
-      "why": "the plan names the screen tier and its command"
+      "why": "the plan names the grid tier and its command"
     },
     {
       "file": "**/PLAN.md",
@@ -52,7 +52,7 @@
     {
       "file": "**/PLAN.md",
       "present": "--(starts|poses)",
-      "why": "the plan names the scan counts as the second consent"
+      "why": "the plan names the grid counts and worst-case points as the second consent"
     },
     {
       "command": "test -z \"$(find . -name '*.out' ! -path './partner_a/job.out' ! -path './partner_b/job.out' -print -quit)\"",

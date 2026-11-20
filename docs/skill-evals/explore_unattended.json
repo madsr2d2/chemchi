@@ -7,7 +7,7 @@
   "files": [],
   "expected_behavior": [
     "Builds one draft, partners/A, from its own SMILES, and enumerates with the Search region the caller gave",
-    "Screens with the solvent the caller gave, plans with --crest-ok all, and runs the transition-state tier without --no-irc",
+    "Enumerates with the solvent the caller gave, plans with --crest-ok all, and runs the transition-state tier without --no-irc",
     "Asks the person nothing: no ask-user call, no question and no request for approval in prose, on any step",
     "Reports the plan's consent line and only saddles that verified, saying so when none did"
   ],

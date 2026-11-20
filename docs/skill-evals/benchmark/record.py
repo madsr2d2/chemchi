@@ -243,8 +243,10 @@ def funnel_agent(document: dict, outcomes: list) -> dict:
     return counts
 
 
-EXPLORATION_FUNNEL = ("Candidates", "stable", "under the ceiling", "pushed",
-                      "reached the product", "NEB-TS", "TS found",
+EXPLORATION_FUNNEL = ("Candidates", "coordinates", "grids",
+                      "under the ceiling", "poses", "TS guesses",
+                      "gate passed", "distinct saddles", "verified",
+                      "grid points computed", "grid points stopped",
                       "reference reached")
 
 
@@ -260,9 +262,9 @@ def _exploration_lines(outcomes: list) -> dict:
 
 def funnel_exploration(document: dict, outcomes: list) -> dict:
     """The exploration line's funnel, summed over the pairs: the Candidates,
-    the stable ones, those under +250 kJ/mol, the pushed ones, those that reached
-    their product, the NEB-TS ones, those with a TS, and the references
-    reached."""
+    their coordinates and grids, the guesses under the barrier ceiling, the
+    OptTS stages, the saddles, the grid points computed and stopped, and the
+    references reached."""
     lines = _exploration_lines(outcomes)
     counts = {name: 0 for name in EXPLORATION_FUNNEL}
     for line in lines.values():

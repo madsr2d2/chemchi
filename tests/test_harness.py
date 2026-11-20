@@ -3637,9 +3637,10 @@ def test_the_benchmark_arm_finds_a_reference_through_the_route():
               f"{by_id.get('S2')}")
         check("the funnel is the route's",
               set(by_id["S2"].get("funnel") or {}) == {
-                  "Candidates", "stable", "under the ceiling", "poses",
-                  "scans", "TS guesses", "gate passed", "distinct saddles",
-                  "verified", "reference reached"},
+                  "Candidates", "coordinates", "grids", "under the ceiling",
+                  "poses", "TS guesses", "gate passed", "distinct saddles",
+                  "verified", "grid points computed", "grid points stopped",
+                  "reference reached"},
               f"{by_id['S2'].get('funnel')}")
 
 
@@ -5056,9 +5057,9 @@ def _unattended_trees(root, runner, env):
     consent = {"supplied": ["region", "solvent"],
                "defaults": ["bounds", "starts", "ceiling", "poses", "conformers"],
                "unknown": [], "crest_ok": []}
-    funnel = ("Candidates 12 → stable 12 → under the ceiling 10 → poses 10 → "
-              "scans 23 → TS guesses 1 → gate passed 1 → distinct saddles 1 → "
-              "verified {}\n")
+    funnel = ("Candidates 12 → coordinates 23 → grids 23 → under the ceiling "
+              "10 → poses 10 → TS guesses 1 → gate passed 1 → distinct saddles "
+              "1 → verified {}\n")
     trees = {}
     for name, verified, plan in (("complete", 1, True), ("unverified", 0, True),
                                  ("no_plan", 1, False)):

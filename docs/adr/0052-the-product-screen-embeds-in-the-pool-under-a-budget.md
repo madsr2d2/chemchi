@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded in part by ADR 0064: the product screen is removed.
+
 Accepted. Amends ADR 0020's product screen for how it schedules and bounds
 its work; the chemistry the screen measures is unchanged.
 

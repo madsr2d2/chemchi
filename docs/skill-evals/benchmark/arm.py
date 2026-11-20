@@ -386,7 +386,6 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
         binary_flags = ["--orca", str(binaries["ORCA"]),
                         "--xtb", str(binaries["xtb"]),
                         "--crest", str(binaries["CREST"])]
-        screen_seconds = 0.0
         if not refused:
             plan = ["explore", str(tree), "--plan", "--solvent",
                     run.get("solvent") or "none", "--ceiling", "1000"]
@@ -449,38 +448,27 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             records = []
         in_scope = [by_id[entry_id] for entry_id in entries]
         hits = _exploration_hits(document, in_scope, records)
-        cpu_s = round(screen_seconds + _job_wall_seconds(arm, tree, env), 1)
+        cpu_s = round(_job_wall_seconds(arm, tree, env), 1)
         funnel = counts.get("funnel") or {}
+        grid_facts = counts.get("grids") or []
         funnel = {
             "Candidates": counts["candidate_count"],
-            "stable": counts.get("kept", counts["candidate_count"]),
-            "under the ceiling": counts["kept"],
+            "coordinates": funnel.get("coordinates", 0),
+            "grids": funnel.get("grids", 0),
+            "under the ceiling": funnel.get("under_ceiling", 0),
             "poses": funnel.get("poses", 0),
-            "scans": funnel.get("scans", 0),
             "TS guesses": funnel.get("guesses", 0),
             "gate passed": funnel.get("gate_passed", 0),
             "distinct saddles": funnel.get("saddles", 0),
             "verified": funnel.get("verified", 0),
+            "grid points computed": sum(fact.get("computed") or 0
+                                        for fact in grid_facts),
+            "grid points stopped": sum(fact.get("not_computed") or 0
+                                       for fact in grid_facts),
             "reference reached": sum(1 for value in hits.values() if value),
         }
         limit = scorer.run_record(tree)
         for entry in in_scope:
-            if scorer.screened_unstable(tree):
-                result = scorer.no_stable_product(entry)
-                result.update({"arm": "exploration" if given == "explore"
-                               else "procedure", "wall_s": cpu_s,
-                               "funnel": funnel, "given": given,
-                               "candidates": counts["candidate_count"],
-                               "reached": False, "ts": len(records)})
-                if given != "explore":
-                    result.update({"cgr": run["cgr"], "option": None})
-                if development:
-                    result["development"] = True
-                store.append(outcomes, result, tree)
-                results.append(result)
-                log(f"# {given} {run['number']} · {entry['id']}: "
-                    f"{result['verdict']}")
-                continue
             stopped = limit if limit is not None and not hits[entry["id"]] else None
             result = {"arm": "exploration" if given == "explore" else "procedure",
                       "entry": entry["id"],

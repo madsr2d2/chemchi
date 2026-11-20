@@ -358,7 +358,7 @@ under `dock/a<N>-b<M>/` for two partners, or the conformers under
 `crest/A`, `conf/` or `pool/` for one molecule, numbered from 1 upward as they
 are first read. For two partners a supplied partner's conformers under
 `pool/<name>/` feed the docking; the Start pool is still the docking's poses.
-A Candidate scans from a shortlist of its closest distinct starts: a
+A Candidate grids from a shortlist of its closest distinct starts: a
 set that forms a bond takes the lowest sums of its forming bonds' distances,
 ties by energy, and a set that forms no bond the lowest energies, taken from
 different docked pairs while another pair has one left. The shortlist holds
@@ -402,16 +402,16 @@ _Avoid_: contact, connection
 **Bond-change set**:
 Every bond a step forms or breaks, between the partners or within either, or
 within the one molecule, named on its atoms up to symmetry. In an exploration
-it prompts the scans: one-bond and concerted scans move its bonds. In a
-known-reaction run it is the reaction the person asked for. For two partners
+its Drivers set its Coordinate grid. In a known-reaction run it is the
+reaction the person asked for. For two partners
 at least one bond forms between them; applied to their bond graphs it gives
 the planned CGR.
 _Avoid_: coordinate, reaction template, bond-change list
 
 **Candidate**:
-A Bond-change set that enumeration proposes for one or two partners: a prompt
-for scans, not a prediction of a reaction. Each is one entry in a ranked list
-that the screen narrows and the route scans.
+A Bond-change set that enumeration proposes for one or two partners: one entry
+in a ranked list whose Drivers the route grids, not a prediction of a
+reaction.
 _Avoid_: trial, guess, option
 
 **Consent block**:
@@ -425,53 +425,53 @@ no reconstructed history.
 _Avoid_: approval log, mode
 
 **One-bond scan**:
-An xtb `$scan` of one changed bond of a Candidate from a pose's distance to
-its target, formed bonds to the covalent sum and broken bonds to 1.6 times it.
-A breaking bond to hydrogen is not scanned. A pose and bond is scanned once;
-every Candidate whose own changed bonds include that bond shares the scan,
-and it answers to the first in rank order that planned it.
-_Avoid_: single-bond scan, relaxed scan
+Retired; see **Coordinate grid**.
 
 **Concerted scan**:
-An xtb `$scan` with `mode=concerted` over all of a charge-free Candidate's
-changed bonds at once, once per pose and distinct bond list. A Candidate is
-charge-free when its product's Charge separation does not exceed the partners'
-own: an anion that keeps its −1 still qualifies, and so does a product whose
-opposite charges are bonded -- CO's `[C-]#[O+]` or an N-oxide -- while a
-separated ion pair or a remote zwitterion does not. Every Candidate whose
-changed bond list is that list shares it. A charged Candidate gets none unless
-`--charged-concerted` is given, and is listed when skipped. A Candidate whose
-set moves a proton gets Proton-transfer scans instead.
-_Avoid_: all-bond scan, simultaneous scan
+Retired; see **Coordinate grid**.
 
 **Proton-transfer scan**:
-An xtb `$scan` of a Candidate whose step moves a proton while a heavy-atom bond
-changes: one changed heavy-atom bond is held at a near-TS separation and the
-transferring H is scanned from its donor to its acceptor. The held frame is a
-One-bond scan's frame that still shows the pose's species -- its only bond
-change from the pose is the held bond, and the transferring H is still on its
-donor; when no near frame qualifies the scan starts from the pose at the held
-separation. It replaces that Candidate's Concerted scan; a pose, transferring
-H and held separation is scanned once and shared as a One-bond scan is, and
-its highest interior frame is the TS guess.
-_Avoid_: proton scan, H-transfer scan, constrained scan
+Retired; see **Coordinate grid**.
 
 **Nested scan**:
-An xtb `$scan` fallback for a Candidate with at least two changed heavy-atom
-bonds whose first pass found no verified saddle of its own reaction: its most
-asynchronous changed heavy-atom bond -- the one whose One-bond scan has no
-interior peak or ends highest -- is held at a near-TS separation, the next
-changed heavy-atom bond is scanned and the rest relax. Its held frame is used
-only while it still shows the pose's species, by the Proton-transfer scan's
-rule without the proton check; otherwise it starts from the pose at the held
-separation. It runs once after the first pass, follows the Concerted scan's
-charge rule, and its highest interior frame is the TS guess.
-_Avoid_: two-dimensional scan, 2D scan, grid scan
+Retired; see **Coordinate grid**.
+
+**Driver**:
+A changed bond of a Candidate that its Coordinate grid moves: every formed
+bond between heavy atoms, and the formed bond of a Transferred hydrogen. With
+more than two, the grid moves the two with the largest change from the pose,
+and the rest are Consequences for that grid. A set that forms no bond drives
+its broken heavy-atom bond or bonds with the largest change.
+_Avoid_: scanned bond, active bond
+
+**Consequence**:
+A changed bond of a Candidate that is not a Driver. It is never driven and
+relaxes freely as the drivers move.
+_Avoid_: passive bond, follower bond
+
+**Transferred hydrogen**:
+A hydrogen that a Candidate's set both breaks from one atom and forms to
+another. Its formed bond is a Driver, since only driving the H onto its
+acceptor makes the coupled bonds break.
+_Avoid_: proton (unless charge is meant), H shift
+
+**Coordinate grid**:
+The relaxed xtb surface over a Candidate's one or two Drivers from one pose:
+an approach axis from the pose's distance to the covalent sum + 0.3 Å, and a
+Transferred hydrogen's axis from the pose's H···acceptor distance to the H–Y
+covalent sum, in steps of about 0.15 Å. It is built from a scan of the outer
+axis and one scan of the inner axis per row. A pose and Driver list has one
+grid, shared by every Candidate with those Drivers, and it answers to the
+first of them in rank order. It stops early once a whole row lies above the
+Energy ceiling plus a margin.
+_Avoid_: 2D scan, PES scan, nested scan
 
 **TS guess**:
-A scan's highest frame when it is neither the first nor the last point: the
-geometry both OptTS stages start from. A profile highest at either end gives
-no guess, and a Candidate with none reads `no peak`.
+The highest point on a Coordinate grid's lowest path, from the pose to the
+points where every Driver is formed (the bottleneck path): the geometry both
+OptTS stages start from. A grid with no such path, or whose highest point is
+the pose, gives no guess. A TS-active stage that fails retries once from the
+next point along that path on the product side.
 _Avoid_: transition-state candidate, peak geometry
 
 **TS-active OptTS**:
@@ -498,15 +498,14 @@ _Avoid_: confirmed, validated
 
 **Hit**:
 A saddle whose IRC ends are the reaction of any Candidate whose guess is that
-saddle -- its scan's answer, or a guess the merge folded into it -- up to
+saddle -- its grid's answer, or a guess the merge folded into it -- up to
 symmetry. A verified saddle that is not a hit is still in the table as
 another reaction.
 _Avoid_: match, success
 
 **no peak**:
-A Candidate's stage when every scan it has, a shared one included, has
-finished and none gave a TS guess. It never means barrierless: such a scan
-usually just climbs to its last point.
+A Candidate's stage when every grid it has, a shared one included, has
+finished and none gave a TS guess. It never means barrierless.
 _Avoid_: barrierless, no barrier
 
 **Charge separation**:
@@ -531,16 +530,17 @@ _Avoid_: template search, reaction prediction
 **Search region**:
 The atoms a person allows to change bonding in an enumeration: every bond a
 Candidate forms or breaks has both its atoms in it, and a heavy atom in it
-brings its own hydrogens. Optional; without one every atom may change.
+brings its own hydrogens. Built from the region atoms of the `describe` sites
+chosen to react: a site's own heavy atom, and the whole group for a group that
+opens. Optional; without one every atom may change, and a small molecule needs
+none.
 _Avoid_: reactive atoms, reacting pair, active site
 
 **Energy ceiling**:
-The highest reaction energy, product minus partners at the xtb level, in
-kJ/mol, a Candidate may have to be scanned. The person sets it after the
-product screen; an exploration keeps products with ΔE ≤ +X kJ/mol, and a
-Candidate above it is kept and marked, not discarded. It judges the value the
-table shows: against the screen's partners, then against `reference.json` once
-that exists, so a Candidate near the line can cross it and get no scan.
+The highest barrier, a TS guess's energy against `reference.json` at the xtb
+level, in kJ/mol, for which OptTS starts. It also sets where a Coordinate grid
+stops early. A guess above it is listed, not run. It no longer judges a
+product's energy.
 _Avoid_: cutoff, threshold, filter
 
 **Reaction folder**:
@@ -548,8 +548,9 @@ The folder an exploration writes, named for the two partners or the one
 molecule, holding its ranked Candidates, the conformer searches (`crest/A`
 and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
 `conf/` for a rigid one) and, for two partners only, the xtb docking under
-`dock/`, `plan.json`, one scan folder per start and bond under `scans/` (its
-scan, both OptTS stages, one IRC and both minimised ends), the reference every
+`dock/`, `plan.json`, one grid folder per pose and Driver list under `scans/`
+(its outer scan, one folder per row, both OptTS stages, one IRC and both
+minimised ends), the reference every
 saddle is measured from, and `explore.md`, the table of reactions found, which
 the route rewrites from what the folder holds.
 _Avoid_: project folder, run folder
@@ -582,7 +583,7 @@ _Avoid_: unrelated reaction, side reaction
 
 **Ranked saddle**:
 A verified First step with a finite stored height, numbered from 1 by that
-height (ties by the barrier the table shows, then the TS energy, then the scan
+height (ties by the barrier the table shows, then the TS energy, then the grid
 name). The number is its `ts`: `ts/1` is the lowest, a relative link
 `../scans/<scan>` in the Reaction folder's `ts/` beside `ts/index.json`, and the
 `ranked` list of `explore --status`. Later steps, Not connected, unverified,

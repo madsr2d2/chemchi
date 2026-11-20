@@ -10,10 +10,9 @@
 - Enumerate
 - The consent points
 - Unattended
-- The screen
 - The plan
 - The start rule and duplicates
-- The scans and the saddle
+- The Coordinate grid and the saddle
 - Reading the table
 - Cores, and what is written
 - Known limits
@@ -56,8 +55,8 @@ no person present, follow `## Unattended` instead.
 Fast, steerable generation of real GFN2 saddles and their reactions for one pair, as a
 starting point for higher-level work; a one-molecule reaction uses the same workflow. It
 does not claim reliable barriers or completeness. A run reports the saddles it found and
-their IRC ends. A Bond-change set only prompts scans, and a reaction a run did not find
-has not been ruled out. Some saddles will not hold up at a higher level, which is
+their IRC ends. A Bond-change set only sets a Candidate's Drivers, and a reaction a run
+did not find has not been ruled out. Some saddles will not hold up at a higher level, which is
 accepted as the price of the speed. The canonical command prose is
 `chemchi explore --help` and each command's `--help`.
 
@@ -65,9 +64,9 @@ accepted as the price of the speed. The canonical command prose is
 
 Given two partners or one molecule and no product, explore every reaction it could
 undergo within bounds the person sets. chemchi enumerates the **Candidates** (its
-Bond-change sets), screens each one's product cheaply, builds the Start pool, plans the
-scans, and runs the scans and their saddles. The result is one table of the reactions
-the IRCs observed, each with every distinct saddle that reached it and its **Seed set**.
+Bond-change sets), builds the Start pool, plans each Candidate's **Coordinate grids**,
+and runs their guesses and saddles. The result is one table of the reactions the IRCs
+observed, each with every distinct saddle that reached it and its **Seed set**.
 
 Every question here is the person's. The agent proposes the structures, the bounds, the
 Search region and the answers; the person confirms or changes them. Ask each through the
@@ -80,9 +79,11 @@ tiers, one command each, run from inside the Reaction folder:
 
 - `--plan` names the solvent, builds the Start pool (a conformer search where one is
   needed, the docking for two partners), makes the reference and writes `plan.json`:
-  the poses, the planned scans and the Nested bound. It starts no ORCA job;
-- `--ts` runs the planned work, both OptTS stages, the gate, the merge and one IRC per
-  distinct saddle; it refuses a folder with no readable `plan.json`;
+  the poses, the Coordinate grids and their worst-case point count. It starts no ORCA
+  job;
+- `--ts` builds the planned grids, takes each guess from its bottleneck path, then runs
+  both OptTS stages, the gate, the merge and one IRC per distinct saddle; it refuses a
+  folder with no readable `plan.json`;
 - `--status` prints where the folder stands and starts no job: the findings, then `N
   more Candidates with nothing to report (--all)`. A row is a finding unless it reads
   `no plan`, `not planned` or `no peak` with no saddle; `--all` and `--json` give every row.
@@ -98,8 +99,7 @@ place.
 
 One molecule is a **Unimolecular reaction** run: a rearrangement, elimination, ring
 opening, sigmatropic shift or dissociation. It goes through the same bounds, Search
-region, solvent, screen, ceiling and consent points as two partners, with these
-differences:
+region, solvent, ceiling and consent points as two partners, with these differences:
 
 - its **Start pool** is its own conformers, never a docking: `crest/A`'s own conformers
   for a flexible molecule, an RDKit ETKDG ensemble of 10 under `conf/` for a rigid one,
@@ -163,17 +163,30 @@ shape matters) comes from a structure file the person gives, with `chemchi new F
 written before the first consent, and they are never run; `chemchi describe JOB --fukui`'s xtb
 calculation is analysis, not a job.
 
-**Turn 2: propose the Search region.** A weak nucleophile (a neutral alcohol or ether O)
-needs deprotonation or activation this workflow never does: prefer a strong one, or run
-`describe` on the deprotonated protomer. A **Search region** is a list of partner atoms,
-each as a partner letter and a 0-based number (`a3 b5`); it keeps a large molecule's
-search small, and a marked heavy atom brings its own hydrogens. Start with the atoms you
-suspect and widen later if the result is thin: a wider region is a new `propose
---enumerate`, which replaces `candidates.json`, so `--plan` runs again.
+**Turn 2: choose the reacting sites and propose the Search region.** Choosing the
+sites is the agent's real choice; there is no separate "reacting pair" input. Read each
+partner's `chemchi describe JOB` sites: an H site names the heavy atom it sits on as `on`,
+and every site names the heavy atoms a region must mark as `region_atoms`. For each H
+site you expect to react, mark its `on` atom. For a site in a group whose reaction
+opens a ring (dioxirane, epoxide, a peroxide), mark the whole group's `region_atoms`,
+not only its first atom. A Search region is a list of partner atoms, each as a partner
+letter and a 0-based number (`a3 b5`); it keeps a large molecule's search small, and a
+marked heavy atom brings its own hydrogens.
+
+A region must hold both ends of every changed bond it admits. When a region admits no
+Candidate, `chemchi propose --enumerate --atoms ...` still writes `candidates.json`,
+exits 0, prints the both-ends rule and names each atom that would widen the region by
+admitting a Candidate; add those atoms and run the enumeration again. A small molecule
+needs no region: omit `--atoms` and enumerate its whole space. A weak nucleophile (a
+neutral alcohol or ether O) needs deprotonation or activation this workflow never does:
+prefer a strong one, or run `describe` on the deprotonated protomer. Widen later if the
+result is thin: a wider region is a new `propose --enumerate`, which replaces
+`candidates.json`, so `--plan` runs again.
 
 Show the region with `chemchi focus partners/PARTNER_A --beside partners/PARTNER_B
 --atoms ATOM_I --beside-atoms ATOM_J`: it turns the two picked atoms face to face, each
-numbered in its own molecule.
+numbered in its own molecule. The view command offers the current selection as a
+region line, `as region: --atoms ...`.
 
 ## Enumerate
 
@@ -181,7 +194,7 @@ numbered in its own molecule.
 in the reaction folder and prints the count with the Search region. With a region it enumerates only that region, so there is no whole-space total.
 The bounds are `--max-form` (default 2), `--max-break` (default 3) and `--max-changes`
 (default 5); ask the person for all three, with the defaults recommended, and show the
-count before anything computes. The default 3 already covers a concerted insertion:
+count before anything computes. The default 3 already covers a one-step insertion:
 O-insertion into a C–H by a dioxirane breaks 3 bonds. Two partners keep one
 Candidate per symmetry class; one molecule keeps every image, ranked by changed atoms,
 and prints `candidates: N · symmetry images: M` (two partners print the count alone). A
@@ -318,7 +331,7 @@ refused by the same mismatch line.
 The same shortlist and duplicate rule apply to one molecule and two partners. A set that
 forms a bond shortlists the 3 lowest sums of forming distances, ties by energy; one that
 forms none the 3 lowest energies. `--starts N` overrides the count (default 3 for one
-molecule, 2 for two partners). Both go through the same scans.
+molecule, 2 for two partners). Both go through the same Coordinate grids.
 
 A one-molecule set is read on the atoms it names: its pool — `crest/A`, its `conf/`
 ensemble or a supplied search — is in the molecule's own atom order. The enumeration
@@ -330,15 +343,17 @@ Two starts are one, and two Candidates are duplicates, at the same thresholds: e
 within 0.4 kJ/mol and sorted heavy-atom distances within 0.15 Å -- partner-to-partner
 contacts, or every inside distance for one molecule, per element pair.
 
-## The scans and the saddle
+## The Coordinate grid and the saddle
 
-`chemchi explore FOLDER --ts [--no-irc]` runs every planned scan. A scan's highest frame
-is a **TS guess** when it is neither the first nor the last point; a profile highest at
-either end gives none, and a Candidate with none reads `no peak`, never barrierless.
-Each guess runs two OptTS stages, both `OptTS Freq` and `Calc_Hess true`; each follows
-the lowest eigenvector of a numerical Hessian at its own starting geometry, so where a
-stage starts decides which saddle it reaches. The first stage's `MaxIter` is 100 and the
-second's 300.
+`chemchi explore FOLDER --ts [--no-irc]` builds every planned Coordinate grid. Its
+**TS guess** is the highest point on the grid's bottleneck path, from the pose to the
+points where every Driver is formed; a grid with no such path, or whose highest point is
+the pose, gives no guess, and a Candidate whose grids all give none reads `no peak`,
+never barrierless. Each guess runs two OptTS stages, both `OptTS Freq` and
+`Calc_Hess true`; each follows the lowest eigenvector of a numerical Hessian at its own
+starting geometry, so where a stage starts decides which saddle it reaches. The first
+stage's `MaxIter` is 100 and the second's 300. A TS-active stage that fails retries once
+from the next point along the bottleneck path on the product side.
 
 - **TS-active OptTS** starts from the guess and passes `TS_Active_Atoms` over the
   answering Candidate's changed atoms. ORCA widens its bond detection for those atoms
@@ -353,8 +368,8 @@ second's 300.
   and IRC read this stage.
 
 A TS-active stage that ran out of cycles is no guess: its last geometry can be the
-product, so the full stage starts from the scan's top frame instead and the run's notes
-say so.
+product, so the full stage starts from the grid's guess instead and the run's notes say
+so.
 
 A full stage that refines a saddle the TS-active stage found elsewhere fails the gate
 (`gate failed`): no admissible saddle came from this guess, not that the reaction has no
@@ -419,7 +434,7 @@ count.
 
 Every job is an ordinary folder the TUI shows. The Reaction folder holds `partners/`,
 `candidates.json`, `crest/A` and `crest/B`, `plan.json`, each Candidate's `c<N>/set.json`,
-`scans/<name>/` (scan, both OptTS stages, one IRC and both ends), `reference.json`,
+`scans/<name>/` (the outer grid scan, one folder per row, both OptTS stages, one IRC and both ends), `reference.json`,
 `timings.jsonl` and `explore.md`; two partners add `dock/` (the `a<N>-b<M>` poses, `pool.json` and
 `request.json`, which names the two upstream jobs), and a supplied pool is `pool/` with a `provenance.json`
 (`pool/conformers.xyz` for one molecule, `pool/<name>/` for a partner), not `crest`. A
@@ -431,8 +446,8 @@ rigid one molecule's members are `conf/<N>/`.
   that have a set are not reached from the partners, or not found.
 - +150 is an xtb height for choosing what to look at, not a chemical barrier.
 - A clean result means not found in this search, not ruled out.
-- Charged pairs have never been run on this route. All measurements are on neutral
-  singlets.
+- Charged Candidates are planned like neutral ones; the published measurements are on
+  neutral singlets.
 - The conformer search takes hours on a large partner.
 - A reused ensemble is only what that search found, not the whole conformational space.
 - The 10-conformer default is chosen for cost, not proven.

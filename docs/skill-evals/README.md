@@ -403,13 +403,14 @@ python3 docs/skill-evals/run.py --benchmark --set \
 
 The procedure arm plays the route: `chemchi propose --enumerate` writes the
 Candidates, and `explore --plan --solvent S` docks, marks the
-ceiling and writes `plan.json`, and `explore --ts` scans, guesses, runs both
+ceiling and writes `plan.json`, and `explore --ts` builds the grids, guesses, runs both
 OptTS stages, the gate, the merge and one IRC per distinct saddle. There is no
 `--push` tier and no NEB-TS. A run's outcome is a hit when a saddle's IRC ends
 hold the entry's reference condensed graph; the funnel is the route's
-`Candidates`, `stable`, `under the ceiling`, `poses`, `scans`, `TS guesses`,
-`gate passed`, `distinct saddles`, `verified` and `reference reached`.
-`--dry --entries R4` prints those four tiers.
+`Candidates`, `coordinates`, `grids`, `under the ceiling`, `poses`, `TS
+guesses`, `gate passed`, `distinct saddles`, `verified`, `grid points
+computed`, `grid points stopped` and `reference reached`.
+`--dry --entries R4` prints those three tiers.
 
 The scorer reads one finished reaction folder in `explore.md`'s layout, or
 a bonds-level input, and prints an entry's verdict and the stage it reached:
@@ -574,12 +575,11 @@ and scanned whatever its reaction energy and without a top-K; its `starts`
 defaults to 2. A run is scored
 only for its served entries, and a passing TS whose observed CGR is another
 in-scope entry of the pair's is `another reaction` naming that entry as its
-`sibling`; a TS that matches no entry of the pair names none. A product the
-screen found unstable, or open-shell without `--open-shell`, ends the entry as
-`no stable product` before the chain starts.
+`sibling`; a TS that matches no entry of the pair names none. A product whose folder holds no
+readable plan ends the entry as `built failed`, before the chain starts.
 
-The `--dry` plan prints the four lines one run takes: the enumeration, the
-screen, the plan and the TS tier. `--tree DIR` names the folder those lines
+The `--dry` plan prints the three lines one run takes: the enumeration, the
+plan and the TS tier. `--tree DIR` names the folder those lines
 run in, so a pre-written tree at any stage shows real values; with no tree the
 lines name it `TREE`. `--cores` sets the physical core count the plan divides
 between the single-core xtb jobs. No binary is started.
@@ -606,14 +606,14 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 nothing else: one run per reactant pair, at the entry's own solvent, with
 `chemchi propose partners/A partners/B --enumerate` at the default 2/2/5
 bounds and no Search region, then `chemchi explore --plan --solvent S`,
---ceiling 250` and `--ts` (every Candidate under the ceiling). A one-molecule
+`--ceiling 1000` and `--ts` (every Candidate under the ceiling). A one-molecule
 pair is given one partner, `chemchi propose partners/A --enumerate`, and runs
 the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's
-reference CGR; its CPU time is the sum of the jobs' run times plus the
-screen's. Its record section carries the funnel (Candidates, stable, under the
-ceiling, poses, scans, TS guesses, gate passed, distinct saddles, verified,
-reference reached) and one row per pair.
+reference CGR; its CPU time is the sum of the jobs' run times. Its record
+section carries the funnel (Candidates, coordinates, grids, under the ceiling,
+poses, TS guesses, gate passed, distinct saddles, verified, grid points
+computed, grid points stopped, reference reached) and one row per pair.
 
 ```bash
 python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \

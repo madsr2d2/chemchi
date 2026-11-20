@@ -1,4 +1,5 @@
 # The reaction workflow explores enumerated Bond-change sets
+Superseded in part by ADR 0064: the product screen and the scan kinds it introduced are replaced by Coordinate grids.
 Amended by ADR 0023: every Candidate under the ceiling is searched (no top-K), the third consent counts N starts, and a Candidate's start is chosen by its push.
 
 The reaction workflow now starts from the partners alone and **enumerates** the Bond-change sets they could undergo, rather than having the agent propose one. chemchi enumerates every set within a bound on how many bonds form and break (two and two by default, with at most five changes in all; the person sets all three). For two partners, at least one bond must form between them. It keeps only sets whose product RDKit can give valid bond orders, and counts symmetry-equivalent sets once. The result is a ranked list of **Candidates**, which cheap tiers then prune before the chain spends any transition-state search:
