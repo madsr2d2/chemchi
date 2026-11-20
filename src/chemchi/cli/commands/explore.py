@@ -218,10 +218,12 @@ def _status_lines(document: Candidates | dict, counts: dict,  # noqa: C901, PLR0
             guess = ("no peak" if grid.get("guess") is None
                      else f"guess {grid['guess']}")
             above = " \u00b7 above the ceiling" if grid.get("above_ceiling") else ""
+            attempts = (f" \u00b7 {grid['attempts']} attempts"
+                        if (grid.get("attempts") or 0) > 1 else "")
             lines.append(
                 f"grid {grid['name']}: {grid.get('computed', 0)} computed, "
                 f"{grid.get('not_computed', 0)} not computed \u00b7 {guess}"
-                f"{above}")
+                f"{above}{attempts}")
         funnel = counts.get("funnel") or {}
         if funnel:
             lines.append(

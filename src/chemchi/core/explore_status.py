@@ -24,7 +24,8 @@ from .explore_records import (Plan, Reference, as_plan, record_name, same_saddle
                               answer_ranks, plan_path, read_answers,
                               read_passes, read_plan, read_reference,
                               read_saddles, saddle_members)
-from .explore_route import comment_energy, route_owner
+from .explore_route import (attempt_count, attempt_indices, comment_energy,
+                            has_standard_attempt, route_owner)
 from .explore_species import lone_h, matches_answering_candidate, record_reaction, reverse_reaction, docking_answer, reactant_species, same_species
 
 def _plain(record: dict | Document) -> dict:
@@ -264,8 +265,9 @@ def above_ceiling(tree: Path | str, grids: list, ceiling: float | None,
 
 
 def grid_facts(tree: Path | str, grids: list) -> list:
-    """Each grid's computed and not-computed points, its guess and whether the
-    guess is above the ceiling, as `--status` reports it."""
+    """Each grid's computed and not-computed points, its guess, whether the
+    guess is above the ceiling and how many attempts it ran, as `--status`
+    reports it."""
     facts = []
     for grid in grids:
         name = scan_folder_name(grid)
@@ -276,6 +278,7 @@ def grid_facts(tree: Path | str, grids: list) -> list:
             "not_computed": record.get("not_computed", 0),
             "guess": record.get("guess"),
             "above_ceiling": bool(record.get("above_ceiling")),
+            "attempts": attempt_count(Path(tree) / "scans" / name),
         })
     return facts
 
@@ -858,7 +861,7 @@ def _waiting_state(tree) -> str:
     route that owns it is alive, `stopped` once it has gone."""
     return "running" if route_owner(tree) == "running" else "stopped"
 
-def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
+def _guess_state(tree, name: str, base: Path | None = None) -> str:  # noqa: C901, PLR0912
     """One guess's furthest job: `finished`, `failed`, `stopped` or
     `running`. The full OptTS is the gate, so a finished full decides the
     guess even when TS-active died; without a full, TS-active's own end is
@@ -871,9 +874,11 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     process; a stop marker the run's own `chemchi stop` wrote makes it
     `stopped`, unless that job has a live process again; any other job
     without a termination line is `job failed`. This reads
-    the pidfile, never starts a process."""
-    full = Path(tree) / "scans" / name / "full" / "job.out"
-    active = Path(tree) / "scans" / name / "ts-active" / "job.out"
+    the pidfile, never starts a process. `base` is an attempt folder, or the
+    grid's own folder for the latest attempt."""
+    base = Path(tree) / "scans" / name if base is None else Path(base)
+    full = base / "full" / "job.out"
+    active = base / "ts-active" / "job.out"
     if full.is_file():
         path = full
     elif active.is_file():
@@ -905,6 +910,16 @@ def _guess_state(tree, name: str) -> str:  # noqa: C901, PLR0912
     if owner == "stopped":
         return "stopped"
     return "failed"
+
+def _attempt_states(tree, name: str) -> list[str]:
+    """Every attempt's own end: the ones that stepped aside, then the latest
+    attempt if its folders still stand in the standard places."""
+    folder = Path(tree) / "scans" / name
+    states = [_guess_state(tree, name, folder / f"attempt-{index}")
+              for index in attempt_indices(folder)]
+    if has_standard_attempt(folder):
+        states.append(_guess_state(tree, name, folder))
+    return states
 
 def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan | dict,  # noqa: C901, PLR0912, PLR0913, PLR0915
                      candidate: dict,
@@ -939,8 +954,10 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                 tree, scan, candidate, sets=sets, poses=poses, cache=bonds):
             scans.append(scan)
     guesses = [scan for scan in scans
-               if (Path(tree) / "scans" / scan_folder_name(scan)
-                   / "ts-active").is_dir()]
+               if (has_standard_attempt(Path(tree) / "scans"
+                                        / scan_folder_name(scan))
+                   or attempt_indices(Path(tree) / "scans"
+                                      / scan_folder_name(scan)))]
     mine = [record for record in saddles
             if rank in (members.get(record.scan) or set())]
     reacted = None
@@ -994,14 +1011,16 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                 "guesses": len(guesses), "saddles": 0,
                 "ts": None, "imaginary_modes": None,
             }
-        states = [_guess_state(tree, scan_folder_name(scan))
-                  for scan in guesses]
-        if all(state in ("failed", "stopped") for state in states):
-            # A guess the run stopped will be rerun, so it isn't a failure;
-            # only guesses that all died read `job failed`.
-            stage = "stopped" if "stopped" in states else "job failed"
-        elif any(state == "running" for state in states):
+        states = [state for scan in guesses
+                  for state in _attempt_states(tree, scan_folder_name(scan))]
+        if any(state == "running" for state in states):
             stage = "running"
+        elif any(state == "stopped" for state in states):
+            # A guess the run stopped will be rerun, so it isn't a failure.
+            stage = "stopped"
+        elif all(state == "failed" for state in states):
+            # Every attempt's jobs died: the grid never reached a gate.
+            stage = "job failed"
         else:
             stage = "gate failed"
     else:

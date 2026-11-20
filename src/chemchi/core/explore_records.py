@@ -560,6 +560,7 @@ class Pass(Document):
     imaginary_modes: list
     pairs: list
     start: str = "guess"
+    attempt: int = 1
     merged_into: object = MISSING
     scan_set: object = field(default=MISSING, metadata={"derived": True})
 
@@ -598,6 +599,7 @@ def _pass_from(document: dict, scan_set=MISSING) -> Pass:
                 imaginary_modes=document.get("imaginary_modes") or [],
                 pairs=document.get("pairs") or [],
                 start=document.get("start") or "guess",
+                attempt=int(document.get("attempt") or 1),
                 merged_into=document.get("merged_into", MISSING),
                 scan_set=scan_set)
 

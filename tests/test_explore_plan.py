@@ -2985,7 +2985,7 @@ def test_explore_status_names_the_plan_and_saddles():
               and len(status.get("grids") or []) == 1
               and list(status["grids"][0]) == ["name", "computed",
                                                "not_computed", "guess",
-                                               "above_ceiling"]
+                                               "above_ceiling", "attempts"]
               and status["grids"][0]["name"] == name
               and isinstance(status.get("saddles"), list)
               and len(status["saddles"]) == 1,

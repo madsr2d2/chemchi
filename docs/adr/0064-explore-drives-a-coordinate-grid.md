@@ -47,9 +47,12 @@ The grid's barrier estimate was 93 kJ/mol against the saddle's 94.
   path over the grid's 4-neighbour graph from the pose to the product region,
   the points where every Driver is formed. A Driver counts as formed at its
   axis end or within the one-bond rule's limit. A grid with no such path, or
-  whose highest point is the pose, gives no guess (`no peak`). The two OptTS
-  stages and the IRC attribution are unchanged; a failed TS-active stage
-  retries once from the next point along the path on the product side.
+  whose highest point is the pose, gives no guess (`no peak`). A grid gives
+  up to three guesses, tried in turn until a saddle passes the gate: after a
+  failed attempt the next guess is the highest point of the path with every
+  earlier guess and its neighbours blocked. The two OptTS stages and the IRC
+  attribution are unchanged; a failed TS-active stage retries once from the
+  next point along the path on the product side.
 - **Barrier ceiling and early stop.** `--ceiling` now judges a guess's barrier
   against `reference.json`, with a default of 150 kJ/mol. A guess above it
   starts no OptTS and is listed. `E_stop` is the ceiling + 50 kJ/mol; a grid

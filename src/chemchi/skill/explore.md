@@ -349,7 +349,10 @@ contacts, or every inside distance for one molecule, per element pair.
 **TS guess** is the highest point on the grid's bottleneck path, from the pose to the
 points where every Driver is formed; a grid with no such path, or whose highest point is
 the pose, gives no guess, and a Candidate whose grids all give none reads `no peak`,
-never barrierless. Each guess runs two OptTS stages, both `OptTS Freq` and
+never barrierless. A grid gives up to three guesses, tried in turn until a saddle passes
+the gate: after a failed attempt the next guess blocks every earlier guess and its
+neighbours and crosses the ridge elsewhere. Each guess runs two OptTS stages, both
+`OptTS Freq` and
 `Calc_Hess true`; each follows the lowest eigenvector of a numerical Hessian at its own
 starting geometry, so where a stage starts decides which saddle it reaches. The first
 stage's `MaxIter` is 100 and the second's 300. A TS-active stage that fails retries once

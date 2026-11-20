@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -129,6 +130,34 @@ def route_owner(tree: Path | str, plans: bool = False) -> str | None:  # noqa: C
 
 def route_scan_paths(tree: Path | str, grid: dict) -> Path:
     return Path(tree) / "scans" / (grid.get("folder") or grid["name"])
+
+# The folders one attempt writes, moved together under `attempt-<n>/` when
+# that attempt fails and a later guess runs.
+ATTEMPT_PARTS = ("ts-active", "ts-active-retry", "full")
+
+
+def attempt_indices(folder: Path | str) -> list[int]:
+    """The attempt folders a grid has already moved, in order."""
+    found = []
+    for path in Path(folder).glob("attempt-*"):
+        suffix = path.name[len("attempt-"):]
+        if path.is_dir() and suffix.isdigit():
+            found.append(int(suffix))
+    return sorted(found)
+
+
+def has_standard_attempt(folder: Path | str) -> bool:
+    """Whether the grid's standard folders hold its latest attempt."""
+    folder = Path(folder)
+    return ((folder / "pass.json").is_file()
+            or any((folder / part).is_dir() for part in ATTEMPT_PARTS))
+
+
+def attempt_count(folder: Path | str) -> int:
+    """How many attempts a grid has run: the moved ones plus the one whose
+    folders still stand in the standard places."""
+    moved = attempt_indices(folder)
+    return (moved[-1] if moved else 0) + (1 if has_standard_attempt(folder) else 0)
 
 def scan_xyz(atoms: list, comment: str) -> str:
     return (f"{len(atoms)}\n{comment}\n"
@@ -373,9 +402,7 @@ class RouteRun:
         self.entries: list = []
         self.charge = 0
         self.mult = 1
-        self.grid_guesses: dict = {}
         self.grid_data: dict = {}
-        self.barriers: dict = {}
         self.guesses: dict = {}
         self.passes: list = []
         self.kept: list = []
@@ -419,8 +446,9 @@ class RouteRun:
         # scan slots hold the xtb runs of both to the worker count.
         with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
             list(workers.map(self.run_grid, self.entries))
-        self.guesses = {name: guess for name, guess in self.grid_guesses.items()
-                        if guess is not None}
+        self.guesses = {name: data["guesses"]
+                        for name, data in self.grid_data.items()
+                        if data["guesses"]}
 
     def _run_stage_phase(self) -> None:
         with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
@@ -547,23 +575,34 @@ class RouteRun:
         computed, not_computed = self._count_points(matrix)
         product = (set() if failure is not None else
                    set(explore_grid.product_region(axes, geometries, elements)))
-        found = explore_grid.guess(matrix, product)
-        guess_atoms = None
-        guess_energy = None
-        if found is not None:
-            row, column = found["point"]
-            guess_atoms = geometries[row][column]
-            guess_energy = matrix[row][column]
-        barrier = scan_barrier_kj(guess_energy, self.reference)
-        above_ceiling = bool(ceiling is not None and barrier is not None
-                             and barrier > ceiling)
-        self.grid_guesses[name] = guess_atoms
-        self.barriers[name] = barrier
+
+        def over_ceiling(energy):
+            barrier = scan_barrier_kj(energy, self.reference)
+            return bool(ceiling is not None and barrier is not None
+                        and barrier > ceiling)
+
+        found = explore_grid.guesses(
+            matrix, product,
+            above=None if ceiling is None or self.reference is None
+            else over_ceiling)
+        recorded = []
+        for guess in found:
+            row, column = guess["point"]
+            barrier = scan_barrier_kj(guess["energy"], self.reference)
+            recorded.append({
+                "point": guess["point"], "path": guess["path"],
+                "energy": guess["energy"], "atoms": geometries[row][column],
+                "barrier": barrier,
+                "above_ceiling": bool(ceiling is not None and barrier is not None
+                                      and barrier > ceiling),
+            })
+        first = recorded[0] if recorded else None
         self.grid_data[name] = {
             "computed": computed, "not_computed": not_computed,
-            "e_stop": e_stop, "guess": None if found is None else found["point"],
-            "path": [] if found is None else found["path"],
-            "above_ceiling": above_ceiling,
+            "e_stop": e_stop, "guesses": recorded,
+            "guess": None if first is None else first["point"],
+            "path": [] if first is None else first["path"],
+            "above_ceiling": bool(first is not None and first["above_ceiling"]),
         }
         (folder / "grid.json").write_text(json.dumps({
             "schema": 1, "name": name, "pose": grid["pose"],
@@ -573,9 +612,14 @@ class RouteRun:
                       "points": axis["points"]} for axis in axes],
             "e_stop": e_stop, "rows": rows,
             "computed": computed, "not_computed": not_computed,
-            "guess": None if found is None else list(found["point"]),
-            "guess_energy": guess_energy,
-            "above_ceiling": above_ceiling,
+            "guess": None if first is None else list(first["point"]),
+            "guess_energy": None if first is None else first["energy"],
+            "above_ceiling": bool(first is not None and first["above_ceiling"]),
+            "guesses": [{"point": list(guess["point"]),
+                         "energy": guess["energy"],
+                         "barrier": guess["barrier"],
+                         "above_ceiling": guess["above_ceiling"]}
+                        for guess in recorded],
             "failed": failure is not None,
             "failure": failure,
         }, indent=1) + "\n")
@@ -652,48 +696,104 @@ class RouteRun:
     def run_stages(self, name: str) -> None:
         if self.stop.is_set():
             return
-        barrier = self.barriers.get(name)
+        grid = self._entry(name)
+        folder = route_scan_paths(self.tree, grid)
+        guesses = self.guesses.get(name) or []
+        if not self._stageable(name, guesses):
+            return
+        runnable = [guess for guess in guesses
+                    if not guess.get("above_ceiling")]
+        for attempt in range(self._current_attempt(folder), len(runnable) + 1):
+            if self._run_attempt(grid, folder, attempt, runnable[attempt - 1],
+                                 len(runnable)):
+                return
+
+    def _stageable(self, name: str, guesses: list) -> bool:
+        """Whether this grid's first guess can start OptTS, with the note
+        that says why when it cannot."""
+        if not guesses:
+            return False
+        barrier = guesses[0].get("barrier")
         if barrier is None:
             # No reference means no barrier: the guess cannot be judged
             # against a missing zero, so it starts nothing.
             self.notes.append(f"{name}: the guess's barrier is unknown without "
                               "reference.json; no OptTS")
-            return
-        ceiling = self.plan.ceiling
-        if ceiling is not None and barrier > ceiling:
+            return False
+        if guesses[0].get("above_ceiling"):
             self.notes.append(f"{name}: the guess's barrier {barrier:.1f} "
-                              f"kJ/mol is above the ceiling {ceiling:g}; "
+                              f"kJ/mol is above the ceiling {self.plan.ceiling:g}; "
                               "no OptTS")
-            return
-        grid = self._entry(name)
-        folder = route_scan_paths(self.tree, grid)
-        prior = self._active_stage(name, grid, folder)
+            return False
+        return True
+
+    def _run_attempt(self, grid: dict, folder: Path, attempt: int,
+                     guess: dict, count: int) -> bool:
+        """Run one attempt from its guess. Returns true when the grid stops
+        (a pass, a stop, or no further guess) and false to try the next."""
+        name = grid["folder"]
+        if self.stop.is_set():
+            return True
+        active = folder / "ts-active"
+        active.mkdir(parents=True, exist_ok=True)
+        (active / "attempt.json").write_text(
+            json.dumps({"attempt": attempt}) + "\n")
+        prior = self._active_stage(name, grid, folder, guess)
         if prior is None:
-            return
+            return True
         start = "guess"
         if not prior[1]:
-            retry = self._retry_active(name, grid, folder)
+            retry = self._retry_active(name, grid, folder, guess)
+            if self.stop.is_set():
+                return True
             if retry is not None and retry[1]:
                 prior = retry
                 start = "retry"
-        passed = self._full_stage(name, grid, folder, prior)
+        passed, stopped = self._full_stage(name, grid, folder, prior)
+        if stopped or self.stop.is_set():
+            return True
         if passed is None:
-            return
-        record = self._pass_record(name, grid, passed, start)
+            # A further guess under the ceiling runs after this attempt's
+            # folders step aside, so the standard places hold the latest.
+            if attempt < count:
+                self._move_attempt(folder, attempt)
+                return False
+            return True
+        record = self._pass_record(name, grid, passed, start, attempt)
         write_pass(folder, record)
         self.passes.append(record)
+        return True
 
-    def _retry_active(self, name: str, grid: dict, folder: Path):
+    def _current_attempt(self, folder: Path) -> int:
+        """The attempt whose folders the standard places hold, from its own
+        marker, else one past the latest attempt that stepped aside."""
+        marker = folder / "ts-active" / "attempt.json"
+        if marker.is_file():
+            try:
+                attempt = int(json.loads(marker.read_text()).get("attempt") or 1)
+            except (OSError, ValueError, TypeError):
+                attempt = 0
+            if attempt > 0:
+                return attempt
+        moved = attempt_indices(folder)
+        return (moved[-1] if moved else 0) + 1
+
+    def _move_attempt(self, folder: Path, attempt: int) -> None:
+        """Move a failed attempt's folders under `attempt-<n>/`."""
+        target = folder / f"attempt-{attempt}"
+        target.mkdir(parents=True, exist_ok=True)
+        for part in (*ATTEMPT_PARTS, "pass.json"):
+            source = folder / part
+            if source.exists():
+                shutil.move(str(source), str(target / part))
+
+    def _retry_active(self, name: str, grid: dict, folder: Path, guess: dict):
         """Run the TS-active stage once more from the next point along the
-        bottleneck path on the product side, as `ts-active-retry/`."""
-        found = self.grid_data.get(name, {}).get("guess")
-        if found is None:
-            return None
-        path_points = self.grid_data[name].get("path")
-        if not path_points:
-            return None
-        point = found
-        if point not in path_points:
+        attempt's bottleneck path on the product side, as
+        `ts-active-retry/`."""
+        path_points = guess.get("path")
+        point = guess.get("point")
+        if not path_points or point not in path_points:
             return None
         position = path_points.index(point)
         if position + 1 >= len(path_points):
@@ -722,9 +822,9 @@ class RouteRun:
     def _entry(self, name: str) -> dict:
         return next(entry for entry in self.entries if entry["folder"] == name)
 
-    def _active_stage(self, name: str, grid: dict, folder: Path):
+    def _active_stage(self, name: str, grid: dict, folder: Path, guess: dict):
         return self._active_job(name, grid, folder / "ts-active",
-                                self.guesses[name], "the grid's guess")
+                                guess["atoms"], "the grid's guess")
 
     def _active_job(self, name: str, grid: dict, active: Path, guess: list,
                     comment: str):
@@ -762,6 +862,9 @@ class RouteRun:
         return view, converged, final, guess
 
     def _full_stage(self, name: str, grid: dict, folder: Path, prior):
+        """Run the full OptTS and the gate. Returns `(passed, stopped)`:
+        `passed` is the saddle's values or None, and `stopped` is true when
+        the run was stopped rather than the attempt failing."""
         view, converged, final, guess = prior
         solvent = self.plan.solvent or None
         full = folder / "full"
@@ -785,12 +888,12 @@ class RouteRun:
         if failure:
             if failure != "stopped":
                 self.notes.append(f"{name} full: {failure}")
-            return None
+            return None, failure == "stopped" or self.stop.is_set()
         if self.stop.is_set():
-            return None
+            return None, True
         pairs = [tuple(change["bond"]) for change in grid["changes"]]
         if not chain.gate(view, str(full.relative_to(self.tree)), pairs):
-            return None
+            return None, False
         geometry = view.reader.geom(str(full.relative_to(self.tree))) or {}
         full_atoms = [tuple(atom) for atom in geometry.get("atoms") or []]
         if full_atoms:
@@ -801,16 +904,16 @@ class RouteRun:
         stiff = chain.stiff_modes(imaginary)
         if energy is None or not stiff:
             self.notes.append(f"{name}: the full OptTS has no energy or no stiff mode")
-            return None
-        return energy, stiff, imaginary, pairs
+            return None, False
+        return (energy, stiff, imaginary, pairs), False
 
     def _pass_record(self, name: str, grid: dict, passed,
-                     start: str = "guess") -> Pass:
+                     start: str = "guess", attempt: int = 1) -> Pass:
         energy, stiff, imaginary, pairs = passed
         return Pass(scan=name, kind="grid", answer=grid["answer"],
                     energy_eh=energy, imaginary=stiff[0]["cm1"],
                     imaginary_modes=[mode["cm1"] for mode in imaginary],
-                    pairs=pairs, start=start)
+                    pairs=pairs, start=start, attempt=attempt)
 
     # -- the merge and the ends -------------------------------------------
     def _fold_passes(self) -> None:

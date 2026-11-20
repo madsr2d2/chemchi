@@ -1,6 +1,7 @@
 """The Coordinate grid: a Candidate's Drivers and Consequences, its axes,
 its product region, the bottleneck path that gives its TS guess, and the
 planned and run grid through the command seam."""
+import contextlib
 import json
 import math
 import os
@@ -205,6 +206,35 @@ def test_bottleneck_with_the_pose_as_the_highest_gives_no_peak():
           explore_grid.guess([[5]], {(0, 0)}) is None)
 
 
+def test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling():
+    print("\nguesses: a two-door wall gives two crosses, and a guess above "
+          "the ceiling ends the list")
+    # Row 2 is a wall; its two doors are (2, 1) at 5 and (2, 3) at 8. The
+    # lowest path crosses at 5, and blocking that guess leaves the 8 door.
+    energies = [[0, 0, 0, 0, 0],
+                [0, 0, 0, 0, 0],
+                [9, 5, 9, 8, 9],
+                [0, 0, 0, 0, 0],
+                [0, 0, 0, 0, 0]]
+    found = explore_grid.guesses(energies, {(4, 4)})
+    check("guess 1 is the lower door's highest point",
+          [guess["point"] for guess in found] == [(2, 1), (2, 3)]
+          and [guess["energy"] for guess in found] == [5, 8],
+          f"{[(guess['point'], guess['energy']) for guess in found]}")
+    check("the first guess is not above a ceiling it is under",
+          [guess["above_ceiling"] for guess in found] == [False, False],
+          f"{found}")
+    found = explore_grid.guesses(energies, {(4, 4)},
+                                 above=lambda energy: energy >= 8)
+    check("a guess above the ceiling ends the list",
+          [guess["point"] for guess in found] == [(2, 1), (2, 3)]
+          and [guess["above_ceiling"] for guess in found] == [False, True],
+          f"{[(guess['point'], guess['above_ceiling']) for guess in found]}")
+    found = explore_grid.guesses([[0, 5, 0]], {(0, 2)})
+    check("one narrow pass gives one guess",
+          [guess["point"] for guess in found] == [(0, 1)], f"{found}")
+
+
 # --------------------------------------------------------------------------
 # The plan, the run and the ceiling.
 # --------------------------------------------------------------------------
@@ -343,6 +373,301 @@ def test_a_failed_ts_active_retries_once_from_the_next_path_point():
 def _row_folders(folder, name):
     return sorted(path.name for path in (folder / "scans" / name).glob("row-*")
                   if path.is_dir())
+
+
+def _two_door_energies(grid):
+    """A 2-D grid's energies: one wall row across the inner axis with two
+    doors, a lower one at column 1 and a higher at column 3. Its first guess
+    crosses at the lower door; blocking that guess leaves the higher one."""
+    name = exshared.scan_folder_name(grid)
+    outer, inner = grid["axes"][0], grid["axes"][1]
+    energies = {name: [-20.001] * outer["points"]}
+    for row in range(outer["points"]):
+        values = [-20.001] * inner["points"]
+        if row == 5 and inner["points"] > 4:
+            values = [-19.90] * inner["points"]
+            values[1] = -19.99
+            values[3] = -19.98
+        energies[f"{name}/row-{row}"] = values
+    return name, energies
+
+
+@contextlib.contextmanager
+def _scan_energies(root, energies):
+    path = root / "scan-energies.json"
+    path.write_text(json.dumps(energies))
+    saved = os.environ.get("ROUTE_SCAN_ENERGIES")
+    os.environ["ROUTE_SCAN_ENERGIES"] = str(path)
+    try:
+        yield path
+    finally:
+        if saved is None:
+            os.environ.pop("ROUTE_SCAN_ENERGIES", None)
+        else:
+            os.environ["ROUTE_SCAN_ENERGIES"] = saved
+
+
+def _same_atoms(left, right):
+    import math
+    return len(left) == len(right) and all(
+        one[0] == two[0]
+        and all(math.isclose(one[axis], two[axis], abs_tol=1e-6)
+                for axis in (1, 2, 3))
+        for one, two in zip(left, right))
+
+
+def test_a_failed_attempt_moves_aside_and_the_next_guess_runs():
+    print("\nattempts: a failed attempt steps aside and the next guess runs")
+    import tempfile
+    from pathlib import Path
+
+    from chemchi.core.geometry import read_xyz
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        name, energies = _two_door_energies(plan["grids"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        marker = root / "failed-once"
+        saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
+        saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
+            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
+            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
+        try:
+            with _scan_energies(root, energies):
+                with _route_env(root, folder, prepared, modes):
+                    code, out, err = explore_route(
+                        root, folder, "--ts", "--orca", str(standins["orca"]),
+                        "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                        "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL_ONCE", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL_ONCE"] = saved
+            if saved_marker is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL_ONCE_MARKER", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = saved_marker
+        grid_folder = folder / "scans" / name
+        profile = exroute.read_scan_profile(grid_folder / "row-5" / "xtbscan.log")
+        first = read_xyz(grid_folder / "attempt-1" / "ts-active" / "guess.xyz")
+        second = read_xyz(grid_folder / "ts-active" / "guess.xyz")
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("attempt 1's folders moved aside",
+              code == 0 and (grid_folder / "attempt-1" / "ts-active").is_dir()
+              and (grid_folder / "attempt-1" / "full").is_dir(),
+              f"{code} {(out + err)[-400:]}")
+        check("attempt 2 starts from guess 2's geometry and attempt 1 from "
+              "guess 1's",
+              _same_atoms(first, profile[1][1])
+              and _same_atoms(second, profile[3][1]),
+              f"{first[0]} {second[0]} {[frame[1][0] for frame in profile[:5]]}")
+        check("the saddle is recorded with attempt 2, and no attempt 3 runs",
+              saved_pass.get("attempt") == 2
+              and not (grid_folder / "attempt-2").exists(),
+              f"{saved_pass.get('attempt')} {(out + err)[-300:]}")
+
+
+def test_an_attempt_that_passes_runs_no_second_attempt():
+    print("\nattempts: a passing first attempt runs no second attempt")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        name, energies = _two_door_energies(plan["grids"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, prepared, modes):
+                code, out, err = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        grid_folder = folder / "scans" / name
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("the first attempt passes and no attempt folder is made",
+              code == 0 and saved_pass.get("attempt") == 1
+              and not (grid_folder / "attempt-1").exists(),
+              f"{saved_pass.get('attempt')} {(out + err)[-400:]}")
+
+
+def test_grid_json_records_every_guess_and_status_counts_attempts():
+    print("\nstatus: grid.json lists the guesses and --status counts attempts")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        name, energies = _two_door_energies(plan["grids"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        marker = root / "failed-once"
+        saved = os.environ.get("CHEMCHI_TEST_FAIL_ONCE")
+        saved_marker = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
+            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
+            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(marker)
+        try:
+            with _scan_energies(root, energies):
+                with _route_env(root, folder, prepared, modes):
+                    code, out, err = explore_route(
+                        root, folder, "--ts", "--orca", str(standins["orca"]),
+                        "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                        "--cores", "1")
+        finally:
+            if saved is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL_ONCE", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL_ONCE"] = saved
+            if saved_marker is None:
+                os.environ.pop("CHEMCHI_TEST_FAIL_ONCE_MARKER", None)
+            else:
+                os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = saved_marker
+        record = json.loads(
+            (folder / "scans" / name / "grid.json").read_text())
+        code_s, status, err_s = run_json([
+            "--root", str(root), "--liveness", "mtime", "--no-cache",
+            "explore", str(folder), "--status"])
+        facts = (status or {}).get("grids") or [{}]
+        check("grid.json keeps guess 1's keys and lists every guess",
+              code == 0 and record["guess"] == [5, 1]
+              and record["above_ceiling"] is False
+              and [guess["point"] for guess in record["guesses"]]
+              == [[5, 1], [5, 3], [5, 15]],
+              f"{record.get('guess')} {record.get('guesses')} "
+              f"{(out + err)[-300:]}")
+        check("--status --json counts the attempts",
+              code_s == 0 and facts[0].get("attempts") == 2,
+              f"{code_s} {facts[0]} {(err_s or '')[-200:]}")
+        code_t, text, err_t = explore_route(root, folder, "--status")
+        check("the status text names the grid that needed two attempts",
+              code_t == 0 and "2 attempts" in text,
+              f"{code_t} {text[-500:]} {(err_t or '')[-200:]}")
+
+
+def _stop_route_in_attempt_two(root, folder, standins, xtb, sleep_marker):
+    """Start the route and SIGTERM it once attempt 2's TS-active is the
+    stand-in job that sleeps. Returns the process's output."""
+    import signal
+    import subprocess
+    import time
+
+    process = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sys; from chemchi.cli import main; "
+         "sys.exit(main(sys.argv[1:]))",
+         "--root", str(root), "--liveness", "mtime",
+         "--no-cache", "explore", str(folder), "--ts",
+         "--orca", str(standins["orca"]), "--xtb", str(xtb),
+         "--crest", str(standins["crest"]), "--cores", "1"],
+        env=child_environment(), start_new_session=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    deadline = time.time() + 60
+    while time.time() < deadline and not sleep_marker.is_file():
+        time.sleep(0.2)
+    check("attempt 2's TS-active is the job that slept",
+          sleep_marker.is_file(), "")
+    process.terminate()
+    try:
+        out, _ = process.communicate(timeout=60)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        os.killpg(process.pid, signal.SIGKILL)
+        out, _ = process.communicate()
+    check("the route stopped within 60 s", not timed_out, f"{out[-400:]}")
+    return out
+
+
+def test_a_rerun_continues_the_attempt_it_stopped_in():
+    print("\nattempts: a rerun after a stop in attempt 2 does not rerun "
+          "attempt 1")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        atoms = _heavy_pair_atoms(4.0)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _two_heavy_entry(),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[atoms], partner_atoms=(atoms[:5], atoms[5:]))
+        name, energies = _two_door_energies(plan["grids"][0])
+        modes = {name: "interior"}
+        prepared = _route_prepare(root, folder, plan, modes)
+        calls = root / "orca-calls.log"
+        fail_marker = root / "failed-once"
+        sleep_marker = root / "sleeping.marker"
+        keys = ("CHEMCHI_TEST_FAIL_ONCE", "CHEMCHI_TEST_FAIL_ONCE_MARKER",
+                "CHEMCHI_TEST_SLEEP_IN", "CHEMCHI_TEST_SLEEP_WHEN",
+                "CHEMCHI_TEST_SLEEP_MARKER")
+        saved = {key: os.environ.get(key) for key in keys}
+        os.environ["CHEMCHI_TEST_FAIL_ONCE"] = (
+            f"scans/{name}/ts-active,scans/{name}/ts-active-retry,"
+            f"scans/{name}/full")
+        os.environ["CHEMCHI_TEST_FAIL_ONCE_MARKER"] = str(fail_marker)
+        os.environ["CHEMCHI_TEST_SLEEP_IN"] = f"scans/{name}/ts-active"
+        os.environ["CHEMCHI_TEST_SLEEP_WHEN"] = str(
+            folder / "scans" / name / "attempt-1")
+        os.environ["CHEMCHI_TEST_SLEEP_MARKER"] = str(sleep_marker)
+        try:
+            with _scan_energies(root, energies):
+                with _route_env(root, folder, prepared, modes):
+                    _stop_route_in_attempt_two(root, folder, standins, xtb,
+                                               sleep_marker)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+        def jobs() -> list:
+            if not calls.is_file():
+                return []
+            return [line for line in calls.read_text().splitlines()
+                    if Path(line.split("|")[1]).name in ("ts-active", "full")]
+
+        before = len(jobs())
+        with _scan_energies(root, energies):
+            with _route_env(root, folder, prepared, modes):
+                code, out2, err2 = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "1")
+        after = len(jobs())
+        grid_folder = folder / "scans" / name
+        record = grid_folder / "pass.json"
+        saved_pass = json.loads(record.read_text()) if record.is_file() else {}
+        check("the rerun finishes attempt 2",
+              code == 0 and saved_pass.get("attempt") == 2
+              and not (grid_folder / "attempt-2").exists(),
+              f"{code} {saved_pass.get('attempt')} {(out2 + err2)[-400:]}")
+        check("the rerun runs attempt 2's two ORCA jobs and attempt 1's none",
+              after - before == 2 and before > 0,
+              f"{before} -> {after} TS-active and full calls")
 
 
 def test_early_stop_runs_no_row_after_the_stopping_row():
@@ -1249,9 +1574,14 @@ TESTS = [
     "test_bottleneck_a_cliff_gives_the_last_point_before_it",
     "test_bottleneck_with_no_product_region_gives_no_peak",
     "test_bottleneck_with_the_pose_as_the_highest_gives_no_peak",
+    "test_guesses_cross_a_second_ridge_and_stop_above_the_ceiling",
     "test_plan_writes_grids_and_shares_one_by_its_drivers",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
     "test_a_failed_ts_active_retries_once_from_the_next_path_point",
+    "test_a_failed_attempt_moves_aside_and_the_next_guess_runs",
+    "test_an_attempt_that_passes_runs_no_second_attempt",
+    "test_grid_json_records_every_guess_and_status_counts_attempts",
+    "test_a_rerun_continues_the_attempt_it_stopped_in",
     "test_early_stop_runs_no_row_after_the_stopping_row",
     "test_raising_the_ceiling_runs_only_the_not_computed_rows",
     "test_old_plan_schema_makes_ts_name_plan_and_plan_replaces_it",

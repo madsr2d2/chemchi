@@ -253,10 +253,11 @@ def test_each_derived_record_round_trips_its_base_bytes():
         records.write_pass(scan, pass_record)
         written_pass = json.loads((scan / "pass.json").read_text())
         base_pass = json.loads((base / "pass.json").read_text())
-        check("pass.json keeps its base fields and adds start=guess",
+        check("pass.json keeps its base fields and adds start=guess and attempt=1",
               {key: written_pass.get(key) for key in base_pass} == base_pass
               and written_pass.get("start") == "guess"
-              and list(written_pass) == [*base_pass, "start"],
+              and written_pass.get("attempt") == 1
+              and list(written_pass) == [*base_pass, "start", "attempt"],
               f"{(scan / 'pass.json').read_text()[:200]}")
         (scan / "saddle.json").write_bytes((base / "saddle.json").read_bytes())
         saddle = records.read_saddles(tree, kept)[0]

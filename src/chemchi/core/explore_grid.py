@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import math
+from typing import Callable
 
 from . import bondset
 from . import graph as cgr
@@ -32,6 +33,12 @@ E_STOP_MARGIN = 50.0
 # hundredths of an Angstrom. The measured O-insertion run reached 1.744 A at
 # an axis end of 1.72 A, and that point is the end of the approach.
 GEOMETRY_TOLERANCE = 0.05
+
+# The model-system gate run lost two of four reachable reactions to one failed
+# attempt each: c39's TS-active failed and its full stage found another
+# reaction, and c167's saddle failed the gate. Each grid therefore tries this
+# many guesses, in turn, until a saddle passes.
+GUESSES_PER_GRID = 3
 
 
 def _is_hydrogen(element: str) -> bool:
@@ -295,6 +302,48 @@ def guess(energies: list, product: set) -> dict | None:
         return None
     return {"point": top, "path": path,
             "energy": energies[top[0]][top[1]]}
+
+
+def _blocked(energies: list, blocked: set) -> list:
+    """The grid with each blocked point read as not computed."""
+    return [[None if (row, column) in blocked else energy
+             for column, energy in enumerate(values)]
+            for row, values in enumerate(energies)]
+
+
+def guesses(energies: list, product: set, *,
+            above: Callable[[float], bool] | None = None,
+            limit: int = GUESSES_PER_GRID) -> list:
+    """A grid's TS guesses, in the order its attempts try them.
+
+    The first is the bottleneck path's highest point. Each later guess is the
+    highest point of the path recomputed with every earlier guess and its
+    4-neighbours blocked, so it crosses the ridge elsewhere. The list ends
+    when no path is left, when the highest point is the pose, or when a point
+    repeats an earlier guess. `above` judges one guess's energy: a guess above
+    it ends the list, since a blocked path's maximum is never lower."""
+    found: list[dict] = []
+    blocked: set = set()
+    rows = len(energies)
+    columns = len(energies[0]) if rows else 0
+    seen: set = set()
+    for _attempt in range(limit):
+        current = guess(_blocked(energies, blocked), product)
+        if current is None:
+            break
+        point = current["point"]
+        if point in seen:
+            break
+        seen.add(point)
+        energy = current["energy"]
+        is_above = bool(above is not None and above(energy))
+        found.append({"point": point, "path": current["path"],
+                      "energy": energy, "above_ceiling": is_above})
+        if is_above:
+            break
+        blocked.add(point)
+        blocked.update(_neighbours(point, rows, columns))
+    return found
 
 
 def grid_name(pose: int, drivers: list) -> str:

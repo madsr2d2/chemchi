@@ -68,8 +68,9 @@ height (`scan`, `height_kj`, `barrier_kj`, `candidate`, `verified`, `job`, `ts`)
 and the top-level `stable`, `unstable`, `open_shell` and `screened`. Schema 8
 reports the route as `Candidates → coordinates → grids → guesses under the
 ceiling → OptTS → IRC saddles → verified`, with each grid's `name`, `computed`,
-`not_computed`, `guess` and `above_ceiling` under `grids`; the `scans` row key
-still names the grid folders under `scans/`. `explore --plan` and `--ts` also write
+`not_computed`, `guess`, `above_ceiling` and `attempts` under `grids`; the
+`scans` row key still names the grid folders under `scans/`. `explore --plan`
+and `--ts` also write
 `ts/index.json` beside `ts/<N>`, the relative links `../scans/<scan>`, from the
 same projection (`schema`, `ranked`, `later_step`, `not_connected`,
 `unverified`, `h_atom_lost`, `no_change` and `no_height`, always present); the
@@ -89,8 +90,11 @@ The docking folder's `pool.json` is schema 2, its rows `point`, `a`, `b` and
 and `partners`, the two upstream jobs the folder's `a<N>-b<M>` jobs were made
 from. A grid folder holds `grid.json` (its schema, `name`, `pose`, `drivers`,
 `axes`, `e_stop`, `rows`, `computed`, `not_computed`, `guess`, `guess_energy`,
-`above_ceiling`, `failed` and `failure`), the outer scan, and one `row-<N>`
-folder per row. `failed` is true and `failure` names why when the outer scan
+`above_ceiling`, `guesses`, `failed` and `failure`), the outer scan, and one
+`row-<N>` folder per row. `guesses` lists each guess the grid could make, as
+`point`, `energy`, `barrier` and `above_ceiling`; `guess`, `guess_energy` and
+`above_ceiling` describe guess 1, so a reader that knew only those three is
+unchanged. `failed` is true and `failure` names why when the outer scan
 or a row ended in xtb error or wrote no frame; such a grid gives no guess. An old
 folder's `nested.json` is schema 1: `schema` and `attempts`, an attempt
 holding the old scan's keys plus `held`, `scanned` and `held_separation`, and

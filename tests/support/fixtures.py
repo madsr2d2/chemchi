@@ -1106,19 +1106,27 @@ if "--input" in args:
                 f"{float(frame[first][axis]) + value * scale:.8f}")
 
     energies = []
-    for index in range(points):
-        if mode == "interior":
-            top = min(max(1, points // 2), points - 1)
-            energy = -20.0 - 0.001 * abs(index - top)
-        elif mode == "first":
-            energy = -20.0 - 0.001 * index
-        elif mode == "high":
-            energy = -19.9
-        elif mode == "retry" and points == 2:
-            energy = -20.001 + 0.011 * index
-        else:
-            energy = -20.0 - 0.001 * (points - 1 - index)
-        energies.append(energy)
+    custom = {}
+    if os.environ.get("ROUTE_SCAN_ENERGIES"):
+        custom = json.load(open(os.environ["ROUTE_SCAN_ENERGIES"]))
+    if here in custom:
+        energies = [float(value) for value in custom[here]][:points]
+        while len(energies) < points:
+            energies.append(-20.001)
+    else:
+        for index in range(points):
+            if mode == "interior":
+                top = min(max(1, points // 2), points - 1)
+                energy = -20.0 - 0.001 * abs(index - top)
+            elif mode == "first":
+                energy = -20.0 - 0.001 * index
+            elif mode == "high":
+                energy = -19.9
+            elif mode == "retry" and points == 2:
+                energy = -20.001 + 0.011 * index
+            else:
+                energy = -20.0 - 0.001 * (points - 1 - index)
+            energies.append(energy)
     top = os.environ.get("ROUTE_SCAN_TOP")
     if top:
         energies[points // 2] = float(top)
@@ -1609,6 +1617,16 @@ if os.environ.get("CHEMCHI_TEST_SLEEP"):
 tree = os.environ.get("CHEMCHI_TEST_TREE")
 prepared = os.environ.get("CHEMCHI_TEST_PREPARED")
 relative = os.path.relpath(os.getcwd(), tree) if tree else ""
+sleep_in = os.environ.get("CHEMCHI_TEST_SLEEP_IN")
+sleep_when = os.environ.get("CHEMCHI_TEST_SLEEP_WHEN")
+if (sleep_in and relative == sleep_in
+        and (not sleep_when or os.path.isdir(sleep_when))):
+    marker = os.environ.get("CHEMCHI_TEST_SLEEP_MARKER")
+    if marker:
+        with open(marker, "w") as handle:
+            handle.write("sleeping\\n")
+    time.sleep(3600)
+    sys.exit(0)
 def fail_output():
     kind = os.environ.get("CHEMCHI_TEST_FAIL_KIND")
     if kind == "maxiter":
@@ -1633,6 +1651,18 @@ if os.environ.get("CHEMCHI_TEST_FAIL") == relative:
     with open("job.out", "w") as handle:
         handle.write(fail_output())
     sys.exit(1)
+once = (os.environ.get("CHEMCHI_TEST_FAIL_ONCE") or "").split(",")
+if relative in once:
+    marker_dir = os.environ.get("CHEMCHI_TEST_FAIL_ONCE_MARKER")
+    marker = (os.path.join(marker_dir, relative.replace("/", "_"))
+              if marker_dir else "")
+    if marker and not os.path.exists(marker):
+        os.makedirs(marker_dir, exist_ok=True)
+        with open(marker, "w") as handle:
+            handle.write("failed\\n")
+        with open("job.out", "w") as handle:
+            handle.write(fail_output())
+        sys.exit(1)
 if (os.environ.get("CHEMCHI_TEST_TOPOLOGY") == relative and os.path.isfile("job.inp")
         and "TOPOCHECK FALSE" not in open("job.inp").read()):
     # DOCKER's topology check rejected every pose, as for a pair that reacts.
