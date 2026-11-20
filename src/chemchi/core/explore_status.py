@@ -823,6 +823,14 @@ def _scan_failed(tree, name: str) -> bool:
     # says whether xtb died.
     return _job_died(Path(tree) / "scans" / name / "scan" / "job.out")
 
+def _stopped_early(tree, name: str) -> bool:
+    """Whether a grid ended with no guess and points the early stop left
+    uncomputed: its lowest path lies above the ceiling plus the margin."""
+    record = grid_record(tree, name)
+    return bool(record and not record.get("failed")
+                and record.get("guess") is None
+                and record.get("not_computed"))
+
 def _job_died(path) -> bool:
     """Whether an output shows its program ended in an error. A job whose
     output has no termination line yet is still running, not dead."""
@@ -964,7 +972,13 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
                   if _scan_failed(tree, scan_folder_name(scan))]
         # Every grid has ended, so the route's owner no longer decides the
         # stage: a died grid reads as failed whether or not the route runs on.
-        if above and all(scan_folder_name(scan) in above for scan in scans):
+        # A grid the early stop cut with no guess has its lowest path above
+        # the ceiling plus the margin: it is above the ceiling, not a grid
+        # that found no peak.
+        ceilinged = (above or set()) | {scan_folder_name(scan) for scan in scans
+                             if _stopped_early(tree, scan_folder_name(scan))}
+        if ceilinged and all(scan_folder_name(scan) in ceilinged
+                             for scan in scans):
             stage = "above the ceiling"
         elif failed:
             # A grid whose xtb scan ended in error, or wrote no frame, is a

@@ -307,8 +307,8 @@ the pose: an approach axis to the covalent sum + 0.3 A, and a transferred H's ax
 its covalent sum, in 0.15 A steps. A pose and ordered Driver list is one grid, shared
 by every Candidate with those Drivers and answered by the first in rank order. A grid
 stops early once a whole row lies above the ceiling plus 50 kJ/mol; rows it did not run
-are recorded as not computed, and a grid with no path to its Drivers' product region
-reads `no peak`.
+are recorded as not computed. A grid the stop cut before any guess reads `above the
+ceiling`; a full grid with no path to its Drivers' product region reads `no peak`.
 
 A conformer search is reused only when `crest/<name>` is the search this plan would
 derive now: the partner's own geometry, charge and multiplicity, the runtype, both
@@ -389,7 +389,8 @@ saddle whose reaction is the set of any Candidate whose guess is that saddle -- 
 scan's answer or a merge fold -- up to symmetry. A saddle losing a lone H is listed
 under `H atom lost`; a same-graph reaction is counted and marked.
 
-A Candidate whose grids all finished without a guess reads `no peak`; one waiting on a
+A Candidate whose grids all finished without a guess reads `no peak`, or `above the
+ceiling` when each grid's guess or early stop lies above it; one waiting on a
 grid reads `grids waiting`. Guesses that all died read `job failed`; `running` and
 `stopped` keep their precedence and the next `--ts` reruns a stopped job. The table's
 `scan` column names the grid folder each saddle answers to.

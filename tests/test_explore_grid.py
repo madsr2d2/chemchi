@@ -622,6 +622,30 @@ def test_the_product_region_is_read_from_the_returned_geometry():
           region == [(0, 1)], f"{region}")
 
 
+def test_a_strained_axis_end_short_of_its_target_is_still_the_product():
+    print("\nregion: the last point of an axis counts within one step of its end")
+    # Measured in the model-system gate run: xtb's soft constraint leaves a
+    # strained forming C-O at about 1.79 A when it is held at 1.72 A.
+    axes = [{"atoms": [0, 1], "kind": "approach", "begin": 3.0,
+             "end": 1.72, "points": 3, "driver": 0}]
+
+    def frame(distance):
+        return [("C", 0.0, 0.0, 0.0), ("O", distance, 0.0, 0.0)]
+
+    region = explore_grid.product_region(
+        axes, [[frame(3.0), frame(2.36), frame(1.79)]], ["C", "O"])
+    check("the axis end that came back 0.07 A short is the product region",
+          region == [(0, 2)], f"{region}")
+    region = explore_grid.product_region(
+        axes, [[frame(3.0), frame(1.79), frame(2.36)]], ["C", "O"])
+    check("the same distance away from the axis end is not",
+          region == [], f"{region}")
+    region = explore_grid.product_region(
+        axes, [[frame(3.0), frame(2.36), frame(1.90)]], ["C", "O"])
+    check("an axis end more than one step short of its target is not",
+          region == [], f"{region}")
+
+
 def test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess():
     print("\nearly stop: a point that was stopped to None cuts the only route")
     found = explore_grid.guess([[0, 1], [1, 2], [None, None]], {(2, 1)})
@@ -961,8 +985,8 @@ def test_the_funnel_counts_distinct_ordered_driver_lists():
               f"{code} {len(plan['grids'])} {funnel} {(err or '')[-200:]}")
 
 
-def test_early_stop_with_no_route_to_the_product_gives_no_guess():
-    print("\nearly stop: a high row before the product leaves the grid no peak")
+def test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling():
+    print("\nearly stop: a high row before the product reads above the ceiling")
     import json
     import tempfile
     from pathlib import Path
@@ -991,8 +1015,9 @@ def test_early_stop_with_no_route_to_the_product_gives_no_guess():
             "--root", str(root), "--liveness", "mtime", "--no-cache",
             "explore", str(folder), "--status"])
         stage = (status or {}).get("candidates", [{}])[0].get("stage")
-        check("--status reads no peak, never barrierless",
-              code_s == 0 and stage == "no peak",
+        check("--status reads above the ceiling: the stop is a barrier, "
+              "never no peak and never barrierless",
+              code_s == 0 and stage == "above the ceiling",
               f"{code_s} {stage} {(err_s or '')[-200:]}")
 
 
@@ -1171,7 +1196,7 @@ BLACK_BOX_TESTS = [
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_failed_grid_starts_no_optts",
     "test_the_funnel_counts_distinct_ordered_driver_lists",
-    "test_early_stop_with_no_route_to_the_product_gives_no_guess",
+    "test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling",
     "test_the_stopping_row_is_the_third_row",
     "test_story_six_an_unfinished_second_grid_reads_waiting",
 ]
@@ -1202,6 +1227,7 @@ TESTS = [
     "test_the_axis_inputs_are_the_measured_ones",
     "test_the_stand_in_places_each_frame_at_its_constraint",
     "test_the_product_region_is_read_from_the_returned_geometry",
+    "test_a_strained_axis_end_short_of_its_target_is_still_the_product",
     "test_bottleneck_a_stopped_point_on_the_only_route_gives_no_guess",
     "test_early_stop_keeps_the_same_guess_under_the_ceiling",
     "test_a_grid_whose_xtb_failed_reads_job_failed",
@@ -1211,7 +1237,7 @@ TESTS = [
     "test_a_died_grid_reads_job_failed_while_the_route_runs_on",
     "test_a_failed_grid_starts_no_optts",
     "test_the_funnel_counts_distinct_ordered_driver_lists",
-    "test_early_stop_with_no_route_to_the_product_gives_no_guess",
+    "test_early_stop_with_no_route_to_the_product_reads_above_the_ceiling",
     "test_the_stopping_row_is_the_third_row",
     "test_story_six_an_unfinished_second_grid_reads_waiting",
     "test_a_shared_grid_answers_to_the_higher_ranked_candidate",

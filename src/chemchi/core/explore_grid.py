@@ -194,11 +194,27 @@ def satisfied_on(axis: dict, atoms: list, elements: list) -> bool:
                             GEOMETRY_TOLERANCE)
 
 
+def _reached_end(axis: dict, atoms: list) -> bool:
+    """Whether the geometry at an axis' last point came within one step of
+    the axis end. xtb's constraint is soft, and a strained forming bond held
+    at its end comes back short of it: the model-system gate run left C-O at
+    about 1.79 A when held at 1.72 A, and a 0.05 A test emptied a third of its
+    grids' product regions. One step still tells the end from the point
+    before it, and refuses a scan that never got near its target."""
+    value = _distance(atoms, tuple(axis["atoms"]))
+    if axis["kind"] == "broken":
+        return value >= axis["end"] - GRID_STEP
+    return value <= axis["end"] + GRID_STEP
+
+
 def product_region(axes: list, geometries: list, elements: list) -> list:
     """The grid points whose every driver is formed on the geometry xtb
     returned for that point: an axis is not satisfied by the value the plan
-    asked for when the run came back somewhere else. `geometries[row][column]`
-    is that point's frame, or None when it was not computed."""
+    asked for when the run came back somewhere else. At an axis' last point
+    the geometry needs only to have come within one step of the end.
+    `geometries[row][column]` is that point's frame, or None when it was not
+    computed; rows follow the first axis and columns the second, or the only
+    axis of a 1D grid."""
     if not axes or not geometries:
         return []
     found = []
@@ -206,7 +222,11 @@ def product_region(axes: list, geometries: list, elements: list) -> list:
         for column, atoms in enumerate(frames):
             if atoms is None:
                 continue
-            if all(satisfied_on(axis, atoms, elements) for axis in axes):
+            indices = (row, column) if len(axes) > 1 else (column,)
+            if all(satisfied_on(axis, atoms, elements)
+                   or (index == axis["points"] - 1
+                       and _reached_end(axis, atoms))
+                   for axis, index in zip(axes, indices)):
                 found.append((row, column))
     return found
 

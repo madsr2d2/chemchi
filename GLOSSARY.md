@@ -505,7 +505,9 @@ _Avoid_: match, success
 
 **no peak**:
 A Candidate's stage when every grid it has, a shared one included, has
-finished and none gave a TS guess. It never means barrierless.
+finished and none gave a TS guess. A Candidate whose grids the early stop
+cut, or whose guesses lie above the Energy ceiling, reads "above the
+ceiling" instead. It never means barrierless.
 _Avoid_: barrierless, no barrier
 
 **Charge separation**:
