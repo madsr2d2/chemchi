@@ -25,7 +25,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_shared as shared
 from .explore_shared import ExploreError, Failure, INTERRUPTED, ROUTE_PID, ROUTE_STOPPED, ROUTE_THREADS, Refused, Stopped, TIMEOUT, TimedOut, USAGE
-from .explore_kept import every_kept
+from .explore_kept import kept_sets
 from .explore_planning import partner_jobs
 from . import explore_grid
 from .explore_pools import source_poses
@@ -365,6 +365,9 @@ class RouteRun:
         self.started_lock = threading.Lock()
         # The stop event: set by the interrupt handler, and never cleared.
         self.stop = threading.Event()
+        # One slot per worker for every xtb scan, outer or row, so grids run
+        # beside each other and a grid's rows share the same workers.
+        self.scan_slots = threading.Semaphore(self.worker_count)
         # What this run recorded, filled in as the phases run.
         self.poses: dict = {}
         self.entries: list = []
@@ -382,8 +385,8 @@ class RouteRun:
     def kept_set(self):
         """Every Candidate the document names and every scan the plan lists:
         the route merges against and returns what the base branch showed, so
-        its readers are not filtered by the ceiling (see `every_kept`)."""
-        return every_kept(self.document, self.plan, self.tree)
+        its readers are not filtered by the ceiling (see `kept_sets`)."""
+        return kept_sets(self.document, plan=self.plan, tree=self.tree)
 
     # -- the phases -------------------------------------------------------
     def run(self) -> dict:
@@ -412,13 +415,10 @@ class RouteRun:
                                                   self.document)
 
     def _run_grids(self) -> None:
-        # Grids run in plan order, and one grid's rows are the work spread
-        # over the route's workers: a row is one xtb scan, so a grid with
-        # many rows keeps every worker busy on its own.
-        for entry in self.entries:
-            if self.stop.is_set():
-                break
-            self.run_grid(entry)
+        # Grids run over the route's workers, and so do one grid's rows: the
+        # scan slots hold the xtb runs of both to the worker count.
+        with ThreadPoolExecutor(max_workers=self.worker_count) as workers:
+            list(workers.map(self.run_grid, self.entries))
         self.guesses = {name: guess for name, guess in self.grid_guesses.items()
                         if guess is not None}
 
@@ -449,14 +449,17 @@ class RouteRun:
         finished = ((folder / "job.out").is_file()
                     and normal_termination(folder / "job.out"))
         if not finished:
-            start = time.time()
-            try:
-                text = self.run_child(command, folder)
-                (folder / "job.out").write_text(text)
-            except OSError as exc:
-                (folder / "job.out").write_text(str(exc) + "\n")
-            self.timing("scan", str(folder.relative_to(self.tree)), start,
-                        time.time())
+            with self.scan_slots:
+                if self.stop.is_set():
+                    return [], "stopped"
+                start = time.time()
+                try:
+                    text = self.run_child(command, folder)
+                    (folder / "job.out").write_text(text)
+                except OSError as exc:
+                    (folder / "job.out").write_text(str(exc) + "\n")
+                self.timing("scan", str(folder.relative_to(self.tree)), start,
+                            time.time())
         profile = read_scan_profile(folder / "xtbscan.log")
         if not normal_termination(folder / "job.out"):
             return profile, "xtb did not end normally"
@@ -536,6 +539,11 @@ class RouteRun:
                 folder, pose, outer, inner, outer_profile, outer_energies,
                 above)
             failure = failure or row_failure
+        if self.stop.is_set():
+            # A stopped grid writes no record, so it reads as not ended and
+            # the next `--ts` resumes it rather than reading an interrupted
+            # scan as a failure.
+            return
         computed, not_computed = self._count_points(matrix)
         product = (set() if failure is not None else
                    set(explore_grid.product_region(axes, geometries, elements)))

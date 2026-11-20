@@ -106,10 +106,37 @@ def test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent():
               f"{code} {(document or {}).get('saddles')} {err[-300:]}")
 
 
+def test_an_old_scan_that_died_reads_job_failed():
+    print("\nold folder: a schema-6 scan whose xtb died reads job failed")
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder = old_reaction_folder(root)
+        # The plan's one-bond scan of pose 1 and bond 0-5 was named
+        # `p1-0-5`; it died, and no other scan holds a saddle.
+        shutil.rmtree(folder / "scans" / "p0-3-7")
+        scan = folder / "scans" / "p1-0-5"
+        (scan / "scan").mkdir(parents=True)
+        # xtb's failed end, as a died scan's output carries it.
+        (scan / "scan" / "job.out").write_text(
+            "  userdata_scan: Constraint '1' is not defined\n"
+            "abnormal termination of xtb\n")
+        code, document, err = _old_status(root, folder)
+        stages = [row.get("stage") for row in
+                  (document or {}).get("candidates") or []]
+        check("the old Candidate whose scan died reads job failed, not no peak",
+              code == 0 and stages == ["job failed"],
+              f"{code} {stages} {err[-300:]}")
+
+
 BLACK_BOX_TESTS = [
     "test_old_status_lists_the_saddle_its_candidate_and_its_scan",
     "test_old_ts_refuses_and_names_plan_without_changing_the_tree",
     "test_plan_on_an_old_folder_keeps_its_saddles_and_its_solvent",
+    "test_an_old_scan_that_died_reads_job_failed",
 ]
 
 SLOW_TESTS = []

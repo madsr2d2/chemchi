@@ -15,7 +15,7 @@ from .units import EH_TO_KJ_PER_MOL
 
 from . import explore_records as exrecords
 from . import explore_ranked as exranked
-from .explore_kept import scan_shared_with, every_kept, pool_record
+from .explore_kept import scan_shared_with, kept_sets, pool_record
 from .explore_pools import source_poses
 from .explore_shared import REMOVED_CHAIN_JOBS, ROUTE_LIMITS, StatusRecordError, FAILURE_MARKERS, scan_folder_name
 from .candidates import Candidates, as_candidates
@@ -35,8 +35,9 @@ def _plain(record: dict | Document) -> dict:
 def _kept(tree, document, plan, *, sets=None, poses=None):
     """Every Candidate the document names and every scan the plan lists: the
     status, the funnel and the route table show what the base branch showed,
-    so their readers are not filtered by a lower ceiling (see `every_kept`)."""
-    return every_kept(document, as_plan(plan), tree, sets=sets, poses=poses)
+    so their readers are not filtered by a lower ceiling (see `kept_sets`)."""
+    return kept_sets(document, plan=as_plan(plan), tree=tree, sets=sets,
+                     poses=poses)
 
 
 
@@ -814,9 +815,13 @@ def _scan_ended(tree, name: str) -> bool:
 
 def _scan_failed(tree, name: str) -> bool:
     """Whether the grid folder's record says its xtb scan ended in error or
-    wrote no frame."""
+    wrote no frame, or an old scan folder's output shows xtb died."""
     record = grid_record(tree, name)
-    return bool(record and record.get("failed"))
+    if record is not None:
+        return bool(record.get("failed"))
+    # A folder from before the grids has no record: its scan's own output
+    # says whether xtb died.
+    return _job_died(Path(tree) / "scans" / name / "scan" / "job.out")
 
 def _job_died(path) -> bool:
     """Whether an output shows its program ended in an error. A job whose
@@ -955,15 +960,12 @@ def route_status_row(tree: Path | str, document: Candidates | dict, plan: Plan |
         else:
             stage = "grids waiting"
     elif not guesses:
-        owner = route_owner(tree)
         failed = [scan for scan in scans
                   if _scan_failed(tree, scan_folder_name(scan))]
+        # Every grid has ended, so the route's owner no longer decides the
+        # stage: a died grid reads as failed whether or not the route runs on.
         if above and all(scan_folder_name(scan) in above for scan in scans):
             stage = "above the ceiling"
-        elif owner == "running":
-            stage = "running"
-        elif owner == "stopped":
-            stage = "stopped"
         elif failed:
             # A grid whose xtb scan ended in error, or wrote no frame, is a
             # failed job and never reads as chemistry with no peak.

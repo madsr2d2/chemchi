@@ -13,22 +13,15 @@ from .explore_records import (Plan, read_candidates, read_plan,
 from .explore_shared import Kept, ScanIdentity, scan_folder_name, set_signature
 
 
-def kept(document: Candidates | dict) -> list:
-    """Every Candidate the document names. A Candidate's grid is what the
-    Energy ceiling judges, so no ceiling drops one from this list."""
-    return list(as_candidates(document).candidates)
-
-
 def chosen(document: Candidates | dict) -> list:
     """The Candidates a tier runs: every Candidate the document names."""
-    return kept(document)
+    return list(as_candidates(document).candidates)
 
 
 def one_consent(document: Candidates | dict) -> bool:
     """Whether a given mapped reaction made this document. Its one Candidate
     has no Energy ceiling and no top-K: the reaction itself is the consent."""
     return candidates.is_mapped(as_candidates(document))
-
 
 
 def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR0912, PLR0913
@@ -165,27 +158,14 @@ def kept_sets(document: Candidates | dict | None, *,
                 scans=scans)
 
 
-def every_kept(document: Candidates | dict | None,
-               plan: Plan | dict | None = None,
-               tree: Path | str | None = None, *,
-               sets: dict | None = None,
-               poses: dict | None = None) -> Kept:
-    """Every Candidate the document names and every scan the standing plan
-    lists: the route status, the funnel, the route table and `explore.md`,
-    the route's merge and the saddles the route returns read this, so every
-    planned Candidate is shown whatever the ceiling says about its guess."""
-    return kept_sets(document, plan=plan, tree=tree,
-                     sets=sets, poses=poses)
-
-
 def all_kept_for(tree: Path | str):
     """Every Candidate the folder's document names, and every scan its plan
     lists: the kept set a record reader takes from a folder."""
     try:
         document = read_candidates(Path(tree) / "candidates.json")
     except candidates.CandidatesFileError:
-        return every_kept(None)
-    return every_kept(document, read_plan(tree), tree)
+        return kept_sets(None)
+    return kept_sets(document, plan=read_plan(tree), tree=tree)
 
 
 def pool_record(tree: Path | str, source: str, poses: list | None = None,

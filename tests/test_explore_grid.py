@@ -31,7 +31,9 @@ from support.fixtures import (
 from chemchi.core import explore_grid
 from chemchi.core import explore_kept as exkept
 from chemchi.core import explore_records as exrecords
+from chemchi.core import explore_route as exroute
 from chemchi.core import explore_shared as exshared
+from chemchi.core import explore_status as exstatus
 from chemchi.core.geometry import COVALENT_RADII
 
 
@@ -1068,6 +1070,77 @@ def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
               f"{plan['grids'][0]['answer']} {identity.answer} {identity}")
 
 
+def test_a_failed_grid_reads_job_failed_while_the_route_lives():
+    print("\nstatus: a failed grid while a route is alive")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        failing = _failing_xtb(root, xtb)
+        name = exshared.scan_folder_name(plan["grids"][0])
+        with _route_env(root, folder, root / "prepared", {name: "interior"}):
+            explore_route(root, folder, "--ts", "--orca", str(standins["orca"]),
+                          "--xtb", str(failing), "--crest", str(standins["crest"]),
+                          "--cores", "1")
+        record = json.loads((folder / "scans" / name / "grid.json").read_text())
+        document = json.loads((folder / "candidates.json").read_text())
+        gone = exstatus.read_status(folder, document)["candidates"][0]["stage"]
+        # This process stands in for a live route: the died grid's stage
+        # must not wait on the route's owner.
+        exroute.write_route_pid(folder)
+        alive = exstatus.read_status(folder, document)["candidates"][0]["stage"]
+        print("failed:", record.get("failed"), "| no route:", gone, "| route alive:", alive)
+        check("no route: the failed grid reads job failed (control)",
+              gone == "job failed", gone)
+        check("route alive: the failed grid still reads job failed",
+              alive == "job failed", alive)
+
+
+def test_two_one_d_grids_share_the_workers():
+    print("\ngrids: two 1-D grids at two workers")
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0), bench_pair_at(2.1)])
+        times = root / "xtb-times.jsonl"
+        os.environ["ROUTE_XTB_TIMES"] = str(times)
+        os.environ["ROUTE_SCAN_SLEEP"] = "0.5"
+        try:
+            with _route_env(root, folder, root / "prepared", {}):
+                code, out, err = explore_route(
+                    root, folder, "--ts", "--orca", str(standins["orca"]),
+                    "--xtb", str(xtb), "--crest", str(standins["crest"]),
+                    "--cores", "4")
+        finally:
+            os.environ.pop("ROUTE_XTB_TIMES", None)
+            os.environ.pop("ROUTE_SCAN_SLEEP", None)
+        events = [json.loads(line) for line in times.read_text().splitlines()
+                  if line.strip()] if times.is_file() else []
+        spans = {}
+        for event in events:
+            if "/scans/" in event["cwd"] and "/row-" not in event["cwd"]:
+                spans.setdefault(event["cwd"], {})[event["event"]] = event["time"]
+        rows = [(k, s["start"], s["end"]) for k, s in spans.items()
+                if "start" in s and "end" in s]
+        print("scan spans:", [(Path(k).name, round(s, 2), round(e, 2)) for k, s, e in rows])
+        overlaps = [(a[0], b[0]) for i, a in enumerate(rows) for b in rows[i + 1:]
+                    if a[1] < b[2] and b[1] < a[2]]
+        check("the route ran", code == 0, f"{code} {(out + err)[-300:]}")
+        check("two scans ran", len(rows) >= 2, f"{rows}")
+        check("the two 1-D grids ran at the same time on two workers",
+              bool(overlaps), f"{rows}")
+
+
 BLACK_BOX_TESTS = [
     "test_plan_writes_grids_and_shares_one_by_its_drivers",
     "test_ts_starts_from_the_bottleneck_point_and_records_the_guess_start",
@@ -1126,6 +1199,8 @@ TESTS = [
     "test_the_stopping_row_is_the_third_row",
     "test_story_six_an_unfinished_second_grid_reads_waiting",
     "test_a_shared_grid_answers_to_the_higher_ranked_candidate",
+    "test_a_failed_grid_reads_job_failed_while_the_route_lives",
+    "test_two_one_d_grids_share_the_workers",
 ]
 
 
