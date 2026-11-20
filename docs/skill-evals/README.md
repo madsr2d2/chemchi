@@ -606,7 +606,7 @@ python3 docs/skill-evals/run.py --benchmark --arm procedure --dry \
 nothing else: one run per reactant pair, at the entry's own solvent, with
 `chemchi propose partners/A partners/B --enumerate` at the default 2/2/5
 bounds and no Search region, then `chemchi explore --plan --solvent S`,
-`--ceiling 150` (the default barrier ceiling) and `--ts` (every guess under the ceiling). A one-molecule
+`--ceiling 1000` (a ceiling no reference barrier reaches, so the line measures what the grids find, not the default 150) and `--ts`. A one-molecule
 pair is given one partner, `chemchi propose partners/A --enumerate`, and runs
 the same tiers from its own conformers. Each in-scope entry of the pair
 is a hit when the table holds a reaction whose observed CGR is the entry's

@@ -224,13 +224,13 @@ def exploration_lines(run: dict, cores: int, tree: str = "TREE",
         propose = (f"chemchi propose {partners} --enumerate --product "
                    f"{shlex.quote(run['product'])} --out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 150 {flags}")
+                f"--ceiling 1000 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     else:
         propose = (f"chemchi propose {partners} --enumerate "
                    "--out candidates.json")
         plan = (f"chemchi explore {tree} --plan --solvent {solvent} "
-                f"--ceiling 150 {flags}")
+                f"--ceiling 1000 {flags}")
         ts = f"chemchi explore {tree} --ts {flags}"
     return [
         propose,
@@ -389,7 +389,7 @@ def run_exploration(arm, root, document, binaries, cores, limit_seconds, outcome
             plan = ["explore", str(tree), "--plan", "--solvent",
                     run.get("solvent") or "none"]
             if given != "set":
-                plan += ["--ceiling", "150"]
+                plan += ["--ceiling", "1000"]
             plan += ["--cores", str(cores), *binary_flags]
             ts = ["explore", str(tree), "--ts", "--cores", str(cores),
                   *binary_flags]

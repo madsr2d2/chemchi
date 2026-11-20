@@ -63,6 +63,21 @@ def test_classification_h_transfer_has_the_heavy_and_h_formed_bonds():
           f"{found['consequences']}")
 
 
+def test_classification_an_h_h_bond_formed_by_two_transferred_hydrogens_is_one_driver():
+    print("\nclassification: H2 release drives its H-H bond once")
+    # Formaldehyde losing H2: both C-H bonds break and H-H forms, so both
+    # hydrogens are transferred and both name the one H-H bond.
+    atoms = [("C", 0.0, 0.0, 0.0), ("O", -1.2, 0.0, 0.0),
+             ("H", 0.6, 0.9, 0.0), ("H", 0.6, -0.9, 0.0)]
+    changes = [{"bond": [0, 2], "kind": "broken"},
+               {"bond": [0, 3], "kind": "broken"},
+               {"bond": [2, 3], "kind": "formed"}]
+    found = explore_grid.classify(changes, atoms)
+    drivers = [tuple(driver["bond"]) for driver in found["drivers"]]
+    check("the H-H bond is the one Driver, never twice", drivers == [(2, 3)],
+          f"{found['drivers']}")
+
+
 def test_classification_two_formed_heavy_bonds_are_both_drivers():
     print("\nclassification: a cycloaddition drives both formed heavy bonds")
     atoms = [("C", 0.0, 0.0, 0.0), ("C", 3.0, 0.0, 0.0),
@@ -1165,6 +1180,7 @@ SLOW_TESTS = []
 
 TESTS = [
     "test_classification_h_transfer_has_the_heavy_and_h_formed_bonds",
+    "test_classification_an_h_h_bond_formed_by_two_transferred_hydrogens_is_one_driver",
     "test_classification_two_formed_heavy_bonds_are_both_drivers",
     "test_classification_one_formed_bond_is_the_only_driver",
     "test_classification_keeps_the_two_largest_changes",

@@ -96,6 +96,9 @@ def classify(changes: list, atoms: list) -> dict:
     used: set[tuple] = set()
     for h in transferred:
         bond = sorted([h, formed[h]])
+        if tuple(bond) in used:
+            # Two transferred hydrogens forming H-H name one bond.
+            continue
         drivers.append({"bond": bond, "kind": cgr.FORMED, "hydrogen": True})
         used.add(tuple(bond))
     for change in changes:
