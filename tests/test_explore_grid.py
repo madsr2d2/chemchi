@@ -1110,6 +1110,39 @@ def test_a_shared_grid_answers_to_the_higher_ranked_candidate():
               f"{plan['grids'][0]['answer']} {identity.answer} {identity}")
 
 
+def test_a_candidate_sharing_the_second_grid_of_a_pose_reads_planned():
+    print("\nstatus: a shared grid is found behind another grid of the same pose")
+    import copy
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        folder, plan, standins, xtb = _route_folder(
+            root, [{"rank": 1, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}},
+                   {"rank": 2, "entry": _explore_entry(False),
+                    "product": {"smiles": "CC", "charge": 0, "unpaired": 0}}],
+            poses=[bench_pair_at(2.0)])
+        stored = json.loads((folder / "plan.json").read_text())
+        shared = stored["grids"][0]
+        # A grid of the same pose whose Drivers neither Candidate has, read
+        # first: it must not decide whether rank 2 shares the next grid.
+        decoy = copy.deepcopy(shared)
+        decoy["name"] = "decoy"
+        first, second = decoy["axes"][0]["atoms"]
+        decoy["axes"][0]["atoms"] = [first, second + 1]
+        decoy["drivers"] = [[first, second + 1]]
+        stored["grids"] = [decoy, shared]
+        (folder / "plan.json").write_text(json.dumps(stored, indent=1) + "\n")
+        document = json.loads((folder / "candidates.json").read_text())
+        rows = {row["rank"]: row
+                for row in exstatus.read_status(folder, document)["candidates"]}
+        check("rank 2 shares the pose's second grid and is planned",
+              rows[2]["stage"] != "not planned" and rows[2]["scans"] == 1,
+              f"{rows[2]}")
+
+
 def test_a_failed_grid_reads_job_failed_while_the_route_lives():
     print("\nstatus: a failed grid while a route is alive")
     import tempfile
@@ -1242,6 +1275,7 @@ TESTS = [
     "test_story_six_an_unfinished_second_grid_reads_waiting",
     "test_a_shared_grid_answers_to_the_higher_ranked_candidate",
     "test_a_failed_grid_reads_job_failed_while_the_route_lives",
+    "test_a_candidate_sharing_the_second_grid_of_a_pose_reads_planned",
     "test_two_one_d_grids_share_the_workers",
 ]
 

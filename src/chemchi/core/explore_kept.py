@@ -44,10 +44,12 @@ def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR
             setdoc = None
     if setdoc is None or setdoc.changes != candidate.get("changes"):
         return False
+    # The cache holds the Candidate's own Drivers at a pose, never the answer
+    # for one grid: a pose holds many grids, and each is compared afresh.
     key = ("drivers", id(setdoc) if sets is not None else rank,
            scan.get("pose"))
     if cache is not None and key in cache:
-        return cache[key]
+        return cache[key] == drivers
     if poses is not None:
         pose = poses.get(scan.get("pose"))
     else:
@@ -66,10 +68,9 @@ def scan_shared_with(tree: Path | str, scan: dict, candidate: dict,  # noqa: PLR
             classes = explore_grid.classify(changes, pose.atoms)
             found = {tuple(sorted(driver["bond"]))
                      for driver in classes["drivers"]}
-    shared = found == drivers
     if cache is not None:
-        cache[key] = shared
-    return shared
+        cache[key] = found
+    return found == drivers
 
 
 def _scan_spec(grid) -> tuple:
