@@ -1,6 +1,6 @@
 # The Start pool and the push-chosen start
 
-_Amended by ADR 0024 and ADR 0060._
+_Amended by ADR 0024 and ADR 0060. Superseded in part by ADR 0065: for two partners each Candidate starts from its own Aligned ECs, and exploration does not dock._
 
 ## Status
 

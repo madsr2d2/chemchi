@@ -1,5 +1,7 @@
 # Exploration drives a Coordinate grid, not a product screen or named scans
 
+_Amended by ADR 0065: a grid belongs to one start, and a Transferred hydrogen's axis moves both its bonds._
+
 ## Status
 
 Accepted. Supersedes in part ADRs 0020, 0024, 0031 and 0052: the product

@@ -353,43 +353,49 @@ dissociation.
 _Avoid_: intramolecular reaction, self-reaction
 
 **Start pool**:
-The starts a Candidate may begin from: the final poses of the xtb docking jobs
-under `dock/a<N>-b<M>/` for two partners, or the conformers under
-`crest/A`, `conf/` or `pool/` for one molecule, numbered from 1 upward as they
-are first read. For two partners a supplied partner's conformers under
-`pool/<name>/` feed the docking; the Start pool is still the docking's poses.
-A Candidate grids from a shortlist of its closest distinct starts: a
-set that forms a bond takes the lowest sums of its forming bonds' distances,
-ties by energy, and a set that forms no bond the lowest energies, taken from
-different docked pairs while another pair has one left. The shortlist holds
-2 starts for two partners and 3 for one molecule unless `--starts` says
-otherwise. The pool's duplicate rule counts two starts as one when their
-energies are within
-0.4 kJ/mol and their sorted heavy-atom distances agree within 0.15 Å —
-partner-to-partner for two partners, every heavy-atom pair inside the molecule
-for one.
+The starts a one-molecule Candidate may begin from: the conformers under
+`crest/A`, `conf/` or `pool/`, numbered from 1 upward as they are first read.
+A Candidate grids from a shortlist of its closest distinct starts: a set that
+forms a bond takes the lowest sums of its forming bonds' distances, ties by
+energy, and a set that forms no bond the lowest energies. The shortlist holds
+3 starts unless `--starts` says otherwise. The pool's duplicate rule counts two
+starts as one when their energies are within 0.4 kJ/mol and their sorted
+heavy-atom distances inside the molecule agree within 0.15 Å. Two partners
+have no Start pool: each Candidate starts from its own Aligned ECs.
 _Avoid_: docking pool, pose set, guest list
 
+**Aligned EC**:
+Two partners placed for one Candidate: each bond the set forms between them
+held at its covalent sum + 1.2 Å, no other contact between them under the
+clash limit (2.8 Å between heavy atoms, 2.0 Å with a hydrogen), then relaxed
+in xtb with those distances held. It belongs to its Candidate, and it is built
+from one conformer of each partner, the pairs taken in order of summed
+conformer energy; `--starts` says how many. Its strain is how far the
+placement fell short of those distances and limits, and an Aligned EC over the
+strain threshold is marked strained and still runs.
+_Avoid_: aligned start, aligned pose, encounter pose
+
 **Pose**:
-One optimised structure of a docking job, a member of the Start pool. For two
-partners a pose is named by the upstream conformers of the pair it docked, A's
-first: `A7 · B1, structure 3` is the third structure of the job `dock/a7-b1/`,
-and the pool pins its number by `(a, b, structure)` the first time it is read
-(`dock/pool.json`). The number never changes once pinned, so a late arrival
-takes the next one. A standalone docking without `--labels` names its poses by
-side, `guest 2 · structure 1`; a one-molecule pool's by `structure N`.
+One optimised structure of a docking job. A pair docking's pose is named by
+the upstream conformers of the pair it docked, A's first: `A7 · B1, structure
+3` is the third structure of the job `dock/a7-b1/`, and the pool pins its
+number by `(a, b, structure)` the first time it is read (`dock/pool.json`).
+The number never changes once pinned, so a late arrival takes the next one. A
+standalone docking without `--labels` names its poses by side, `guest 2 ·
+structure 1`. An exploration does not dock and reads no pose.
 _Avoid_: guest pose, host pose, docked conformer
 
 **Supplied pool**:
 A Start pool copied from a finished conformer search the plan did not derive,
 with that search's provenance recorded beside it under `pool/`: a one-molecule
 plan's whole pool, or one partner's conformers under `pool/<name>/` for two,
-which the docking then takes. Its line says supplied, and never that it is the
+which its Aligned ECs are then built from. Its line says supplied, and never that it is the
 plan's own search.
 _Avoid_: imported pool, external search, stand-in pool
 
 **Reacting pair**:
-Retired; a Candidate's start is a pose of the **Start pool**.
+Retired; a Candidate's start is an **Aligned EC** for two partners, a member of
+the **Start pool** for one molecule.
 
 **Bond**:
 Two atoms of a geometry closer than 1.2 times the sum of their covalent radii
@@ -438,8 +444,8 @@ Retired; see **Coordinate grid**.
 
 **Driver**:
 A changed bond of a Candidate that its Coordinate grid moves: every formed
-bond between heavy atoms, and the formed bond of a Transferred hydrogen. With
-more than two, the grid moves the two with the largest change from the pose,
+bond between heavy atoms, and each Transferred hydrogen. With more than two,
+the grid moves the two with the largest change from its start,
 and the rest are Consequences for that grid. A set that forms no bond drives
 its broken heavy-atom bond or bonds with the largest change.
 _Avoid_: scanned bond, active bond
@@ -451,28 +457,31 @@ _Avoid_: passive bond, follower bond
 
 **Transferred hydrogen**:
 A hydrogen that a Candidate's set both breaks from one atom and forms to
-another. Its formed bond is a Driver, since only driving the H onto its
-acceptor makes the coupled bonds break.
+another. It is one Driver whose axis moves both its bonds together: the H
+leaves its donor as it reaches its acceptor, since driving the formed bond
+alone can pull the two heavy atoms together with the H still bridging them.
 _Avoid_: proton (unless charge is meant), H shift
 
 **Coordinate grid**:
-The relaxed xtb surface over a Candidate's one or two Drivers from one pose:
-an approach axis from the pose's distance to the covalent sum + 0.3 Å, and a
-Transferred hydrogen's axis from the pose's H···acceptor distance to the H–Y
-covalent sum, in steps of about 0.15 Å. It is built from a scan of the outer
-axis and one scan of the inner axis per row. A pose and Driver list has one
-grid, shared by every Candidate with those Drivers, and it answers to the
-first of them in rank order. It stops early once a whole row lies above the
-Energy ceiling plus a margin.
+The relaxed xtb surface over a Candidate's one or two Drivers from one start
+(an Aligned EC for two partners, a member of the Start pool for one molecule):
+an approach axis from the start's distance to the covalent sum + 0.3 Å, and a
+Transferred hydrogen's axis that moves the H···acceptor distance from the
+start's to the H–Y covalent sum while the donor–H distance moves from the
+start's to the start's H···acceptor distance, in steps of about 0.15 Å. It is
+built from a scan of the outer axis and one scan of the inner axis per row.
+For two partners a grid belongs to its Aligned EC's Candidate and is shared
+with none. It stops early once a whole row lies above the Energy ceiling plus
+a margin.
 _Avoid_: 2D scan, PES scan, nested scan
 
 **TS guess**:
-The highest point on a Coordinate grid's lowest path, from the pose to the
+The highest point on a Coordinate grid's lowest path, from its start to the
 points where every Driver is formed (the bottleneck path): the geometry an
 OptTS attempt starts from. A grid gives up to three guesses, tried in turn
 until a saddle passes the gate: after a failed attempt the next guess is the
 highest point of the path with every earlier guess and its neighbours
-blocked. A grid with no such path, or whose highest point is the pose, gives
+blocked. A grid with no such path, or whose highest point is its start, gives
 no guess. A TS-active stage that fails retries once from the next point along
 that path on the product side.
 _Avoid_: transition-state candidate, peak geometry
@@ -552,8 +561,8 @@ _Avoid_: cutoff, threshold, filter
 The folder an exploration writes, named for the two partners or the one
 molecule, holding its ranked Candidates, the conformer searches (`crest/A`
 and `crest/B` for flexible partners, `crest/A` for a flexible molecule, or
-`conf/` for a rigid one) and, for two partners only, the xtb docking under
-`dock/`, `plan.json`, one grid folder per pose and Driver list under `scans/`
+`conf/` for a rigid one), `plan.json`, for two partners each Candidate's
+Aligned ECs, one grid folder per start and Driver list under `scans/`
 (its outer scan, one folder per row, both OptTS stages, one IRC and both
 minimised ends), the reference every
 saddle is measured from, and `explore.md`, the table of reactions found, which
@@ -562,7 +571,7 @@ _Avoid_: project folder, run folder
 
 **Seed set**:
 What a reaction run hands over for refinement. For each distinct TS, its
-pose, the TS, and its IRC ends, all at the xtb level. Not a result.
+start, the TS, and its IRC ends, all at the xtb level. Not a result.
 _Avoid_: results, final geometries
 
 **First step**:
